@@ -33,21 +33,36 @@ def get_ident():
     return 0
 
 
+# A SECOND ADAPTATION: the guard set is per SESSION, not a closure cell (#2939).
+# CPython gives each decorated function its own ``repr_running = set()``.  In
+# Grail a class whose __repr__ is decorated here -- every dataclass, and any
+# deployed module's class -- is committed with its function, closure and set,
+# so every repr() added a key to a COMMITTED set and took it out again: a session
+# that only read had something to commit (``with gemdb.transaction():'' then
+# refuses), and two sessions repr'ing the same class conflicted on the set.
+# One session-local dict holds every wrapper's keys instead, each key led by
+# the decorated function's id, so two wrappers still guard independently, as
+# CPython's two sets do.
+def _repr_running():
+    import gemstone
+    return gemstone.sessionDict('reprlib.recursive_repr')
+
+
 def recursive_repr(fillvalue='...'):
     'Decorator to make a repr function return fillvalue for a recursive call'
 
     def decorating_function(user_function):
-        repr_running = set()
 
         def wrapper(self):
-            key = id(self), get_ident()
+            key = id(user_function), id(self), get_ident()
+            repr_running = _repr_running()
             if key in repr_running:
                 return fillvalue
-            repr_running.add(key)
+            repr_running[key] = True
             try:
                 result = user_function(self)
             finally:
-                repr_running.discard(key)
+                repr_running.pop(key, None)
             return result
 
         # Can't use functools.wraps() here because of bootstrap issues

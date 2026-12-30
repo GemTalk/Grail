@@ -16,6 +16,7 @@ from .abc import ItemsView as _ItemsView, KeysView as _KeysView
 from .abc import ValuesView as _ValuesView
 from operator import eq as _eq
 from reprlib import recursive_repr as _recursive_repr
+from _grail_session import SessionDict as _SessionDict
 
 
 class defaultdict(dict):
@@ -96,17 +97,19 @@ class defaultdict(dict):
         elif id(factory) in _defaultdict_factory_repr_running:
             factory_repr = '...'
         else:
-            _defaultdict_factory_repr_running.add(id(factory))
+            _defaultdict_factory_repr_running[id(factory)] = True
             try:
                 factory_repr = repr(factory)
             finally:
-                _defaultdict_factory_repr_running.discard(id(factory))
+                _defaultdict_factory_repr_running.pop(id(factory), None)
         return '%s(%s, %s)' % (type(self).__name__, factory_repr, base)
 
 
 # The default factories whose repr a defaultdict.__repr__ is building -- the
-# set Py_ReprEnter keeps for CPython's defdict_repr.
-_defaultdict_factory_repr_running = set()
+# set Py_ReprEnter keeps for CPython's defdict_repr.  Per SESSION (#2939): a
+# module-level set is committed with the deployed module, and every repr()
+# wrote it.
+_defaultdict_factory_repr_running = _SessionDict('collections.defaultdict_factory_repr')
 
 
 ################################################################################
@@ -553,8 +556,10 @@ class deque:
 
     # ids of deques whose __repr__ is currently on the stack, so a
     # self-referential deque (``d.append(d)``) renders the recursive slot as
-    # ``[...]`` instead of recursing forever (CPython's Py_ReprEnter).
-    _repr_running = set()
+    # ``[...]`` instead of recursing forever (CPython's Py_ReprEnter).  Per
+    # SESSION (#2939): a set here is committed with the class, and every
+    # repr() wrote it.
+    _repr_running = _SessionDict('collections.deque_repr')
 
     # deque is unhashable (it is mutable): defining __eq__ below without a
     # __hash__ already makes instances unhashable (Grail applies Python's
@@ -929,14 +934,14 @@ class deque:
         # ``[...]`` (CPython Py_ReprEnter), and the maxlen is shown when bounded.
         if id(self) in deque._repr_running:
             return '[...]'
-        deque._repr_running.add(id(self))
+        deque._repr_running[id(self)] = True
         try:
             name = type(self).__name__
             if self._maxlen is not None:
                 return "%s(%r, maxlen=%d)" % (name, self._items, self._maxlen)
             return "%s(%r)" % (name, self._items)
         finally:
-            deque._repr_running.discard(id(self))
+            deque._repr_running.pop(id(self), None)
 
 
 import keyword as _keyword
