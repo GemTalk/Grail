@@ -556,22 +556,28 @@ importlib class >> ___importFromMiss___: aName of: aModule [
 	"``from M import aName'' found no attribute aName on M (object >>
 	___importFrom___:).  CPython's IMPORT_FROM then tries the submodule
 	``M.aName'' in sys.modules -- bound there by an import the package's own
-	attribute does not yet reflect -- and otherwise raises ImportError, with
-	the module's __file__ as the path, ``(unknown location)'' when it has none."
+	attribute does not yet reflect -- and otherwise raises ImportError.  Its
+	path is the spec's file, or else a module's __file__; there is none for an
+	object with no __spec__ (_PyEval_ImportFrom)."
 
-	| pkg sub file |
+	| pkg sub file isModule |
 	pkg := [aModule @env1:___pyAttrLoad___: #'__name__']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	pkg == None ifTrue: [pkg := nil].
 	pkg notNil ifTrue: [
 		sub := self lookupModule: (pkg @env0:asString @env0:, '.') @env0:, aName @env0:asString.
 		sub notNil ifTrue: [^ sub]].
-	file := [aModule @env1:___pyAttrLoad___: #'__file__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	file == None ifTrue: [file := nil].
+	isModule := aModule @env0:isKindOf: module.
+	file := isModule ifTrue: [aModule @env0:___specFileOrigin___] ifFalse: [nil].
+	(file == nil and: [isModule]) ifTrue: [
+		file := [aModule @env1:___pyAttrLoad___: #'__spec__'.
+				aModule @env1:___pyAttrLoad___: #'__file__']
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		(file @env0:isKindOf: CharacterCollection) ifFalse: [file := nil]].
 	^ ImportError @env0:___signalCannotImportName___: aName
 		from: (pkg ifNil: ['<unknown module name>'])
 		path: file
+		initializing: (isModule and: [aModule @env0:___isInitializing___])
 
 ]
 

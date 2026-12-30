@@ -1806,11 +1806,7 @@ module >> ___unboundDefAttrLoad___: aSym [
 	(module >> __name__) -- so the entry alone named json.decoder '?'."
 	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: [
 		[self __name__] @env0:on: AbstractException do: [:ex | ex @env0:return: '?']]) @env0:asString.
-	^ AttributeError ___signal___: (self @env0:___isInitializing___
-		ifTrue: ['partially initialized module ''' @env0:, nm @env0:, ''' has no attribute '''
-			@env0:, aSym @env0:asString @env0:, ''' (most likely due to a circular import)']
-		ifFalse: ['module ''' @env0:, nm @env0:, ''' has no attribute '''
-			@env0:, aSym @env0:asString @env0:, ''''])
+	^ AttributeError ___signal___: (self @env0:___missingAttrMessage___: aSym moduleName: nm)
 
 ]
 
