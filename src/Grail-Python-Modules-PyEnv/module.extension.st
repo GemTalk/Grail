@@ -1296,144 +1296,62 @@ module >> ___mayDispatchToSetter___: aSym [
 
 { #category : 'Python-Mutation Methods' }
 module >> ___mergePublicAttrsFrom___: aModule [
-	"Copy every public (non-underscore-prefixed) attribute from
-	aModule's namespace into self.  Used by `from X import *`
-	codegen to pick up dynamically-injected names that parse-time
-	star-import expansion missed (e.g. names added by
-	`globals().update(...)` via a helper like re._constants._makecodes).
+	"``from X import *'' in a module body, with CPython's rule: the names in
+	X.__all__ when X defines one, and otherwise every name in X.__dict__ that
+	does not start with an underscore, each read as an attribute of X.  Codegen
+	also expands the import at PARSE time, from X's source; this binds what that
+	misses, such as a name X adds with ``globals().update(...)''
+	(re._constants._makecodes), and all of a module that has no source.
 
-	Phase A: the canonical store for module globals is
-	dynamicInstVarPairs.  Walk that first.  Also walk the
-	SymbolDictionary keys as a fallback for the legacy pre-Phase-A
-	storage path (built-in modules that haven't migrated yet)."
-
-	| pairs cls mdict seen all |
-	"WITH AN __all__, EXACTLY ITS NAMES.  CPython's import-all binds X.__all__
-	when X defines one and falls back to the public names only when it does
-	not; this merge always took the fallback, so a star import brought across
-	everything X itself had imported.  ``from pk.sub import *'' with
-	``__all__ = ['pub']'' bound pub and also sub's Path and partial.  Harmless
-	until a package re-exports several submodules that way: pydantic.v1's
-	__init__ star-imports five, CPython's namespace there holds 219 names, and
-	Grail's passed the 255 a module can hold, so ``import pydantic.v1'' died
-	with an uncatchable ImproperOperation.
+	WITH AN __all__, EXACTLY ITS NAMES.  This merge always took the public
+	names, so a star import brought across everything X itself had imported.
+	``from pk.sub import *'' with ``__all__ = ['pub']'' bound pub and also sub's
+	Path and partial.  Harmless until a package re-exports several submodules
+	that way: pydantic.v1's __init__ star-imports five, CPython's namespace
+	there holds 219 names, and Grail's passed the 255 a module can hold, so
+	``import pydantic.v1'' died with an uncatchable ImproperOperation.
 
 	The rule is builtins >> ___doitStarImport___:into:'s, minus its raise: a
 	name __all__ lists but X lacks is skipped here, because the parse-time half
-	of the import has already reported it."
+	of the import has already reported it.
+
+	THE NAMES ARE __dict__'S AND THE VALUES ARE ATTRIBUTE READS.  This walked
+	a native module's method dictionary, taking the name from each selector and
+	binding it as a function, so ``from math import *'' made pi a function,
+	``from numbers import *'' did so with its classes, and Smalltalk's own
+	``initialize'' came across (#3670).
+
+	Not a def of a module still running its body whose statement has not run
+	(GrailUnboundDef, a circular star import): CPython's namespace has no such
+	name yet."
+
+	| all iter done names |
 	all := [aModule @env1:___pyAttrLoad___: #'__all__']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	all @env0:isNil ifFalse: [
-		| iter done |
-		iter := [all __iter__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-		iter @env0:isNil ifFalse: [
-			done := false.
-			[done] @env0:whileFalse: [
-				| nm val |
-				nm := [iter @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex |
-					done := true. ex @env0:return: nil].
-				done ifFalse: [
-					((Python @env0:at: #builtins) @env0:___instance___)
-						___checkStarImportName___: nm of: aModule fromAll: true.
-					val := [aModule @env1:___pyAttrLoad___: nm @env0:asString @env0:asSymbol]
-						@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
-					val == nil ifFalse: [
-						importlib @env0:___bind: val
-							onParent: self as: nm @env0:asString @env0:asSymbol]]].
-			^ self]].
-	"Phase A canonical store — every module global a user-level
-	source assigned via `name = value` or `globals().update({...})`
-	lives here as a dynamic instVar."
-	pairs := aModule @env0:dynamicInstVarPairs.
-	1 to: pairs @env0:size by: 2 do: [:i |
-		| nm val s |
-		nm := pairs @env0:at: i.
-		val := pairs @env0:at: i + 1.
-		s := nm @env0:asString.
-		(s @env0:size @env0:> 0
-			and: [(s @env0:at: 1) @env0:~= $_]) ifTrue: [
-			"Not a def of a module still running its body whose statement has
-			not run (GrailUnboundDef, a circular star import): CPython's
-			namespace has no such name yet."
-			(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
-				importlib @env0:___bind: val onParent: self as: nm @env0:asSymbol
-			]
-		]
-	].
-	"Legacy SymbolDictionary fallback for built-in modules whose
-	attributes still land in the dict slot (e.g. dunders, or
-	pre-Phase-A leftovers)."
-	aModule @env0:keysAndValuesDo: [:key :value |
-		| s |
-		s := key @env0:asString.
-		(s @env0:size @env0:> 0
-			and: [(s @env0:at: 1) @env0:~= $_]) ifTrue: [
-			importlib @env0:___bind: value onParent: self as: key @env0:asSymbol
-		]
-	].
-	"A NATIVE module implements its FUNCTIONS as methods on its module class,
-	not as dict entries or dynamic instVars, so neither walk above sees them:
-	``from _socket import *'' brought across the constants and the classes and
-	silently omitted every function.  CPython's socket.py needs three of them
-	by bare name -- getdefaulttimeout, gethostbyaddr, gethostname -- and died
-	with ``name 'getdefaulttimeout' is not defined'' well after the import that
-	should have supplied it.
-
-	The Python attribute name is derived from the SELECTOR: everything before
-	the first colon, or for the varargs form ``_name:kw:'' the part between the
-	leading underscore and the trailing ``:kw:''.  Several arities collapse onto
-	one name, hence ``seen''.
-
-	Only the module class's OWN methods, never inherited ones: ``module''
-	itself defines the attribute-access infrastructure, and republishing that
-	would inject ___moduleAttrLoad___ and its neighbours into the importer's
-	namespace.
-
-	Nor a Python module's compiled BODY, its 'Grail-Module Body' method
-	``initialize'': a native module's methods are its functions, a Python
-	module's class also holds its body, and publishing that bound
-	``initialize'' in every module that star-imported one without an __all__
-	-- ``from _signal import *'' gave signal an ``initialize'' that answered
-	_signal itself (test_signal test_functions_module_attr)."
-	cls := aModule @env0:class.
-	mdict := cls @env0:persistentMethodDictForEnv: 1.
-	mdict @env0:isNil ifFalse: [
-		seen := IdentitySet @env0:new.
-		mdict @env0:keysDo: [:sel | | str nm idx |
-			(cls @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Module Body' ifFalse: [
-				str := sel @env0:asString.
-				nm := ((str @env0:size @env0:> 4)
-						@env0:and: [(str @env0:copyFrom: str @env0:size @env0:- 3
-							to: str @env0:size) @env0:= ':kw:'])
-					ifTrue: [
-						(str @env0:at: 1) @env0:= $_
-							ifTrue: [str @env0:copyFrom: 2 to: str @env0:size @env0:- 4]
-							ifFalse: [nil]]
-					ifFalse: [
-						idx := str @env0:indexOf: $:.
-						idx @env0:= 0
-							ifTrue: [str]
-							ifFalse: [str @env0:copyFrom: 1 to: idx @env0:- 1]].
-				(nm @env0:notNil
-					and: [nm @env0:size @env0:> 0
-					and: [(nm @env0:at: 1) @env0:~= $_
-					and: [(nm @env0:includesString: '___') @env0:not
-					and: [(aModule ___isUnboundDef___: nm @env0:asSymbol) @env0:not]]]]) ifTrue: [
-						(seen @env0:includes: nm @env0:asSymbol) ifFalse: [
-							seen @env0:add: nm @env0:asSymbol.
-							importlib @env0:___bind:
-									(BoundMethod @env1:receiver: aModule selector: nm @env0:asSymbol)
-								onParent: self as: nm @env0:asSymbol]]]]].
-	"A NON-STRING KEY of X's namespace: ``globals()[b'x'] = v'' parks it apart
-	from the names (PyInstanceDict >> ___overflowSlot___), so no walk above sees
-	it, and the import skipped it.  CPython raises TypeError for it (#3509).
-	X.__dict__ lists such keys after the names, so the names are bound first,
-	as exec's star import binds them."
-	(aModule @env0:isKindOf: module) ifTrue: [
-		(PyModuleDict @env0:on: aModule) @env0:___overflow___ @env0:ifNotNil: [:d |
-			d @env0:keysDo: [:k |
-				((Python @env0:at: #builtins) @env0:___instance___)
-					___checkStarImportName___: k of: aModule fromAll: false]]]
+	iter := all @env0:isNil ifFalse: [
+		[all __iter__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	iter @env0:isNil ifTrue: [
+		all := nil.
+		iter := (aModule @env1:__dict__) __iter__].
+	"All of the names first: reading an attribute can store in X."
+	names := OrderedCollection @env0:new.
+	done := false.
+	[done] @env0:whileFalse: [ | nm |
+		nm := [iter @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex |
+			done := true. ex @env0:return: nil].
+		done ifFalse: [names @env0:add: nm]].
+	names @env0:do: [:nm | | str val |
+		"Before the underscore test, as in CPython: a key that is not a str
+		raises whatever it spells (#3509)."
+		((Python @env0:at: #builtins) @env0:___instance___)
+			___checkStarImportName___: nm of: aModule fromAll: all @env0:notNil.
+		str := nm @env0:asString.
+		(all @env0:notNil
+			or: [str @env0:size @env0:> 0 and: [(str @env0:at: 1) @env0:~= $_]]) ifTrue: [
+				val := [aModule @env1:___pyAttrLoad___: str @env0:asSymbol]
+					@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+				(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
+					importlib @env0:___bind: val onParent: self as: str @env0:asSymbol]]]
 
 ]
 
