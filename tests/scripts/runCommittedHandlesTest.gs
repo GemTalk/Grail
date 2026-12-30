@@ -191,6 +191,13 @@ expect := [:label :code :expected | | got |
 [
   importlib @env1:addSearchRoot: (UserGlobals at: #'Grail_ch_dir').
   check value: 'B: a fresh session starts with nothing to commit' value: System needsCommit not.
+  "First, while nothing has imported importlib in this session: registering
+  the committed importlib re-stored four names into it, so the import wrote
+  it and four associations (#3586)."
+  expect value: 'B: import importlib.util'
+    value: 'import importlib.util
+importlib.util.__name__'
+    value: 'importlib.util'.
   expect value: 'B: a module built against a committed one holds the handle every session answers (#3033)'
     value: 'import grail_ch_a as a, grail_ch_b as b
 repr([b.f is a.f, b.g is a.g, b.captured[0] is a.f, b.captured[1] is a.g, b.captured[2] is a.unused, b.call_f is a.call_f, a.f is a.f, a.f(), b.f(), b.call_f()])'
@@ -228,8 +235,8 @@ repr(ast.parse(''x'').body[0])'
     value: 'Expr(value=Name(id=''x'', ctx=Load()))'.
   "The census: every global of a loaded module that is a function defined in
   another loaded module is that module's attribute.  CPython: no pair differs.
-  Last, because importing importlib.util writes on its own (the importlib
-  package's committed instance), which is not this test's to check."
+  Last, because the walk over every module's vars() writes on its own, which
+  is not this test's to check."
   answer := (PythonTestCase new) eval: 'import sys, types
 import posixpath, os, hmac, difflib, argparse, email.utils, importlib.util, collections.abc, contextlib
 def census():
