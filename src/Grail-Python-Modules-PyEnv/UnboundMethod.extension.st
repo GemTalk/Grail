@@ -1206,7 +1206,8 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	"The property a declarative @property compiled to, when this handle is its
 	getter; else the receiver.
 
-	fget is the receiver; fset the ``___propSetter_name'' method when there is
+	fget is the receiver, or the def behind it where that has a default (class
+	side, ___packedPropertyGetterBehind___:in:); fset the ``___propSetter_name'' method when there is
 	one (``name:'' is then a generated setter that stores through it, and for a
 	read-only property one that only raises); fdel the ``___propDeleter_name''
 	method when there is one.  A property made from an inherited one,
@@ -1223,7 +1224,7 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	A getter importlib ___mergeSecondaryBases___ copied is the property of the
 	base it came from: ``R.p is Q.p'' for ``class R(P, Q)''."
 
-	| owner getter delSel cache per entry fset fdel prop holders |
+	| owner getter delSel cache per entry fget fset fdel prop holders |
 	owner := definingClass.
 	(owner @env0:isKindOf: Behavior) ifFalse: [^ self].
 	owner @env0:isMeta ifTrue: [^ self].
@@ -1263,7 +1264,11 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	fdel := fdel == nil
 		ifTrue: [None]
 		ifFalse: [UnboundMethod definingClass: fdel selector: delSel].
-	prop := self ___grailDeclaredDescriptorClass___ __new__: self _: fset _: fdel.
+	fget := UnboundMethod @env0:___packedPropertyGetterBehind___: getter in: owner.
+	fget := fget == nil
+		ifTrue: [self]
+		ifFalse: [UnboundMethod definingClass: owner selector: fget].
+	prop := self ___grailDeclaredDescriptorClass___ __new__: fget _: fset _: fdel.
 	per @env0:at: selector put: (Array @env0:with: getter with: prop).
 	^ prop
 
