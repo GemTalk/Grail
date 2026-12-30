@@ -18,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ExecClassIRTestCase >> fixtureCheckCount [
 
-	^ 29
+	^ 32
 
 ]
 
@@ -52,7 +52,7 @@ ExecClassIRTestCase >> testTheClassDoitsRunThroughIR [
 		name: self fixtureModuleName.
 	doits := importlib ___irStats___ at: #doit.
 	installs := importlib ___irStats___ at: #installs.
-	self assert: (doits at: 'built' otherwise: 0) >= 27 description: doits printString.
+	self assert: (doits at: 'built' otherwise: 0) >= 30 description: doits printString.
 	self
 		assert: (doits keys select: [:k | (k asString indexOfSubCollection: 'class') > 0]) isEmpty
 		description: doits printString.

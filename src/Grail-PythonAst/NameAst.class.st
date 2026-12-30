@@ -1253,12 +1253,16 @@ NameAst >> ___emitIRAnnotationScopeClassRead___: aClassDef on: aBuilder [
 	reads as it would have outside the annotation scope."
 
 	| moduleRead probe |
-	moduleRead := [
-		aBuilder
-			send: #'___moduleAttrLoad___:'
-			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledId___) }
-			env: 1].
+	"In a DOIT the globals are the exec's, read as ___emitGlobalReadOn___:
+	reads them there: a class a doit defines has no module (plan P5.4)."
+	moduleRead := (ModuleAst compilingDoitScope notNil and: [aBuilder doitGlobalsVar notNil])
+		ifTrue: [[self ___emitIRDoitGlobalReadOn___: aBuilder]]
+		ifFalse: [[
+			aBuilder
+				send: #'___moduleAttrLoad___:'
+				to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledId___) }
+				env: 1]].
 	((aClassDef body globalNames ifNil: [#()]) includes: id asSymbol)
 		ifTrue: [^ moduleRead value].
 	probe := aBuilder
@@ -3372,6 +3376,11 @@ NameAst >> ___irEligibleValueLocals___: localNames [
 	self ___readsAsMethodDecoratorValue___ ifTrue: [^ true].
 	self ___readsAsClassBodyClassCell___ ifTrue: [^ true].
 	self ___readsAsClassBodyOwnCell___ ifTrue: [^ true].
+	"A read in the body of a class a DOIT defines, built through IR, that the
+	text's exec/eval class-body branches spell (plan P5.4): ___emitIRValueOn___:
+	writes it with ___emitDoitClassBodyValueWith___:."
+	(CallAst inClassBodyValueEmit == true and: [self ___doitClassBodyReadKind___ notNil])
+		ifTrue: [^ true].
 	"...and a PEP 695 annotation scope's read of the class namespace, inside
 	a class build (plan P3.5): ___emitIRAnnotationScopeClassRead___:on:."
 	(CallAst inClassBodyValueEmit == true and: [self ___annotationScopeClass___ notNil])
@@ -3607,6 +3616,14 @@ NameAst >> ___irSpecialNameFallsThrough___ [
 	(ctx isKindOf: LoadAst) ifFalse: [^ false].
 	sym := id asSymbol.
 	sym == #'__class__' ifTrue: [
+		"In the body of a class a DOIT defines, the text's own branches all
+		need a module class or a method, so the read is an ordinary one there
+		(plan P5.4)."
+		(ModuleAst compilingDoitScope notNil
+			and: [CallAst classBeingCompiled notNil
+			and: [CallAst moduleClassBeingCompiled isNil
+			and: [CallAst inClassBodyValueEmit == true
+			and: [CallAst classBodyValueDefNode isNil]]]]) ifTrue: [^ true].
 		^ CallAst classBeingCompiled isNil
 			and: [CallAst inClassBodyValueEmit ~~ true]].
 	sym == #'type' ifTrue: [^ true].

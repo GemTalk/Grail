@@ -357,6 +357,35 @@ def make(n):
 r = (make(1)().v(), make(5)().v())
 ''')
 
+RESULTS['a method calls a bare eval'] = run('''
+G = 10
+class BE:
+    def m(self):
+        local = 3
+        return eval('local + G')
+r = BE().m()
+''')
+
+RESULTS['__class__ in a class body reads the globals'] = run2('''
+class DC:
+    try:
+        __class__
+        seen = 'no error'
+    except NameError as e:
+        seen = type(e).__name__
+r = DC.seen
+''')
+
+RESULTS['a type alias in a class in a def reads a later global'] = run('''
+def outer():
+    class TA:
+        global late
+        type Alias = late
+    return TA
+late = 'late'
+r = outer().Alias.__value__
+''')
+
 
 EXPECTED = {
     'a method reads a global bound after the class': 42,
@@ -388,6 +417,9 @@ EXPECTED = {
     'keyword arguments and defaults': (3, 2, (), 5, ['d']),
     'a method qualname and name': ('Q', 'Q.m', 'm'),
     'a class redefined by a second exec': (2, 10),
+    'a method calls a bare eval': 13,
+    '__class__ in a class body reads the globals': 'NameError',
+    'a type alias in a class in a def reads a later global': 'late',
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}

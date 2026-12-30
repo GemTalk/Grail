@@ -2863,10 +2863,21 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 	| argVal globals locals |
 	argVal := (arguments at: 1) ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
+	"In a DOIT the globals are the doit's, as the text's
+	___globalsOnlyViewReceiverExpr___ gives them: a doit has no module
+	instance, and in a method of a class the doit defines there is no module
+	class to name one by (plan P5.4)."
 	globals := aBuilder
 		send: #'___evalGlobalsFor___:'
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-		with: { self ___emitIRModuleStoreReceiverOn___: aBuilder }
+		with: { (ModuleAst compilingDoitScope notNil and: [aBuilder doitGlobalsVar notNil])
+			ifTrue: [
+				aBuilder
+					send: #'___doitGlobalsView___:'
+					to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+					with: { aBuilder doitGlobalsVar }
+					env: 1]
+			ifFalse: [self ___emitIRModuleStoreReceiverOn___: aBuilder] }
 		env: 1.
 	locals := self ___emitIRLocalsSnapshotOn___: aBuilder.
 	"At MODULE scope the call is in a comprehension, and its locals() is the
