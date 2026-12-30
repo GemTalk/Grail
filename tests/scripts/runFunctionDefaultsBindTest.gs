@@ -17,6 +17,15 @@ output pushnew runFunctionDefaultsBindTest.out
 !     f(a, b);    f.__defaults__ = (2,)     shape-changing assignment (#1714)
 !     k(a, *, c=1);  k.__kwdefaults__ = {"c": 7}
 !     lam, lamk, lamg, lamgen, Lam.m        a lambda / genexpr default (#2930)
+!     own*                                  a default naming a builtin class,
+!                                           or a global, the def also binds
+!     gone(x=TEMP, y=2);  del TEMP          one default no later session can
+!                                           compute
+!
+! The own* defaults: the text path wrote ``str=str'' inside the function's own
+! method, where it read the parameter it was about to fill, and the first call
+! in this session bound nil.  They are called before anything reads
+! __defaults__, which would compute the values first.
 !
 ! A default the bind session builds afresh is named from the scope around the
 ! def, as in the session that ran the body: ``<lambda>'', ``Lam.<lambda>'',
@@ -102,6 +111,41 @@ def lamgen(x=(i for i in ())):
 class Lam:
     def m(self, x=lambda: 0):
         return x
+
+
+LIMIT = 3
+
+
+def own(x, str=str, ValueError=ValueError, LIMIT=LIMIT):
+    return (str(x), ValueError.__name__, LIMIT)
+
+
+def ownkw(*, int=int):
+    return int("7")
+
+
+def ownexpr(x=int("3"), y=[int, str], z=dict(a=1), int=int, str=str, dict=dict):
+    return (x, y == [int, str], z)
+
+
+def ownlocal(x=str):
+    str = 5
+    return (x.__name__, str)
+
+
+def shared(item, bucket=[], list=list):
+    bucket.append(item)
+    return list(bucket)
+
+
+TEMP = 1
+
+
+def gone(x=TEMP, y=2):
+    return (x, y)
+
+
+del TEMP
 '.
 file close.
 importlib @env1:addSearchRoot: dir.
@@ -164,6 +208,24 @@ check := [:label :condition | condition ifFalse: [failures add: label]].
   answers value: 'B: a lambda or genexpr default is named from the scope around the def (#2930)'
     value: 'repr((m.lam().__qualname__, m.lamk().__qualname__, next(m.lamg()).__qualname__, m.lamgen().__qualname__, m.Lam().m().__qualname__))'
     value: '(''<lambda>'', ''<lambda>'', ''<lambda>'', ''<genexpr>'', ''Lam.<lambda>'')'.
+  answers value: 'B: a default naming a builtin class the def also binds'
+    value: 'repr(m.own(1))'
+    value: '(''1'', ''ValueError'', 3)'.
+  answers value: 'B: ...a keyword-only one'
+    value: 'repr(m.ownkw())'
+    value: '7'.
+  answers value: 'B: ...inside a larger expression'
+    value: 'repr(m.ownexpr())'
+    value: '(3, True, {''a'': 1})'.
+  answers value: 'B: ...a local of the body, not a parameter'
+    value: 'repr(m.ownlocal())'
+    value: '(''str'', 5)'.
+  answers value: 'B: a mutable default is one object'
+    value: 'repr((m.shared(1), m.shared(2), m.shared.__defaults__[0]))'
+    value: '([1], [1, 2], [1, 2])'.
+  answers value: 'B: a default that cannot be computed again leaves the others'
+    value: 'repr(m.gone(0))'
+    value: '(0, 2)'.
   check value: 'B: binding the module and reading its defaults left nothing to commit'
     value: System needsCommit not.
   answers value: 'B: a same-shape write in this session takes effect'
