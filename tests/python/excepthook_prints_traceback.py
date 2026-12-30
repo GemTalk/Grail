@@ -13,8 +13,14 @@ test_issue45826, test_issue45826_focused).
 Every check here holds under CPython 3.14, which is what makes it evidence.
 """
 
+import gc
 import io
 import sys
+
+# Whatever an earlier test dropped is finalized now.  Grail finalizes a dropped
+# coroutine at a later collection, and one that ran while report() has
+# sys.stderr swapped wrote its "never awaited" warning into the text (#2003).
+gc.collect()
 
 
 def report(*info):
