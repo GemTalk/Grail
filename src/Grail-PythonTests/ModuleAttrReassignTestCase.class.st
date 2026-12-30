@@ -269,6 +269,37 @@ ModuleAttrReassignTestCase >> testEveryCheckAgreesWithCPython [
 ]
 
 { #category : 'Grail-Tests' }
+ModuleAttrReassignTestCase >> testEveryValueAccessorIsListed [
+	"The unary methods a native module's attribute read performs for a VALUE
+	are the ones that must never get a call dispatcher.  The two rules go by
+	category and keep a list each (module >> ___readAnswersValueOf___:in: and
+	Object class >> ___grailIsModuleDataAccessor___:on:), so a value filed
+	under a category only the first knows was called as a function once its
+	name was patched or deleted: warnings.defaultaction (#3567).
+
+	Not builtins, which never gets a dispatcher, nor _thread._unlist_thread, a
+	function under a category neither list has."
+
+	| reader missed seen |
+	reader := sys @env1:instance.
+	missed := OrderedCollection new.
+	seen := 0.
+	(NativeModule allSubclasses copyWithout: builtins) do: [:cls |
+		(cls selectorsForEnvironment: 1) do: [:sel |
+			((sel numArgs = 0 and: [sel ~~ #'_unlist_thread'])
+				and: [(sel asString at: 1 equals: '___') not
+				and: [(reader @env1:___readAnswersValueOf___: sel in: cls)
+				and: [(cls categoryOfSelector: sel environmentId: 1) asString ~= 'Grail-Module Body']]])
+					ifTrue: [
+						seen := seen + 1.
+						(Object ___grailIsModuleDataAccessor___: sel on: cls)
+							ifFalse: [missed add: cls name asString , '.' , sel]]]].
+	self assert: seen > 100.
+	self assert: missed asSortedCollection asArray equals: #()
+
+]
+
+{ #category : 'Grail-Tests' }
 ModuleAttrReassignTestCase >> testFractionsAccessors [
 	"The accessor's entry is #fractionClass, not #Fraction: Python's assignment
 	shadows the NAME, so that is what the accessor has to look under first.

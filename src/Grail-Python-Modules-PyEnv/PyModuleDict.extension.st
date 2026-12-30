@@ -204,6 +204,7 @@ PyModuleDict >> pop: key [
 	(source @env0:includesKey: sym) ifTrue: [
 		val := source @env0:at: sym.
 		source @env0:removeKey: sym.
+		self @env0:___unbindDeletedDef___: sym.
 		^ val].
 	"A top-level def whose statement has run is in neither store: its function
 	is a METHOD of the module class (#2390)."
@@ -239,6 +240,7 @@ PyModuleDict >> pop: key _: default [
 	(source @env0:includesKey: sym) ifTrue: [
 		val := source @env0:at: sym.
 		source @env0:removeKey: sym.
+		self @env0:___unbindDeletedDef___: sym.
 		^ val].
 	"A top-level def whose statement has run is in neither store: its function
 	is a METHOD of the module class (#2390)."

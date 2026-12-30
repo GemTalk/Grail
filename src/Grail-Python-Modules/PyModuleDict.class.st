@@ -304,19 +304,20 @@ PyModuleDict >> ___moduleValueAt___: key ifAbsent: aBlock [
 { #category : 'Grail-Python-Protocol' }
 PyModuleDict >> ___popOwnDef___: aSymbol [
 	"``globals().pop('f')'' / ``del globals()['f']'' of a top-level def whose
-	statement has run: its function is a METHOD of the module class, in
-	neither store pop: looks in, so it raised KeyError although ``'f' in
-	globals()'' was True (#2390).  Answers the function and makes the name
-	unbound (module >> ___unbindDeletedDef___:), or answers nil when aSymbol is
-	no such def or the delete cannot take effect -- a committed module's body
-	re-run, which keeps the KeyError it raised before."
+	statement has run, or ``vars(math).pop('cos')'' of a native module's
+	function: it is a METHOD of the module class, in neither store pop: looks
+	in, so it raised KeyError although ``'f' in globals()'' was True (#2390).
+	Answers the function and makes the name unbound (module >>
+	___unbindDeletedName___:), or answers nil when aSymbol is no such name or
+	the delete cannot take effect -- a committed module's body re-run, which
+	keeps the KeyError it raised before."
 
 	| val |
 	(source isKindOf: module) ifFalse: [^ nil].
-	(source ___isOwnTopLevelDef___: aSymbol) ifFalse: [^ nil].
+	(source ___deleteLeavesMethod___: aSymbol) ifFalse: [^ nil].
 	val := source @env1:___globalAt___: aSymbol otherwise: [nil].
 	val == nil ifTrue: [^ nil].
-	(source ___unbindDeletedDef___: aSymbol) ifFalse: [^ nil].
+	(source ___unbindDeletedName___: aSymbol) ifFalse: [^ nil].
 	^ val
 
 ]
@@ -342,7 +343,14 @@ PyModuleDict >> ___rawAt___: key put: value [
 	"The write twin of ___rawAt___:, so ``globals()['x'] = 1'' under exec binds
 	a doit slot rather than failing to find a dynamic instVar to set."
 
-	self ___isDoitScope___ ifFalse: [^ super ___rawAt___: key put: value].
+	self ___isDoitScope___ ifFalse: [
+		"A name ``del m.x'' removed is there again, as after ``m.x = v''
+		(module >> ___pyAttrStore___:put:)."
+		((SessionTemps current at: #'GrailDeletedGlobals' otherwise: nil) ~~ nil
+			and: [(source isKindOf: module)
+			and: [self ___isNamespaceStringKey___: key]])
+				ifTrue: [source @env1:___unmarkGlobalDeleted___: key asSymbol].
+		^ super ___rawAt___: key put: value].
 	(self ___isNamespaceStringKey___: key) ifTrue: [
 		^ source @env0:at: (self ___doitSlotFor___: key) put: value].
 	(self ___stringKeyEqualTo___: key) @env0:ifNotNil: [:sym |
@@ -382,11 +390,12 @@ PyModuleDict >> ___stringKeysDo___: aBlock [
 { #category : 'Grail-Python-Protocol' }
 PyModuleDict >> ___unbindDeletedDef___: aSymbol [
 	"pop: has just removed aSymbol's slot, which can have held the handle a read
-	of a top-level def cached there: the def's METHOD answers the name again
-	unless it is made unbound (module >> ___unbindDeletedDef___:)."
+	of a function cached there, or a native module's value: the METHOD of that
+	name answers it again unless it is made unbound (module >>
+	___unbindDeletedName___:)."
 
 	(source isKindOf: module) ifFalse: [^ false].
-	^ source ___unbindDeletedDef___: aSymbol
+	^ source ___unbindDeletedName___: aSymbol
 
 ]
 
