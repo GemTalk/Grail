@@ -2372,6 +2372,26 @@ CallAst >> ___classBodyLambdaOfSuper___ [
 
 ]
 
+{ #category : 'Grail-Module Self-Send' }
+CallAst >> ___classContextRefusesModuleSend___ [
+	"Is this call in a class's code where a bare name is not simply a module
+	global?  Only a METHOD body sends straight to a function of its module
+	(#3551): the class namespace is not on its chain, so the name is a module
+	global whatever the class binds.  The class BODY, a value it builds inline,
+	a decorator and a method's annotations each look the name up in the class
+	first, so a call there reads its callee."
+
+	| ctx |
+	ctx := self class.
+	ctx classBeingCompiled isNil ifTrue: [^ false].
+	^ ctx functionBeingCompiled isNil
+		or: [ctx inClassBodyValueEmit == true
+		or: [ctx classBodyValueDefNode notNil
+		or: [ctx classBodyDecoratorScope notNil
+		or: [ctx methodAnnotationClassReceiver notNil]]]]
+
+]
+
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___collectRebindableNamesIn___: aValue into: aSet nested: isNested [
 	"Helper of ___namesTheLookupCanRebindIn___."
@@ -3264,7 +3284,7 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	per-user), and a real env-0 dispatch is semantically identical, just not
 	inlined."
 
-	| sel fLeaf probeVal cond |
+	| sel fLeaf instance receiver probeVal cond |
 	sel := isVarargs
 		ifTrue: [self moduleSelfSendVarargsSelector]
 		ifFalse: [self moduleSelfSendSelector].
@@ -3286,14 +3306,25 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	 position -- ``_boom(lambda: 1 + 1)'' reported the lambda's span for the
 	 frame that was calling _boom.  The stamp has to be the last thing before
 	 the send it labels."
+	"In a METHOD the module instance is looked up (#3551), so it is held in a
+	 temp of the probe's kind for the send that follows."
+	instance := self ___emitIRModuleInstanceOn___: aBuilder.
+	receiver := [aBuilder selfNode].
+	self class classBeingCompiled isNil ifFalse: [
+		| mLeaf |
+		mLeaf := aBuilder tempNamed: self ___irProbeInstanceTempSymbol___.
+		instance := aBuilder assign: mLeaf from: instance.
+		receiver := [aBuilder var: mLeaf]].
 	probeVal := aBuilder
 		send: #'dynamicInstVarAt:'
-		to: aBuilder selfNode
+		to: instance
 		with: { aBuilder obj: function id asSymbol } env: 0.
-	aBuilder add: (aBuilder assign: fLeaf from: probeVal).
+	"The assignment is the comparison's receiver, not a statement of its own:
+	 a statement runs before the whole expression the call stands in, so in
+	 ``f(rebinds_f()), f(3)'' the second call probed before the first ran."
 	cond := aBuilder
 		send: #==
-		to: (aBuilder var: fLeaf)
+		to: (aBuilder assign: fLeaf from: probeVal)
 		with: { aBuilder nilLit } env: 0.
 	^ aBuilder
 			ifValue: cond
@@ -3304,12 +3335,12 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 						k := self ___emitIRKeywordsOn___: aBuilder.
 						aBuilder atNode: self.
 						aBuilder add: (aBuilder
-							send: sel to: aBuilder selfNode with: { a. k } env: 1)]
+							send: sel to: receiver value with: { a. k } env: 1)]
 					ifFalse: [| argVals |
 						argVals := (arguments collect: [:a | a ___emitIRValueOn___: aBuilder]) asArray.
 						aBuilder atNode: self.
 						aBuilder add: (aBuilder
-							send: sel to: aBuilder selfNode with: argVals env: 1)]]
+							send: sel to: receiver value with: argVals env: 1)]]
 			else: [| a k |
 				a := self ___emitIRArgumentsArrayOn___: aBuilder.
 				k := self ___emitIRKeywordsOn___: aBuilder.
@@ -3341,10 +3372,10 @@ CallAst >> ___emitIRModuleSlotProbeOn___: aBuilder name: aName then: aBlock [
 		send: #'dynamicInstVarAt:'
 		to: (self ___emitIRModuleInstanceOn___: aBuilder)
 		with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0.
-	aBuilder add: (aBuilder assign: bLeaf from: probeVal).
+	"Not a statement of its own: see ___emitIRModuleSelfSendOn___:varargs:."
 	cond := aBuilder
 		send: #==
-		to: (aBuilder var: bLeaf)
+		to: (aBuilder assign: bLeaf from: probeVal)
 		with: { aBuilder nilLit } env: 0.
 	^ aBuilder
 			ifValue: cond
@@ -5073,6 +5104,15 @@ CallAst >> ___irModuleInstanceOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+CallAst >> ___irProbeInstanceTempSymbol___ [
+	"The temp holding the module instance beside the probe temp, one per
+	nesting depth for the same reason (___irProbeTempSymbol___)."
+
+	^ ('___m' , self ___irProbeTempSymbol___ asString) asSymbol
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 CallAst >> ___irProbeTempSymbol___ [
 	"The per-NESTING-DEPTH name of the module-function probe temp, derived the way
 	ForAst>>___irIterTempSymbol___ derives ``___iter<d>___'': walk the parent
@@ -5620,6 +5660,39 @@ CallAst >> ___passesItsSplatWhole___ [
 	``h(1, *1)'' says ``Value after *''."
 
 	^ arguments size = 1 and: [arguments first isKindOf: StarredAst]
+
+]
+
+{ #category : 'Grail-Module Self-Send' }
+CallAst >> ___printModuleSendProbeEndOn___: aStream [
+	"The tail: close the rebound branch, and probe the module's slot."
+
+	self class classBeingCompiled isNil ifTrue: [
+		aStream
+			nextPutAll: ']] @env0:value: (self @env0:dynamicInstVarAt: #';
+			nextPutAll: function id asString;
+			nextPutAll: '))'.
+		^ self].
+	aStream
+		nextPutAll: ']] @env0:value: (___m___ @env0:dynamicInstVarAt: #';
+		nextPutAll: function id asString;
+		nextPutAll: ')] @env0:value: ';
+		nextPutAll: self ___moduleStoreReceiverExpr___;
+		nextPut: $)
+
+]
+
+{ #category : 'Grail-Module Self-Send' }
+CallAst >> ___printModuleSendProbeOn___: aStream [
+	"The head of printModuleSelfSendOn:selector: and its varargs twin, up to
+	the receiver of the direct send.  In a method the module instance is looked
+	up (#3551), once, in a block of its own:
+
+	  ([:___m___ | [:___f___ | ___f___ == nil ifTrue: [___m___ ..."
+
+	aStream nextPutAll: (self class classBeingCompiled isNil
+		ifTrue: ['([:___f___ | ___f___ == nil ifTrue: [self']
+		ifFalse: ['([:___m___ | [:___f___ | ___f___ == nil ifTrue: [___m___'])
 
 ]
 
@@ -6711,10 +6784,7 @@ CallAst >> moduleSelfSendSelector [
 
 	self hasStarredArgument ifTrue: [^nil].
 	self class moduleClassBeingCompiled ifNil: [^nil].
-	"Don't self-send while compiling a class body — bare names there
-	follow Python's LEGB and resolve through the module singleton,
-	not as `self.X(...)`."
-	self class classBeingCompiled ifNotNil: [^nil].
+	self ___classContextRefusesModuleSend___ ifTrue: [^nil].
 	(function isKindOf: NameAst) ifFalse: [^nil].
 	funcName := function id.
 	(self class moduleFunctionNames includes: funcName) ifFalse: [^nil].
@@ -6745,10 +6815,7 @@ CallAst >> moduleSelfSendVarargsSelector [
 
 	self hasStarredArgument ifTrue: [^nil].
 	self class moduleClassBeingCompiled ifNil: [^nil].
-	"Don't self-send while compiling a class body — bare names there
-	follow Python's LEGB and resolve through the module singleton,
-	not as `self.X(...)`."
-	self class classBeingCompiled ifNotNil: [^nil].
+	self ___classContextRefusesModuleSend___ ifTrue: [^nil].
 	(function isKindOf: NameAst) ifFalse: [^nil].
 	funcName := function id.
 	(self class moduleFunctionNames includes: funcName) ifFalse: [^nil].
@@ -7654,8 +7721,8 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	| funcName nargs |
 	funcName := function id asString.
 	nargs := arguments size.
-	aStream nextPutAll: '([:___f___ | ___f___ == nil ifTrue: [self '.
-	aStream nextPutAll: funcName.
+	self ___printModuleSendProbeOn___: aStream.
+	aStream nextPutAll: ' '; nextPutAll: funcName.
 	nargs = 0 ifFalse: [
 		aStream nextPut: $:; space.
 		(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
@@ -7666,9 +7733,8 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	].
 	aStream nextPutAll: '] ifFalse: [___f___ @env1:___pyCallValue___: '.
 	self printArgumentsArrayOn: aStream.
-	aStream nextPutAll: ' kw: nil]] @env0:value: (self @env0:dynamicInstVarAt: #'.
-	aStream nextPutAll: funcName.
-	aStream nextPutAll: '))'
+	aStream nextPutAll: ' kw: nil'.
+	self ___printModuleSendProbeEndOn___: aStream
 
 ]
 
@@ -7680,8 +7746,8 @@ CallAst >> printModuleSelfSendVarargsOn: aStream selector: aSelector [
 
 	| funcName |
 	funcName := function id asString.
-	aStream nextPutAll: '([:___f___ | ___f___ == nil ifTrue: [self _'.
-	aStream nextPutAll: funcName; nextPutAll: ': '.
+	self ___printModuleSendProbeOn___: aStream.
+	aStream nextPutAll: ' _'; nextPutAll: funcName; nextPutAll: ': '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.
@@ -7689,9 +7755,7 @@ CallAst >> printModuleSelfSendVarargsOn: aStream selector: aSelector [
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.
-	aStream nextPutAll: ']] @env0:value: (self @env0:dynamicInstVarAt: #'.
-	aStream nextPutAll: funcName.
-	aStream nextPutAll: '))'
+	self ___printModuleSendProbeEndOn___: aStream
 
 ]
 
