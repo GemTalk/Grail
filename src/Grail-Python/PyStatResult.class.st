@@ -20,16 +20,14 @@ It is a STRUCT SEQUENCE, as CPython's is: a tuple of the ten POSIX fields
 (st_mode, st_ino, st_dev, st_nlink, st_uid, st_gid, st_size, then the three
 times as ints), so ``st[stat.ST_MTIME]', unpacking, equality with a tuple and
 pickling all work, with the named-only fields -- the float times, the _ns
-triple, st_blksize / st_blocks / st_rdev -- as attributes beside it.  That is
-CPython's Linux layout (19 fields); macOS adds st_flags / st_gen /
-st_birthtime, which GsFileStat does not report.  It used to be a plain object
+triple, st_blksize / st_blocks / st_rdev -- as attributes beside it.  macOS
+adds st_flags / st_gen / st_birthtime.  It used to be a plain object
 with attributes only, which could not be indexed, compared or pickled
 (test_pickle's test_structseq).
 
-Times are whole seconds: GsFileStat exposes ``mtimeUtcSeconds' and friends, so
-the float times have no fractional part and the _ns ones are the seconds
-scaled.  Every consumer here uses them for change detection (linecache's cache
-validity, Django's session expiry), which whole seconds serve.
+One is made from the system call's own struct, onDarwinStat: or onStatx:, whose
+times have nanoseconds (#3719).  on: makes one from a GsFileStat, which has whole
+seconds, for a system where neither can be asked.
 
 "
 Class {
@@ -39,11 +37,45 @@ Class {
 }
 
 { #category : 'Instance Creation' }
-PyStatResult class >> ___namedOnlyFields___ [
-	"The fields past the tuple, in CPython's (Linux) order."
+PyStatResult class >> ___deviceMajor___: major minor: minor [
+	"glibc's makedev."
 
-	^ #(#'st_atime' #'st_mtime' #'st_ctime' #'st_atime_ns' #'st_mtime_ns'
-		#'st_ctime_ns' #'st_blksize' #'st_blocks' #'st_rdev')
+	^ (((major bitAnd: 16rFFF) bitShift: 8) bitOr: ((major bitAnd: 16rFFFFF000) bitShift: 32))
+		bitOr: ((minor bitAnd: 16rFF) bitOr: ((minor bitAnd: 16rFFFFFF00) bitShift: 12))
+
+]
+
+{ #category : 'Instance Creation' }
+PyStatResult class >> ___mode___: mode ino: ino dev: dev nlink: nlink uid: uid gid: gid size: size atime: atime atimeNs: atimeNs mtime: mtime mtimeNs: mtimeNs ctime: ctime ctimeNs: ctimeNs blksize: blksize blocks: blocks rdev: rdev [
+	"A result from a system call's fields, each time as seconds and nanoseconds.
+	The float times are CPython's sum (fill_time, Modules/posixmodule.c)."
+
+	| inst |
+	inst := self withAll: { mode. ino. dev. nlink. uid. gid. size. atime. mtime. ctime }.
+	inst
+		dynamicInstVarAt: #'st_atime' put: atime asFloat + (1.0e-9 * atimeNs);
+		dynamicInstVarAt: #'st_mtime' put: mtime asFloat + (1.0e-9 * mtimeNs);
+		dynamicInstVarAt: #'st_ctime' put: ctime asFloat + (1.0e-9 * ctimeNs);
+		dynamicInstVarAt: #'st_atime_ns' put: atime * 1000000000 + atimeNs;
+		dynamicInstVarAt: #'st_mtime_ns' put: mtime * 1000000000 + mtimeNs;
+		dynamicInstVarAt: #'st_ctime_ns' put: ctime * 1000000000 + ctimeNs;
+		dynamicInstVarAt: #'st_blksize' put: blksize;
+		dynamicInstVarAt: #'st_blocks' put: blocks;
+		dynamicInstVarAt: #'st_rdev' put: rdev.
+	^ inst
+
+]
+
+{ #category : 'Instance Creation' }
+PyStatResult class >> ___namedOnlyFields___ [
+	"The fields past the tuple, in CPython's order.  The last three are macOS's."
+
+	^ (os @env1:___isDarwin)
+		ifTrue: [#(#'st_atime' #'st_mtime' #'st_ctime' #'st_atime_ns' #'st_mtime_ns'
+			#'st_ctime_ns' #'st_blksize' #'st_blocks' #'st_rdev'
+			#'st_flags' #'st_gen' #'st_birthtime')]
+		ifFalse: [#(#'st_atime' #'st_mtime' #'st_ctime' #'st_atime_ns' #'st_mtime_ns'
+			#'st_ctime_ns' #'st_blksize' #'st_blocks' #'st_rdev')]
 
 ]
 
@@ -133,5 +165,48 @@ PyStatResult class >> on: aGsFileStat [
 	forced to re-stat; not a Python attribute."
 	inst dynamicInstVarAt: #'___gsFileStat___' put: aGsFileStat.
 	^ inst
+
+]
+
+{ #category : 'Instance Creation' }
+PyStatResult class >> onDarwinStat: aBuffer [
+	"From macOS's struct stat, with 64-bit inodes (<sys/stat.h>)."
+
+	| inst dev |
+	dev := [:offset | | n |
+		n := aBuffer int32At: offset.
+		n < -1 ifTrue: [n + 16r10000000000000000] ifFalse: [n]].
+	inst := self
+		___mode___: (aBuffer uint16At: 4) ino: (aBuffer uint64At: 8)
+		dev: (dev value: 0) nlink: (aBuffer uint16At: 6)
+		uid: (aBuffer uint32At: 16) gid: (aBuffer uint32At: 20) size: (aBuffer int64At: 96)
+		atime: (aBuffer int64At: 32) atimeNs: (aBuffer int64At: 40)
+		mtime: (aBuffer int64At: 48) mtimeNs: (aBuffer int64At: 56)
+		ctime: (aBuffer int64At: 64) ctimeNs: (aBuffer int64At: 72)
+		blksize: (aBuffer int32At: 112) blocks: (aBuffer int64At: 104)
+		rdev: (dev value: 24).
+	inst
+		dynamicInstVarAt: #'st_flags' put: (aBuffer uint32At: 116);
+		dynamicInstVarAt: #'st_gen' put: (aBuffer uint32At: 120);
+		dynamicInstVarAt: #'st_birthtime'
+			put: (aBuffer int64At: 80) asFloat + (1.0e-9 * (aBuffer int64At: 88)).
+	^ inst
+
+]
+
+{ #category : 'Instance Creation' }
+PyStatResult class >> onStatx: aBuffer [
+	"From Linux's struct statx (<linux/stat.h>)."
+
+	^ self
+		___mode___: (aBuffer uint16At: 28) ino: (aBuffer uint64At: 32)
+		dev: (self ___deviceMajor___: (aBuffer uint32At: 136) minor: (aBuffer uint32At: 140))
+		nlink: (aBuffer uint32At: 16)
+		uid: (aBuffer uint32At: 20) gid: (aBuffer uint32At: 24) size: (aBuffer uint64At: 40)
+		atime: (aBuffer int64At: 64) atimeNs: (aBuffer uint32At: 72)
+		mtime: (aBuffer int64At: 112) mtimeNs: (aBuffer uint32At: 120)
+		ctime: (aBuffer int64At: 96) ctimeNs: (aBuffer uint32At: 104)
+		blksize: (aBuffer uint32At: 4) blocks: (aBuffer uint64At: 48)
+		rdev: (self ___deviceMajor___: (aBuffer uint32At: 128) minor: (aBuffer uint32At: 132))
 
 ]
