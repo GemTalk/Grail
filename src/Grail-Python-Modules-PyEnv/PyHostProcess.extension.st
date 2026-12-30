@@ -1,5 +1,18 @@
 Extension { #name : 'PyHostProcess' }
 
+{ #category : 'Grail-Status' }
+PyHostProcess class >> ___children___ [
+	"The children nobody has reaped, of this session.  os.wait() and
+	os.waitpid(-1) look here; and holding them here keeps a child alive whose
+	Popen has been dropped, since GsHostProcess ends the child of a collected
+	instance with SIGTERM and CPython lets it run."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_host_children'
+		ifAbsentPut: [IdentitySet @env0:new]
+
+]
+
 { #category : 'Grail-Private' }
 PyHostProcess class >> ___hostProcessText___: aString [
 	"aString as GsHostProcess accepts it -- a one-byte String or a Utf8 -- and
@@ -28,7 +41,7 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 	Raises FileNotFoundError when the program cannot be resolved, which is the
 	one failure CPython reports before the child exists."
 
-	| argv cwd envPairs prog resolved needShell cmdLine args proc inM outM errM |
+	| argv cwd envPairs prog resolved needShell cmdLine args proc inM outM errM child |
 	argv := OrderedCollection @env0:new.
 	argvList @env0:do: [:a | argv @env0:add: (a @env0:asString)].
 	argv @env0:isEmpty ifTrue: [ValueError ___signal___: 'argv must not be empty'].
@@ -112,8 +125,19 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 				('cannot spawn ' @env0:, (prog @env0:printString) @env0:, ': '
 					@env0:, (ex @env0:messageText @env0:asString))].
 
-	^ (PyHostProcess @env0:new)
-		@env0:___setHostProc___: proc in: inM out: outM err: errM
+	child := (PyHostProcess @env0:new)
+		@env0:___setHostProc___: proc in: inM out: outM err: errM.
+	self ___children___ @env0:add: child.
+	^ child
+
+]
+
+{ #category : 'Grail-Termination' }
+PyHostProcess >> ___abandon___ [
+	"The Popen is gone: nobody is left to use the parent's ends of the pipes."
+
+	self ___closePipes___.
+	^ None
 
 ]
 
@@ -274,41 +298,27 @@ PyHostProcess >> ___resultOut___: outStr err: errStr timedOut: aBool [
 
 { #category : 'Grail-Termination' }
 PyHostProcess >> ___signal___: signum [
-	"Send an arbitrary signal.
+	"Send signum with kill(2), as CPython's Popen.send_signal does, unless the
+	child has been reaped: its number may be another process's by now.  A
+	child that is gone is not an error."
 
-	The kernel offers only SIGTERM (killChild), so anything else goes through
-	/bin/kill -- which is a legitimate use of the very facility this class
-	wraps, and the only route to SIGKILL without a kill(2) primitive.  That
-	primitive is on the list of things worth asking the GemStone team for;
-	see docs/GemStone_Feature_Requests.md."
-
-	| pid killer |
+	| pid |
 	self @env0:___rawPoll___ == nil ifFalse: [^ None].
-	signum @env0:= 15 ifTrue: [^ self ___terminate___].
 	pid := hostProc @env0:processId.
-	pid == nil ifTrue: [^ None].
-	killer := [PyHostProcess @env0:___resolveExecutable___: 'kill' env: nil]
-		@env0:on: Error do: [:ex | ex @env0:return: nil].
-	killer == nil ifTrue: [^ self ___terminate___].
-	[ | k |
-		k := GsHostProcess @env0:new.
-		k @env0:commandLine: killer.
-		k @env0:args: (Array @env0:with: ('-' @env0:, signum @env0:printString)
-			@env0:with: pid @env0:printString).
-		k @env0:stdinPath: '/dev/null'; @env0:stdoutPath: '/dev/null'; @env0:stderrPath: '/dev/null'.
-		k @env0:fork]
-			@env0:on: Error do: [:ex | ex @env0:return: nil].
+	"Never 0 or less: kill(2) takes those for a group, or for every process."
+	(pid == nil or: [pid @env0:< 1]) ifTrue: [^ None].
+	(os instance) ___libc: #kill with: { pid. (os instance) ___asCInt: signum }
+		ifFail: [:errno | errno @env0:= 3 ifFalse: [(os instance) ___signalErrno: errno]].
 	^ None
 
 ]
 
 { #category : 'Grail-Termination' }
 PyHostProcess >> ___terminate___ [
-	"SIGTERM, which is what GsHostProcess>>killChild sends natively."
+	"SIGTERM.  Not GsHostProcess>>killChild, which waits up to a second for the
+	child to go."
 
-	self @env0:___rawPoll___ == nil ifFalse: [^ None].
-	[hostProc @env0:killChild] @env0:on: Error do: [:ex | ex @env0:return: nil].
-	^ None
+	^ self ___signal___: 15
 
 ]
 
@@ -331,6 +341,21 @@ PyHostProcess >> ___waitMs___: timeoutMs [
 		waitForever ifFalse: [
 			(System @env0:timeNs) @env0:>= deadline ifTrue: [^ None]].
 		(Delay @env0:forMilliseconds: 5) @env0:wait]
+
+]
+
+{ #category : 'Grail-Status' }
+PyHostProcess >> ___waitStatus___: options [
+	"What os.waitpid(pid, options) reports of this child now, or nil: its wait
+	status when it has ended, and it is then reaped, or that it has stopped or
+	gone on, when options ask."
+
+	| status |
+	status := (os instance) ___exitStatusOf___: hostProc @env0:processId.
+	status == nil ifFalse: [
+		self @env0:___rawPoll___ == nil ifTrue: [^ nil].
+		^ status].
+	^ (os instance) ___stoppedStatusOf___: hostProc @env0:processId options: options
 
 ]
 

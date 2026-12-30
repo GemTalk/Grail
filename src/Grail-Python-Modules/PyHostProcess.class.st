@@ -130,12 +130,10 @@ PyHostProcess >> ___decodeStatus___: rawStatus [
 
 	CPython reports a signal death as the NEGATED signal number and a normal
 	exit as the exit code.  GsHostProcess packs both into one word: bit 16r100
-	means killed by a signal, 16r200 means stopped by one, and the low byte is
-	the signal."
+	means killed by a signal, and the low byte is the signal."
 
 	rawStatus == nil ifTrue: [^ nil].
 	(rawStatus bitAnd: 16r100) ~~ 0 ifTrue: [^ (rawStatus bitAnd: 16rFF) negated].
-	(rawStatus bitAnd: 16r200) ~~ 0 ifTrue: [^ (rawStatus bitAnd: 16rFF) negated].
 	^ rawStatus
 
 ]
@@ -158,14 +156,20 @@ PyHostProcess >> ___hostProc___ [
 
 { #category : 'Grail-Private' }
 PyHostProcess >> ___rawPoll___ [
-	"Reaped return code, or nil while the child still runs."
+	"Reaped return code, or nil while the child still runs.  One that has only
+	STOPPED still runs: childStatus reports a stop, once, and it used to be
+	taken for the end of the child, with the signal's number for a return code.
+	So the stop is left for os.waitpid(pid, os.WUNTRACED) to report, by asking
+	first whether the child has ended."
 
 	| s |
 	cachedRc == nil ifFalse: [^ cachedRc].
 	hostProc == nil ifTrue: [^ nil].
+	(os @env1:instance @env1:___exitStatusOf___: hostProc processId) == nil ifTrue: [^ nil].
 	s := [hostProc childStatus] on: Error do: [:ex | ex return: nil].
-	s == nil ifTrue: [^ nil].
+	(s == nil or: [(s bitAnd: 16r200) ~~ 0]) ifTrue: [^ nil].
 	cachedRc := self ___decodeStatus___: s.
+	PyHostProcess @env1:___children___ remove: self ifAbsent: [].
 	^ cachedRc
 
 ]
