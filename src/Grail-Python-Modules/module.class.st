@@ -723,7 +723,7 @@ module >> ___isInitializing___ [
 	a __spec__, so a failed read of it answers false."
 
 	| spec |
-	spec := self dynamicInstVarAt: #'__spec__'.
+	spec := self ___specOrNil___.
 	(spec isNil or: [spec == ExecBlock ___pyNone___]) ifTrue: [^ false].
 	"A spec no import has touched has no such attribute, and a miss costs more
 	than this probe."
@@ -1301,7 +1301,7 @@ module >> ___specFileOrigin___ [
 	__spec__, so a failed read of it answers nil."
 
 	| spec origin |
-	spec := self dynamicInstVarAt: #'__spec__'.
+	spec := self ___specOrNil___.
 	(spec isNil or: [spec == ExecBlock ___pyNone___]) ifTrue: [^ nil].
 	origin := [(spec @env1:___pyAttrLoad___: #'has_location') @env1:___isTruthy___
 			ifTrue: [spec @env1:___pyAttrLoad___: #'origin']
@@ -1311,6 +1311,17 @@ module >> ___specFileOrigin___ [
 				ifTrue: [ex pass].
 			ex return: nil].
 	^ (origin isKindOf: CharacterCollection) ifTrue: [origin asString] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Annotations' }
+module >> ___specOrNil___ [
+	"This module's __spec__ from either place module >> __spec__: stores one: the
+	dynamic instVar an import fills, or the dictionary, for a module that had
+	none -- one made by types.ModuleType, or whose spec was deleted."
+
+	^ (self dynamicInstVarAt: #'__spec__')
+		ifNil: [self at: #'__spec__' otherwise: nil]
 
 ]
 

@@ -200,6 +200,25 @@ def modules_with_none():
     return (state(sys.__spec__), types.ModuleType('q').__spec__)
 
 
+def a_spec_the_program_stores():
+    def message(m):
+        try:
+            m.missing
+        except AttributeError as e:
+            return str(e)
+    spec = importlib.util.spec_from_file_location('specinit_m', '/nowhere/specinit_m.py')
+    spec._initializing = True
+    made = types.ModuleType('specinit_m')
+    found = [message(made)]
+    made.__spec__ = spec
+    found.append(message(made))
+    del made.__spec__
+    found.append(message(made))
+    made.__spec__ = spec
+    found.append(message(made))
+    return found
+
+
 CASES = [
     during_and_after_an_import,
     in_a_cycle,
@@ -212,6 +231,7 @@ CASES = [
     a_python_loader,
     a_spec_of_another_class,
     modules_with_none,
+    a_spec_the_program_stores,
 ]
 
 # Each row wrapped, so a raise is that row's answer and the others still count.
@@ -229,6 +249,7 @@ EXPECTED = {
     'a_python_loader': (True, False),
     'a_spec_of_another_class': (True, False),
     'modules_with_none': ('absent', None),
+    'a_spec_the_program_stores': ["module 'specinit_m' has no attribute 'missing'", "partially initialized module 'specinit_m' from '/nowhere/specinit_m.py' has no attribute 'missing' (most likely due to a circular import)", "module 'specinit_m' has no attribute 'missing'", "partially initialized module 'specinit_m' from '/nowhere/specinit_m.py' has no attribute 'missing' (most likely due to a circular import)"],
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}

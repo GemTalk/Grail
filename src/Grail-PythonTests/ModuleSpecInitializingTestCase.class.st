@@ -6,7 +6,8 @@ initialized.
 The test loads tests/python/module_spec_initializing.py and compares every
 check with CPython's answer: during and after an import, in a cycle, after a
 failed one, a reload, module_from_spec, a package and a namespace package, a
-Python loader's spec, and errors that follow what the program stores there."
+Python loader's spec, a spec the program puts on a module, and errors that
+follow what the program stores there."
 Class {
 	#name : 'ModuleSpecInitializingTestCase',
 	#superclass : 'CPythonFixtureTestCase',
@@ -16,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ModuleSpecInitializingTestCase >> fixtureCheckCount [
 
-	^ 11
+	^ 12
 
 ]
 
