@@ -2,7 +2,8 @@
 CPython (#3449): a frame of a function ``exec(src, g)'' defined has
 ``f_globals is g'', live and in a traceback, and so does ``globals()''
 inside it.  A live frame answered a view of the exec's scope, which was not
-g, and a traceback frame answered None.  While the exec itself runs, its
+g, and a traceback frame answered None.  A frame of a method of a class the
+exec made answered None both ways (#3505).  While the exec itself runs, its
 body still answers the view, so that a store through globals() reaches
 the names the source binds (#2622).
 
@@ -18,7 +19,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ExecFrameIsItsGlobalsTestCase >> fixtureCheckCount [
 
-	^ 14
+	^ 20
 
 ]
 
@@ -45,10 +46,9 @@ ExecFrameIsItsGlobalsTestCase >> fixtureResultsName [
 
 { #category : 'Grail-Tests' }
 ExecFrameIsItsGlobalsTestCase >> testThePinnedDifferencesStillHold [
-	"A store into the dict to a name the exec's source binds (#2622), a
-	mapping taken while the exec runs, and a method of a class exec made
-	still answer what KNOWN_DIVERGENCES says.  One that changes has been
-	fixed, and belongs in EXPECTED."
+	"A store into the dict to a name the exec's source binds (#2622) and a
+	mapping taken while the exec runs still answer what KNOWN_DIVERGENCES
+	says.  One that changes has been fixed, and belongs in EXPECTED."
 
 	| mod stale |
 	self ___forget___.
