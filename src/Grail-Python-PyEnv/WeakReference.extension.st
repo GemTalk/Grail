@@ -99,9 +99,12 @@ WeakReference class >> _collect [
 	"Grail extension exposed to Python as `weakref._collect()`. Force GemStone
 	 in-memory collection and drain the ephemeron finalization queue so weak
 	 refs fire and callbacks run synchronously. The Python equivalent of
-	 CPython's `gc.collect()` for the purpose of weakref tests."
+	 CPython's `gc.collect()` for the purpose of weakref tests.
 
-	self ___collectUnreachable___.
+	 Classes this session made and no longer uses go too, which the ordinary
+	 collection (___collectUnreachable___) cannot do: ClassRecordEphemeron."
+
+	ClassRecordEphemeron @env0:collect.
 	FinalizerEphemeron @env0:_runPending
 
 ]

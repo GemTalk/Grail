@@ -17461,11 +17461,10 @@ importlib class >> ___subclassRegistry___ [
 	reason.
 
 	Session-local, matching ___miRegistry___ and ___mroOverrideRegistry___ -- see
-	the note on the former about why a committed classInstVar was wrong.  The
-	cost is that this holds a strong reference to every class created in the
-	session, where CPython's list is weak: a test that builds throwaway classes
-	in a loop keeps them all alive until logout.  That is the same tradeoff the
-	other two registries already make, and a session is one test module long."
+	the note on the former about why a committed classInstVar was wrong.  This
+	holds a strong reference to every class created in the session, where
+	CPython's list is weak; gc.collect() takes the classes nothing else refers
+	to out of all three (ClassRecordEphemeron, #3308)."
 
 	| reg |
 	reg := SessionTemps current at: #GrailSubclassRegistry otherwise: nil.
