@@ -692,6 +692,21 @@ os class >> ___waitNumbersDarwin___: isDarwin [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___adoptPipe___: n [
+	"A descriptor of this session's own for the parent's end of a child's pipe,
+	which GsHostProcess holds as the non-blocking GsSocket over descriptor n.  It
+	is in blocking mode, as CPython's is; the two share the mode, so the caller
+	closes the socket."
+
+	| fd |
+	fd := self ___dupNonInheritable___: n.
+	self @env0:class ___pipeFds @env0:add: fd.
+	self set_blocking: fd _: true.
+	^ fd
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___applyChmod___: aPath mode: aMode [
 	"Set aPath's permission bits to aMode and answer None.  The one place that
@@ -783,22 +798,14 @@ os >> ___awaitPipe___: n for: events [
 	Python threads are GsProcesses in ONE operating system thread, so waiting
 	inside read(2) would stop them all, the one about to write included: a
 	reader thread started before its writer hung the session.  So ask poll(2)
-	without waiting, and let the others run between the asks.  An end of file
-	or an error counts as ready -- the call that follows reports it."
+	without waiting, and let the others run between the asks."
 
-	| pollfd pause |
+	| pause |
 	(self ___waitsOnPipe___: n for: events) ifFalse: [^ self].
-	pollfd := CByteArray @env0:gcMalloc: 8.
 	pause := 1.
-	[pollfd @env0:int32At: 0 put: n.
-	pollfd @env0:int16At: 4 put: events.
-	pollfd @env0:int16At: 6 put: 0.
-	(self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
-		"EINTR: ask again."
-		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:= 0]
-			@env0:whileTrue: [
-				(Delay @env0:forMilliseconds: pause) @env0:wait.
-				pause := (pause @env0:* 2) @env0:min: 8].
+	[self ___isReady___: n for: events] @env0:whileFalse: [
+		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		pause := (pause @env0:* 2) @env0:min: 8].
 	^ self
 
 ]
@@ -1512,6 +1519,22 @@ os >> ___isPathLike___: anObject [
 	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
 		@env0:notNil ifTrue: [^ true].
 	^ (self ___fspathClassAttrOf___: anObject) notNil
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___isReady___: n for: events [
+	"Would a read (events 1) or a write (events 4) of descriptor n return now?
+	An end of file or an error counts -- the call that follows reports it."
+
+	| pollfd |
+	pollfd := CByteArray @env0:gcMalloc: 8.
+	pollfd @env0:int32At: 0 put: n.
+	pollfd @env0:int16At: 4 put: events.
+	pollfd @env0:int16At: 6 put: 0.
+	^ (self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
+		"EINTR: ask again."
+		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:~= 0
 
 ]
 
