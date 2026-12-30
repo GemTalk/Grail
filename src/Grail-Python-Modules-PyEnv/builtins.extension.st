@@ -6144,6 +6144,12 @@ builtins >> ___import__: positional kw: kwargs [
 	leading underscores, two trailing before `:kw:`."
 
 	| args nm level |
+	"A module this session has loaded already, which is what nearly every
+	import inside a function asks for, needs none of what follows (#3378)."
+	kwargs == nil ifTrue: [
+		| loaded |
+		loaded := importlib ___loadedModuleFor___: positional.
+		loaded == nil ifFalse: [^ loaded]].
 	"``name'' IS NAMEABLE.  CPython's __import__ takes name / globals / locals
 	/ fromlist / level as ordinary parameters, so ``__import__(name='sys')''
 	is legal; Grail read only positionals and reported the argument MISSING
