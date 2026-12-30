@@ -862,88 +862,52 @@ ByteArray >> ___bytesCenter___: width _: fillchar [
 { #category : 'Grail-Private' }
 ByteArray >> ___bytesCount___: rawSub [
 	"Count non-overlapping occurrences of sub"
-	| subSize mySize count i sub |
-	sub := self ___searchOperand___: rawSub.
 
-	"sub must be bytes or integer"
-	(sub isKindOf: Integer) ifTrue: [
-		"Count occurrences of a single byte value (range-checked)."
-		self ___checkByteValue___: sub.
-		count := 0.
-		mySize := self @env0:size.
-		1 @env0:to: mySize do: [:idx |
-			| byte |
-			byte := self @env0:at: idx.
-			(byte @env0:= sub) ifTrue: [
-				count := count @env0:+ 1
-			]
-		].
-		^ count
-	].
-
-	"sub must be a bytes-like object (bytes / bytearray / subclasses) or an int"
-	(sub isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: 'argument should be bytes or integer'
-	].
-
-	subSize := sub @env0:size.
-	mySize := self @env0:size.
-
-	"Empty sub matches between every position (CPython: len+1)."
-	(subSize == 0) ifTrue: [
-		^ mySize @env0:+ 1
-	].
-
-	count := 0.
-	i := 1.
-
-	[i @env0:<= (mySize @env0:- (subSize @env0:- 1))] @env0:whileTrue: [
-		| match |
-		match := true.
-		1 @env0:to: subSize do: [:j |
-			| myByte subByte |
-			myByte := self @env0:at: (i @env0:+ (j @env0:- (1))).
-			subByte := sub @env0:at: j.
-			(myByte @env0:= subByte) ifFalse: [
-				match := false
-			]
-		].
-		match ifTrue: [
-			count := count @env0:+ 1.
-			i := i @env0:+ subSize
-		] ifFalse: [
-			i := i @env0:+ 1
-		]
-	].
-
-	^ count
+	^ self ___bytesCount___: rawSub _: 0 _: None
 
 ]
 
 { #category : 'Grail-Private' }
-ByteArray >> ___bytesCount___: sub _: start _: end [
-	"bytes.count(sub, start, end) -- count within the [start, end)
-	slice, CPython clamping rules.  re._constants.PatternError builds
-	error line numbers with the 3-arg form on byte patterns."
+ByteArray >> ___bytesCount___: rawSub _: start _: end [
+	"bytes.count(sub, start, end) -- non-overlapping occurrences within the
+	[start, end) slice, CPython clamping rules.  re._constants.PatternError
+	builds error line numbers with the 3-arg form on byte patterns."
 
-	| size s e |
+	| size s e sub m count i |
+	"None is the default bound.  Otherwise a bound goes through __index__
+	(PEP 357), before the env-0 arithmetic below, which on a Python object is
+	an uncatchable MessageNotUnderstood.  The operand is resolved next, and
+	the size read last, because either conversion can run Python code that
+	resizes a bytearray."
+	s := start @env0:== None ifTrue: [0] ifFalse: [start ___asSliceIndex___].
+	e := end @env0:== None ifTrue: [nil] ifFalse: [end ___asSliceIndex___].
+	sub := self ___searchOperand___: rawSub
+		expected: 'argument should be integer or bytes-like object'.
+	(sub isKindOf: Integer) ifTrue: [
+		self ___checkByteValue___: sub.
+		sub := ByteArray @env0:with: sub].
 	size := self @env0:size.
-	s := start. e := end.
-	"CPython accepts None for start/end (== the default bound)."
-	(s @env0:== None) ifTrue: [s := 0].
-	(e @env0:== None) ifTrue: [e := size].
-	"Coerced through __index__ (PEP 357) AFTER the None defaulting and
-	BEFORE the slice arithmetic below, which is env-0 and on a Python
-	object is an uncatchable MessageNotUnderstood.  None must be
-	resolved first: it is a legal bound here and has no __index__."
-	s := s ___asSliceIndex___. e := e ___asSliceIndex___.
+	e @env0:== nil ifTrue: [e := size].
 	s @env0:< 0 ifTrue: [s := (size @env0:+ s) @env0:max: 0].
 	e @env0:< 0 ifTrue: [e := (size @env0:+ e) @env0:max: 0].
 	e := e @env0:min: size.
-	"``> e'' (not ``>= e'') so an empty window (s = e) still yields the
-	one empty-substring match that count: returns for an empty slice."
+	"s is not clamped: a start past the end misses, even for an empty sub."
 	s @env0:> e ifTrue: [^ 0].
-	^ (self @env0:copyFrom: s @env0:+ 1 to: e) ___bytesCount___: sub
+	m := sub @env0:size.
+	"An empty sub is between every two bytes and at both ends."
+	m @env0:= 0 ifTrue: [^ e @env0:- s @env0:+ 1].
+	count := 0.
+	m @env0:= 1 ifTrue: [ | byte |
+		"Read byte by byte: a search for each occurrence costs more when the
+		byte is common."
+		byte := sub @env0:at: 1.
+		s @env0:+ 1 @env0:to: e do: [:k |
+			(self @env0:at: k) == byte ifTrue: [count := count @env0:+ 1]].
+		^ count].
+	[(i := self @env0:___pyFindBytes___: sub from: s to: e) @env0:>= 0] @env0:whileTrue: [
+		count := count @env0:+ 1.
+		s := i @env0:+ m].
+	^ count
 
 ]
 
@@ -1307,83 +1271,38 @@ ByteArray >> ___bytesExpandtabs___: tabsize [
 { #category : 'Grail-Private' }
 ByteArray >> ___bytesFind___: rawSub [
 	"Find first occurrence of sub, return index or -1"
-	| subSize mySize i sub |
-	sub := self ___searchOperand___: rawSub.
 
-	"sub must be bytes or integer"
-	(sub isKindOf: Integer) ifTrue: [
-		"Find first occurrence of a single byte value (range-checked)."
-		self ___checkByteValue___: sub.
-		mySize := self @env0:size.
-		1 @env0:to: mySize do: [:idx |
-			| byte |
-			byte := self @env0:at: idx.
-			(byte @env0:= sub) ifTrue: [
-				^ idx @env0:- (1)  "Convert to 0-based"
-			]
-		].
-		^ -1
-	].
-
-	"sub must be a bytes-like object (bytes / bytearray / subclasses)"
-	(sub isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: 'argument should be bytes, bytearray or int'
-	].
-
-	subSize := sub @env0:size.
-	mySize := self @env0:size.
-
-	"Empty sub always returns 0"
-	(subSize == 0) ifTrue: [
-		^ 0
-	].
-
-	i := 1.
-	[i @env0:<= (mySize @env0:- (subSize @env0:- 1))] @env0:whileTrue: [
-		| match |
-		match := true.
-		1 @env0:to: subSize do: [:j |
-			| myByte subByte |
-			myByte := self @env0:at: (i @env0:+ (j @env0:- (1))).
-			subByte := sub @env0:at: j.
-			(myByte @env0:= subByte) ifFalse: [
-				match := false
-			]
-		].
-		match ifTrue: [
-			^ i @env0:- (1)  "Convert to 0-based"
-		].
-		i := i @env0:+ 1
-	].
-
-	^ -1
+	^ self ___bytesFind___: rawSub _: 0 _: None
 
 ]
 
 { #category : 'Grail-Private' }
-ByteArray >> ___bytesFind___: sub _: start _: end [
+ByteArray >> ___bytesFind___: rawSub _: start _: end [
 	"bytes.find(sub, start, end) -- first 0-based index of sub within the
-	[start, end) slice (CPython negative-index clamping), else -1.  Reuses the
-	1-arg scan on the slice and offsets the hit back to an absolute index."
-	| size s e r |
+	[start, end) slice (CPython negative-index clamping), else -1."
+
+	| size s e sub |
+	"None is the default bound.  Otherwise a bound goes through __index__
+	(PEP 357), before the env-0 arithmetic below, which on a Python object is
+	an uncatchable MessageNotUnderstood.  The operand is resolved next, and
+	the size read last, because either conversion can run Python code that
+	resizes a bytearray."
+	s := start @env0:== None ifTrue: [0] ifFalse: [start ___asSliceIndex___].
+	e := end @env0:== None ifTrue: [nil] ifFalse: [end ___asSliceIndex___].
+	sub := self ___searchOperand___: rawSub
+		expected: 'argument should be integer or bytes-like object'.
+	(sub isKindOf: Integer) ifTrue: [
+		self ___checkByteValue___: sub.
+		sub := ByteArray @env0:with: sub].
 	size := self @env0:size.
-	s := start. e := end.
-	"CPython accepts None for start/end (== the default bound)."
-	(s @env0:== None) ifTrue: [s := 0].
-	(e @env0:== None) ifTrue: [e := size].
-	"Coerced through __index__ (PEP 357) AFTER the None defaulting and
-	BEFORE the slice arithmetic below, which is env-0 and on a Python
-	object is an uncatchable MessageNotUnderstood.  None must be
-	resolved first: it is a legal bound here and has no __index__."
-	s := s ___asSliceIndex___. e := e ___asSliceIndex___.
+	e @env0:== nil ifTrue: [e := size].
 	s @env0:< 0 ifTrue: [s := (size @env0:+ s) @env0:max: 0].
 	e @env0:< 0 ifTrue: [e := (size @env0:+ e) @env0:max: 0].
 	e := e @env0:min: size.
-	"Do NOT clamp s to size: a start past the end must miss (empty sub
-	included) -- ``s > e'' then rejects it, since e <= size < s."
+	"s is not clamped: a start past the end misses, even for an empty sub."
 	s @env0:> e ifTrue: [^ -1].
-	r := (self @env0:copyFrom: s @env0:+ 1 to: e) ___bytesFind___: sub.
-	^ (r @env0:= -1) ifTrue: [-1] ifFalse: [r @env0:+ s]
+	sub @env0:size @env0:= 0 ifTrue: [^ s].
+	^ self @env0:___pyFindBytes___: sub from: s to: e
 
 ]
 
@@ -1457,36 +1376,28 @@ ByteArray >> ___bytesRfind___: rawSub _: start _: end [
 	[start, end), or -1.  re._constants.PatternError computes error
 	column positions with it on byte patterns."
 
-	| size s e subSize i sub |
-	sub := self ___searchOperand___: rawSub.
+	| size s e sub |
+	"None is the default bound.  Otherwise a bound goes through __index__
+	(PEP 357), before the env-0 arithmetic below, which on a Python object is
+	an uncatchable MessageNotUnderstood.  The operand is resolved next, and
+	the size read last, because either conversion can run Python code that
+	resizes a bytearray."
+	s := start @env0:== None ifTrue: [0] ifFalse: [start ___asSliceIndex___].
+	e := end @env0:== None ifTrue: [nil] ifFalse: [end ___asSliceIndex___].
+	sub := self ___searchOperand___: rawSub
+		expected: 'argument should be integer or bytes-like object'.
+	(sub isKindOf: Integer) ifTrue: [
+		self ___checkByteValue___: sub.
+		sub := ByteArray @env0:with: sub].
 	size := self @env0:size.
-	s := start. e := end.
-	"CPython accepts None for start/end (== the default bound)."
-	(s @env0:== None) ifTrue: [s := 0].
-	(e @env0:== None) ifTrue: [e := size].
-	"Coerced through __index__ (PEP 357) AFTER the None defaulting and
-	BEFORE the slice arithmetic below, which is env-0 and on a Python
-	object is an uncatchable MessageNotUnderstood.  None must be
-	resolved first: it is a legal bound here and has no __index__."
-	s := s ___asSliceIndex___. e := e ___asSliceIndex___.
+	e @env0:== nil ifTrue: [e := size].
 	s @env0:< 0 ifTrue: [s := (size @env0:+ s) @env0:max: 0].
 	e @env0:< 0 ifTrue: [e := (size @env0:+ e) @env0:max: 0].
 	e := e @env0:min: size.
-	subSize := (sub isKindOf: SmallInteger)
-		@env0:ifTrue: [1] @env0:ifFalse: [sub @env0:size].
-	i := e @env0:- subSize.
-	[i @env0:>= s] @env0:whileTrue: [
-		| match |
-		match := true.
-		(sub isKindOf: SmallInteger)
-			ifTrue: [match := (self @env0:at: i @env0:+ 1) @env0:= sub]
-			ifFalse: [
-				1 @env0:to: subSize do: [:j |
-					(self @env0:at: i @env0:+ j) @env0:= (sub @env0:at: j)
-						ifFalse: [match := false]]].
-		match ifTrue: [^ i].
-		i := i @env0:- 1].
-	^ -1
+	"s is not clamped: a start past the end misses, even for an empty sub."
+	s @env0:> e ifTrue: [^ -1].
+	sub @env0:size @env0:= 0 ifTrue: [^ e].
+	^ self @env0:___pyFindLastBytes___: sub from: s to: e
 
 ]
 
@@ -1535,33 +1446,13 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 	so scan right-to-left here with no split cap."
 	cap := maxsplit @env0:< 0 ifTrue: [mySize @env0:+ 1] ifFalse: [maxsplit].
 
-	"Find all separator positions from right to left"
+	"Find the separators from right to left, at most ``cap'' of them.  They
+	must not overlap: 'a////b'.rsplit('//', 2) has one at each pair."
 	positions := list ___new___.
-	i := mySize @env0:- (sepSize @env0:- 1).
-	
-	[i @env0:>= 1] @env0:whileTrue: [
-		| match |
-		match := true.
-				1 @env0:to: sepSize do: [:j |
-			| myByte sepByte |
-			myByte := self @env0:at: (i @env0:+ (j @env0:- (1))).
-			sepByte := sep @env0:at: j.
-			(myByte @env0:= sepByte) ifFalse: [
-				match := false
-			]
-		].
-		match ifTrue: [
-			positions append: i.
-			"Matches must not OVERLAP (CPython scans for disjoint separators):
-			skip the whole separator, or 'a////b'.rsplit('//', 2) would record
-			adjacent starts 14 and 13 and then build a negative-length part."
-			i := i @env0:- sepSize
-		] ifFalse: [
-			i := i @env0:- 1
-		].
-		"Nothing beyond the first maxsplit (rightmost) separators can matter."
-		(positions @env0:size @env0:>= cap) ifTrue: [i := 0]
-	].
+	i := mySize.
+	[(positions @env0:size @env0:< cap)
+		and: [(i := self @env0:___pyFindLastBytes___: sep from: 0 to: i) @env0:>= 0]]
+		@env0:whileTrue: [positions append: i @env0:+ 1].
 
 	"Limit to maxsplit splits (take first maxsplit positions since we collected from right)"
 	actualSplits := positions @env0:size.
@@ -2826,9 +2717,18 @@ ByteArray >> ___rsplitWhitespace___: maxsplit [
 
 { #category : 'Grail-Search Methods' }
 ByteArray >> ___searchOperand___: sub [
+
+	^ self ___searchOperand___: sub expected: 'a bytes-like object is required'
+
+]
+
+{ #category : 'Grail-Private' }
+ByteArray >> ___searchOperand___: sub expected: message [
 	"Resolve a search / membership operand to an int byte value or a bytes-like
-	object, honoring the two protocols CPython's converters use: __index__ (an
-	int needle) and PEP 688's __buffer__ (a bytes-like needle).  Either can run
+	object, or raise a TypeError that begins with ``message''.
+
+	It honors the two protocols CPython's converters use: __index__ (an int
+	needle) and PEP 688's __buffer__ (a bytes-like needle).  Either can run
 	arbitrary Python that shrinks a bytearray receiver mid-call; CPython holds a
 	buffer export over the receiver and raises BufferError, which we reproduce
 	by comparing the receiver's length across the conversion (gh-142560).
@@ -2851,7 +2751,7 @@ ByteArray >> ___searchOperand___: sub [
 			(sub ___hasIndexDunder___) ifTrue: [
 				resolved := bytes ___coerceIndex___: sub]].
 	resolved @env0:isNil ifTrue: [
-		TypeError ___signal___: ('a bytes-like object is required, not '''
+		TypeError ___signal___: (message @env0:, ', not '''
 			@env0:, (bytes ___pyTypeNameOf___: sub) @env0:, '''')].
 	self @env0:size @env0:= size0 ifFalse: [
 		BufferError ___signal___:
@@ -2950,33 +2850,22 @@ ByteArray >> ___splitAtSep___: sep max: maxsplit [
 	copy.  Appending a byte at a time copied the part so far for every
 	byte, so a 128 KB part took 600 ms (#3006).  With no split, an exact
 	bytes answers itself as the only part, as CPython's does."
-	| parts mySize sepSize first last start i count |
+	| parts mySize sepSize start i count |
 	mySize := self @env0:size.
 	sepSize := sep @env0:size.
-	first := sep @env0:at: 1.
-	last := mySize @env0:- sepSize @env0:+ 1.
 	parts := list ___new___.
-	start := 1.
-	i := 1.
+	start := 0.
 	count := 0.
-	[(i @env0:<= last) and: [(maxsplit @env0:< 0) or: [count @env0:< maxsplit]]] @env0:whileTrue: [
-		| match j |
-		match := (self @env0:at: i) == first.
-		j := 2.
-		[match and: [j @env0:<= sepSize]] @env0:whileTrue: [
-			match := (self @env0:at: i @env0:+ j @env0:- 1) == (sep @env0:at: j).
-			j := j @env0:+ 1].
-		match
-			ifTrue: [
-				parts append: (self ___resultCopyFrom___: start to: i @env0:- 1).
-				i := i @env0:+ sepSize.
-				start := i.
-				count := count @env0:+ 1]
-			ifFalse: [i := i @env0:+ 1]].
+	[((maxsplit @env0:< 0) or: [count @env0:< maxsplit])
+		and: [(i := self @env0:___pyFindBytes___: sep from: start to: mySize) @env0:>= 0]]
+		@env0:whileTrue: [
+			parts append: (self ___resultCopyFrom___: start @env0:+ 1 to: i).
+			start := i @env0:+ sepSize.
+			count := count @env0:+ 1].
 	count == 0 ifTrue: [
 		parts append: self ___unchangedResult___.
 		^ parts].
-	parts append: (self ___resultCopyFrom___: start to: mySize).
+	parts append: (self ___resultCopyFrom___: start @env0:+ 1 to: mySize).
 	^ parts
 
 ]
@@ -3208,10 +3097,9 @@ ByteArray >> __contains__: rawItem [
 		^ self @env0:includes: item
 	].
 	(item isKindOf: ByteArray) ifTrue: [
-		"An empty subsequence is always contained (CPython); GemStone's
-		indexOfSubCollection: reports 0 (not found) for it."
+		"An empty subsequence is always contained."
 		item @env0:isEmpty ifTrue: [^ true].
-		^ (self @env0:indexOfSubCollection: item) @env0:> 0
+		^ (self @env0:___pyFindBytes___: item from: 0 to: self @env0:size) @env0:>= 0
 	].
 	^ TypeError ___signal___: ('a bytes-like object is required, not '''
 		@env0:, (bytes ___pyTypeNameOf___: item) @env0:, '''')
@@ -4533,56 +4421,8 @@ ByteArray >> replace: old _: new _: count [
 { #category : 'Grail-Search Methods' }
 ByteArray >> rfind: rawSub [
 	"Find last occurrence of sub, return index or -1"
-	| subSize mySize i sub |
-	sub := self ___searchOperand___: rawSub.
 
-	"sub must be bytes or integer"
-	(sub isKindOf: Integer) ifTrue: [
-		"Find last occurrence of a single byte value (range-checked)."
-		self ___checkByteValue___: sub.
-		mySize := self @env0:size.
-		mySize @env0:to: 1 by: -1 do: [:idx |
-			| byte |
-			byte := self @env0:at: idx.
-			(byte @env0:= sub) ifTrue: [
-				^ idx @env0:- (1)  "Convert to 0-based"
-			]
-		].
-		^ -1
-	].
-
-	"sub must be a bytes-like object (bytes / bytearray / subclasses)"
-	(sub isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: 'argument should be bytes, bytearray or int'
-	].
-
-	subSize := sub @env0:size.
-	mySize := self @env0:size.
-
-	"Empty sub always returns size"
-	(subSize == 0) ifTrue: [
-		^ mySize
-	].
-
-	i := mySize @env0:- (subSize @env0:- 1).
-	[i @env0:>= 1] @env0:whileTrue: [
-		| match |
-		match := true.
-		1 @env0:to: subSize do: [:j |
-			| myByte subByte |
-			myByte := self @env0:at: (i @env0:+ (j @env0:- (1))).
-			subByte := sub @env0:at: j.
-			(myByte @env0:= subByte) ifFalse: [
-				match := false
-			]
-		].
-		match ifTrue: [
-			^ i @env0:- (1)  "Convert to 0-based"
-		].
-		i := i @env0:- (1)
-	].
-
-	^ -1
+	^ self ___bytesRfind___: rawSub _: 0 _: None
 
 ]
 
