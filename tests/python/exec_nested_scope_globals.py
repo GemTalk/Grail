@@ -75,6 +75,27 @@ EXEC = {
     'method': ('class K:\n    def m(self): return b\nr = K().m()', undefined('b')),
     'method both': ('class K:\n    def m(self): return d\nr = K().m()', 'gd'),
     'method class': ('class K:\n    def m(self): return K\nr = K().m()', undefined('K')),
+    # A name the class body binds is looked up in the class, then the globals
+    # and the builtins (#3636).
+    'class own name': ('class K:\n    b = b\nr = K.b', undefined('b')),
+    'class own name both': ('class K:\n    d = d\nr = K.d', 'gd'),
+    'class own name global': ('class K:\n    c = c\nr = K.c', 'gc'),
+    'class own name builtin': ('len = 3\nclass K:\n    len = len\nr = K.len("ab")', 2),
+    'class own name sibling': ('x = 1\nclass K:\n    x = x\nr = K.x', undefined('x')),
+    'class own name in def': ('def f():\n    class K:\n        d = d\n    return K.d\nr = f()',
+                              'gd'),
+    'class binds later': ('class K:\n    x = b\n    b = 1\nr = K.x', undefined('b')),
+    'class binds later both': ('class K:\n    x = d.upper()\n    d = 1\nr = K.x', 'GD'),
+    'class def later': ('class K:\n    x = d\n    def d(self): pass\nr = K.x', 'gd'),
+    'class default later': ('class K:\n    def m(self, x=d): return x\n    d = 1\nr = K().m()',
+                            'gd'),
+    'class augmented': ('class K:\n    b += "x"\nr = K.b', undefined('b')),
+    'class conditional': ('class K:\n    if d == "none": d = 1\n    x = d\nr = K.x', 'gd'),
+    'class loop': ('class K:\n    for i in "xy": d = d + i\nr = K.d', 'gdxy'),
+    'class try': ('class K:\n    try: b = b\n    except NameError: b = "none"\nr = K.b',
+                  'none'),
+    'class nested': ('class K:\n    d = 1\n    class J:\n        d = d\nr = K.J.d', 'gd'),
+    'class swap': ('class K:\n    c, d = d, c\nr = K.c, K.d', ('gd', 'gc')),
     'method reads past class': ('class K:\n    d = 1\n    def m(self): return d\nr = K().m()',
                                 'gd'),
 }
@@ -148,7 +169,8 @@ CHECKS = {
 for _kind in (Mapping, SubDict):
     for _n in ('def local', 'def global', 'def both', 'def builtin', 'sibling value',
                'sibling def', 'global in def', 'lambda', 'genexpr', 'class', 'method both',
-               'top level reads'):
+               'top level reads', 'class own name', 'class own name both',
+               'class binds later both'):
         _src, _want = EXEC[_n]
         CHECKS[_kind.__name__ + ' ' + _n] = (run_live, (_kind, _src), _want)
 for _kind in (Mapping, SubDict):
