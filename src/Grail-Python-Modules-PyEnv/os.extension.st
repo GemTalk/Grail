@@ -24,6 +24,74 @@ os class >> ___clockTicksSysconfName [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+os class >> ___constants___ [
+	"This platform's row of ___constantsDarwin___:."
+
+	^ self ___constantsDarwin___: self ___isDarwin
+
+]
+
+{ #category : 'Grail-Initialization' }
+os class >> ___constantsDarwin___: isDarwin [
+	"The constants CPython's os takes from the C headers, apart from the ones
+	os.open and os.waitpid read (___openFlagsDarwin:arch:,
+	___waitNumbersDarwin___:).  The values are CPython 3.14's, measured on macOS
+	(arm64) and on Linux (x86_64).  The platform is an ARGUMENT, so a test can ask
+	for either row."
+
+	| d add |
+	d := SymbolKeyValueDictionary @env0:new.
+	add := [:pairs |
+		1 @env0:to: pairs @env0:size by: 2 do: [:i |
+			d @env0:at: (pairs @env0:at: i) put: (pairs @env0:at: i @env0:+ 1)]].
+	add @env0:value: #(
+		#CLD_CONTINUED 6 #CLD_DUMPED 3 #CLD_EXITED 1 #CLD_KILLED 2 #CLD_STOPPED 5
+		#CLD_TRAPPED 4 #EX_CANTCREAT 73 #EX_CONFIG 78 #EX_DATAERR 65 #EX_IOERR 74
+		#EX_NOHOST 68 #EX_NOINPUT 66 #EX_NOPERM 77 #EX_NOUSER 67 #EX_OK 0 #EX_OSERR 71
+		#EX_OSFILE 72 #EX_PROTOCOL 76 #EX_SOFTWARE 70 #EX_TEMPFAIL 75 #EX_UNAVAILABLE 69
+		#EX_USAGE 64 #F_LOCK 1 #F_TEST 3 #F_TLOCK 2 #F_ULOCK 0 #O_ACCMODE 3
+		#POSIX_SPAWN_CLOSE 1 #POSIX_SPAWN_DUP2 2 #POSIX_SPAWN_OPEN 0 #PRIO_PGRP 1
+		#PRIO_PROCESS 0 #PRIO_USER 2 #P_ALL 0 #P_NOWAIT 1 #P_NOWAITO 1 #P_PGID 2 #P_PID 1
+		#P_WAIT 0 #RTLD_LAZY 1 #RTLD_NOW 2 #SCHED_RR 2 #ST_NOSUID 2 #ST_RDONLY 1).
+	isDarwin
+		ifTrue: [add @env0:value: #(
+		#NGROUPS_MAX 16 #O_ASYNC 64 #O_DSYNC 4194304 #O_EVTONLY 32768 #O_EXEC 1073741824
+		#O_EXLOCK 32 #O_FSYNC 128 #O_NDELAY 4 #O_NOCTTY 131072 #O_NOFOLLOW_ANY 536870912
+		#O_SEARCH 1074790400 #O_SHLOCK 16 #O_SYMLINK 2097152 #O_SYNC 128
+		#PRIO_DARWIN_BG 4096 #PRIO_DARWIN_NONUI 4097 #PRIO_DARWIN_PROCESS 4
+		#PRIO_DARWIN_THREAD 3 #RTLD_GLOBAL 8 #RTLD_LOCAL 4 #RTLD_NODELETE 128
+		#RTLD_NOLOAD 16 #SCHED_FIFO 4 #SCHED_OTHER 1 #SEEK_DATA 4 #SEEK_HOLE 3
+		#TMP_MAX 308915776)]
+		ifFalse: [add @env0:value: #(
+		#CLONE_FILES 1024 #CLONE_FS 512 #CLONE_NEWCGROUP 33554432 #CLONE_NEWIPC 134217728
+		#CLONE_NEWNET 1073741824 #CLONE_NEWNS 131072 #CLONE_NEWPID 536870912
+		#CLONE_NEWTIME 128 #CLONE_NEWUSER 268435456 #CLONE_NEWUTS 67108864
+		#CLONE_SIGHAND 2048 #CLONE_SYSVSEM 262144 #CLONE_THREAD 65536 #CLONE_VM 256
+		#EFD_CLOEXEC 524288 #EFD_NONBLOCK 2048 #EFD_SEMAPHORE 1 #GRND_NONBLOCK 1
+		#GRND_RANDOM 2 #MFD_ALLOW_SEALING 2 #MFD_CLOEXEC 1 #MFD_HUGETLB 4
+		#MFD_HUGE_16GB 2281701376 #MFD_HUGE_16MB 1610612736 #MFD_HUGE_1GB 2013265920
+		#MFD_HUGE_1MB 1342177280 #MFD_HUGE_256MB 1879048192 #MFD_HUGE_2GB 2080374784
+		#MFD_HUGE_2MB 1409286144 #MFD_HUGE_32MB 1677721600 #MFD_HUGE_512KB 1275068416
+		#MFD_HUGE_512MB 1946157056 #MFD_HUGE_64KB 1073741824 #MFD_HUGE_8MB 1543503872
+		#MFD_HUGE_MASK 63 #MFD_HUGE_SHIFT 26 #NGROUPS_MAX 65536 #O_ASYNC 8192 #O_DSYNC 4096
+		#O_FSYNC 1052672 #O_LARGEFILE 0 #O_NDELAY 2048 #O_NOATIME 262144 #O_NOCTTY 256
+		#O_PATH 2097152 #O_RSYNC 1052672 #O_SYNC 1052672 #POSIX_FADV_DONTNEED 4
+		#POSIX_FADV_NOREUSE 5 #POSIX_FADV_NORMAL 0 #POSIX_FADV_RANDOM 1
+		#POSIX_FADV_SEQUENTIAL 2 #POSIX_FADV_WILLNEED 3 #POSIX_SPAWN_CLOSEFROM 3 #P_PIDFD 3
+		#RTLD_DEEPBIND 8 #RTLD_GLOBAL 256 #RTLD_LOCAL 0 #RTLD_NODELETE 4096 #RTLD_NOLOAD 4
+		#RWF_APPEND 16 #RWF_DSYNC 2 #RWF_HIPRI 1 #RWF_NOWAIT 8 #RWF_SYNC 4 #SCHED_BATCH 3
+		#SCHED_DEADLINE 6 #SCHED_FIFO 1 #SCHED_IDLE 5 #SCHED_NORMAL 0 #SCHED_OTHER 0
+		#SCHED_RESET_ON_FORK 1073741824 #SEEK_DATA 3 #SEEK_HOLE 4 #SPLICE_F_MORE 4
+		#SPLICE_F_MOVE 1 #SPLICE_F_NONBLOCK 2 #ST_APPEND 256 #ST_MANDLOCK 64
+		#ST_NOATIME 1024 #ST_NODEV 4 #ST_NODIRATIME 2048 #ST_NOEXEC 8 #ST_RELATIME 4096
+		#ST_SYNCHRONOUS 16 #ST_WRITE 128 #TFD_CLOEXEC 524288 #TFD_NONBLOCK 2048
+		#TFD_TIMER_ABSTIME 1 #TFD_TIMER_CANCEL_ON_SET 2 #TMP_MAX 238328 #XATTR_CREATE 1
+		#XATTR_REPLACE 2 #XATTR_SIZE_MAX 65536)].
+	^ d
+
+]
+
 { #category : 'Grail-Error Messages' }
 os class >> ___descriptorAboveMaximumMessage [
 
@@ -105,11 +173,11 @@ os class >> ___fdCallouts [
 	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
 	and recvfrom, v9: pipe, dup2
 	and poll, v10: kill, killpg, waitpid, waitid, getppid, getpgrp, getpgid
-	and getsid), so a session that cached the older table does not answer
+	and getsid, v11: confstr, pathconf and fpathconf), so a session that cached the older table does not answer
 	nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v10'
+		@env0:at: #'Grail_os_fd_callouts_v11'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -153,6 +221,12 @@ os class >> ___fdCallouts [
 				result: #'int64' args: #(#'ptr')).
 			d @env0:at: #sysconf put: (CCallout @env0:library: lib name: 'sysconf'
 				result: #'int64' args: #(#'int32')).
+			d @env0:at: #confstr put: (CCallout @env0:library: lib name: 'confstr'
+				result: #'uint64' args: #(#'int32' #'ptr' #'uint64')).
+			d @env0:at: #pathconf put: (CCallout @env0:library: lib name: 'pathconf'
+				result: #'int64' args: #(#'ptr' #'int32')).
+			d @env0:at: #fpathconf put: (CCallout @env0:library: lib name: 'fpathconf'
+				result: #'int64' args: #(#'int32' #'int32')).
 			d @env0:at: #kill put: (CCallout @env0:library: lib name: 'kill'
 				result: #'int32' args: #(#'int32' #'int32')).
 			d @env0:at: #killpg put: (CCallout @env0:library: lib name: 'killpg'
@@ -251,6 +325,140 @@ os class >> ___missingArgumentMessage: aName at: anIndex for: aFunctionName [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+os class >> ___nameTables___ [
+	"This platform's row of ___nameTablesDarwin___:."
+
+	^ self ___nameTablesDarwin___: self ___isDarwin
+
+]
+
+{ #category : 'Grail-Initialization' }
+os class >> ___nameTablesDarwin___: isDarwin [
+	"os.confstr_names, os.pathconf_names and os.sysconf_names, as name, number
+	pairs in CPython's order: what confstr(3), pathconf(3) and sysconf(3) are
+	asked for by number.  Measured as ___constantsDarwin___:'s values were."
+
+	| d |
+	d := SymbolKeyValueDictionary @env0:new.
+	isDarwin
+		ifTrue: [
+			d @env0:at: #confstr_names put: #(
+				'CS_PATH' 1 'CS_XBS5_ILP32_OFF32_CFLAGS' 20
+				'CS_XBS5_ILP32_OFF32_LDFLAGS' 21 'CS_XBS5_ILP32_OFF32_LIBS' 22
+				'CS_XBS5_ILP32_OFF32_LINTFLAGS' 23 'CS_XBS5_ILP32_OFFBIG_CFLAGS' 24
+				'CS_XBS5_ILP32_OFFBIG_LDFLAGS' 25 'CS_XBS5_ILP32_OFFBIG_LIBS' 26
+				'CS_XBS5_ILP32_OFFBIG_LINTFLAGS' 27 'CS_XBS5_LP64_OFF64_CFLAGS' 28
+				'CS_XBS5_LP64_OFF64_LDFLAGS' 29 'CS_XBS5_LP64_OFF64_LIBS' 30
+				'CS_XBS5_LP64_OFF64_LINTFLAGS' 31 'CS_XBS5_LPBIG_OFFBIG_CFLAGS' 32
+				'CS_XBS5_LPBIG_OFFBIG_LDFLAGS' 33 'CS_XBS5_LPBIG_OFFBIG_LIBS' 34
+				'CS_XBS5_LPBIG_OFFBIG_LINTFLAGS' 35).
+			d @env0:at: #pathconf_names put: #(
+				'PC_ASYNC_IO' 17 'PC_CHOWN_RESTRICTED' 7 'PC_FILESIZEBITS' 18
+				'PC_LINK_MAX' 1 'PC_MAX_CANON' 2 'PC_MAX_INPUT' 3 'PC_NAME_MAX' 4
+				'PC_NO_TRUNC' 8 'PC_PATH_MAX' 5 'PC_PIPE_BUF' 6 'PC_PRIO_IO' 19
+				'PC_SYNC_IO' 25 'PC_VDISABLE' 9 'PC_MIN_HOLE_SIZE' 27
+				'PC_ALLOC_SIZE_MIN' 16 'PC_REC_INCR_XFER_SIZE' 20 'PC_REC_MAX_XFER_SIZE' 21
+				'PC_REC_MIN_XFER_SIZE' 22 'PC_REC_XFER_ALIGN' 23 'PC_SYMLINK_MAX' 24).
+			d @env0:at: #sysconf_names put: #(
+				'SC_2_CHAR_TERM' 20 'SC_2_C_BIND' 18 'SC_2_C_DEV' 19 'SC_2_FORT_DEV' 21
+				'SC_2_FORT_RUN' 22 'SC_2_LOCALEDEF' 23 'SC_2_SW_DEV' 24 'SC_2_UPE' 25
+				'SC_2_VERSION' 17 'SC_AIO_LISTIO_MAX' 42 'SC_AIO_MAX' 43
+				'SC_AIO_PRIO_DELTA_MAX' 44 'SC_ARG_MAX' 1 'SC_ASYNCHRONOUS_IO' 28
+				'SC_ATEXIT_MAX' 107 'SC_BC_BASE_MAX' 9 'SC_BC_DIM_MAX' 10
+				'SC_BC_SCALE_MAX' 11 'SC_BC_STRING_MAX' 12 'SC_CHILD_MAX' 2 'SC_CLK_TCK' 3
+				'SC_COLL_WEIGHTS_MAX' 13 'SC_DELAYTIMER_MAX' 45 'SC_EXPR_NEST_MAX' 14
+				'SC_FSYNC' 38 'SC_GETGR_R_SIZE_MAX' 70 'SC_GETPW_R_SIZE_MAX' 71
+				'SC_IOV_MAX' 56 'SC_JOB_CONTROL' 6 'SC_LINE_MAX' 15 'SC_LOGIN_NAME_MAX' 73
+				'SC_MAPPED_FILES' 47 'SC_MEMLOCK' 30 'SC_MEMLOCK_RANGE' 31
+				'SC_MEMORY_PROTECTION' 32 'SC_MESSAGE_PASSING' 33 'SC_MQ_OPEN_MAX' 46
+				'SC_MQ_PRIO_MAX' 75 'SC_NGROUPS_MAX' 4 'SC_NPROCESSORS_CONF' 57
+				'SC_NPROCESSORS_ONLN' 58 'SC_OPEN_MAX' 5 'SC_PAGESIZE' 29 'SC_PAGE_SIZE' 29
+				'SC_PASS_MAX' 131 'SC_PHYS_PAGES' 200 'SC_PRIORITIZED_IO' 34
+				'SC_PRIORITY_SCHEDULING' 35 'SC_REALTIME_SIGNALS' 36 'SC_RE_DUP_MAX' 16
+				'SC_RTSIG_MAX' 48 'SC_SAVED_IDS' 7 'SC_SEMAPHORES' 37 'SC_SEM_NSEMS_MAX' 49
+				'SC_SEM_VALUE_MAX' 50 'SC_SHARED_MEMORY_OBJECTS' 39 'SC_SIGQUEUE_MAX' 51
+				'SC_STREAM_MAX' 26 'SC_SYNCHRONIZED_IO' 40 'SC_THREADS' 96
+				'SC_THREAD_ATTR_STACKADDR' 82 'SC_THREAD_ATTR_STACKSIZE' 83
+				'SC_THREAD_DESTRUCTOR_ITERATIONS' 85 'SC_THREAD_KEYS_MAX' 86
+				'SC_THREAD_PRIORITY_SCHEDULING' 89 'SC_THREAD_PRIO_INHERIT' 87
+				'SC_THREAD_PRIO_PROTECT' 88 'SC_THREAD_PROCESS_SHARED' 90
+				'SC_THREAD_SAFE_FUNCTIONS' 91 'SC_THREAD_STACK_MIN' 93
+				'SC_THREAD_THREADS_MAX' 94 'SC_TIMERS' 41 'SC_TIMER_MAX' 52
+				'SC_TTY_NAME_MAX' 101 'SC_TZNAME_MAX' 27 'SC_VERSION' 8
+				'SC_XBS5_ILP32_OFF32' 122 'SC_XBS5_ILP32_OFFBIG' 123
+				'SC_XBS5_LP64_OFF64' 124 'SC_XBS5_LPBIG_OFFBIG' 125 'SC_XOPEN_CRYPT' 108
+				'SC_XOPEN_ENH_I18N' 109 'SC_XOPEN_LEGACY' 110 'SC_XOPEN_REALTIME' 111
+				'SC_XOPEN_REALTIME_THREADS' 112 'SC_XOPEN_SHM' 113 'SC_XOPEN_UNIX' 115
+				'SC_XOPEN_VERSION' 116 'SC_XOPEN_XCU_VERSION' 121).]
+		ifFalse: [
+			d @env0:at: #confstr_names put: #(
+				'CS_GNU_LIBC_VERSION' 2 'CS_GNU_LIBPTHREAD_VERSION' 3
+				'CS_LFS64_CFLAGS' 1004 'CS_LFS64_LDFLAGS' 1005 'CS_LFS64_LIBS' 1006
+				'CS_LFS64_LINTFLAGS' 1007 'CS_LFS_CFLAGS' 1000 'CS_LFS_LDFLAGS' 1001
+				'CS_LFS_LIBS' 1002 'CS_LFS_LINTFLAGS' 1003 'CS_PATH' 0
+				'CS_XBS5_ILP32_OFF32_CFLAGS' 1100 'CS_XBS5_ILP32_OFF32_LDFLAGS' 1101
+				'CS_XBS5_ILP32_OFF32_LIBS' 1102 'CS_XBS5_ILP32_OFF32_LINTFLAGS' 1103
+				'CS_XBS5_ILP32_OFFBIG_CFLAGS' 1104 'CS_XBS5_ILP32_OFFBIG_LDFLAGS' 1105
+				'CS_XBS5_ILP32_OFFBIG_LIBS' 1106 'CS_XBS5_ILP32_OFFBIG_LINTFLAGS' 1107
+				'CS_XBS5_LP64_OFF64_CFLAGS' 1108 'CS_XBS5_LP64_OFF64_LDFLAGS' 1109
+				'CS_XBS5_LP64_OFF64_LIBS' 1110 'CS_XBS5_LP64_OFF64_LINTFLAGS' 1111
+				'CS_XBS5_LPBIG_OFFBIG_CFLAGS' 1112 'CS_XBS5_LPBIG_OFFBIG_LDFLAGS' 1113
+				'CS_XBS5_LPBIG_OFFBIG_LIBS' 1114 'CS_XBS5_LPBIG_OFFBIG_LINTFLAGS' 1115).
+			d @env0:at: #pathconf_names put: #(
+				'PC_ASYNC_IO' 10 'PC_CHOWN_RESTRICTED' 6 'PC_FILESIZEBITS' 13
+				'PC_LINK_MAX' 0 'PC_MAX_CANON' 1 'PC_MAX_INPUT' 2 'PC_NAME_MAX' 3
+				'PC_NO_TRUNC' 7 'PC_PATH_MAX' 4 'PC_PIPE_BUF' 5 'PC_PRIO_IO' 11
+				'PC_SOCK_MAXBUF' 12 'PC_SYNC_IO' 9 'PC_VDISABLE' 8 'PC_ALLOC_SIZE_MIN' 18
+				'PC_REC_INCR_XFER_SIZE' 14 'PC_REC_MAX_XFER_SIZE' 15
+				'PC_REC_MIN_XFER_SIZE' 16 'PC_REC_XFER_ALIGN' 17 'PC_SYMLINK_MAX' 19).
+			d @env0:at: #sysconf_names put: #(
+				'SC_2_CHAR_TERM' 95 'SC_2_C_BIND' 47 'SC_2_C_DEV' 48 'SC_2_C_VERSION' 96
+				'SC_2_FORT_DEV' 49 'SC_2_FORT_RUN' 50 'SC_2_LOCALEDEF' 52 'SC_2_SW_DEV' 51
+				'SC_2_UPE' 97 'SC_2_VERSION' 46 'SC_AIO_LISTIO_MAX' 23 'SC_AIO_MAX' 24
+				'SC_AIO_PRIO_DELTA_MAX' 25 'SC_ARG_MAX' 0 'SC_ASYNCHRONOUS_IO' 12
+				'SC_ATEXIT_MAX' 87 'SC_AVPHYS_PAGES' 86 'SC_BC_BASE_MAX' 36
+				'SC_BC_DIM_MAX' 37 'SC_BC_SCALE_MAX' 38 'SC_BC_STRING_MAX' 39
+				'SC_CHARCLASS_NAME_MAX' 45 'SC_CHAR_BIT' 101 'SC_CHAR_MAX' 102
+				'SC_CHAR_MIN' 103 'SC_CHILD_MAX' 1 'SC_CLK_TCK' 2 'SC_COLL_WEIGHTS_MAX' 40
+				'SC_DELAYTIMER_MAX' 26 'SC_EQUIV_CLASS_MAX' 41 'SC_EXPR_NEST_MAX' 42
+				'SC_FSYNC' 15 'SC_GETGR_R_SIZE_MAX' 69 'SC_GETPW_R_SIZE_MAX' 70
+				'SC_INT_MAX' 104 'SC_INT_MIN' 105 'SC_IOV_MAX' 60 'SC_JOB_CONTROL' 7
+				'SC_LINE_MAX' 43 'SC_LOGIN_NAME_MAX' 71 'SC_LONG_BIT' 106
+				'SC_MAPPED_FILES' 16 'SC_MB_LEN_MAX' 108 'SC_MEMLOCK' 17
+				'SC_MEMLOCK_RANGE' 18 'SC_MEMORY_PROTECTION' 19 'SC_MESSAGE_PASSING' 20
+				'SC_MQ_OPEN_MAX' 27 'SC_MQ_PRIO_MAX' 28 'SC_NGROUPS_MAX' 3
+				'SC_NL_ARGMAX' 119 'SC_NL_LANGMAX' 120 'SC_NL_MSGMAX' 121 'SC_NL_NMAX' 122
+				'SC_NL_SETMAX' 123 'SC_NL_TEXTMAX' 124 'SC_NPROCESSORS_CONF' 83
+				'SC_NPROCESSORS_ONLN' 84 'SC_NZERO' 109 'SC_OPEN_MAX' 4 'SC_PAGESIZE' 30
+				'SC_PAGE_SIZE' 30 'SC_PASS_MAX' 88 'SC_PHYS_PAGES' 85 'SC_PII' 53
+				'SC_PII_INTERNET' 56 'SC_PII_INTERNET_DGRAM' 62 'SC_PII_INTERNET_STREAM' 61
+				'SC_PII_OSI' 57 'SC_PII_OSI_CLTS' 64 'SC_PII_OSI_COTS' 63 'SC_PII_OSI_M' 65
+				'SC_PII_SOCKET' 55 'SC_PII_XTI' 54 'SC_POLL' 58 'SC_PRIORITIZED_IO' 13
+				'SC_PRIORITY_SCHEDULING' 10 'SC_REALTIME_SIGNALS' 9 'SC_RE_DUP_MAX' 44
+				'SC_RTSIG_MAX' 31 'SC_SAVED_IDS' 8 'SC_SCHAR_MAX' 111 'SC_SCHAR_MIN' 112
+				'SC_SELECT' 59 'SC_SEMAPHORES' 21 'SC_SEM_NSEMS_MAX' 32
+				'SC_SEM_VALUE_MAX' 33 'SC_SHARED_MEMORY_OBJECTS' 22 'SC_SHRT_MAX' 113
+				'SC_SHRT_MIN' 114 'SC_SIGQUEUE_MAX' 34 'SC_SSIZE_MAX' 110 'SC_STREAM_MAX' 5
+				'SC_SYNCHRONIZED_IO' 14 'SC_THREADS' 67 'SC_THREAD_ATTR_STACKADDR' 77
+				'SC_THREAD_ATTR_STACKSIZE' 78 'SC_THREAD_DESTRUCTOR_ITERATIONS' 73
+				'SC_THREAD_KEYS_MAX' 74 'SC_THREAD_PRIORITY_SCHEDULING' 79
+				'SC_THREAD_PRIO_INHERIT' 80 'SC_THREAD_PRIO_PROTECT' 81
+				'SC_THREAD_PROCESS_SHARED' 82 'SC_THREAD_SAFE_FUNCTIONS' 68
+				'SC_THREAD_STACK_MIN' 75 'SC_THREAD_THREADS_MAX' 76 'SC_TIMERS' 11
+				'SC_TIMER_MAX' 35 'SC_TTY_NAME_MAX' 72 'SC_TZNAME_MAX' 6 'SC_T_IOV_MAX' 66
+				'SC_UCHAR_MAX' 115 'SC_UINT_MAX' 116 'SC_UIO_MAXIOV' 60 'SC_ULONG_MAX' 117
+				'SC_USHRT_MAX' 118 'SC_VERSION' 29 'SC_WORD_BIT' 107
+				'SC_XBS5_ILP32_OFF32' 125 'SC_XBS5_ILP32_OFFBIG' 126
+				'SC_XBS5_LP64_OFF64' 127 'SC_XBS5_LPBIG_OFFBIG' 128 'SC_XOPEN_CRYPT' 92
+				'SC_XOPEN_ENH_I18N' 93 'SC_XOPEN_LEGACY' 129 'SC_XOPEN_REALTIME' 130
+				'SC_XOPEN_REALTIME_THREADS' 131 'SC_XOPEN_SHM' 94 'SC_XOPEN_UNIX' 91
+				'SC_XOPEN_VERSION' 89 'SC_XOPEN_XCU_VERSION' 90 'SC_XOPEN_XPG2' 98
+				'SC_XOPEN_XPG3' 99 'SC_XOPEN_XPG4' 100 'SC_MINSIGSTKSZ' 249).].
+	^ d
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os class >> ___negativeDescriptorMessage: aDescriptor [
 
@@ -298,7 +506,10 @@ os class >> ___openFlags [
 os class >> ___openFlagsDarwin: isDarwin arch: anArchitecture [
 	"The open(2) flags whose numbers differ by platform, as glibc and Darwin's
 	<fcntl.h> define them.  Linux's O_NOFOLLOW is itself per-architecture:
-	x86_64 keeps the historic 0400000, aarch64 uses the asm-generic 0100000.
+	x86_64 keeps the historic 0400000, aarch64 uses 0100000.  O_DIRECTORY and
+	O_DIRECT differ between the two as well, and O_TMPFILE contains O_DIRECTORY.
+	The flags one number of which serves a whole platform are in
+	___constantsDarwin___:.
 
 	The platform is an ARGUMENT so every row can be exercised from any one
 	machine: OsFileDescriptorsTestCase asks for the Linux rows on a Mac.  The
@@ -307,7 +518,7 @@ os class >> ___openFlagsDarwin: isDarwin arch: anArchitecture [
 	``at:put:'' into an at:put:ifTrue:ifFalse: send, so os failed to
 	initialise on the first Linux install."
 
-	| d arch nofollow |
+	| d arch nofollow directory direct |
 	d := SymbolKeyValueDictionary @env0:new.
 	isDarwin ifTrue: [
 		d @env0:at: #O_APPEND put: 8.
@@ -317,11 +528,12 @@ os class >> ___openFlagsDarwin: isDarwin arch: anArchitecture [
 		d @env0:at: #O_NOFOLLOW put: 256.
 		d @env0:at: #O_CLOEXEC put: 16777216.
 		d @env0:at: #O_NONBLOCK put: 4.
+		d @env0:at: #O_DIRECTORY put: 16r100000.
 		^ d].
 	arch := anArchitecture @env0:asLowercase.
-	nofollow := ((arch @env0:includesString: 'arm') @env0:or: [arch @env0:includesString: 'aarch'])
-		ifTrue: [32768]
-		ifFalse: [131072].
+	((arch @env0:includesString: 'arm') @env0:or: [arch @env0:includesString: 'aarch'])
+		ifTrue: [nofollow := 32768. directory := 16384. direct := 65536]
+		ifFalse: [nofollow := 131072. directory := 65536. direct := 16384].
 	d @env0:at: #O_APPEND put: 1024.
 	d @env0:at: #O_CREAT put: 64.
 	d @env0:at: #O_TRUNC put: 512.
@@ -329,6 +541,9 @@ os class >> ___openFlagsDarwin: isDarwin arch: anArchitecture [
 	d @env0:at: #O_NOFOLLOW put: nofollow.
 	d @env0:at: #O_CLOEXEC put: 524288.
 	d @env0:at: #O_NONBLOCK put: 2048.
+	d @env0:at: #O_DIRECTORY put: directory.
+	d @env0:at: #O_DIRECT put: direct.
+	d @env0:at: #O_TMPFILE put: (16r400000 @env0:bitOr: directory).
 	^ d
 
 ]
@@ -632,6 +847,45 @@ os >> ___childrenFor___: pid [
 
 ]
 
+{ #category : 'Grail-System Configuration' }
+os >> ___configurationLimit___: aName with: anArray [
+	"What sysconf, pathconf or fpathconf answers.  -1 is both a failure and ``no
+	limit'', and only errno tells them apart: C leaves it alone when there is no
+	limit.  So it is set to 0 first, which is what a number in the errno Array
+	asks a CCallout to do; without it the last failure's errno is still there."
+
+	^ self ___configurationLimit___: aName with: anArray ifFail: [:errno | self ___signalErrno: errno]
+
+]
+
+{ #category : 'Grail-System Configuration' }
+os >> ___configurationLimit___: aName with: anArray ifFail: aBlock [
+	| errno result |
+	errno := { 0 }.
+	result := (self @env0:class ___fdCallouts @env0:at: aName)
+		@env0:callWith: anArray errno: errno.
+	(result @env0:= -1 @env0:and: [(errno @env0:at: 1) @env0:~= 0])
+		ifTrue: [^ aBlock @env0:value: (errno @env0:at: 1)].
+	^ result
+
+]
+
+{ #category : 'Grail-System Configuration' }
+os >> ___configurationName___: aName in: aTableName [
+	"The number of a configuration name, given as a str from the table or as the
+	number itself."
+
+	| number |
+	(self ___isStrOrBytes___: aName) ifFalse: [
+		(aName ___hasIndexDunder___) ifTrue: [^ self ___asCInt: aName]].
+	((aName @env0:isKindOf: CharacterCollection) or: [aName isKindOf: PyStrSurrogate]) ifFalse: [
+		^ TypeError ___signal___: 'configuration names must be strings or integers'].
+	number := (self @env0:at: aTableName) get: aName _: nil.
+	number == nil ifTrue: [^ ValueError ___signal___: 'unrecognized configuration name'].
+	^ number
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___cPathFor: aPath [
 	"aPath as the NUL-terminated bytes libc takes (___pathBytes___:).  An embedded NUL would silently cut the path short in C, so it
@@ -904,16 +1158,18 @@ os >> ___fileDescriptorArgument___: anObject [
 os >> ___fileDescriptorOf___: anObject [
 	"anObject as the descriptor a fildes argument takes, converted as
 	PyObject_AsFileDescriptor converts it (Objects/fileobject.c): an int as it
-	is, anything else by its fileno(), which must answer an int, and a
-	negative descriptor refused."
+	is, a bool as one with a RuntimeWarning, anything else by its fileno(),
+	which must answer an int, and a negative descriptor refused."
 
 	| descriptor |
+	(anObject @env0:isKindOf: Boolean) ifTrue: [^ self ___fileDescriptorArgument___: anObject].
 	descriptor := (anObject @env0:isKindOf: Integer)
 		ifTrue: [anObject]
 		ifFalse: [
 			(anObject ___respondsTo___: #fileno) ifFalse: [
 				^ TypeError ___signal___: self @env0:class ___notAFileDescriptorMessage].
 			anObject fileno].
+	(descriptor @env0:isKindOf: Boolean) ifTrue: [descriptor := descriptor ___asIndex___].
 	(descriptor @env0:isKindOf: Integer) ifFalse: [
 		^ TypeError ___signal___: self @env0:class ___nonIntegerFilenoMessage].
 	descriptor @env0:< 0 ifTrue: [
@@ -2566,6 +2822,14 @@ os >> _open: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-System Configuration' }
+os >> _pathconf: positional kw: kwargs [
+	^ self
+		pathconf: (self ___requiredArgument: 'path' at: 1 in: positional kw: kwargs for: 'pathconf')
+		_: (self ___requiredArgument: 'name' at: 2 in: positional kw: kwargs for: 'pathconf')
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _scandir: positional kw: kwargs [
 	"os.scandir(path='.') -- an iterator of DirEntry, one per directory entry.
@@ -2896,6 +3160,29 @@ os >> close: fd [
 
 ]
 
+{ #category : 'Grail-System Configuration' }
+os >> confstr: name [
+	"os.confstr(name) -- a configuration string, or None when the system has the
+	name and no value for it.  confstr(3) answers the size it needs, with the NUL."
+
+	| number errno buffer size needed |
+	number := self ___configurationName___: name in: #confstr_names.
+	size := 255.
+	[
+		errno := { 0 }.
+		buffer := CByteArray @env0:gcMalloc: size.
+		needed := (self @env0:class ___fdCallouts @env0:at: #confstr)
+			@env0:callWith: { number. buffer. size } errno: errno.
+		needed @env0:> size
+	] @env0:whileTrue: [size := needed].
+	needed @env0:= 0 ifTrue: [
+		(errno @env0:at: 1) @env0:= 0 ifTrue: [^ None].
+		^ self ___signalErrno: (errno @env0:at: 1)].
+	needed @env0:= 1 ifTrue: [^ ''].
+	^ self fsdecode: (buffer @env0:byteArrayFrom: 0 to: needed @env0:- 2)
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 os >> cpu_count [
 	"os.cpu_count() — logical CPU count, from the host.
@@ -2991,6 +3278,17 @@ os >> exists: aPath [
 	that was named."
 
 	^ (self ___statOrNilOfPathOrDescriptor___: aPath) @env0:notNil
+
+]
+
+{ #category : 'Grail-System Configuration' }
+os >> fpathconf: fd _: name [
+	"os.fpathconf(fd, name) -- a limit of the open file fd."
+
+	| n |
+	n := self ___fileDescriptorOf___: fd.
+	^ self ___configurationLimit___: #fpathconf
+		with: { n. self ___configurationName___: name in: #pathconf_names }
 
 ]
 
@@ -3283,6 +3581,13 @@ os >> initialize [
 	self @env0:at: #O_RDWR put: 2.
 	self @env0:class ___openFlags @env0:keysAndValuesDo: [:name :value |
 		self @env0:at: name put: value].
+	self @env0:class ___constants___ @env0:keysAndValuesDo: [:name :value |
+		self @env0:at: name put: value].
+	self @env0:class ___nameTables___ @env0:keysAndValuesDo: [:name :pairs | | table |
+		table := dict ___new___.
+		1 @env0:to: pairs @env0:size by: 2 do: [:i |
+			table __setitem__: (pairs @env0:at: i) _: (pairs @env0:at: i @env0:+ 1)].
+		self @env0:at: name put: table].
 	"lseek(2) whence values, spelled as CPython's os and io spell them.  CPython's
 	own zipfile seeks with os.SEEK_SET / SEEK_CUR / SEEK_END, so without them the
 	real module could not even be imported."
@@ -3293,7 +3598,7 @@ os >> initialize [
 	"os.supports_* -- the sets CPython uses to advertise which os functions
 	accept a file DESCRIPTOR in place of a path, a dir_fd, follow_symlinks=False,
 	or effective ids.  Each holds exactly what Grail serves, and no more: os.stat
-	is the one function here that takes a descriptor, and none takes a dir_fd.
+	and os.pathconf take a descriptor, and nothing here takes a dir_fd.
 
 	A caller probes these as sets -- ``os.utime in os.supports_fd'' -- and takes
 	its path-based branch when the answer is no, which is the branch that works.
@@ -3303,6 +3608,7 @@ os >> initialize [
 	Grail can serve; answering yes would do the opposite."
 	self @env0:at: #supports_fd put: (set ___new___).
 	(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: #stat).
+	(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: #pathconf).
 	self @env0:at: #supports_dir_fd put: (set ___new___).
 	self @env0:at: #supports_follow_symlinks put: (set ___new___).
 	self @env0:at: #supports_effective_ids put: (set ___new___).
@@ -3591,6 +3897,32 @@ os >> path [
 		modules @env0:at: 'os.path' put: posixpath].
 	self ___pyAttrStore___: 'path' put: posixpath.
 	^ posixpath
+
+]
+
+{ #category : 'Grail-System Configuration' }
+os >> pathconf: aPath _: name [
+	"os.pathconf(path, name) -- a limit of the file at path, which may be a
+	descriptor.  EINVAL is about the name, so CPython leaves the path out of it."
+
+	| path number fail |
+	fail := [:errno |
+		errno @env0:= 22
+			ifTrue: [self ___signalErrno: errno]
+			ifFalse: [self ___signalErrno: errno filename: path]].
+	(self ___isDescriptorArgument___: aPath) ifTrue: [
+		path := self ___fileDescriptorArgument___: aPath.
+		number := self ___configurationName___: name in: #pathconf_names.
+		^ self ___configurationLimit___: #fpathconf with: { path. number } ifFail: fail].
+	path := self
+		___fsPathChecked___: aPath
+		for: 'pathconf'
+		arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	number := self ___configurationName___: name in: #pathconf_names.
+	^ self ___configurationLimit___: #pathconf
+		with: { CByteArray @env0:withAll: (self ___pathBytes___: path) nullTerminate: true. number }
+		ifFail: fail
 
 ]
 
@@ -3909,6 +4241,15 @@ os >> symlink: src _: dst [
 		with: { self ___cPathFor: srcPath. self ___cPathFor: dstPath }
 		ifFail: [:errno | ^ self ___signalErrno: errno filename: srcPath filename2: dstPath].
 	^ None
+
+]
+
+{ #category : 'Grail-System Configuration' }
+os >> sysconf: name [
+	"os.sysconf(name) -- a system limit, -1 when there is none."
+
+	^ self ___configurationLimit___: #sysconf
+		with: { self ___configurationName___: name in: #sysconf_names }
 
 ]
 
