@@ -1297,6 +1297,14 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 
 	| kind |
 	aBuilder atNode: self.
+	"``__debug__'' is a compile-time False at optimize >= 1, as the text's
+	emitters fold it (___emitSmalltalkOn___:), in a class body or not: the
+	level belongs to this one compile, and the builtins value is everyone's.
+	Asked from plan P5.3, when a doit compiled with a level began to build
+	through IR."
+	((ctx isKindOf: LoadAst)
+		and: [(id asString = '__debug__') and: [self ___grailOptimizeLevel___ >= 1]])
+			ifTrue: [^ aBuilder falseLit].
 	"A free read in the top-level code of an exec() / eval() handed a LIVE
 	mapping, resolved as it runs, in LOAD_NAME order: the text's first doit
 	branch (___readsDoitLiveMapping___), the same send."

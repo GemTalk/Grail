@@ -1896,7 +1896,16 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 	Parsed in one pass without collecting the map, because the ip-keyed caller
 	runs while a traceback is being built and asks about one offset.  A caller
 	asking about many offsets of one method (pythonSendSitesIn:selector:) pays
-	this per offset; maps are short next to the sources they describe."
+	this per offset; maps are short next to the sources they describe.
+
+	A POSITION OTHER THAN THE TWO OFFSETS MAY BE ``nil'', which both writers
+	print for a position the node does not have: the columns of a node whose
+	tree compile() renumbered (AbstractLocationNode >> ___remapLines___:), whose
+	columns are the unparse's and not the tree's.  It reads as nil, as the
+	text's ___curPos___ literal for the same node reads, so the entry still
+	gives the node's LINE.  This used to end the parse, which lost the map of
+	a renumbered tree's IR doit, whose lines come from nowhere else (plan
+	P5.3)."
 
 	| k n best bestWidth |
 	"Six numbers per entry, whitespace separated, to the closing quote."
@@ -1916,6 +1925,13 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 				any := true.
 				digits := digits * 10 + (src at: k) digitValue.
 				k := k + 1].
+			(any not and: [j > 2
+				and: [k + 2 <= src size
+				and: [(src at: k) == $n and: [(src at: k + 1) == $i and: [(src at: k + 2) == $l]]]]])
+					ifTrue: [
+						any := true.
+						digits := nil.
+						k := k + 3].
 			any
 				ifTrue: [n at: j put: digits]
 				ifFalse: [good := false]].
@@ -2245,7 +2261,11 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 	Element 5 is the RAW source line, indentation included, because the columns
 	are absolute and traceback.FrameSummary does its own stripping.  An IR
 	method's attached source is the UNPADDED def slice, so the absolute line is
-	rebased by the slice's first module line (___irSliceFirstLineIn___:)."
+	rebased by the slice's first module line (___irSliceFirstLineIn___:).
+	There is none when the entry has no columns: its node's line was renumbered
+	(a tree compile() was handed, plan P5.3), so it does not number a line of
+	the attached text, the unparse, and no line is better than the wrong one,
+	as AbstractLocationNode >> sourceLineNumbered: has it for the text."
 
 	| line map src |
 	line := self ___irPythonLineForMethod___: aMethod ip: anIp.
@@ -2262,7 +2282,9 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 		map @env0:at: 2.
 		map @env0:at: 3.
 		map @env0:at: 4.
-		self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src }
+		(map @env0:at: 2) isNil
+			ifTrue: [nil]
+			ifFalse: [self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src] }
 
 ]
 
@@ -4899,16 +4921,18 @@ BaseException class >> ___positionMapMarkerIn___: src [
 	So walk back over what the map is MADE of instead -- trailing whitespace, the
 	closing quote, then a run of digits and spaces -- and require the marker
 	immediately before it.  A method with no map fails on its last character and
-	pays nothing."
+	pays nothing.  The letters of ``nil'' are part of what it is made of: a
+	position a node does not have is written so (___innermostMapEntryIn___:...)."
 
-	| k marker |
+	| k marker c |
 	src isNil ifTrue: [^ nil].
 	k := src size.
 	[k >= 1 and: [(src at: k) isSeparator]] whileTrue: [k := k - 1].
 	(k >= 1 and: [(src at: k) == $"]) ifFalse: [^ nil].
 	k := k - 1.
-	[k >= 1 and: [(src at: k) isDigit or: [(src at: k) == $ ]]]
-		whileTrue: [k := k - 1].
+	[k >= 1 and: [(c := src at: k) isDigit
+		or: [c == $  or: [c == $n or: [c == $i or: [c == $l]]]]]]
+			whileTrue: [k := k - 1].
 	marker := k - 14.
 	(marker >= 1 and: [(src copyFrom: marker to: k) = '"___GRAILPOS___'])
 		ifFalse: [^ nil].

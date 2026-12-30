@@ -2587,15 +2587,17 @@ ModuleAst >> ___irDoitRefusalIn___: aSymbolList [
 
 	A doit whose globals carry their own ``__builtins__'' builds (plan P5.2,
 	decision D2): every IR builtin fast path asks ___builtinsAreOverridden___,
-	as the text's do, and reads the name at run time instead.
+	as the text's do, and reads the name at run time instead.  So does one
+	compiled with an optimize level (plan P5.3, decision D4: the IR assert,
+	``__debug__'' and docstring emitters read the level the text's read), and
+	one whose tree compile() renumbered (P5.3: the line map renumbers the
+	nodes before either path emits, and the IR position map reads their lines).
 
 	Whole-doit refusals first, each owned by a later part of plan P5:
 	  doit:noScope            no ``___pyGlobals___'' scope heads the list
 	  doit:symbolList         a dictionary other than the scope comes ahead of
 	                          Grail's own (the IR names only the scope's
 	                          associations and Grail's compile list)
-	  doit:optimize           compiled with an optimize level (P5.3, D4)
-	  doit:lineMap            an AST compile()d, renumbered (P5.3)
 	then an annotation the annotate function cannot build
 	(___irDoitAnnotationsRefusal___:),
 	then the first statement that refuses, judged as ModuleBodySeam judges a
@@ -2608,8 +2610,6 @@ ModuleAst >> ___irDoitRefusalIn___: aSymbolList [
 	^ [scope := self ___irDoitScopeIn___: aSymbolList.
 		scope isNil ifTrue: [^ #'doit:noScope'].
 		(self ___irDoitListHasOtherScopes___: aSymbolList) ifTrue: [^ #'doit:symbolList'].
-		self ___grailOptimizeLevel___ > 0 ifTrue: [^ #'doit:optimize'].
-		self ___isLineMapped___ ifTrue: [^ #'doit:lineMap'].
 		locals := self ___irDoitLocalsOf___: scope.
 		(self ___irDoitAnnotationsRefusal___: locals) ifNotNil: [:r | ^ r].
 		(body body ifNil: [#()]) do: [:stmt |
