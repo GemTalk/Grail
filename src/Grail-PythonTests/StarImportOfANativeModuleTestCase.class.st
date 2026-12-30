@@ -9,7 +9,7 @@ Class {
 { #category : 'Grail-Fixture' }
 StarImportOfANativeModuleTestCase >> fixtureCheckCount [
 
-	^ 10
+	^ 12
 
 ]
 

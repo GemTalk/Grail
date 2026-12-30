@@ -6,26 +6,43 @@ answer a value included.  It also brought names CPython has not got.
 """
 
 import cmath
+import importlib
 import math
 import numbers
 import os
 import sys
+import tempfile
 import time
+
+
+def imported(name, source):
+    """A module of a program's own, imported from a file that holds source."""
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, name + '.py'), 'w') as f:
+            f.write(source)
+        sys.path.insert(0, d)
+        importlib.invalidate_caches()
+        try:
+            return importlib.import_module(name)
+        finally:
+            sys.path.remove(d)
+            sys.modules.pop(name, None)
 
 
 def star(module):
     """What ``from module import *'' binds in a new module."""
-    import importlib.util
-    import tempfile
-    with tempfile.TemporaryDirectory() as d:
-        name = 'star_import_probe_' + module.__name__
-        path = os.path.join(d, name + '.py')
-        with open(path, 'w') as f:
-            f.write('from %s import *\nNAMES = dict(globals())\n' % module.__name__)
-        spec = importlib.util.spec_from_file_location(name, path)
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
-        return m.NAMES
+    return imported('star_import_probe_' + module.__name__,
+                    'from %s import *\nNAMES = dict(globals())\n' % module.__name__).NAMES
+
+
+def many():
+    """A star import past the 255 names a GemStone object holds by itself: os
+    has more on Linux, and fewer on macOS."""
+    m = imported('star_import_probe_many',
+                 ''.join('n%d = %d\n' % (i, i) for i in range(300))
+                 + 'from math import *\nfrom os import *\ndel floor, O_EXCL\n')
+    return (m.n299, m.sqrt(4), m.getpid() == os.getpid(), m.O_CREAT == os.O_CREAT,
+            hasattr(m, 'floor'), hasattr(m, 'O_EXCL'))
 
 
 def differences(module):
@@ -43,6 +60,7 @@ def differences(module):
 
 
 from math import *
+del floor
 
 r = {
     'pi': 2 * pi,
@@ -55,6 +73,8 @@ r = {
     'sys': differences(sys),
     'time': differences(time),
     'os.environ through a star import': star(os)['environ'] is os.environ,
+    'more than 255 names': many(),
+    'del of a star-imported name': ('floor' in globals(), 'floor' in vars(sys.modules[__name__])),
 }
 NONE = ([], [], [])
 EXPECTED = {
@@ -68,6 +88,8 @@ EXPECTED = {
     'sys': NONE,
     'time': NONE,
     'os.environ through a star import': True,
+    'more than 255 names': (299, 2.0, True, True, False, False),
+    'del of a star-imported name': (False, False),
 }
 
 

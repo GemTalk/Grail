@@ -1350,8 +1350,10 @@ module >> ___mergePublicAttrsFrom___: aModule [
 			or: [str @env0:size @env0:> 0 and: [(str @env0:at: 1) @env0:~= $_]]) ifTrue: [
 				val := [aModule @env1:___pyAttrLoad___: str @env0:asSymbol]
 					@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+				"Stored as the parse-time half stores a name, so that ``del'' finds
+				it (#3693)."
 				(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
-					importlib @env0:___bind: val onParent: self as: str @env0:asSymbol]]]
+					self @env0:dynamicInstVarAt: (NameAst @env0:___bindingKeyFor___: str) put: val]]]
 
 ]
 
