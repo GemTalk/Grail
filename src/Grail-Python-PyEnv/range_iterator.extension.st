@@ -38,6 +38,29 @@ range_iterator >> ___collection: aCollection [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+range_iterator >> ___next___: anEndClass [
+	"Return the next item from the range.
+	If there are no further items, raise StopIteration."
+
+	| size item |
+	size := collection @env0:size.
+
+	"Check if we've reached the end"
+	(position @env0:>= size) ifTrue: [
+		anEndClass @env0:___signalEnd___
+	].
+
+	"Get the item at current position (convert to 1-based Smalltalk index)"
+	item := collection @env0:at: (position @env0:+ 1).
+
+	"Increment position"
+	position := position @env0:+ 1.
+
+	^ item
+
+]
+
 { #category : 'Grail-Private' }
 range_iterator >> ___position: anInteger [
 	"Set the current position.
@@ -63,24 +86,9 @@ range_iterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 range_iterator >> __next__ [
-	"Return the next item from the range.
-	If there are no further items, raise StopIteration."
+	"The next item.  See ___next___:."
 
-	| size item |
-	size := collection @env0:size.
-
-	"Check if we've reached the end"
-	(position @env0:>= size) ifTrue: [
-		StopIteration @env0:signal
-	].
-
-	"Get the item at current position (convert to 1-based Smalltalk index)"
-	item := collection @env0:at: (position @env0:+ 1).
-
-	"Increment position"
-	position := position @env0:+ 1.
-
-	^ item
+	^ self ___next___: StopIteration
 
 ]
 

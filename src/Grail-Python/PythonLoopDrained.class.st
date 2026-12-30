@@ -33,3 +33,11 @@ PythonLoopDrained class >> ___signal___ [
 	^ ex signal
 
 ]
+
+{ #category : 'Signalling' }
+PythonLoopDrained class >> ___signalEnd___ [
+	"See StopIteration class >> ___signalEnd___."
+
+	^ self ___signal___
+
+]

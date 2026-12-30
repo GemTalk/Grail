@@ -839,6 +839,12 @@ PyGeneratorBase >> ___mustRunInline___ [
 
 { #category : 'Grail-Private' }
 PyGeneratorBase >> ___nextInline___ [
+	^ self ___nextInline___: StopIteration
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___nextInline___: anEndClass [
 	"The next value an inline-run body yielded; once they are spent, what it
 	ended with -- its exception, or StopIteration with its return value -- and
 	from then on the ordinary finished-generator answers."
@@ -846,7 +852,7 @@ PyGeneratorBase >> ___nextInline___ [
 	inlineYields @env0:isEmpty ifFalse: [^ inlineYields @env0:removeFirst].
 	inlineYields := nil.
 	escapedException == nil ifFalse: [^ self ___signalEscapedException___].
-	^ self ___signalExhausted___
+	^ self ___signalExhausted___: anEndClass
 
 ]
 
@@ -1200,6 +1206,12 @@ PyGeneratorBase >> ___resumeFinishedWith___: anExceptionOrNil [
 
 { #category : 'Grail-Private' }
 PyGeneratorBase >> ___runInline___ [
+	^ self ___runInline___: StopIteration
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___runInline___: anEndClass [
 	"Run the whole body now, on this process, buffering what it yields, and
 	answer the first value -- see ___mustRunInline___.
 
@@ -1227,7 +1239,7 @@ PyGeneratorBase >> ___runInline___ [
 				done := true.
 				self @env0:___releaseBody___.
 				self ___restoreConsumerState___: savedState].
-	^ self ___nextInline___
+	^ self ___nextInline___: anEndClass
 
 ]
 
@@ -1248,12 +1260,23 @@ PyGeneratorBase >> ___safeReprOf___: anObject [
 
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> ___send___: aValue [
+	"Resume the generator with aValue.  See ___send___:end:."
+
+	^ self ___send___: aValue end: StopIteration
+
+]
+
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___send___: aValue end: anEndClass [
 	"Resume the generator.  The yielded expression in the suspended
 	body evaluates to ``aValue`` (so Python ``x = yield`` receives
 	the sent value).  Raises StopIteration when the body finishes.
 
 	Python rule: sending a non-None value to a just-started generator
-	is a TypeError — the first ``yield`` has nothing to return into."
+	is a TypeError — the first ``yield`` has nothing to return into.
+
+	anEndClass is StopIteration, or PythonLoopDrained for a loop that has no use
+	for the return value (PythonGenerator >> ___nextOrDrained___)."
 
 	| ___savedState___ first |
 	self ___checkNotRunning___.
@@ -1268,20 +1291,24 @@ PyGeneratorBase >> ___send___: aValue [
 	on it is StopIteration.  It forked the body instead, which then read from
 	whatever close() had released -- ElementTree's iterparse read a closed
 	file (test_xml_etree's IterparseTest.test_close_not_exhausted)."
-	(started not and: [done]) ifTrue: [^ self ___resumeFinishedWith___: nil].
-	inlineYields @env0:notNil ifTrue: [^ self ___nextInline___].
+	(started not and: [done]) ifTrue: [
+		anEndClass == StopIteration ifFalse: [^ anEndClass @env0:___signalEnd___].
+		^ self ___resumeFinishedWith___: nil].
+	inlineYields @env0:notNil ifTrue: [^ self ___nextInline___: anEndClass].
 	started ifFalse: [
 		aValue == None ifFalse: [
 			TypeError ___signal___:
 				('can''t send non-None value to a just-started '
 					@env0:, self ___pyKindWords___)
 		].
-		self ___mustRunInline___ ifTrue: [^ self ___runInline___].
+		self ___mustRunInline___ ifTrue: [^ self ___runInline___: anEndClass].
 		first := true.
 		running := true.
 		self @env0:_forkBody.
 	] ifTrue: [
-		done ifTrue: [^ self ___resumeFinishedWith___: nil].
+		done ifTrue: [
+		anEndClass == StopIteration ifFalse: [^ anEndClass @env0:___signalEnd___].
+		^ self ___resumeFinishedWith___: nil].
 		sentValue := aValue.
 		injectedException := nil.
 		running := true.
@@ -1291,7 +1318,7 @@ PyGeneratorBase >> ___send___: aValue [
 	self @env0:___unrootParkedProducer___.
 	done ifTrue: [
 		escapedException == nil ifFalse: [^ self ___signalEscapedException___].
-		^ self ___signalExhausted___].
+		^ self ___signalExhausted___: anEndClass].
 	first == true ifTrue: [self ___noteFirstSuspension___].
 	^ value
 
@@ -1449,6 +1476,17 @@ PyGeneratorBase >> ___signalExhausted___ [
 	rv := returnValue.
 	returnValue := None.
 	^ StopIteration ___signalReturn___: rv
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___signalExhausted___: anEndClass [
+	"The body has finished: report it as ___send___:end: was asked to.  A loop
+	drops the return value, so the next StopIteration does not carry it."
+
+	anEndClass == StopIteration ifTrue: [^ self ___signalExhausted___].
+	returnValue := None.
+	^ anEndClass @env0:___signalEnd___
 
 ]
 

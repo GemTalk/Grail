@@ -4742,7 +4742,7 @@ builtins >> ___doitStarImport___: aModule into: aScope [
 	done := false.
 	[done] @env0:whileFalse: [
 		| nm |
-		nm := [iter __next__] @env0:on: StopIteration do: [:ex | done := true. ex @env0:return: nil].
+		nm := [iter @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true. ex @env0:return: nil].
 		done ifFalse: [
 			"Before the underscore test, as in CPython: a non-str key raises
 			whatever it spells (#3509)."
@@ -7089,7 +7089,7 @@ builtins >> ___minOrMax___: positional kw: kwargs lessThan: pickSmaller [
 	[done] @env0:whileFalse: [
 		[
 			| item itemKey isBetter |
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			itemKey := keyFn @env0:isNil @env0:ifTrue: [item] @env0:ifFalse: [
 				keyFn ___pyCallValue___: { item } kw: nil].
 			gotAny @env0:ifFalse: [
@@ -7102,7 +7102,7 @@ builtins >> ___minOrMax___: positional kw: kwargs lessThan: pickSmaller [
 					@env0:ifFalse: [(itemKey ___cmpGt___: bestKey) ___isTruthy___].
 				isBetter @env0:ifTrue: [best := item. bestKey := itemKey]
 			]
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	gotAny @env0:ifFalse: [
 		hasDefault @env0:ifTrue: [^ default].
@@ -10893,9 +10893,9 @@ builtins >> _sorted: positional kw: kwargs [
 	[done] @env0:whileFalse: [
 		[
 			| item |
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			lst append: item
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	"GemStone's sort: returns a fresh sorted Array, not the receiver; copy it
 	back over the list's slots so sorted() returns a Python list (not an Array).
@@ -11041,13 +11041,13 @@ builtins >> all: anIterable [
 	[done] @env0:whileFalse: [
 		| item isTruthy |
 		[
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			isTruthy := item ___isTruthy___.
 			isTruthy ifFalse: [
 				result := false.
 				done := true
 			]
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	^ result
 
@@ -11117,13 +11117,13 @@ builtins >> any: anIterable [
 	[done] @env0:whileFalse: [
 		| item isTruthy |
 		[
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			isTruthy := item ___isTruthy___.
 			isTruthy ifTrue: [
 				result := true.
 				done := true
 			]
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	^ result
 
@@ -11391,8 +11391,8 @@ builtins >> dir: anObject [
 		ifFalse: [anObject ___callTypeAttr___: fn with: #()]) __iter__.
 	done := false.
 	[done] @env0:whileFalse: [
-		[lst append: iter __next__]
-			@env0:on: StopIteration do: [:ex | done := true]].
+		[lst append: iter @env0:___nextOrDrained___]
+			@env0:on: PythonLoopDrained do: [:ex | done := true]].
 	sortedArray := [lst ___stableSortedArray: nil reverse: false]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	sortedArray @env0:notNil ifTrue: [
@@ -11929,14 +11929,14 @@ builtins >> max: anIterable [
 	[done] @env0:whileFalse: [
 		| item |
 		[
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			first ifTrue: [
 				maxVal := item.
 				first := false
 			] ifFalse: [
 				(item ___cmpGt___: maxVal) ___isTruthy___ ifTrue: [maxVal := item]
 			]
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	"An EMPTY iterable used to answer Smalltalk nil -- not None, not an
 	error, but the one value Python has no name for, handed back into
@@ -11991,14 +11991,14 @@ builtins >> min: anIterable [
 	[done] @env0:whileFalse: [
 		| item |
 		[
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			first ifTrue: [
 				minVal := item.
 				first := false
 			] ifFalse: [
 				(item ___cmpLt___: minVal) ___isTruthy___ ifTrue: [minVal := item]
 			]
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	"An EMPTY iterable used to answer Smalltalk nil -- not None, not an
 	error, but the one value Python has no name for, handed back into
@@ -12056,8 +12056,8 @@ builtins >> next: anIterator _: aDefault [
 	(though that one always pops a real key, so the default path
 	is the safety net)."
 
-	^ [(self ___asIterator___: anIterator) __next__]
-		@env0:on: StopIteration
+	^ [(self ___asIterator___: anIterator) @env0:___nextOrDrained___]
+		@env0:on: PythonLoopDrained
 		do: [:ex | aDefault]
 
 ]
@@ -12344,9 +12344,9 @@ builtins >> sorted: anIterable [
 	[done] @env0:whileFalse: [
 		[
 			| item |
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			lst append: item
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	"GemStone's sort: returns a fresh sorted Array, not the receiver; copy it
 	back over the list's slots so sorted() returns a Python list (not an Array,
@@ -12383,9 +12383,9 @@ builtins >> sum: anIterable _: start [
 	[true] @env0:whileTrue: [
 		[
 			| item |
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			total := total __add__: item
-		] @env0:on: StopIteration do: [:ex | ^total].
+		] @env0:on: PythonLoopDrained do: [:ex | ^total].
 	].
 
 ]

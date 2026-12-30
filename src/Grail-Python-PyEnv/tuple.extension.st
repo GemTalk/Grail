@@ -75,8 +75,8 @@ tuple class >> __new__: iterable [
 	iter := iterable __iter__.
 	done := false.
 	[done] @env0:whileFalse: [
-		[items @env0:add: iter __next__]
-			@env0:on: StopIteration do: [:ex | done := true]
+		[items @env0:add: iter @env0:___nextOrDrained___]
+			@env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	^ self @env0:withAll: items
 

@@ -125,8 +125,8 @@ OrderedCollection class >> __new__: iterable [
 		iter := iterable __iter__.
 		done := false.
 		[done] @env0:whileFalse: [
-			[result @env0:add: iter __next__]
-				@env0:on: StopIteration do: [:ex | done := true]
+			[result @env0:add: iter @env0:___nextOrDrained___]
+				@env0:on: PythonLoopDrained do: [:ex | done := true]
 		].
 		^ result
 	].
@@ -748,8 +748,8 @@ OrderedCollection >> extend: iterable [
 		iter := iterable __iter__.
 		done := false.
 		[done] @env0:whileFalse: [
-			[self @env0:add: iter __next__]
-				@env0:on: StopIteration do: [:ex | done := true]].
+			[self @env0:add: iter @env0:___nextOrDrained___]
+				@env0:on: PythonLoopDrained do: [:ex | done := true]].
 		^ None].
 	TypeError ___signal___: '''' @env0:, iterable @env0:class @env0:name @env0:asString
 		@env0:, ''' object is not iterable'

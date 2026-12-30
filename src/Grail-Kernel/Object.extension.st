@@ -2555,6 +2555,26 @@ Object >> ___isTransientAttr___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+Object >> ___nextOrDrained___ [
+	"The next item of this iterator, for a loop: the step of a ``for'', a
+	comprehension, list(), join() and the like.  Signals PythonLoopDrained when
+	__next__ raises StopIteration.  So the loop catches that class around as
+	much code as it likes, and a StopIteration from its body, its target or the
+	function it calls is never taken for the end of the iterator.
+
+	A native iterator overrides this and ends without a StopIteration at all.
+	Every signal of one captures the whole call stack, which made a loop cost
+	time in proportion to the depth of the calls around it (#3644).
+
+	In environment 0 because the traceback walk takes an environment-1 block
+	for part of a Python frame."
+
+	^ [self @env1:__next__] on: StopIteration do: [:ex |
+		PythonLoopDrained ___signal___]
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___nonStringResultOf___: aDunder [
 	"CPython's ``<dunder> returned non-string (type <T>)'' TypeError, naming

@@ -19,3 +19,11 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+dict_valueiterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___."
+
+	^ self @env1:___next___: PythonLoopDrained
+
+]

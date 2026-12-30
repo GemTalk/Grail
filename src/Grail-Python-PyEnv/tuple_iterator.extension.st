@@ -38,6 +38,29 @@ tuple_iterator >> ___collection: aCollection [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+tuple_iterator >> ___next___: anEndClass [
+	"Return the next item from the tuple.
+	If there are no further items, raise StopIteration."
+
+	| size item |
+	size := collection @env0:size.
+
+	"Check if we've reached the end"
+	(position @env0:>= size) ifTrue: [
+		anEndClass @env0:___signalEnd___
+	].
+
+	"Get the item at current position (convert to 1-based Smalltalk index)"
+	item := collection @env0:at: (position @env0:+ 1).
+
+	"Increment position"
+	position := position @env0:+ 1.
+
+	^ item
+
+]
+
 { #category : 'Grail-Private' }
 tuple_iterator >> ___position: anInteger [
 	"Set the current position.
@@ -58,24 +81,9 @@ tuple_iterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 tuple_iterator >> __next__ [
-	"Return the next item from the tuple.
-	If there are no further items, raise StopIteration."
+	"The next item.  See ___next___:."
 
-	| size item |
-	size := collection @env0:size.
-
-	"Check if we've reached the end"
-	(position @env0:>= size) ifTrue: [
-		StopIteration @env0:signal
-	].
-
-	"Get the item at current position (convert to 1-based Smalltalk index)"
-	item := collection @env0:at: (position @env0:+ 1).
-
-	"Increment position"
-	position := position @env0:+ 1.
-
-	^ item
+	^ self ___next___: StopIteration
 
 ]
 

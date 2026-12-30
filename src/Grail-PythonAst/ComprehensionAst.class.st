@@ -62,7 +62,7 @@ ComprehensionAst class >> ___emitIRClause___: generators at: anIndex source: src
 	    [| ___iterN___ [___itemN___] <target names> |
 	      ___iterN___ := (src) __iter__.
 	      [true] whileTrue: [
-	        x := ([___iterN___ __next__] @env0:on: StopIteration do: [:___dx___ | PythonLoopDrained @env0:___signal___]).
+	        x := ___iterN___ @env0:___nextOrDrained___.
 	        (cond) ___isTruthy___ ifTrue: [ <next clause | inner body> ]].
 	    ] @env0:on: PythonLoopDrained do: [:___ex___ | nil].
 
@@ -110,17 +110,22 @@ ComprehensionAst class >> ___emitIRClause___: generators at: anIndex source: src
 			condBlk := aBuilder inBlockDo: [aBuilder add: aBuilder trueLit].
 			bodyBlk := aBuilder inBlockDo: [
 				| stepBlk drain guarded |
-				stepBlk := aBuilder inBlockDo: [
-					aBuilder atNode: gen iter.
-					aBuilder add: (self ___emitIRClauseNext___: gen from: iterLeaf on: aBuilder)].
-				drain := aBuilder blockWithArg: #'___dx___' do: [:dx |
-					aBuilder add: (aBuilder
-						send: #'___signal___'
-						to: (aBuilder globalNamed: #PythonLoopDrained)
-						with: { } env: 0)].
-				guarded := aBuilder
-					send: #on:do: to: stepBlk
-					with: { aBuilder globalNamed: (self ___irClauseExhausted___: gen). drain } env: 0.
+				gen is_async = 1
+					ifFalse: [
+						aBuilder atNode: gen iter.
+						guarded := self ___emitIRClauseNext___: gen from: iterLeaf on: aBuilder]
+					ifTrue: [
+						stepBlk := aBuilder inBlockDo: [
+							aBuilder atNode: gen iter.
+							aBuilder add: (self ___emitIRClauseNext___: gen from: iterLeaf on: aBuilder)].
+						drain := aBuilder blockWithArg: #'___dx___' do: [:dx |
+							aBuilder add: (aBuilder
+								send: #'___signal___'
+								to: (aBuilder globalNamed: #PythonLoopDrained)
+								with: { } env: 0)].
+						guarded := aBuilder
+							send: #on:do: to: stepBlk
+							with: { aBuilder globalNamed: (self ___irClauseExhausted___: gen). drain } env: 0].
 				aBuilder atNode: gen target.
 				isName
 					ifTrue: [aBuilder add: (aBuilder
@@ -189,7 +194,7 @@ ComprehensionAst class >> ___emitIRClauseIterator___: gen source: srcNode alread
 
 { #category : 'Grail-IR Codegen' }
 ComprehensionAst class >> ___emitIRClauseNext___: gen from: iterLeaf on: aBuilder [
-	"One step of a for-clause.  Sync is ``___iterN___ __next__''.
+	"One step of a for-clause.  Sync is ``___iterN___ @env0:___nextOrDrained___''.
 
 	Async AWAITS it -- ``___gen___ ___grailAwaitAnext___: (___iterN___
 	__anext__)'' -- through the enclosing coroutine, so a suspension inside
@@ -201,7 +206,7 @@ ComprehensionAst class >> ___emitIRClauseNext___: gen from: iterLeaf on: aBuilde
 
 	| genLeaf |
 	gen is_async = 1 ifFalse: [
-		^ aBuilder send: #'__next__' to: (aBuilder var: iterLeaf) with: { } env: 1].
+		^ aBuilder send: #'___nextOrDrained___' to: (aBuilder var: iterLeaf) with: { } env: 0].
 	genLeaf := aBuilder genLeaf.
 	genLeaf isNil ifTrue: [
 		^ Error signal: 'IR codegen: async comprehension outside a coroutine body'].
@@ -774,7 +779,7 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 	(GeneratorExpAst >> printSmalltalkOn: has the measured case)."
 
 	| gen iterTemp itemTemp isTupleTarget hasIfs srcTemp isNameTarget
-	  isAsyncClause nextExpr exhaustedName |
+	  isAsyncClause nextExpr |
 	anIndex > aCollection size ifTrue: [
 		aBlock value.
 		^self
@@ -809,17 +814,17 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 	nextExpr := isAsyncClause
 		ifTrue: ['(___gen___ @env1:___grailAwaitAnext___: (PythonCoroutine @env1:___grailAnext___: '
 			, iterTemp , '))']
-		ifFalse: [iterTemp , ' __next__'].
-	exhaustedName := isAsyncClause
-		ifTrue: ['StopAsyncIteration']
-		ifFalse: ['StopIteration'].
+		ifFalse: [iterTemp , ' @env0:___nextOrDrained___'].
 	"Drain-guard the STEP, and only the step -- ForAst >>
 	___drainGuardedStepFor___: explains the placement rule.  The clause-level
 	handler below catches the re-signalled PythonLoopDrained, so an exhaustion
 	exception raised by the target store or the comprehension body propagates
-	instead of quietly ending the clause."
-	nextExpr := '([' , nextExpr , '] @env0:on: ' , exhaustedName
-		, ' do: [:___dx___ | PythonLoopDrained @env0:___signal___])'.
+	instead of quietly ending the clause.  A synchronous step guards itself
+	(Object >> ___nextOrDrained___)."
+	nextExpr := isAsyncClause
+		ifTrue: ['([' , nextExpr , '] @env0:on: StopAsyncIteration'
+			, ' do: [:___dx___ | PythonLoopDrained @env0:___signal___])']
+		ifFalse: ['(' , nextExpr , ')'].
 
 	"Outermost generator: evaluate its iterable in the ENCLOSING scope, hoisted
 	into a source block declared BEFORE the target temp: CPython evaluates a comprehension's

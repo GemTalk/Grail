@@ -1330,7 +1330,7 @@ module >> ___mergePublicAttrsFrom___: aModule [
 			done := false.
 			[done] @env0:whileFalse: [
 				| nm val |
-				nm := [iter __next__] @env0:on: StopIteration do: [:ex |
+				nm := [iter @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex |
 					done := true. ex @env0:return: nil].
 				done ifFalse: [
 					((Python @env0:at: #builtins) @env0:___instance___)

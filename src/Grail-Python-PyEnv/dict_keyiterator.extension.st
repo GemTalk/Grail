@@ -48,6 +48,32 @@ dict_keyiterator >> ___keys: keysArray [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+dict_keyiterator >> ___next___: anEndClass [
+	"Return the next key from the dictionary"
+
+	| size nextKey |
+	"CPython raises RuntimeError if the dict is structurally changed
+	mid-iteration.  Two guards: (1) a live-size divergence from the fixed
+	`keys' snapshot catches net grow/shrink on ANY dict; (2) a version-tag
+	divergence catches a PyDict ``del d[k]; d[k]=v'' that leaves size
+	unchanged (test_mutating_iteration_delete)."
+	((dict @env0:size) @env0:= (keys @env0:size)) ifFalse: [
+		RuntimeError ___signal___: 'dictionary changed size during iteration'].
+	(startVersion @env0:notNil @env0:and: [((dict @env0:___version___) @env0:= startVersion) @env0:not]) ifTrue: [
+		RuntimeError ___signal___: 'dictionary changed size during iteration'].
+	size := keys @env0:size.
+	position := position @env0:+ 1.
+	
+	(position @env0:> size) ifTrue: [
+		anEndClass @env0:___signalEnd___
+	].
+	
+	nextKey := keys @env0:at: position.
+	^ nextKey
+
+]
+
 { #category : 'Grail-Internal' }
 dict_keyiterator >> ___position: anInteger [
 	"Set the current position in the iteration"
@@ -97,27 +123,9 @@ dict_keyiterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 dict_keyiterator >> __next__ [
-	"Return the next key from the dictionary"
+	"The next item.  See ___next___:."
 
-	| size nextKey |
-	"CPython raises RuntimeError if the dict is structurally changed
-	mid-iteration.  Two guards: (1) a live-size divergence from the fixed
-	`keys' snapshot catches net grow/shrink on ANY dict; (2) a version-tag
-	divergence catches a PyDict ``del d[k]; d[k]=v'' that leaves size
-	unchanged (test_mutating_iteration_delete)."
-	((dict @env0:size) @env0:= (keys @env0:size)) ifFalse: [
-		RuntimeError ___signal___: 'dictionary changed size during iteration'].
-	(startVersion @env0:notNil @env0:and: [((dict @env0:___version___) @env0:= startVersion) @env0:not]) ifTrue: [
-		RuntimeError ___signal___: 'dictionary changed size during iteration'].
-	size := keys @env0:size.
-	position := position @env0:+ 1.
-	
-	(position @env0:> size) ifTrue: [
-		StopIteration @env0:signal
-	].
-	
-	nextKey := keys @env0:at: position.
-	^ nextKey
+	^ self ___next___: StopIteration
 
 ]
 

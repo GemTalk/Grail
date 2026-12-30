@@ -65,8 +65,8 @@ Set class >> __new__: iterable [
 	iter := iterable __iter__.
 	done := false.
 	[done] @env0:whileFalse: [
-		[ | e | e := iter __next__. e ___requireHashableAsSetElement___. items @env0:add: e]
-			@env0:on: StopIteration do: [:ex | done := true]
+		[ | e | e := iter @env0:___nextOrDrained___. e ___requireHashableAsSetElement___. items @env0:add: e]
+			@env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	^ self @env0:withAll: items
 

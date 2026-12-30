@@ -35,6 +35,25 @@ set_iterator >> ___elements: anArray [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+set_iterator >> ___next___: anEndClass [
+	"Return the next item from the set.
+	If there are no further items, raise StopIteration."
+
+	| size item |
+	"CPython raises RuntimeError if the set's size changes mid-iteration."
+	((collection @env0:size) @env0:= (elements @env0:size)) ifFalse: [
+		RuntimeError ___signal___: 'Set changed size during iteration'].
+	size := elements @env0:size.
+	(position @env0:>= size) ifTrue: [
+		anEndClass @env0:___signalEnd___
+	].
+	item := elements @env0:at: (position + 1).
+	position := position + 1.
+	^ item
+
+]
+
 { #category : 'Grail-Initialization' }
 set_iterator >> ___position: anInteger [
 	"Set the current position"
@@ -69,20 +88,9 @@ set_iterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 set_iterator >> __next__ [
-	"Return the next item from the set.
-	If there are no further items, raise StopIteration."
+	"The next item.  See ___next___:."
 
-	| size item |
-	"CPython raises RuntimeError if the set's size changes mid-iteration."
-	((collection @env0:size) @env0:= (elements @env0:size)) ifFalse: [
-		RuntimeError ___signal___: 'Set changed size during iteration'].
-	size := elements @env0:size.
-	(position @env0:>= size) ifTrue: [
-		StopIteration @env0:signal
-	].
-	item := elements @env0:at: (position + 1).
-	position := position + 1.
-	^ item
+	^ self ___next___: StopIteration
 
 ]
 

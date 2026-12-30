@@ -50,6 +50,27 @@ dict_itemiterator >> ___items: itemsArray [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+dict_itemiterator >> ___next___: anEndClass [
+	"Return the next (key, value) pair from the dictionary"
+
+	| size nextItem |
+	((dict @env0:size) @env0:= (items @env0:size)) ifFalse: [
+		RuntimeError ___signal___: 'dictionary changed size during iteration'].
+	(startVersion @env0:notNil @env0:and: [((dict @env0:___version___) @env0:= startVersion) @env0:not]) ifTrue: [
+		RuntimeError ___signal___: 'dictionary changed size during iteration'].
+	size := items @env0:size.
+	position := position @env0:+ 1.
+	
+	(position @env0:> size) ifTrue: [
+		anEndClass @env0:___signalEnd___
+	].
+	
+	nextItem := items @env0:at: position.
+	^ nextItem
+
+]
+
 { #category : 'Grail-Internal' }
 dict_itemiterator >> ___position: anInteger [
 	"Set the current position in the iteration"
@@ -92,22 +113,9 @@ dict_itemiterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 dict_itemiterator >> __next__ [
-	"Return the next (key, value) pair from the dictionary"
+	"The next item.  See ___next___:."
 
-	| size nextItem |
-	((dict @env0:size) @env0:= (items @env0:size)) ifFalse: [
-		RuntimeError ___signal___: 'dictionary changed size during iteration'].
-	(startVersion @env0:notNil @env0:and: [((dict @env0:___version___) @env0:= startVersion) @env0:not]) ifTrue: [
-		RuntimeError ___signal___: 'dictionary changed size during iteration'].
-	size := items @env0:size.
-	position := position @env0:+ 1.
-	
-	(position @env0:> size) ifTrue: [
-		StopIteration @env0:signal
-	].
-	
-	nextItem := items @env0:at: position.
-	^ nextItem
+	^ self ___next___: StopIteration
 
 ]
 

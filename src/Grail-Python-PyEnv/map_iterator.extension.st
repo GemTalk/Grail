@@ -109,8 +109,8 @@ map_iterator >> __next__ [
 		1 @env0:to: sources @env0:size do: [:i |
 			| item stopped |
 			stopped := false.
-			item := [(sources @env0:at: i) __next__]
-				@env0:on: StopIteration do: [:ex |
+			item := [(sources @env0:at: i) @env0:___nextOrDrained___]
+				@env0:on: PythonLoopDrained do: [:ex |
 					stopped := true.
 					ex @env0:return: nil].
 			stopped ifTrue: [

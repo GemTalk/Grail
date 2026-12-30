@@ -3726,7 +3726,7 @@ CharacterCollection >> join: iterable [
 	index := 0.
 	[done] @env0:whileFalse: [
 		[
-			item := iter __next__.
+			item := iter @env0:___nextOrDrained___.
 			first ifFalse: [stream @env0:nextPutAll: self].
 			"A non-str item is CPython's TypeError; handed to the stream it
 			was an uncatchable MessageNotUnderstood (``a SmallInteger does not
@@ -3753,7 +3753,7 @@ CharacterCollection >> join: iterable [
 					stream := WriteStream @env0:on: (Unicode7 ___new___)]
 				ifFalse: [stream @env0:nextPutAll: plain].
 			first := false.
-		] @env0:on: StopIteration do: [:ex | done := true].
+		] @env0:on: PythonLoopDrained do: [:ex | done := true].
 	].
 	"A single exact str joins to itself, separator or not, as CPython answers
 	it (_PyUnicode_JoinArray, Objects/unicodeobject.c:10305-10311)."

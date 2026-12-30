@@ -41,6 +41,33 @@ seq_iterator class >> _new_from: aSource _: idx [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+seq_iterator >> ___next___: anEndClass [
+	"Fetch source[index]; a raised IndexError means the sequence is
+	exhausted (CPython maps it to StopIteration and latches it_seq = NULL).
+	Any OTHER exception from __getitem__ propagates unchanged, matching
+	CPython (e.g. a __getitem__ that raises ValueError)."
+
+	| v |
+	exhausted @env0:ifTrue: [anEndClass @env0:___signalEnd___].
+	"Reverse: walk down to 0 and stop.  There is no IndexError to wait for --
+	index 0 is a valid item -- so the bound is the test."
+	(reverse @env0:== true and: [index @env0:< 0]) @env0:ifTrue: [
+		exhausted := true.
+		anEndClass @env0:___signalEnd___].
+	v := [source __getitem__: index]
+		@env0:on: IndexError
+		do: [:ex | ex @env0:return: #'___seqIterStop___'].
+	(v @env0:== #'___seqIterStop___') @env0:ifTrue: [
+		exhausted := true.
+		anEndClass @env0:___signalEnd___].
+	index := reverse @env0:== true
+		ifTrue: [index @env0:- 1]
+		ifFalse: [index @env0:+ 1].
+	^ v
+
+]
+
 { #category : 'Grail-Private' }
 seq_iterator >> ___setState: aSource _: idx [
 	source := aSource.
@@ -112,28 +139,9 @@ seq_iterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 seq_iterator >> __next__ [
-	"Fetch source[index]; a raised IndexError means the sequence is
-	exhausted (CPython maps it to StopIteration and latches it_seq = NULL).
-	Any OTHER exception from __getitem__ propagates unchanged, matching
-	CPython (e.g. a __getitem__ that raises ValueError)."
+	"The next item.  See ___next___:."
 
-	| v |
-	exhausted @env0:ifTrue: [StopIteration @env0:signal].
-	"Reverse: walk down to 0 and stop.  There is no IndexError to wait for --
-	index 0 is a valid item -- so the bound is the test."
-	(reverse @env0:== true and: [index @env0:< 0]) @env0:ifTrue: [
-		exhausted := true.
-		StopIteration @env0:signal].
-	v := [source __getitem__: index]
-		@env0:on: IndexError
-		do: [:ex | ex @env0:return: #'___seqIterStop___'].
-	(v @env0:== #'___seqIterStop___') @env0:ifTrue: [
-		exhausted := true.
-		StopIteration @env0:signal].
-	index := reverse @env0:== true
-		ifTrue: [index @env0:- 1]
-		ifFalse: [index @env0:+ 1].
-	^ v
+	^ self ___next___: StopIteration
 
 ]
 

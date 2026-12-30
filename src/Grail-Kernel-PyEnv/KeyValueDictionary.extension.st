@@ -46,8 +46,8 @@ KeyValueDictionary class >> ___dictFromkeys___: iterable _: value [
 	iter := iterable __iter__.
 	done := false.
 	[done] @env0:whileFalse: [
-		[result @env1:__setitem__: iter __next__ _: value]
-			@env0:on: StopIteration do: [:ex | done := true]
+		[result @env1:__setitem__: iter @env0:___nextOrDrained___ _: value]
+			@env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	^ result
 
@@ -232,9 +232,9 @@ KeyValueDictionary class >> __new__: source [
 		done := false.
 		[done] @env0:whileFalse: [
 			[
-				k := keysIter __next__.
+				k := keysIter @env0:___nextOrDrained___.
 				result @env0:at: k put: (source __getitem__: k).
-			] @env0:on: StopIteration do: [:ex | done := true].
+			] @env0:on: PythonLoopDrained do: [:ex | done := true].
 		].
 		^ result
 	].
@@ -247,10 +247,10 @@ KeyValueDictionary class >> __new__: source [
 	[done] @env0:whileFalse: [
 		[
 			| pair |
-			pair := dict ___updateSeqPairAt___: idx from: iter __next__.
+			pair := dict ___updateSeqPairAt___: idx from: iter @env0:___nextOrDrained___.
 			result @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2).
 			idx := idx @env0:+ 1
-		] @env0:on: StopIteration do: [:ex | done := true]
+		] @env0:on: PythonLoopDrained do: [:ex | done := true]
 	].
 	^ result
 
@@ -496,9 +496,9 @@ KeyValueDictionary >> ___pyUpdate___: other [
 		keysIter := keysMethod __iter__.
 		done := false.
 		[done] @env0:whileFalse: [
-			[k := keysIter __next__.
+			[k := keysIter @env0:___nextOrDrained___.
 			self @env0:at: k put: (other __getitem__: k)]
-				@env0:on: StopIteration do: [:ex | done := true]].
+				@env0:on: PythonLoopDrained do: [:ex | done := true]].
 		^ None].
 	"Iterable of 2-element pairs, via the __iter__ protocol.  A plain
 	do: here was an uncatchable MNU for d.update(None) / d.update(42)
@@ -512,10 +512,10 @@ KeyValueDictionary >> ___pyUpdate___: other [
 	done := false.
 	[done] @env0:whileFalse: [
 		[| pair |
-		pair := dict ___updateSeqPairAt___: idx from: iter __next__.
+		pair := dict ___updateSeqPairAt___: idx from: iter @env0:___nextOrDrained___.
 		self @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2).
 		idx := idx @env0:+ 1]
-			@env0:on: StopIteration do: [:ex | done := true]].
+			@env0:on: PythonLoopDrained do: [:ex | done := true]].
 	^ None
 
 

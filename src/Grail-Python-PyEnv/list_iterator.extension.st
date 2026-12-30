@@ -31,6 +31,43 @@ list_iterator class >> _new_from: aCollection _: pos _: rev _: exh [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+list_iterator >> ___next___: anEndClass [
+	"Return the next item; StopIteration at the end.  A list_iterator LATCHES
+	exhaustion via a flag (NOT by dropping the collection, which pickling
+	needs): once spent it stays spent, so appending to the list afterwards
+	does not revive it (list_tests test_exhausted_iterator,
+	test_tier2_invalidates_iterator).  Reverse iteration walks the shared
+	collection from the last index down (list_reverseiterator)."
+
+	| item |
+	exhausted ifTrue: [anEndClass @env0:___signalEnd___].
+	reverse
+		ifTrue: [
+			"CPython's listreviter_next yields only while the index is BOTH
+			non-negative AND still inside the shared list.  The upper bound is
+			not redundant: the list can SHRINK under a reverse iterator, and
+			then indexing it is an OffsetError (error 2003) escaping as a
+			Smalltalk error rather than a StopIteration -- ``it = reversed(d);
+			next(it); next(it); d[1:] = []; list(it)'' (test_iterlen
+			TestListReversed test_mutation).  It is the same predicate
+			__length_hint__ uses, so a hint of 0 and an immediate stop always
+			agree."
+			((position @env0:< 0)
+				or: [position @env0:>= (collection @env0:size)]) ifTrue: [
+				exhausted := true. anEndClass @env0:___signalEnd___].
+			item := collection @env0:at: (position @env0:+ 1).
+			position := position @env0:- 1.
+			^ item]
+		ifFalse: [
+			(position @env0:>= (collection @env0:size)) ifTrue: [
+				exhausted := true. anEndClass @env0:___signalEnd___].
+			item := collection @env0:at: (position @env0:+ 1).
+			position := position @env0:+ 1.
+			^ item]
+
+]
+
 { #category : 'Grail-Private' }
 list_iterator >> ___setState: aCollection _: pos _: rev _: exh [
 	"Set the full iterator state (collection, 0-based next index, reverse
@@ -67,38 +104,9 @@ list_iterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 list_iterator >> __next__ [
-	"Return the next item; StopIteration at the end.  A list_iterator LATCHES
-	exhaustion via a flag (NOT by dropping the collection, which pickling
-	needs): once spent it stays spent, so appending to the list afterwards
-	does not revive it (list_tests test_exhausted_iterator,
-	test_tier2_invalidates_iterator).  Reverse iteration walks the shared
-	collection from the last index down (list_reverseiterator)."
+	"The next item.  See ___next___:."
 
-	| item |
-	exhausted ifTrue: [StopIteration @env0:signal].
-	reverse
-		ifTrue: [
-			"CPython's listreviter_next yields only while the index is BOTH
-			non-negative AND still inside the shared list.  The upper bound is
-			not redundant: the list can SHRINK under a reverse iterator, and
-			then indexing it is an OffsetError (error 2003) escaping as a
-			Smalltalk error rather than a StopIteration -- ``it = reversed(d);
-			next(it); next(it); d[1:] = []; list(it)'' (test_iterlen
-			TestListReversed test_mutation).  It is the same predicate
-			__length_hint__ uses, so a hint of 0 and an immediate stop always
-			agree."
-			((position @env0:< 0)
-				or: [position @env0:>= (collection @env0:size)]) ifTrue: [
-				exhausted := true. StopIteration @env0:signal].
-			item := collection @env0:at: (position @env0:+ 1).
-			position := position @env0:- 1.
-			^ item]
-		ifFalse: [
-			(position @env0:>= (collection @env0:size)) ifTrue: [
-				exhausted := true. StopIteration @env0:signal].
-			item := collection @env0:at: (position @env0:+ 1).
-			position := position @env0:+ 1.
-			^ item]
+	^ self ___next___: StopIteration
 
 ]
 

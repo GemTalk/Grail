@@ -17,3 +17,11 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+str_iterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___."
+
+	^ self @env1:___next___: PythonLoopDrained
+
+]
