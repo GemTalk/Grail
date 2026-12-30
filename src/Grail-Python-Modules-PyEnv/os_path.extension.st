@@ -162,6 +162,21 @@ os_path >> ___leavesToPosixpath___: aPath [
 ]
 
 { #category : 'Grail-Path Manipulation' }
+os_path >> ___osGetcwdIsReplaced___ [
+	"Whether a program has put a function of its own in place of os.getcwd, as
+	test_posixpath's test_relpath does.  posixpath.py's abspath calls os.getcwd
+	and so meets it; the port asks posix, which is another module."
+
+	| module value |
+	module := importlib ___registeredModule___: 'os' ifAbsent: [^ false].
+	value := module @env0:dynamicInstVarAt: #getcwd.
+	^ ((value isKindOf: BoundMethod)
+		and: [value @env0:receiver == (os instance)
+		and: [value @env0:selector == #getcwd]]) not
+
+]
+
+{ #category : 'Grail-Path Manipulation' }
 os_path >> ___plainPathString___: aPath [
 	"aPath reduced by os.fspath, when the result is a plain Smalltalk string the
 	ports here can scan; nil for bytes or a str holding lone surrogates, both of
@@ -365,6 +380,8 @@ os_path >> abspath: path [
 	(self ___leavesToPosixpath___: ((os instance) fspath: path))
 		ifTrue: [^ self ___posixpath___: #abspath with: { path }].
 	(self isabs: path) ifTrue: [^ self normpath: path].
+	self ___osGetcwdIsReplaced___
+		ifTrue: [^ self ___posixpath___: #abspath with: { path }].
 	^ self normpath: (self join: (os instance) getcwd _: path)
 
 ]

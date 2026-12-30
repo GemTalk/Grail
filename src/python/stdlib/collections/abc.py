@@ -1005,8 +1005,9 @@ def _register_environ():
     # CPython's os._Environ SUBCLASSES MutableMapping.  Grail's is a Smalltalk
     # class (os.gs) that implements the protocol itself, so it is registered,
     # and isinstance(os.environ, Mapping) answers True as it does there.
-    import os
-    MutableMapping.register(os._Environ)
+    # From posix, because os imports this module.
+    import posix
+    MutableMapping.register(posix._Environ)
 
 
 _register_environ()

@@ -95,7 +95,7 @@ MetaPathFindersTestCase >> testFinderServesModulesGrailDoesNotOwn [
 { #category : 'Grail-Tests' }
 MetaPathFindersTestCase >> testGrailOwnStdlibIsNotShadowable [
 	"The protection, stated as a test: a finder inserted at sys.meta_path[0]
-	claiming ``traceback'' (a module Grail SHIPS) or ``os'' (a Smalltalk-native
+	claiming ``traceback'' (a module Grail SHIPS) or ``posix'' (a Smalltalk-native
 	one) loses, with the sys.modules cache emptied first so the cache is not
 	what is being measured.  CPython disagrees on both -- see the class comment."
 

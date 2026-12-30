@@ -228,12 +228,12 @@ StdlibLongTailTestCase >> testGetproxiesEnvironmentSeesAnInheritedProxyVariable 
 
 	| temps saved seen |
 	temps := SessionTemps current.
-	saved := temps at: #'___GrailOsEnviron___' ifAbsent: [nil].
+	saved := temps at: #'___GrailOsEnvironKnown___' ifAbsent: [nil].
 	System gemEnvironmentVariable: 'ftp_proxy' put: 'http://seeded:1'.
 	System gemEnvironmentVariable: 'zope_proxy' put: 'http://unseeded:1'.
-	"Drop the memoised view so the seed scan runs again against the environment
+	"Drop the names it knows so the seed scan runs again against the environment
 	 as it now stands."
-	temps removeKey: #'___GrailOsEnviron___' ifAbsent: [].
+	temps removeKey: #'___GrailOsEnvironKnown___' ifAbsent: [].
 	seen := [ self eval: 'from urllib.request import getproxies_environment
 _p = getproxies_environment()
 (_p.get("ftp"), _p.get("zope"))' ]
@@ -241,8 +241,8 @@ _p = getproxies_environment()
 			System gemEnvironmentVariable: 'ftp_proxy' put: nil.
 			System gemEnvironmentVariable: 'zope_proxy' put: nil.
 			saved == nil
-				ifTrue: [ temps removeKey: #'___GrailOsEnviron___' ifAbsent: [] ]
-				ifFalse: [ temps at: #'___GrailOsEnviron___' put: saved ] ].
+				ifTrue: [ temps removeKey: #'___GrailOsEnvironKnown___' ifAbsent: [] ]
+				ifFalse: [ temps at: #'___GrailOsEnvironKnown___' put: saved ] ].
 	self assert: (seen @env1:__getitem__: 0) equals: 'http://seeded:1'.
 	self assert: (seen @env1:__getitem__: 1) == None
 
