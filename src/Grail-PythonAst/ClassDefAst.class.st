@@ -1745,8 +1745,8 @@ ClassDefAst >> ___decoratedPropertyNames___ [
 
 	Conservative by construction, because every property NOT listed keeps the
 	pair it had: exactly one @property getter, at most one setter and one
-	deleter, each with its property form OUTERMOST, all instance-side and
-	fixed-arity, no other def sharing the name, and at least one accessor
+	deleter, each with its property form OUTERMOST, all instance-side, no
+	other def sharing the name, and at least one accessor
 	carrying a wrapping decorator."
 
 	| getters setters deleters wrapped excluded answer |
@@ -1756,8 +1756,7 @@ ClassDefAst >> ___decoratedPropertyNames___ [
 		n := def ___mangledName___ asSymbol.
 		kind := def ___propertyAccessorKind___.
 		(kind isNil or: [kind == #other
-			or: [def ___decoratorBaseIsClassSide___
-			or: [def compilesAsVarargs]]])
+			or: [def ___decoratorBaseIsClassSide___]])
 			ifTrue: [excluded add: n]
 			ifFalse: [
 				| tally |
@@ -5837,6 +5836,23 @@ ClassDefAst >> ___isMarkedByCompiledAccessor___: aDef [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___isPackedPropertyGetter___: aDef [
+	"Is aDef a property's getter that compiles in the packed form, because it
+	has a default, *args, **kw or a keyword-only parameter?
+
+	A property is read by performing its getter's plain selector, ``x''.  Such
+	a getter has only ``_x:kw:'', which is what an ordinary method with a
+	default has, so the read answered a bound method (#3593).  It compiles as
+	``____propGetter_x:kw:'' and the class body adds the ``x'' that runs it
+	(___packedPropertyGetterSourceFor___:).  Not for a DECORATED property, which
+	is an object in the class holder and must have no ``x''."
+
+	^ aDef ___isPackedPropertyGetter___
+		and: [(self ___decoratedPropertyNames___ includes: aDef ___mangledName___ asSymbol) not]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isProtocolDunderAttr___: aName [
 	"See the class-side method, which NameAst asks too."
@@ -5895,12 +5911,15 @@ ClassDefAst >> ___isRedirectedAccessor___: aDef [
 	    apart (___propertySetterStubSourceFor___:); over any other object the
 	    accessor is an ordinary decorator's argument and ``x:'' stays free.
 	  * The GETTER of a DECORATED property, for the same reason: ``self.x()'' in
-	    a subclass ran it, undecorated, and answered its value uncalled."
+	    a subclass ran it, undecorated, and answered its value uncalled.
+	  * A GETTER with a parameter to fill in: see
+	    ___isPackedPropertyGetter___:."
 
 	^ aDef isDeleterDecorated
 		or: [aDef isSetterDecorated
 		or: [aDef ___propertyAccessorKind___ == #getter
-			and: [self ___decoratedPropertyNames___ includes: aDef ___mangledName___ asSymbol]]]
+			and: [(self ___decoratedPropertyNames___ includes: aDef ___mangledName___ asSymbol)
+				or: [self ___isPackedPropertyGetter___: aDef]]]]
 
 ]
 
@@ -6320,6 +6339,17 @@ ClassDefAst >> ___noteNamesIn___: aScope [
 	aScope visit: bases.
 	aScope visit: keywords.
 	(aScope classScope: name) visit: body
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___packedPropertyGetterSourceFor___: aDef [
+	"Source of the plain getter ``x'' of a property whose getter compiles in
+	the packed form (___isPackedPropertyGetter___:).  It passes no argument, so
+	the def fills in its defaults, as CPython's call of fget(obj) does."
+
+	^ aDef ___mangledName___ asString , (String with: Character lf)
+		, '	^ self _' , (self ___redirectedAccessorNameFor___: aDef) , ': { } kw: nil'
 
 ]
 
@@ -9202,6 +9232,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								fixedArityForwarderSources
 									add: (def fixedAritySelectorFor: n)
 										-> (def generateInstanceFixedArityForwarderSource: n)]].
+						"The plain getter of a property whose own compiles packed."
+						(self ___isPackedPropertyGetter___: def) ifTrue: [
+							methodSources add: { def ___mangledName___ asString.
+								self ___packedPropertyGetterSourceFor___: def. nil }].
 						"A ``@bigmemtest''-family method was normalised to the
 						varargs form (a dry-run ``size'' default injected above),
 						which hides it from dir()-based test discovery.  Emit a

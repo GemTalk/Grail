@@ -3107,11 +3107,20 @@ importlib class >> ___codeFilenameOf___: aFile [
 	writes it (___backslashReplaced___), while __file__ keeps the str
 	os.fsdecode gave.  Everything that finds a module by matching a frame's
 	filename against __file__ compares through this, so the two meet; sending
-	such a __file__ asString raises instead."
+	such a __file__ asString raises instead.
 
-	^ (aFile isKindOf: PyStrSurrogate)
-		ifTrue: [aFile ___backslashReplaced___]
-		ifFalse: [aFile]
+	The str is remembered for its code form, so that Python reads it back as
+	co_filename (___pythonFilenameOf___:).  Every path becomes a code form
+	here, the loader's included, so a module loaded in this session has been
+	through."
+
+	| code |
+	(aFile isKindOf: PyStrSurrogate) ifFalse: [^ aFile].
+	code := aFile ___backslashReplaced___.
+	(SessionTemps current at: #'___grailSurrogateFilenames___' ifAbsent: [
+		SessionTemps current at: #'___grailSurrogateFilenames___' put: Dictionary new])
+			at: code asString put: aFile.
+	^ code
 
 ]
 
@@ -14079,6 +14088,25 @@ importlib class >> ___pythonBasesOf___: aClass [
 	| entry |
 	entry := self ___miRegistry___ at: aClass otherwise: nil.
 	^ entry ifNil: [nil] ifNotNil: [entry at: 1]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___pythonFilenameOf___: aCodeFilename [
+	"The str Python sees for aCodeFilename, a filename as compiled into code:
+	the __file__ of the module, where that holds surrogate escapes and so could
+	not be compiled in (___codeFilenameOf___:, #3553).  Any other filename is
+	its own answer.
+
+	A file really named with the text ``\udcff'' has the same code form as one
+	named with the byte.  It is misread only in a session that has loaded
+	both."
+
+	| known |
+	known := SessionTemps current at: #'___grailSurrogateFilenames___' otherwise: nil.
+	known isNil ifTrue: [^ aCodeFilename].
+	(aCodeFilename isKindOf: CharacterCollection) ifFalse: [^ aCodeFilename].
+	^ known at: aCodeFilename asString otherwise: aCodeFilename
 
 ]
 
