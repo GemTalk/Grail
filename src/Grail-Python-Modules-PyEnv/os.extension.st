@@ -228,6 +228,7 @@ os class >> ___fdCallouts [
 					#lchflags #int32 #(#ptr #uint32)
 					#lchmod #int32 #(#ptr #uint32)
 					#mknod #int32 #(#ptr #uint32 #int32)
+					#select #int32 #(#int32 #ptr #ptr #ptr #ptr)
 					#statfs #int32 #(#ptr #ptr))]
 				ifFalse: [#(
 					#fchmodat #int32 #(#int32 #ptr #uint32 #int32)
@@ -1582,6 +1583,14 @@ os >> ___isLink___: aPath [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___isNamedPipe___: aGsFileStat [
+	"S_ISFIFO."
+
+	^ (aGsFileStat @env0:mode @env0:bitAnd: 8r170000) @env0:= 8r010000
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___isoUtcFromEpochSeconds___: secs [
 	"NOT CALLED any more: os.utime uses utimes(2) through libc.  Kept because an
@@ -1665,9 +1674,34 @@ os >> ___isReady___: n for: events [
 	pollfd @env0:int32At: 0 put: n.
 	pollfd @env0:int16At: 4 put: events.
 	pollfd @env0:int16At: 6 put: 0.
+	"Darwin's poll(2) never says that the last writer of a NAMED pipe has gone,
+	so a read would wait for ever at the end of the file.  Its select(2) does."
+	(self @env0:class ___isDarwin and: [n @env0:< 1024]) ifTrue: [
+		^ self ___isSelected___: n for: events].
 	^ (self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
 		"EINTR: ask again."
 		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:~= 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___isSelected___: n for: events [
+	"___isReady___:for: by select(2).  An fd_set is 1,024 bits."
+
+	| set timeout |
+	set := CByteArray @env0:gcMalloc: 128.
+	set @env0:memset: 0 from: 0 to: 127.
+	set @env0:uint8At: n @env0:// 8 put: (1 @env0:bitShift: n @env0:\\ 8).
+	timeout := CByteArray @env0:gcMalloc: 16.
+	timeout @env0:memset: 0 from: 0 to: 15.
+	^ (self ___libc: #select
+		with: { n @env0:+ 1.
+			events @env0:= 1 ifTrue: [set] ifFalse: [nil].
+			events @env0:= 1 ifTrue: [nil] ifFalse: [set].
+			nil. timeout }
+		ifFail: [:errno |
+			"EINTR: ask again."
+			errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:~= 0
 
 ]
 
@@ -1921,6 +1955,38 @@ os >> ___onlyArgument___: aName in: positional kw: kwargs for: aFunctionName [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___openNamedPipe___: aPath flags: flags mode: mode [
+	"os.open of a named pipe.  open(2) waits until the pipe has its other end,
+	and waiting in it stops every Python thread, the one about to open that end
+	included (___awaitPipe___:for: says why).
+
+	So a writer asks without waiting -- the answer is ENXIO, 6, until there is a
+	reader -- and lets the others run between the asks.  Nothing says whether a
+	pipe has a WRITER, so a reader is answered at once, where CPython's waits
+	for one, and its first read does the waiting."
+
+	| bytes fd pause |
+	bytes := self ___cPathFor: aPath.
+	pause := 1.
+	[
+		fd := self ___libc: #open
+			with: { bytes. flags @env0:bitOr: self ___nonblockFlag___. #'int32'. mode }
+			ifFail: [:errno |
+				errno @env0:= 6
+					ifTrue: [nil]
+					ifFalse: [^ self ___signalErrno: errno filename: (self ___fsPath___: aPath)]].
+		fd == nil
+	] @env0:whileTrue: [
+		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		pause := (pause @env0:* 2) @env0:min: 8].
+	self @env0:class ___openFds @env0:add: fd.
+	self @env0:class ___pipeFds @env0:add: fd.
+	self set_blocking: fd _: true.
+	^ fd
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___ownerId___: anObject named: aName [
 	"anObject as the uid_t or gid_t a system call takes, converted as
@@ -2005,6 +2071,18 @@ os >> ___pathNeedsLibc___: aPath [
 	size @env0:> 1023 ifTrue: [^ true].
 	(self ___isAbsolutePath___: aPath) ifTrue: [^ false].
 	^ ((self ___cwdByteSize___ @env0:+ size) @env0:+ 1) @env0:> 1023
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___pathNeedsOsOpen___: aPath [
+	"Must aPath be opened with open(2) itself: it is one GsFile cannot take
+	(___pathNeedsLibc___:), or a named pipe, which GsFile would wait for?"
+
+	| stat |
+	(self ___pathNeedsLibc___: aPath) ifTrue: [^ true].
+	stat := self ___statOrNil___: aPath lstat: false.
+	^ stat ~~ nil and: [self ___isNamedPipe___: stat]
 
 ]
 
@@ -2628,6 +2706,19 @@ os >> ___waitsOnPipe___: n for: events [
 	(flags @env0:bitAnd: self ___nonblockFlag___) @env0:= 0 ifFalse: [^ false].
 	"O_ACCMODE is 3, O_RDONLY 0 and O_WRONLY 1."
 	^ (flags @env0:bitAnd: 3) @env0:= (events @env0:= 1 ifTrue: [0] ifFalse: [1])
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___waitsToOpen___: aPath flags: flags [
+	"Would open(2) wait for another program or thread: is aPath a named pipe,
+	opened to read or to write only, in blocking mode?"
+
+	| stat |
+	(flags @env0:bitAnd: 3) @env0:= 2 ifTrue: [^ false].
+	(flags @env0:bitAnd: self ___nonblockFlag___) @env0:= 0 ifFalse: [^ false].
+	stat := self ___statOrNil___: aPath lstat: false.
+	^ stat ~~ nil and: [self ___isNamedPipe___: stat]
 
 ]
 
@@ -3377,6 +3468,11 @@ os >> _open: positional kw: kwargs [
 	descriptor (PEP 446): os.get_inheritable answers False for it, and
 	os.set_inheritable(fd, True) is how a caller hands one to a child."
 	flags := flags @env0:bitOr: (self @env0:class ___openFlags @env0:at: #O_CLOEXEC).
+	path := self ___fsPath___: path.
+	"This refuses what is no path."
+	self ___cPathFor: path.
+	(self ___waitsToOpen___: path flags: flags) ifTrue: [
+		^ self ___openNamedPipe___: path flags: flags mode: mode].
 	fd := self ___libc: #open
 		with: { self ___cPathFor: path. flags. #'int32'. mode }
 		ifFail: [:errno | ^ self ___signalErrno: errno filename: (self ___fsPath___: path)].

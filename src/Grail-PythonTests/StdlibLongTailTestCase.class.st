@@ -387,16 +387,20 @@ StdlibLongTailTestCase >> testMaketransTwoArgumentForm [
 
 { #category : 'Grail-Tests - os' }
 StdlibLongTailTestCase >> testOsSupportsSetsListOnlyWhatGrailServes [
-	"The HONEST answer, not a placeholder: os.stat and os.pathconf are the Grail
-	os functions that take a file descriptor, and none takes a dir_fd.  filelock probes
-	``os.utime in os.supports_fd'' at import time, and a no both lets it import
-	AND steers it onto the path-based branch, which is the branch Grail can
-	serve."
+	"The HONEST answer, not a placeholder: these are the Grail os functions that
+	take a file descriptor or follow_symlinks=False, and none takes a dir_fd.
+	filelock probes ``os.utime in os.supports_fd'' at import time, and a no both
+	lets it import AND steers it onto the path-based branch, which is the branch
+	Grail can serve.  macOS alone has chflags and lchmod."
 
 	| result |
-	result := self eval: 'import os
-(os.supports_fd == {os.stat, os.pathconf} and len(os.supports_dir_fd) == 0
- and len(os.supports_follow_symlinks) == 0
+	result := self eval: 'import os, sys
+follow = {os.chown, os.link}
+if sys.platform == "darwin":
+    follow |= {os.chflags, os.chmod}
+(os.supports_fd == {os.chdir, os.chmod, os.chown, os.pathconf, os.stat, os.statvfs, os.truncate}
+ and len(os.supports_dir_fd) == 0
+ and os.supports_follow_symlinks == follow
  and len(os.supports_effective_ids) == 0)'.
 	self assert: result
 
