@@ -3411,7 +3411,11 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	raises at the first token it cannot take.  So when the whole parse
 	fails, the expression is the longest run of tokens from anIndex, up to
 	and including the one the parse failed at, that parses whole: in
-	``f(a b +)'' it is ``b'', and the hint runs from ``a'' to ``b'' (#3217)."
+	``f(a b +)'' it is ``b'', and the hint runs from ``a'' to ``b'' (#3217).
+
+	An expression takes no walrus, whatever the bracket around it allows, so
+	a ``:='' after it is left alone (#leave): the hint in ``[a b := 1]'' ends
+	at ``b''.  A bracket inside it still allows its own (#3557)."
 
 	| saved savedReads savedEnd |
 	saved := position.
@@ -3419,14 +3423,14 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	savedEnd := primaryEnd.
 	position := anIndex.
 	walrusRefusalReads := false.
-	^ [[self parseExpression. self lastToken]
+	^ [[self ___withWalrus___: #leave do: [self parseExpression]. self lastToken]
 		on: SyntaxError do: [:ex |
 			| stop |
 			stop := (self ___tokenIndexOfError___: ex) + 1.
 			ex return: (self ___lookAheadAt___: anIndex do: [
 				walrusRefusalReads := false.
 				self ___endOfLongestRunFrom___: anIndex before: stop parsing: [
-					self parseExpression]])]]
+					self ___withWalrus___: #leave do: [self parseExpression]]])]]
 		ensure: [position := saved. walrusRefusalReads := savedReads. primaryEnd := savedEnd]
 
 ]
