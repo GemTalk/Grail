@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
 | P3 | 52 | 3 | 1 | 56 |
-| P4 | 62 | 13 | 0 | 75 |
-| **In-scope** | **234** | **20** | **1** | **255** |
+| P4 | 68 | 7 | 0 | 75 |
+| **In-scope** | **240** | **14** | **1** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **254 are wired into the harness** (P1 90 · P2 34 · P3 55 · P4 75) and **234 of those score OK**.
+Of the 255 in-scope modules, **254 are wired into the harness** (P1 90 · P2 34 · P3 55 · P4 75) and **240 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -143,10 +143,10 @@ keeps it current:
 |------|-----------:|------:|--------:|--------:|----------:|
 | P1 | 90 | 4748 | 533 | 4213 | 11% |
 | P2 | 58 | 5703 | 728 | 4973 | 13% |
-| P3 | 54 | 9735 | 1383 | 8351 | 14% |
-| P4 | 91 | 9829 | 1212 | 8610 | 12% |
+| P3 | 55 | 9786 | 1370 | 8415 | 14% |
+| P4 | 92 | 10011 | 1271 | 8726 | 13% |
 | other | 24 | 1199 | 285 | 914 | 24% |
-| **all** | **317** | **31214** | **4141** | **27061** | **13%** |
+| **all** | **319** | **31447** | **4187** | **27241** | **13%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_sys` 64 of 97 · `test_stat` 15 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 162 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
 <!-- /test-tally -->
@@ -354,9 +354,9 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
 | ❗ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ✅ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
-| ✅ | `test_json` | json package (vendored) — pure-Python. |
+| ❗ | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
-| ❗ | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
+| ✅ | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
 | ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 | ✅ | `test_optparse` | optparse — pure (legacy CLI). |
@@ -433,7 +433,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_poplib` | poplib — POP3 client (net stack). |
 | ✅ | `test_pulldom` | xml.dom.pulldom (vendored xml). |
 | ✅ | `test_pyclbr` | pyclbr — Python class browser (source parsing tool). *(edge — see below)* |
-| ❗ | `test_pydoc` | pydoc — introspection + doc HTTP server. *(edge — see below)* |
+| ✅ | `test_pydoc` | pydoc — introspection + doc HTTP server. *(edge — see below)* |
 | ✅ | `test_pyexpat` | pyexpat — C expat XML parser (needed under xml.etree). *(edge — see below)* |
 | ✅ | `test_quopri` | quopri — quoted-printable (email encoding). |
 | ✅ | `test_robotparser` | robotparser — robots.txt (pure, web stack). |
@@ -441,19 +441,19 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
 | ✅ | `test_smtplib` | smtplib — SMTP client (net stack). |
-| ❗ | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
+| ✅ | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
 | ❗ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
-| ❗ | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
+| ✅ | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
 | ✅ | `test_ssl` | ssl — C/OpenSSL TLS; needed by the secure net stack. *(edge — see below)* |
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
-| ❗ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
+| ✅ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
 | ✅ | `test_urllib` | urllib (vendored) — web stack. |
 | ✅ | `test_urllib2` | urllib.request — web stack. |
 | ✅ | `test_urllib2_localnet` | urllib against a local server (needs a running server). *(edge — see below)* |
-| ❗ | `test_urllib2net` | urllib against the live internet (needs real network). *(edge — see below)* |
+| ✅ | `test_urllib2net` | urllib against the live internet (needs real network). *(edge — see below)* |
 | ✅ | `test_urllib_response` | urllib response objects — web stack. |
-| ❗ | `test_urllibnet` | urllib against the live internet (needs real network). *(edge — see below)* |
+| ✅ | `test_urllibnet` | urllib against the live internet (needs real network). *(edge — see below)* |
 | ✅ | `test_urlparse` | urllib.parse — pure URL parsing (web stack). |
 | ✅ | `test_uuid` | uuid — pure (some OS node-id lookups optional). |
 | ✅ | `test_wave` | wave — pure WAV container parsing (audio format). *(edge — see below)* |
@@ -848,7 +848,7 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**20 of the 317 rows on the committed board are not OK.**
+**16 of the 319 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
@@ -856,22 +856,16 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_module` FAIL, 39 tests: 1 failed, 0 errors, 1 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 - `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 459 skipped
-- `test.test_timeout` SKIP, 14 tests: 0 failed, 0 errors, 14 skipped
-- `test.test_socketserver` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
-- `test.test_urllib2net` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
-- `test.test_urllibnet` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
-- `test.test_smtpnet` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
+- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 458 skipped
 - `test.test_codecmaps_cn` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
 - `test.test_codecmaps_hk` SKIP, 3 tests: 0 failed, 0 errors, 3 skipped
 - `test.test_codecmaps_jp` SKIP, 15 tests: 0 failed, 0 errors, 15 skipped
 - `test.test_codecmaps_kr` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_pydoc` ERROR, 121 tests: 0 failed, 1 errors, 18 skipped
 - `test.test_inspect` FAIL, 363 tests: 1 failed, 0 errors, 53 skipped
 - `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
-
-Wired, but not on the board until the next nightly measures them: `test_import`, `test_logging`.
+- `test.test_json` CRASH, 0 tests: 0 failed, 0 errors, 0 skipped
+- `test.test_import` ERROR, 119 tests: 5 failed, 3 errors, 61 skipped
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
