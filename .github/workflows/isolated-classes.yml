@@ -29,9 +29,14 @@ on:
         description: "Space-separated test classes to run INSTEAD of all of them (e.g. 'NumbersTestCase'), on one runner"
         type: string
         default: ""
+      arm:
+        description: "Codegen arm.  text (GRAIL_IR_CODEGEN=0) is the one a PR's own checks do not run; the merge queue does."
+        type: choice
+        options: [ir, text]
+        default: ir
 
 concurrency:
-  group: isolated-classes-${{ github.ref }}
+  group: isolated-classes-${{ github.ref }}-${{ inputs.arm || 'ir' }}
   cancel-in-progress: true
 
 permissions:
@@ -95,6 +100,7 @@ jobs:
             GRAIL_ISOLATED_PARTITION="${{ matrix.partition }}" \
             GRAIL_ISOLATED_JOBS=4 \
             CLASSES="$CLASSES" \
+            GRAIL_IR_CODEGEN="${{ inputs.arm == 'text' && '0' || '' }}" \
             bash -ex -c '
               export PATH="$GEMSTONE/bin:$PATH"
               export GEMSTONE_GLOBAL_DIR="$GITHUB_WORKSPACE/testing"

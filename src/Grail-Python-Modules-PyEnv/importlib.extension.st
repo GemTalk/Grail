@@ -878,6 +878,70 @@ importlib class >> ___loadDynamic___: aName _: aPath [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___loadedModuleFor___: args [
+	"What an import statement answers when its module is loaded already, or nil
+	for ___import__:kw: to do the import.  args is what the statement compiles
+	to: { 'a.b' }, or { 'a.b'. nil. nil. { 'x' }. 0 } for ``from a.b import x''.
+
+	An import inside a function runs on every call.  The whole of
+	___import__:kw: cost about 5 us of it, nearly all to find out that there
+	was nothing to do (#3378).
+
+	A module body that is running records what it imports, here as there
+	(___noteImport___:fromlist:).
+
+	nil, for the long way round, whenever there may be something to do:
+	  - the entry is missing, stale, or None, which halts the import;
+	  - ``from PKG import x'' where x may be a submodule to load.  There is
+	    nothing to load when the package's x is a value that is not a module,
+	    or is the submodule sys.modules holds."
+
+	| modName size found fromlist attr bound dot top |
+	size := args @env0:size.
+	(size @env0:= 1 or: [size @env0:= 5]) ifFalse: [^ nil].
+	modName := args @env0:at: 1.
+	((modName @env0:class == Unicode7 or: [modName @env0:class == String])
+		and: [modName @env0:size @env0:> 0]) ifFalse: [^ nil].
+	attr := nil.
+	size @env0:= 5 ifTrue: [
+		((args @env0:at: 5) == 0 and: [(args @env0:at: 2) == nil]) ifFalse: [^ nil].
+		fromlist := args @env0:at: 4.
+		(fromlist @env0:class == Array and: [fromlist @env0:size @env0:= 1])
+			ifFalse: [^ nil].
+		attr := fromlist @env0:at: 1.
+		(attr @env0:class == Unicode7 or: [attr @env0:class == String])
+			ifFalse: [^ nil]].
+	found := self ___registeredModule___: modName ifAbsent: [nil].
+	(found == nil or: [found == None]) ifTrue: [^ nil].
+	attr == nil ifFalse: [
+		(found @env0:isKindOf: module) ifFalse: [^ nil].
+		found @env0:class == os ifTrue: [found ___registerPathModule___].
+		(self ___isPackageForFromlist___: found) ifTrue: [
+			(attr @env0:size @env0:= 0 or: [attr @env0:size @env0:> 1024])
+				ifTrue: [^ nil].
+			bound := found @env0:dynamicInstVarAt: attr @env0:asSymbol.
+			bound == nil ifTrue: [^ nil].
+			((bound @env0:isKindOf: module)
+				and: [(self ___registeredModule___: (modName @env0:, '.') @env0:, attr
+					ifAbsent: [nil]) ~~ bound])
+						ifTrue: [^ nil]].
+		self @env0:___noteImport___: modName fromlist: fromlist.
+		^ found].
+	found @env0:class == os ifTrue: [found ___registerPathModule___].
+	dot := modName @env0:indexOf: $. .
+	top := found.
+	"``import a.b'' answers a."
+	dot @env0:= 0 ifFalse: [
+		dot @env0:= 1 ifTrue: [^ nil].
+		top := self ___registeredModule___: (modName @env0:copyFrom: 1 to: dot @env0:- 1)
+			ifAbsent: [nil].
+		(top == nil or: [top == None]) ifTrue: [^ nil]].
+	self @env0:___noteImport___: modName fromlist: nil.
+	^ top
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___loadedParentOf___: aName [
 	"The parent module of a dotted name if it is loaded, else nil -- nil also

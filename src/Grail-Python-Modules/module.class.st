@@ -1055,6 +1055,34 @@ module >> ___moduleDefaultAt: aSymbol compute: aBlock [
 
 ]
 
+{ #category : 'Grail-Module Defaults' }
+module >> ___moduleDefaultAt: aSymbol of: aName compute: aBlock [
+	"What a call to the module-level function aName binds for an omitted
+	parameter: the value memoised under aSymbol (___moduleDefaultAt:compute:).
+
+	A session that BINDS the module has not run the def statement, so its
+	first call finds nothing.  It runs the def statement's recorded block
+	then, which computes every default of aName at MODULE scope and memoises
+	it.  aBlock, the same expression written inside the function's method, is
+	the last resort: there a default naming a builtin class the def also binds
+	(``def f(x, str=str)'') reads the method's own empty temp and answered nil.
+	json.encoder's _make_iterencode takes ``str=str'', so in a text-compiled
+	deployment its first call raised ``isinstance() arg 2 must be a type''.
+
+	When the block raises -- one default may name a global since deleted -- the
+	other parameters still have their own expression."
+
+	| inner block |
+	inner := module ___moduleDefaultsTable___ at: self otherwise: nil.
+	inner ifNotNil: [
+		(inner at: aSymbol otherwise: nil) ifNotNil: [:v | ^ v]].
+	block := self ___functionDefaultsBlockFor___: aName.
+	block ifNotNil: [
+		[block value] on: Exception do: [:ex | ex return: nil]].
+	^ self ___moduleDefaultAt: aSymbol compute: aBlock
+
+]
+
 { #category : 'Grail-Session Globals' }
 module >> ___noteRebuildBound___: aSymbol [
 	"A store into this module while a rebuild in place is noting its body's

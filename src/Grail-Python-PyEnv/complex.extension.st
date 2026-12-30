@@ -338,14 +338,12 @@ complex class >> __new__: r [
 	"complex(x) -- the CONVERSION form: a string is parsed, anything else is
 	converted through __complex__, then __float__, then __index__.
 
-	The isBehavior branch keeps the object.__new__(cls) protocol (copy/pickle)
-	working; without it the call fell through to the inherited object.__new__:
-	(whose argument is a CLASS) and sent #new to the number, so complex(10**23)
-	died with 'LargeInteger does not understand #new' (test_fractions
-	testBigComplexComparisons)."
+	A class is neither.  ``complex.__new__(cls)'' does not come here (Object
+	class >> ___staticNewOf___:)."
 
 	| c f |
-	(r @env0:isBehavior) ifTrue: [^ r @env0:new].
+	(r @env0:isBehavior) ifTrue: [
+		^ TypeError ___signal___: 'complex() argument must be a string or a number, not type'].
 	"Only an EXACT complex is answered unchanged.  A SUBCLASS instance used to
 	take this branch too, so ``complex(ComplexSubclass(x, y))'' handed back the
 	ComplexSubclass -- CPython narrows it (test_constructor_special_numbers

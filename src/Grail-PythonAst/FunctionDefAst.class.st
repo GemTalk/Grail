@@ -966,6 +966,22 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___emitDefSiteDefaultFor___: aParamName node: aDefaultNode on: aStream [
+	"One default of a module-level def as its def statement evaluates it
+	(___emitModuleDefaultsBlockOn___:): ``(self @env0:___moduleDefaultAt:
+	#'<key>' compute: [expr])''.  Written in the module body, where none of
+	the def's own names is a temp."
+
+	aStream
+		nextPutAll: '(self @env0:___moduleDefaultAt: #''';
+		nextPutAll: (self ___moduleDefaultKeyFor___: aParamName);
+		nextPutAll: ''' compute: ['.
+	aDefaultNode printSmalltalkOn: aStream.
+	aStream nextPutAll: '])'
+
+]
+
 { #category : 'Grail-Annotations' }
 FunctionDefAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 	"Nothing records a def's own annotations: an annotation on a local
@@ -2861,8 +2877,8 @@ FunctionDefAst >> ___emitModuleDefaultsBlockOn___: aStream [
 	for ``f.__defaults__'' / ``f.__kwdefaults__'' and inspect.signature (module
 	>> ___setFunctionDefaults___:block:).
 
-	Each value is emitDefTimeDefaultFor:node:on:'s, keyed exactly as the
-	method's own binding keys it -- the TRANSPORT name for a positional
+	Each value is ___emitDefSiteDefaultFor___:node:on:'s, keyed exactly as the
+	method's own binding (emitDefTimeDefaultFor:node:on:) keys it -- the TRANSPORT name for a positional
 	parameter, the Python name for a keyword-only one, as the two bindings
 	spell them -- so the block and a call share one memo entry and see one
 	object.  A module function compiles to a method, so it has no def-time
@@ -2893,13 +2909,13 @@ FunctionDefAst >> ___emitModuleDefaultsBlockOn___: aStream [
 	pos doWithIndex: [:pair :i |
 		i > 1 ifTrue: [aStream nextPut: $.].
 		aStream space.
-		self emitDefTimeDefaultFor: (self transportParamName: (pair at: 1))
+		self ___emitDefSiteDefaultFor___: (self transportParamName: (pair at: 1))
 			node: (pair at: 2) on: aStream].
 	aStream nextPutAll: ' } . {'.
 	kw doWithIndex: [:pair :i |
 		i > 1 ifTrue: [aStream nextPut: $.].
 		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: (pair at: 1)); nextPutAll: '''. '.
-		self emitDefTimeDefaultFor: (pair at: 1) node: (pair at: 2) on: aStream].
+		self ___emitDefSiteDefaultFor___: (pair at: 1) node: (pair at: 2) on: aStream].
 	aStream nextPutAll: ' } }].'
 
 ]
@@ -7631,7 +7647,11 @@ FunctionDefAst >> emitDefTimeDefaultFor: aParamName node: aDefaultNode on: aStre
 	raises NameError.  Both memos below evaluate the expression in a scope that
 	can see the name and hand the method back the one value.
 
-	  * module-level def -- ``___moduleDefaultAt:compute:'', a module-keyed memo;
+	  * module-level def -- ``___moduleDefaultAt:of:compute:'', a module-keyed
+	    memo the def statement filled.  On a miss (a session that binds the
+	    module) it runs the def statement's block, and only without one the
+	    expression written here: this method's temps have the parameters'
+	    names, so ``str=str'' written here reads the empty parameter;
 	  * class-body method -- the class side table ClassDefAst filled while the
 	    class body ran, ``ifNil:'' back to the inline expression so a shape the
 	    store does not cover behaves exactly as it did before;
@@ -7647,6 +7667,8 @@ FunctionDefAst >> emitDefTimeDefaultFor: aParamName node: aDefaultNode on: aStre
 		aStream
 			nextPutAll: '(self @env0:___moduleDefaultAt: #''';
 			nextPutAll: (self ___moduleDefaultKeyFor___: aParamName);
+			nextPutAll: ''' of: ''';
+			nextPutAll: name;
 			nextPutAll: ''' compute: ['.
 		aDefaultNode printSmalltalkOn: aStream.
 		aStream nextPutAll: '])'.
