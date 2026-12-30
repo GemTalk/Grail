@@ -4806,15 +4806,9 @@ CallAst >> ___irCallShapeUnguarded___ [
 		it loads, 20 compiled, 0 fallbacks, where the note above records it
 		still raising ``NameError: name 'args' is not defined''.
 
-		ONE ASYMMETRY IS LEFT AND IT FAVOURS THIS PATH.  The text wraps a nested
-		def's body in ``[[...] value. None] on: PythonReturn do: [...]'', and the
-		frame that walk lands on is the inner block's, whose temps are not the
-		2-argument block's -- so the text cannot see a nested def's PARAMETERS
-		at all.  Measured with ``eval('sorted(locals().keys())', None)'' in a
-		nested ``def inner(p)'': text reports ``b'' and not ``p''; the IR path
-		and CPython report both.  Reproducing that would mean emitting a bug on
-		purpose, so it is not reproduced; the divergence is recorded in
-		EvalInNestedScopeTestCase and is the text path's to fix.
+		The text path wraps a nested def's body in a block of its own, so its
+		walk landed on a block without the def's PARAMETERS.  Both paths now read
+		the whole call (PyFrame class >> ___innermostPythonCall___, #3625).
 
 		SO THE REFUSAL IS NOW THE BARE REWRITE ALONE.  Nothing above is a reason
 		to refuse the shapes that were measured to agree.  The one refusing
@@ -4967,8 +4961,7 @@ CallAst >> ___irEvalExecRefusalReason___ [
 	walk ran past it to the enclosing method and read the wrong temps, measured
 	diverging in both directions.  The fix was to give those two blocks the
 	marker the text has always put in them; see the long note in
-	___irEligibleValueLocals___: for what it closed and the one asymmetry it
-	leaves.  A nested BARE eval still refuses, under #bareRewrite, which is a
+	___irEligibleValueLocals___: for what it closed.  A nested BARE eval still refuses, under #bareRewrite, which is a
 	different gap.
 
 	EVERY OTHER SHAPE COMPILES.  Nothing above is a reason to refuse

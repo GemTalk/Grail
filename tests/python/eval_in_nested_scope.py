@@ -25,12 +25,8 @@ The shapes below separate the three things that are easy to confuse:
     a name that appears only inside an eval string, so such a name is genuinely
     out of scope.
 
-ONE SHAPE IS AN XFAIL, and it is not this cut's.  Grail's caller-namespace
-walk is blind to a COMPREHENSION's own target; both paths answer the same
-wrong thing, so it is pinned here rather than hidden.  (There were two: exec()
-with a None namespace inside a function could not see the function's locals
-either, until exec gained the caller-namespace fallback eval had --
-builtins>>___grailCallerExecNamespaces___.)
+A COMPREHENSION's own target was an XFAIL until the walk came to read the whole
+call rather than its innermost block (#3625).
 
 Everything here is verified against real CPython by running the file directly.
 """
@@ -248,7 +244,7 @@ record('three_arguments_with_none_for_locals', three_arguments_with_none_for_loc
 
 
 # --------------------------------------------------------------------------
-# The XFAIL, and the former one exec() now gets right.
+# The two shapes that were XFAILs.
 # --------------------------------------------------------------------------
 
 def none_in_a_comprehension():
@@ -268,9 +264,6 @@ def exec_with_none_binds_into_the_caller():
 
 
 record('exec_with_none_binds_into_the_caller', exec_with_none_binds_into_the_caller)
-
-
-XFAIL = {'none_in_a_comprehension'}
 
 
 EXPECTED = {
@@ -295,8 +288,6 @@ EXPECTED = {
     'none_in_a_methods_nested_def_cannot_see_the_methods_local':
         "NameError: name 'w' is not defined",
     'three_arguments_with_none_for_locals': 42,
-    # The XFAIL holds CPython's answer; Grail answers a NameError on both
-    # paths, which EvalInNestedScopeTestCase pins.
     'none_in_a_comprehension': [2, 3, 4],
     'exec_with_none_binds_into_the_caller': 42,
 }
@@ -309,12 +300,7 @@ if __name__ == '__main__':
     for key in KEYS:
         actual = r[key]
         expected = EXPECTED[key]
-        if key in XFAIL:
-            # EXPECTED holds CPython's answer, so this agrees HERE and differs
-            # under Grail -- the line is XFAIL either way and never XPASS.
-            status = 'XFAIL' if actual == expected else 'FAIL'
-        else:
-            status = 'OK' if actual == expected else 'FAIL'
+        status = 'OK' if actual == expected else 'FAIL'
         print('%-5s %-58s -> %r' % (status, key, actual))
     for extra in sorted(set(r) - set(EXPECTED)):
         print('%-5s %-58s is not in EXPECTED' % ('FAIL', extra))

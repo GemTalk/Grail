@@ -3783,6 +3783,24 @@ builtins >> ___builtinsOverrideIn___: globalsDict [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___callerFrameOutsideBuiltins___ [
+	"The innermost live Python frame that is not this module's own, or nil: the
+	frame whose names a builtin called with no namespace reads.
+
+	By the method's class rather than the frame's name, since a program may
+	well name a function of its own ``eval'' or ``exec''."
+
+	| frame meth |
+	frame := BaseException @env0:___liveFrameChain___.
+	[(frame == nil or: [frame == None]) ifTrue: [^ nil].
+	meth := frame @env0:dynamicInstVarAt: #'___liveMethod___'.
+	meth @env0:notNil and: [meth @env0:inClass @env0:== self @env0:class]]
+		@env0:whileTrue: [frame := frame @env0:dynamicInstVarAt: #'f_back'].
+	^ frame
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___callSelector___: aSelector isOwnIn: aClass [
 	"Does aClass answer aSelector with a call of its own?  Not when the method
 	is PythonInstance's forwarder or object's raiser, which every object
@@ -4670,6 +4688,21 @@ builtins >> ___doitNamespacesOfCaller___: aFrame [
 		with: ((ModuleAst @env0:___isDoitMethod___: (aFrame @env0:at: 3))
 			ifTrue: [self ___doitLocalsView___: scope]
 			ifFalse: [self ___evalScopeFor___: nil locals: (aFrame @env0:at: 2)])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___doitScopeOfTopLevelFrame___: aFrame [
+	"The scope of the source exec() or eval() is running, when aFrame is its
+	top level, a block of it included; nil for a function's frame, a class
+	body's and a module's."
+
+	(((sys @env0:___instance___) ___frameName___: aFrame) @env0:= '<module>')
+		ifFalse: [^ nil].
+	^ [ModuleAst @env0:___doitScopeFor: (aFrame @env0:dynamicInstVarAt: #'___liveMethod___')]
+		@env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil]
 
 ]
 
@@ -5671,22 +5704,58 @@ builtins >> ___grailCallerExecNamespaces___ [
 	SOURCE RUN BY exec() OR eval() has no module, but a scope of its own that
 	answers for it (___doitNamespacesOfCaller___:, #3616).  A frame with neither
 	-- a Smalltalk-side call -- answers nil and keeps the empty namespace it
-	always had."
+	always had.
 
-	| pair mod globalsView |
-	pair := [PyFrame @env0:___innermostPythonFrameReceiverAndTemps___]
+	THE LOCALS ARE THE WHOLE CALL'S (PyFrame class >> ___innermostPythonCall___,
+	#3625), a loop's or a try's block being only part of it.  A generator
+	expression or a class body is not found that way, nor is every module, and
+	then the frame is sys._getframe()'s, as for globals() and locals() called
+	through a variable.  That one is not asked first because it rebuilds the
+	whole live stack, which costs a hundred times as much on a deep one."
+
+	| call home given mod globalsView |
+	call := [PyFrame @env0:___innermostPythonCall___]
 		@env0:on: Error do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil].
-	pair @env0:isNil ifTrue: [^ nil].
-	mod := self ___grailModuleForFrameReceiver___: (pair @env0:at: 1)
-		method: (pair @env0:at: 3).
-	mod @env0:isNil ifTrue: [^ self ___doitNamespacesOfCaller___: pair].
-	globalsView := PyModuleDict @env0:on: mod.
-	(self ___grailIsModuleBodyFrameMethod___: (pair @env0:at: 3))
-		ifTrue: [^ Array @env0:with: globalsView with: globalsView].
+	call @env0:isNil ifTrue: [^ self ___grailCallerFrameNamespaces___].
+	home := call @env0:at: 3.
+	((call @env0:at: 4) and: [ModuleAst @env0:___isDoitMethod___: home])
+		ifTrue: [^ self ___doitNamespacesOfCaller___: call].
+	given := BaseException @env0:___doitNamespacesFor___: home.
+	given @env0:isNil
+		ifTrue: [
+			mod := self ___grailModuleForFrameReceiver___: (call @env0:at: 1) method: home.
+			mod @env0:isNil ifTrue: [^ self ___grailCallerFrameNamespaces___].
+			globalsView := PyModuleDict @env0:on: mod.
+			((call @env0:at: 4) and: [self ___grailIsModuleBodyFrameMethod___: home])
+				ifTrue: [^ Array @env0:with: globalsView with: globalsView]]
+		ifFalse: [globalsView := given @env0:at: 1].
 	^ Array @env0:with: globalsView
-		with: (self ___evalScopeFor___: nil locals: (pair @env0:at: 2))
+		with: ((call @env0:at: 2) @env0:ifNil: [dict ___new___])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___grailCallerFrameNamespaces___ [
+	"___grailCallerExecNamespaces___ from the frame sys._getframe() answers, or
+	nil when it names no globals."
+
+	| frame scope globalsView localsView |
+	frame := self ___callerFrameOutsideBuiltins___.
+	frame @env0:isNil ifTrue: [^ nil].
+	globalsView := frame f_globals.
+	(globalsView == nil or: [globalsView == None]) ifTrue: [^ nil].
+	"A three-argument exec keeps its locals apart from its globals, and its top
+	level's f_locals is the two merged."
+	scope := self ___doitScopeOfTopLevelFrame___: frame.
+	scope @env0:isNil ifFalse: [
+		^ Array @env0:with: (self ___evalGlobalsFor___: (self ___doitGlobalsView___: scope))
+			with: (self ___doitLocalsView___: scope)].
+	localsView := frame f_locals.
+	(localsView @env0:isKindOf: PyFrameLocals)
+		ifTrue: [localsView := localsView ___snapshot___].
+	^ Array @env0:with: globalsView with: localsView
 
 ]
 
@@ -8115,8 +8184,7 @@ builtins >> ___requireDictGlobals___: anObject [
 	"NIL OR THE ``None'' SINGLETON.  ``exec(src, None)'' reaches here holding
 	Python's None, not Smalltalk nil -- _exec: tests only for nil, so None
 	arrives as an ordinary argument value.  It means the same thing as a
-	missing argument and must not be refused; what Grail then does with it is
-	a separate, older gap that eval_in_nested_scope.py records as an XFAIL."
+	missing argument and must not be refused."
 	(self ___isAbsentMapping___: anObject) ifTrue: [^ anObject].
 	(anObject @env0:isKindOf: KeyValueDictionary) ifTrue: [^ anObject].
 	(anObject @env0:isKindOf: module) ifTrue: [^ anObject].
