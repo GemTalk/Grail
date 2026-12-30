@@ -361,8 +361,9 @@ def _search(name, path=None):
     if path is None:
         return _find_or_namespace(
             name, [_os.path.join(root, tail) for root in _search_roots()], None)
+    entries = [_absolute_entry(str(entry)) for entry in path]
     return _find_or_namespace(
-        name, [_os.path.join(str(entry), tail) for entry in path], path)
+        name, [_os.path.join(entry, tail) for entry in entries if entry], path)
 
 
 def _find_or_namespace(name, bases, path):
@@ -396,7 +397,7 @@ def _in_path_order(name, path, directories, archived):
         if entry in archived:
             ordered.extend(p for p in archived[entry] if p not in ordered)
         else:
-            candidate = _os.path.join(entry, tail)
+            candidate = _os.path.join(_absolute_entry(entry) or entry, tail)
             if candidate in directories and candidate not in ordered:
                 ordered.append(candidate)
     ordered.extend(p for p in directories if p not in ordered)
@@ -445,6 +446,22 @@ def _spec_under(name, bases, portions=None):
         if namespace and portions is not None:
             portions.append(base)
     return None
+
+
+def _absolute_entry(entry):
+    """The directory a path entry names, as CPython's FileFinder reads it: ''
+    and '.' are the current directory, and any other relative entry is joined
+    to it.  None for a relative entry when the current directory cannot be
+    read.  The import system does the same (``importlib class >>
+    ___absoluteEntry___:``)."""
+    if entry.startswith('/'):
+        return entry.rstrip('/') or '/'
+    try:
+        cwd = _os.getcwd()
+    except OSError:
+        return None
+    rest = '' if entry == '.' else entry.removeprefix('./').rstrip('/')
+    return cwd + '/' + rest if rest else cwd
 
 
 def _path_entries(name, path=None):
@@ -554,8 +571,9 @@ def _search_roots():
     if stdlib:
         roots.append(stdlib)
     for entry in getattr(_sys, 'path', []):
-        if entry and str(entry) not in roots:
-            roots.append(str(entry))
+        entry = _absolute_entry(str(entry))
+        if entry and entry not in roots:
+            roots.append(entry)
     if stdlib:
         bundled = _os.path.join(_os.path.dirname(stdlib), 'bundled')
         if bundled not in roots:

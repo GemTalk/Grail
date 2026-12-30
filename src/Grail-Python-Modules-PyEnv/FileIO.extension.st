@@ -484,14 +484,12 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	os.open, which calls the C library's open(2) with the path as written."
 	((openerArg == nil @env0:or: [openerArg == None]) @env0:not
 		@env0:or: [(os instance) ___isShellExpandedPath___: fsPath]) ifTrue: [
-		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
-			@env1:value: { fsPath. mode. buffering.
+		^ self ___pyioOpen___: { fsPath. mode. buffering.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
 				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
 				closefdArg.
-				openerArg == nil ifTrue: [None] ifFalse: [openerArg] }
-			value: nil].
+				openerArg == nil ifTrue: [None] ifFalse: [openerArg] }].
 	"An error names the argument as given -- bytes stay bytes -- as CPython's
 	open() does."
 	errName := (fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file].
@@ -662,13 +660,11 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 				inst @env0:dynamicInstVarAt: #mode put: mode.
 				^ inst].
 	(os ___openFds @env0:includes: fd) ifTrue: [
-		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
-			@env1:value: { fd. mode. buffering.
+		^ self ___pyioOpen___: { fd. mode. buffering.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
 				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
-				closefdArg }
-			value: nil].
+				closefdArg }].
 	^ (os instance) ___signalErrno: 9
 
 ]
@@ -725,6 +721,20 @@ FileIO class >> ___pathHasNul___: aPath [
 	(aPath isKindOf: PyStrSurrogate) ifTrue: [
 		^ (os instance) ___hasNul___: aPath].
 	^ false
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___pyioOpen___: arguments [
+	"_pyio.open with these positional arguments, building io's classes: a
+	file open() answers prints ``<_io.BufferedRandom ...>'', and _pyio's own
+	are subclasses that print ``_pyio'' (the end of _pyio.py)."
+
+	| keywords |
+	keywords := dict ___new___.
+	keywords __setitem__: '_grail_io' _: true.
+	^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
+		@env1:value: arguments value: keywords
 
 ]
 

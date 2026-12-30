@@ -18,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 IoModuleNamesTestCase >> fixtureCheckCount [
 
-	^ 21
+	^ 24
 
 ]
 

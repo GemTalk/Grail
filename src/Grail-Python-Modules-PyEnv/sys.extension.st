@@ -442,11 +442,10 @@ sys >> ___grailPythonPathDirs___ [
 	"$PYTHONPATH split on colons -- CPython's second sys.path source, after the
 	script directory and before the site directories.
 
-	Entries are taken as given, existing or not, exactly as CPython does: a
-	PYTHONPATH naming a directory that has yet to be created is not an error.
-	EMPTY components are dropped rather than becoming the cwd, because Grail's
-	resolver (importlib class >> ___sysPathRoots___) skips the empty string
-	anyway."
+	Entries are kept existing or not, exactly as CPython does: a PYTHONPATH
+	naming a directory that has yet to be created is not an error.  Each is made
+	absolute and normalised, and an empty one is the current directory, as
+	CPython's getpath does before the program can change directory (#1254)."
 
 	| out raw |
 	out := OrderedCollection @env0:new.
@@ -454,6 +453,8 @@ sys >> ___grailPythonPathDirs___ [
 	raw == nil ifTrue: [^ out].
 	(raw @env0:subStrings: ':') @env0:do: [:each | | s |
 		s := each @env0:asString.
+		s := [(os_path @env1:instance) @env1:abspath: s]
+			@env0:on: AbstractException do: [:e | e @env0:return: s].
 		((s @env0:isEmpty) @env0:or: [out @env0:includes: s])
 			ifFalse: [out @env0:add: s]].
 	^ out

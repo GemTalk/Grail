@@ -1,5 +1,56 @@
 Extension { #name : 'importlib' }
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___absoluteEntries___: entries [
+	"entries, an Array of path entries, each as the directory it names
+	(___absoluteEntry___:), without those that name none."
+
+	| out |
+	out := OrderedCollection @env0:new.
+	entries @env0:do: [:each | | dir |
+		dir := self ___absoluteEntry___: each.
+		dir == nil ifFalse: [out @env0:add: dir]].
+	^ out @env0:asArray
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___absoluteEntry___: anEntry [
+	"The directory a sys.path or __path__ entry names, as CPython's FileFinder
+	reads one: '' and '.' are the current directory, any other relative entry
+	is joined to it, less one leading './', and '..' stays as written.  No
+	trailing slash, since what is under the entry is joined with one.  Nil for a
+	relative entry when the current directory cannot be read (it was deleted):
+	CPython skips the entry then.
+
+	The entry was used as spelled, so a module found through ``app'' had the
+	__file__ ``app/m.py'', which was committed with a deployed module and named
+	nothing from any other directory (#1254)."
+
+	| size rest cwd |
+	size := anEntry @env0:size.
+	(size @env0:> 0 and: [(anEntry @env0:at: 1) @env0:= $/]) ifTrue: [
+		((anEntry @env0:at: size) @env0:= $/) ifFalse: [^ anEntry].
+		[size @env0:> 1 and: [(anEntry @env0:at: size) @env0:= $/]]
+			@env0:whileTrue: [size := size @env0:- 1].
+		^ anEntry @env0:copyFrom: 1 to: size].
+	cwd := [(os @env1:instance) @env1:getcwd]
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	cwd == nil ifTrue: [^ nil].
+	rest := anEntry.
+	(size @env0:= 1 and: [(rest @env0:at: 1) @env0:= $.]) ifTrue: [^ cwd].
+	(size @env0:> 1 and: [(rest @env0:at: 1) @env0:= $.
+		and: [(rest @env0:at: 2) @env0:= $/]])
+			ifTrue: [rest := rest @env0:copyFrom: 3 to: size].
+	size := rest @env0:size.
+	[size @env0:> 0 and: [(rest @env0:at: size) @env0:= $/]]
+		@env0:whileTrue: [size := size @env0:- 1].
+	size @env0:= 0 ifTrue: [^ cwd].
+	"The Python +: either side may hold surrogate escapes (#3314)."
+	^ (cwd __add__: '/') __add__: (rest @env0:copyFrom: 1 to: size)
+
+]
+
 { #category : 'Grail-Meta Path' }
 importlib class >> ___askFinder___: aFinder for: aName path: parentPath [
 	"One USER finder's turn.  PEP 451 first (find_spec), PEP 302 second
@@ -454,10 +505,11 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 	ordered := OrderedCollection @env0:new.
 	entries @env0:do: [:entry |
 		| finder meth spec locs dir |
-		entry @env0:isEmpty ifFalse: [
-			(GsFile @env0:isServerDirectory: (self @env0:___fsPath___: entry)) == true
+		dir := self ___absoluteEntry___: entry.
+		dir == nil ifFalse: [
+			(GsFile @env0:isServerDirectory: (self @env0:___fsPath___: dir)) == true
 				ifTrue: [
-					dir := entry @env0:, tail.
+					dir := dir @env0:, tail.
 					((dirPortions @env0:includes: dir)
 						and: [(ordered @env0:includes: dir) not])
 							ifTrue: [ordered @env0:add: dir]]
@@ -646,8 +698,7 @@ importlib class >> ___installScriptDir___: pathString [
 	raised ModuleNotFoundError under Grail and imported fine under CPython.
 
 	A path with no directory part at all (``grail app.py'') answers the cwd, as
-	CPython does; Grail's resolver skips an empty sys.path entry, so '''' would
-	silently do nothing.  That branch was MEASURED to answer '.' rather than the
+	CPython does.  That branch was MEASURED to answer '.' rather than the
 	cwd it intended: ``instance'' is an env-1 classmethod, so the old
 	``os @env0:instance getcwd'' raised MessageNotUnderstood, the guard folded it
 	to nil, and the ifFalse: arm installed '.'.  Both halves are fixed here --
@@ -1350,7 +1401,7 @@ importlib class >> ___namespacePortionsFor___: aName [
 { #category : 'Grail-Module Loading' }
 importlib class >> ___parentEntriesIfPackage___: aName [
 	"The directories a dotted name's module is looked for in: the loaded
-	parent's __path__, as an Array of strings -- empty when that __path__ is,
+	parent's __path__, as an Array of absolute paths -- empty when that __path__ is,
 	and when the parent has none, being a module and not a package, so that nothing is a
 	submodule of it (___parentIsNoPackage___:).  Nil for a top-level name and
 	for a parent that is not loaded: the resolvers then search their roots
@@ -1362,7 +1413,7 @@ importlib class >> ___parentEntriesIfPackage___: aName [
 	parentPath := [parent @env1:___pyAttrLoad___: #'__path__']
 		@env0:on: AbstractException do: [:e | e @env0:return: None].
 	(parentPath == nil or: [parentPath == None]) ifTrue: [^ #()].
-	^ self ___stringListFrom___: parentPath
+	^ self ___absoluteEntries___: (self ___stringListFrom___: parentPath)
 
 ]
 
@@ -1678,8 +1729,8 @@ importlib class >> ___stringListFrom___: anIterable [
 ]
 
 { #category : 'Grail-Module Loading' }
-importlib class >> ___sysPathRoots___ [
-	"``sys.path'' as an Array of directory strings, or #() when it is unusable.
+importlib class >> ___sysPathEntries___ [
+	"The string entries of ``sys.path'', as an Array, or #() when it is unusable.
 
 	Appending to sys.path is THE documented way to extend the import search path in
 	Python, and Grail's resolver did not consult it at all -- so
@@ -1717,13 +1768,23 @@ importlib class >> ___sysPathRoots___ [
 	out := OrderedCollection @env0:new.
 	[p @env0:do: [:entry |
 		(entry isKindOf: CharacterCollection)
-			ifTrue: [entry @env0:isEmpty ifFalse: [out @env0:add: entry @env0:asString]]
+			ifTrue: [out @env0:add: entry @env0:asString]
 			ifFalse: [
 				"A directory whose name is not UTF-8, as os.fsdecode spells it:
 				 kept as it is, and searched through ___fsPath___: (#3314)."
 				(entry isKindOf: PyStrSurrogate) ifTrue: [out @env0:add: entry]]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	^ out @env0:asArray
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sysPathRoots___ [
+	"The directories ``sys.path'' names, as an Array of absolute paths: '' is
+	the current directory and a relative entry is under it, as CPython's
+	FileFinder reads them (___absoluteEntry___:)."
+
+	^ self ___absoluteEntries___: self ___sysPathEntries___
 
 ]
 

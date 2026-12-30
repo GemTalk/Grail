@@ -2835,7 +2835,7 @@ CallAst >> ___emitIRArityMismatchOn___: aBuilder [
 { #category : 'Grail-IR Codegen' }
 CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 	"``(builtins instance) _eval: { <expr>. (builtins instance)
-	___evalScopeFor___: <moduleReceiver> locals: <localsSnapshot> } kw: nil''
+	___evalGlobalsFor___: <moduleReceiver>. <locals> } kw: nil''
 	-- the IR twin of printBareEvalExecOn:, printSmalltalkOn:'s step 0c.
 
 	WHY THE REWRITE EXISTS AT ALL, because emitting the ordinary builtin call
@@ -2846,12 +2846,10 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 	as the globals argument.  An IR path that skipped the rewrite would
 	re-create exactly that.
 
-	The namespace is the enclosing MODULE's globals with the locals laid over
-	them, assembled by builtins ___evalScopeFor___:locals:.  The receiver is
-	the text's ___moduleStoreReceiverExpr___ choice and the locals are the same
-	snapshot cut 84 taught this path to build, so the whole emit is the two
-	pieces already here plus the call that joins them -- which is why this cut
-	is an emit and not machinery.
+	The source gets the enclosing MODULE's globals and the function's locals
+	as two namespaces, as ``eval(expr, globals(), locals())'' does (#3584).
+	The receiver is the text's ___moduleStoreReceiverExpr___ choice and the
+	locals are the snapshot locals() builds.
 
 	The shape test guarantees a NameAst eval/exec, one positional, no keywords,
 	and an innermost non-comprehension scope that is a def or a lambda
@@ -2862,21 +2860,30 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 	targets, which this path has no twin for, and module scope outside one is
 	kept out by ___irIsBareEvalExecRewrite___ itself."
 
-	| argVal scope |
+	| argVal globals locals |
 	argVal := (arguments at: 1) ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
-	scope := aBuilder
-		send: #'___evalScopeFor___:locals:'
+	globals := aBuilder
+		send: #'___evalGlobalsFor___:'
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-		with: {
-			self ___emitIRModuleStoreReceiverOn___: aBuilder.
-			self ___emitIRLocalsSnapshotOn___: aBuilder }
+		with: { self ___emitIRModuleStoreReceiverOn___: aBuilder }
 		env: 1.
+	locals := self ___emitIRLocalsSnapshotOn___: aBuilder.
+	"At MODULE scope the call is in a comprehension, and its locals() is the
+	module's names with the targets over them."
+	(CallAst functionBeingCompiled isNil and: [(self ___frameScope___ isKindOf: LambdaAst) not
+		and: [(self ___frameScope___ isKindOf: ClassDefAst) not]]) ifTrue: [
+			aBuilder atNode: self.
+			locals := aBuilder
+				send: #'___evalScopeFor___:locals:'
+				to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+				with: { self ___emitIRModuleStoreReceiverOn___: aBuilder. locals }
+				env: 1].
 	aBuilder atNode: self.
 	^ aBuilder
 		send: ('_' , function id asString , ':kw:') asSymbol
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-		with: { aBuilder arrayOf: { argVal. scope }. aBuilder nilLit }
+		with: { aBuilder arrayOf: { argVal. globals. locals }. aBuilder nilLit }
 		env: 1
 
 ]
@@ -3479,7 +3486,7 @@ CallAst >> ___emitIRModuleStoreReceiverOn___: aBuilder [
 
 	Its own method because two emits want the same receiver and only one of
 	them wraps it: ___emitIRGlobalsViewOn___: puts a PyModuleDict around it,
-	___emitIRBareEvalExecOn___: hands it to ___evalScopeFor___:locals: raw."
+	___emitIRBareEvalExecOn___: hands it to ___evalGlobalsFor___: raw."
 
 	^ CallAst classBeingCompiled notNil
 		ifTrue: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
@@ -5369,7 +5376,7 @@ CallAst >> ___irSnapshotScopeIsAFunction___ [
 	one scope too many.  printSmalltalkOn: emits the SAME rewrite there:
 	measured on ``def f(): def inner(): x = 20; return eval('x + 1')'', the
 	generated text is character for character the top-level def's shape,
-	``(builtins) _eval: { src. (builtins) ___evalScopeFor___: self locals:
+	``(builtins) _eval: { src. (builtins) ___evalGlobalsFor___: self.
 	((builtins) ___buildLocals___: { { 'x'. x } }) } kw: nil''.  Step 0c's
 	first arm claims both -- its test is ``functionBeingCompiled notNil'' --
 	and ___emitIRLocalsSnapshotOn___: reads the SAME
@@ -7197,26 +7204,22 @@ CallAst >> printBareCallVarargsOn: aStream selector: aSelector [
 { #category : 'Grail-other' }
 CallAst >> printBareEvalExecOn: aStream [
 	"Emit the compile-time rewrite of a bare single-argument ``eval(expr)'' /
-	``exec(src)'' in a FUNCTION body (no explicit globals/locals), passing the
-	enclosing function's locals snapshot as the evaluation namespace so the
-	evaluated code can read enclosing locals -- e.g. ``eval('val.split()[0]')''
-	sees the local ``val''.  The snapshot is the same ___buildLocals___ dict
-	the locals() rewrite builds (a plain PyDict, so it works regardless of
-	whether eval runs inside a real module instance), passed as _eval/_exec's
-	``globals'' argument, which they already seed the scope from.
+	``exec(src)'' in a FUNCTION body (no explicit globals/locals) as
+	``eval(expr, globals(), locals())'', which is what CPython's bare call
+	means: the source reads the function's locals, then the module's globals.
+
+	The two go in SEPARATELY (#3584).  They used to be one merged copy, so
+	locals(), vars() and dir() in the source listed every module global,
+	globals() listed the function's locals, and a def in exec'd source found
+	the function's locals as globals, which CPython's does not.
+
+	The locals are the snapshot the locals() rewrite builds (___buildLocals___),
+	so what the source binds is never seen by the function.  The globals are
+	the module's live view, through builtins ___evalGlobalsFor___:, which
+	tolerates a receiver that is no module.
 
 	The caller (printSmalltalkOn: section 0c) guarantees a NameAst eval/exec, a
-	single positional, no keywords, and function scope (functionBeingCompiled
-	not nil).
-
-	The namespace is the enclosing MODULE's globals with those locals laid
-	over them, assembled by builtins ___evalScopeFor___:locals:.  Locals
-	alone were passed before, so a bare eval could read an enclosing local
-	but not a module-level name -- ``eval('date(1, 2, 3)')'' answered
-	`undefined symbol date' even where the module had imported it
-	(test_roundtrip).  The helper copies rather than exposing the live
-	module view, and tolerates a nil/non-module receiver, which is what
-	made injecting globals here unsafe before."
+	single positional, no keywords, and function scope, or a comprehension."
 
 	| fn scope |
 	fn := CallAst functionBeingCompiled.
@@ -7225,37 +7228,42 @@ CallAst >> printBareEvalExecOn: aStream [
 	aStream nextPutAll: ': { '.
 	(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
 	aStream nextPutAll: '. '.
-	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: '.
-	"MODULE SCOPE reaches here only from inside a comprehension (the caller's
-	guard), where there is no function snapshot to take -- the scope is the
-	globals plus the comprehension's own targets.
-
-	Both arms name the globals through ___globalsViewReceiverExpr___ rather than
-	___moduleStoreReceiverExpr___, so a DOIT names its symbol-list scope.  The
-	function arm used the module-store receiver, which inside a CLASS METHOD is
-	``<ModuleClass> @env0:___instance___'' -- and an exec'd source has no module
-	class, so compiling a method that called eval() or exec() died with an
-	uncatchable ``UndefinedObject does not understand #name'': pytest's and
-	pyparsing's own test suites stopped there, mid-collection.  In a plain
+	"The receiver globals() uses, not ___moduleStoreReceiverExpr___, so a DOIT
+	names its symbol-list scope.  The module-store receiver inside a CLASS
+	METHOD is ``<ModuleClass> @env0:___instance___'' -- and an exec'd source has
+	no module class, so compiling a method that called eval() or exec() died
+	with an uncatchable ``UndefinedObject does not understand #name'': pytest's
+	and pyparsing's own test suites stopped there, mid-collection.  In a plain
 	function of exec'd code it was a nil ``self'', and the evaluated source
 	could not see the exec's globals."
-	aStream nextPutAll: self ___globalsViewReceiverExpr___.
-	aStream nextPutAll: ' locals: '.
+	aStream
+		nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalGlobalsFor___: ';
+		nextPutAll: self ___globalsOnlyViewReceiverExpr___;
+		nextPutAll: '). '.
 	"A LAMBDA's own frame, not the def it is written in (#2326's eval
 	sibling); a comprehension in a CLASS body is a scope of its own, whose
-	locals are its targets, not the enclosing def's names (#2341)."
+	locals are its targets, not the enclosing def's names (#2341).  MODULE
+	SCOPE reaches here only from inside a comprehension (the caller's guard):
+	its locals() is the module's names with the targets over them."
 	scope := self ___frameScope___.
-	(scope isKindOf: LambdaAst) ifTrue: [
-		self printLambdaLocalsSnapshotOn: aStream lambda: scope.
-		aStream nextPutAll: ')'.
-		aStream nextPutAll: '. } kw: nil)'.
-		^ self].
-	(fn isNil or: [scope isKindOf: ClassDefAst])
-		ifTrue: [
-			self ___printCompTargetLocalsOn___: aStream
-				names: self ___enclosingComprehensionTargetNames___]
-		ifFalse: [self printFunctionLocalsSnapshotOn: aStream].
-	aStream nextPutAll: ')'.
+	(scope isKindOf: LambdaAst)
+		ifTrue: [self printLambdaLocalsSnapshotOn: aStream lambda: scope]
+		ifFalse: [
+			(scope isKindOf: ClassDefAst)
+				ifTrue: [
+					self ___printCompTargetLocalsOn___: aStream
+						names: self ___enclosingComprehensionTargetNames___]
+				ifFalse: [
+					fn isNil
+						ifTrue: [
+							aStream
+								nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: ';
+								nextPutAll: self ___globalsViewReceiverExpr___;
+								nextPutAll: ' locals: '.
+							self ___printCompTargetLocalsOn___: aStream
+								names: self ___enclosingComprehensionTargetNames___.
+							aStream nextPutAll: ')']
+						ifFalse: [self printFunctionLocalsSnapshotOn: aStream]]].
 	aStream nextPutAll: '. } kw: nil)'
 
 ]
