@@ -13889,22 +13889,31 @@ importlib class >> ___noteImport___: absoluteName fromlist: fromlist [
 	packages, and any ``from absoluteName import sub'' submodule, against the
 	innermost module body being executed.  Outside a module body (a function
 	called later) this is a no-op, which is right: a function-level import
-	goes through the import machinery on every call, so it checks itself."
+	goes through the import machinery on every call, so it checks itself.  (A
+	script's functions run inside its __main__ body, so their imports do come
+	here, on every call.)
 
-	| stack names parts prefix |
+	A submodule the statement imported is in sys.modules by now, so that is the
+	only place to look.  lookupModule: went on to search the symbol list and the
+	disk for a module named after every function and class imported: 120 us for
+	``from types import SimpleNamespace'' (#3378)."
+
+	| stack names dotted dot |
 	stack := self ___depCollectorStack___.
 	stack isEmpty ifTrue: [^ self].
 	names := stack last at: 2.
-	parts := absoluteName asString subStrings: '.'.
-	prefix := nil.
-	parts do: [:p |
-		prefix := prefix isNil ifTrue: [p] ifFalse: [prefix , '.' , p].
-		names add: prefix].
+	dotted := absoluteName asString.
+	dot := dotted indexOf: $. .
+	[dot > 1] whileTrue: [
+		names add: (dotted copyFrom: 1 to: dot - 1).
+		dot := dotted indexOf: $. startingAt: dot + 1].
+	names add: dotted.
 	fromlist == nil ifTrue: [^ self].
 	fromlist do: [:each | | sub |
 		(each isKindOf: CharacterCollection) ifTrue: [
-			sub := absoluteName asString , '.' , each asString.
-			(self @env1:lookupModule: sub) notNil ifTrue: [names add: sub]]]
+			sub := dotted , '.' , each asString.
+			(self @env1:___registeredModule___: sub ifAbsent: [nil]) notNil
+				ifTrue: [names add: sub]]]
 
 ]
 
