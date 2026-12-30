@@ -55,3 +55,18 @@ InAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsName 
 	]
 
 ]
+
+{ #category : 'Grail-other' }
+InAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsName lhsTemp: lhsName clearing: aClearingOrNil [
+	"The LAST test of a chain clears the chain's temps (CompareAst >>
+	___chainTempClearing___) as it reads its left operand.  That operand is
+	the ARGUMENT, read after the container, so it is read through
+	___ignore___:, which answers it while its argument clears the temps."
+
+	^ self printSmalltalkOn: aStream left: left rightList: right
+		rhsTemp: (aClearingOrNil
+			ifNil: [rhsName]
+			ifNotNil: [:clear | '(' , rhsName , ' ___ignore___: (' , clear , '))'])
+		lhsTemp: lhsName
+
+]

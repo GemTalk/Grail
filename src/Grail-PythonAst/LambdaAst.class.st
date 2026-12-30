@@ -211,23 +211,33 @@ LambdaAst >> ___emitIRFreeVariableRead___: aName on: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
-LambdaAst >> ___emitIRGeneratorBodyOn___: aBuilder [
+LambdaAst >> ___emitIRGeneratorBodyOn___: aBuilder qualname: aQualname [
 	"A generator lambda's body, the text's wrap send for send:
-	``PythonGenerator @env1:___withBlock___: [:___gen___ | <body>]'' -- the
-	block's value (the body expression's) is what the generator returns, and
-	every ``yield'' in the body sends to the ``___gen___'' leaf
-	(PyMethodIRBuilder>>genLeaf), exactly as in a generator def's wrapper."
+	``PythonGenerator @env1:withBlock: [:___gen___ | <body>] name: '<lambda>'
+	qualname: '...' nestedCode: [<code>]'' -- the block's value (the body
+	expression's) is what the generator returns, and every ``yield'' in the
+	body sends to the ``___gen___'' leaf the builder exposes
+	(PyMethodIRBuilder>>genLeaf), exactly as in a generator def's wrapper.
 
-	| genBlk |
+	The nestedCode: form, as a nested def sends it
+	(FunctionDefAst >> ___emitIRNestedBodyOn___:): the send is made in the
+	lambda's own block, so the generator records the lambda as its function,
+	and its gi_code is the lambda's __code__, its unstarted frame lists the
+	parameters, and its running frame is named from that code.  The bare
+	___withBlock___: it used to send gave it no code at all (#3154)."
+
+	| genBlk codeThunk |
 	genBlk := aBuilder blockWithArg: #'___gen___' do: [:gLeaf |
 		aBuilder genLeaf: gLeaf.
 		[aBuilder add: (body ___emitIRValueOn___: aBuilder)]
 			ensure: [aBuilder genLeaf: nil]].
+	codeThunk := aBuilder inBlockDo: [
+		aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname)].
 	aBuilder atNode: self.
 	^ aBuilder
-		send: #'___withBlock___:'
+		send: #withBlock:name:qualname:nestedCode:
 		to: (aBuilder globalNamed: #PythonGenerator)
-		with: { genBlk }
+		with: { genBlk. aBuilder obj: '<lambda>'. aBuilder obj: aQualname asString. codeThunk }
 		env: 1
 
 ]
@@ -260,6 +270,9 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	and the text answer 42."
 	tempNames := tempNames copyWith: #'___grailPython___'.
 	tempLeafNames := tempLeafNames copyWith: #'___grailPython___'.
+	"The qualname from the scopes AROUND this lambda, so before the body
+	pushes its own; a generator lambda's body sends it as well."
+	qual := CallAst ___qualnameFor___: self name: '<lambda>'.
 	blk := aBuilder blockWithArgs: #(#'___positional___' #'___kwargs___') temps: tempLeafNames
 		do: [:argLeaves :tempLeaves |
 			aBuilder nestedFunctionDo: [
@@ -282,7 +295,7 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 					this block, as a nested def guards its own body locals."
 					[aBuilder withGuardedLocals: (self ___irWalrusLocalNames___ collect: [:n | n asSymbol]) do: [
 						(self ___irBodyHasYield___: body)
-							ifTrue: [aBuilder add: (self ___emitIRGeneratorBodyOn___: aBuilder)]
+							ifTrue: [aBuilder add: (self ___emitIRGeneratorBodyOn___: aBuilder qualname: qual)]
 							ifFalse: [aBuilder add: (body ___emitIRValueOn___: aBuilder)]]]
 						ensure: [
 							CallAst ___restoreScopeDepth___: savedDepth.
@@ -293,36 +306,10 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	self ___definingModuleName___ ifNotNil: [:modName |
 		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString }. 0 }].
 	self ___emitIRDoitGlobalsStampOn___: aBuilder into: specs.
-	qual := CallAst ___qualnameFor___: self name: '<lambda>'.
 	qual = '<lambda>' ifFalse: [
 		specs add: { #'___pyQualname___:'. { aBuilder obj: qual asString }. 0 }].
-	code := aBuilder
-		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
-		to: (aBuilder globalNamed: #PyCode)
-		with: {
-			aBuilder obj: '<lambda>'.
-			aBuilder obj: qual asString.
-			aBuilder obj: self ___irFileName___ asString.
-			aBuilder obj: (self beginLine ifNil: [0]).
-			aBuilder obj: (args posonlyargs ifNil: [#()]) size + (args args ifNil: [#()]) size.
-			aBuilder obj: (args posonlyargs ifNil: [#()]) size.
-			aBuilder obj: (args kwonlyargs ifNil: [#()]) size }
-		env: 0.
-	"co_flags and co_varnames, as the text path stamps them."
-	code := aBuilder send: #'___setFlags___:' to: code
-		with: { aBuilder obj: self ___coFlags___ } env: 0.
-	code := aBuilder send: #'___setVarnames___:' to: code
-		with: { aBuilder obj: (self ___coVarnames___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0.
-	self ___coCellvars___ isEmpty ifFalse: [
-		code := aBuilder send: #'___setCellvars___:' to: code
-			with: { aBuilder obj: (self ___coCellvars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
 	freeNames := self ___snapshotFreeVariableNames___.
-	freeNames isEmpty ifFalse: [
-		code := aBuilder send: #'___setFreevars___:' to: code
-			with: { aBuilder obj: (self ___coFreevars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
-	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
-		code := aBuilder send: #'___setNames___:' to: code
-			with: { aBuilder obj: pair } env: 0].
+	code := self ___emitIRPyCodeExprOn___: aBuilder qualname: qual.
 	specs add: { #'___pyCode___:'. { code }. 0 }.
 	"The parameter spec, as the text path stamps it (printSmalltalkOn:)."
 	[ | specDef |
@@ -443,6 +430,44 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 ]
 
 { #category : 'Grail-IR Codegen' }
+LambdaAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname [
+	"An un-added VALUE node building this lambda's code object, field for
+	field the text's (___emitPyCodeExprOn___:qualname:).  Two places emit it:
+	the ``___pyCode___:'' stamp that is the lambda's __code__, and a
+	GENERATOR lambda's code thunk (___emitIRGeneratorBodyOn___:qualname:)."
+
+	| code |
+	code := aBuilder
+		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
+		to: (aBuilder globalNamed: #PyCode)
+		with: {
+			aBuilder obj: '<lambda>'.
+			aBuilder obj: aQualname asString.
+			aBuilder obj: self ___irFileName___ asString.
+			aBuilder obj: (self beginLine ifNil: [0]).
+			aBuilder obj: (args posonlyargs ifNil: [#()]) size + (args args ifNil: [#()]) size.
+			aBuilder obj: (args posonlyargs ifNil: [#()]) size.
+			aBuilder obj: (args kwonlyargs ifNil: [#()]) size }
+		env: 0.
+	"co_flags and co_varnames, as the text path stamps them."
+	code := aBuilder send: #'___setFlags___:' to: code
+		with: { aBuilder obj: self ___coFlags___ } env: 0.
+	code := aBuilder send: #'___setVarnames___:' to: code
+		with: { aBuilder obj: (self ___coVarnames___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0.
+	self ___coCellvars___ isEmpty ifFalse: [
+		code := aBuilder send: #'___setCellvars___:' to: code
+			with: { aBuilder obj: (self ___coCellvars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
+	self ___snapshotFreeVariableNames___ isEmpty ifFalse: [
+		code := aBuilder send: #'___setFreevars___:' to: code
+			with: { aBuilder obj: (self ___coFreevars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+		code := aBuilder send: #'___setNames___:' to: code
+			with: { aBuilder obj: pair } env: 0].
+	^ code
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 LambdaAst >> ___emitIRValueOn___: aBuilder [
 	"The lambda's function object, printSmalltalkOn:'s shape send for send
 	(see ___irLambdaReasonUnguarded___:).  Positional defaults are evaluated
@@ -484,6 +509,61 @@ LambdaAst >> ___emitIRValueOn___: aBuilder [
 		aBuilder atNode: self.
 		^ aBuilder send: #value to: outer with: { } env: 0
 	] value
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> ___emitPyCodeExprOn___: aStream qualname: qualified [
+	"The text path's expression for this lambda's code object: the PyCode
+	with the qualname, co_flags and co_varnames a def's code object carries
+	(FunctionDefAst >> emitCodeExtrasOn:), and its co_cellvars, co_freevars
+	and co_names when it has them.  Without them a lambda's co_varnames was an
+	AttributeError, its co_flags 0 and a nested lambda's co_qualname the bare
+	'<lambda>' (#1228).
+
+	Two places print it: the ``___pyCode___:'' stamp that is the lambda's
+	__code__, and a GENERATOR lambda's code thunk (withBlock:name:qualname:
+	nestedCode:), which answers the same fields if the function's own code
+	cannot be had.  Every element is a literal."
+
+	aStream nextPut: $(.
+	"One more parenthesis for the co_cellvars setter, and one for the
+	co_freevars setter, when there is one."
+	self ___coCellvars___ isEmpty ifFalse: [aStream nextPut: $(].
+	self ___coFreevars___ isEmpty ifFalse: [aStream nextPut: $(].
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair | aStream nextPut: $(].
+	aStream
+		nextPutAll: '((PyCode @env0:name: ''<lambda>'' qualname: ''';
+		nextPutAll: qualified asString;
+		nextPutAll: ''' filename: '.
+	self emitSourceFilenameLiteralOn: aStream.
+	aStream
+		nextPutAll: ' firstlineno: '; nextPutAll: (self beginLine ifNil: [0]) printString;
+		nextPutAll: ' argcount: '; nextPutAll: ((args posonlyargs ifNil: [#()]) size + (args args ifNil: [#()]) size) printString;
+		nextPutAll: ' posonlyargcount: '; nextPutAll: (args posonlyargs ifNil: [#()]) size printString;
+		nextPutAll: ' kwonlyargcount: '; nextPutAll: (args kwonlyargs ifNil: [#()]) size printString;
+		nextPutAll: ') @env0:___setFlags___: ';
+		nextPutAll: self ___coFlags___ printString;
+		nextPutAll: ') @env0:___setVarnames___: #('.
+	self ___coVarnames___ do: [:each |
+		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
+	aStream nextPutAll: ' ))'.
+	self ___coCellvars___ isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setCellvars___: #('.
+		self ___coCellvars___ do: [:each |
+			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
+		aStream nextPutAll: ' ))'].
+	self ___coFreevars___ isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setFreevars___: #('.
+		self ___coFreevars___ do: [:each |
+			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
+		aStream nextPutAll: ' ))'].
+	"co_names, as a def's code object carries them (CompileOrderNames)."
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+		aStream
+			nextPutAll: ' @env0:___setNames___: ';
+			nextPutAll: (CompileOrderNames literalFor: pair);
+			nextPutAll: ')'].
 
 ]
 
@@ -1387,8 +1467,10 @@ LambdaAst >> printSmalltalkOn: aStream [
 	names the generator type -- has its body wrapped as a generator def's is,
 	so the call answers a PythonGenerator and the ___gen___ its yield reads is
 	declared.  It used to be emitted bare, and the module failed to compile
-	with ``undefined symbol ___gen___''.  (The IR path already refuses such a
-	lambda, so this is the only emit.)
+	with ``undefined symbol ___gen___''.  It is the nestedCode: form a nested
+	def's wrapper sends, sent in this block, so the generator takes the
+	lambda as its function and its code as gi_code (#3154); the IR path
+	emits the same (___emitIRGeneratorBodyOn___:qualname:).
 
 	A YIELD makes it one, not an await.  An await reaches a lambda only inside
 	a generator expression in its body -- anywhere else in a lambda it is a
@@ -1403,8 +1485,13 @@ LambdaAst >> printSmalltalkOn: aStream [
 	savedScopeDepth := CallAst ___pushScope___: self kind: #function name: '<lambda>'.
 	[(self ___irBodyHasYield___: body)
 		ifTrue: [
-			aStream nextPutAll: 'PythonGenerator @env1:___withBlock___: [:___gen___ |'; lf.
+			aStream nextPutAll: 'PythonGenerator @env1:withBlock: [:___gen___ |'; lf.
 			body printSmalltalkOn: aStream.
+			aStream
+				nextPutAll: '] name: ''<lambda>'' qualname: ''';
+				nextPutAll: qualified asString;
+				nextPutAll: ''' nestedCode: ['.
+			self ___emitPyCodeExprOn___: aStream qualname: qualified.
 			aStream nextPutAll: ']']
 		ifFalse: [body printSmalltalkOn: aStream]]
 		ensure: [CallAst ___restoreScopeDepth___: savedScopeDepth].
@@ -1474,48 +1561,9 @@ LambdaAst >> printSmalltalkOn: aStream [
 			nextPutAll: '; @env0:___pyQualname___: ''';
 			nextPutAll: qualified;
 			nextPutAll: ''''].
-	"With the qualname, co_flags and co_varnames a def's code object carries
-	(FunctionDefAst >> emitCodeExtrasOn:).  Without them a lambda's
-	co_varnames was an AttributeError, its co_flags 0 and a nested lambda's
-	co_qualname the bare '<lambda>' (#1228)."
-	aStream nextPutAll: '; @env0:___pyCode___: ('.
-	"One more parenthesis for the co_cellvars setter, and one for the
-	co_freevars setter, when there is one."
-	self ___coCellvars___ isEmpty ifFalse: [aStream nextPut: $(].
-	self ___coFreevars___ isEmpty ifFalse: [aStream nextPut: $(].
-	(CompileOrderNames stampFor: self) ifNotNil: [:pair | aStream nextPut: $(].
-	aStream
-		nextPutAll: '((PyCode @env0:name: ''<lambda>'' qualname: ''';
-		nextPutAll: qualified asString;
-		nextPutAll: ''' filename: '.
-	self emitSourceFilenameLiteralOn: aStream.
-	aStream
-		nextPutAll: ' firstlineno: '; nextPutAll: (self beginLine ifNil: [0]) printString;
-		nextPutAll: ' argcount: '; nextPutAll: (posArgs size) printString;
-		nextPutAll: ' posonlyargcount: '; nextPutAll: (args posonlyargs ifNil: [#()]) size printString;
-		nextPutAll: ' kwonlyargcount: '; nextPutAll: (args kwonlyargs ifNil: [#()]) size printString;
-		nextPutAll: ') @env0:___setFlags___: ';
-		nextPutAll: self ___coFlags___ printString;
-		nextPutAll: ') @env0:___setVarnames___: #('.
-	self ___coVarnames___ do: [:each |
-		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
-	aStream nextPutAll: ' ))'.
-	self ___coCellvars___ isEmpty ifFalse: [
-		aStream nextPutAll: ' @env0:___setCellvars___: #('.
-		self ___coCellvars___ do: [:each |
-			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
-		aStream nextPutAll: ' ))'].
-	self ___coFreevars___ isEmpty ifFalse: [
-		aStream nextPutAll: ' @env0:___setFreevars___: #('.
-		self ___coFreevars___ do: [:each |
-			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
-		aStream nextPutAll: ' ))'].
-	"co_names, as a def's code object carries them (CompileOrderNames)."
-	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
-		aStream
-			nextPutAll: ' @env0:___setNames___: ';
-			nextPutAll: (CompileOrderNames literalFor: pair);
-			nextPutAll: ')'].
+	"Its code object (___emitPyCodeExprOn___:qualname:)."
+	aStream nextPutAll: '; @env0:___pyCode___: '.
+	self ___emitPyCodeExprOn___: aStream qualname: qualified.
 	"And the PARAMETER SPEC inspect.signature builds from, the def's own
 	``___pySig___:'' stamp.  A lambda had none, so every lambda's signature was
 	``()'' whatever it declared -- and pydantic, which decides from it whether
