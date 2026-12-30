@@ -43,10 +43,11 @@ ImportAst >> ___boundTargetNames___ [
 ImportAst >> ___emitIRImportValueFor___: alias on: aBuilder [
 	"The value ONE alias binds, valueSourceFor:'s shape:
 	  ((Python @env0:at: #builtins) @env0:___instance___) ___import__: { 'a.b.c' } kw: nil
-	and, for ``import a.b.c as x'', the leaf reached by walking the dotted
-	segments after the import.  Shared by the statement emit and a class-body
-	import's attribute value (RawSmalltalkAst >> ___emitIRValueOn___:, plan
-	P3.7), as valueSourceFor: is shared by the text's two."
+	and, for ``import a.b.c as x'', the leaf reached by ___importFrom___: of
+	each further segment (valueSourceFor: says why).  Shared by the statement
+	emit and a class-body import's attribute value (RawSmalltalkAst >>
+	___emitIRValueOn___:, plan P3.7), as valueSourceFor: is shared by the
+	text's two."
 
 	| v parts |
 	aBuilder atNode: self.
@@ -57,7 +58,8 @@ ImportAst >> ___emitIRImportValueFor___: alias on: aBuilder [
 	parts := $. split: alias name asString.
 	(alias asName notNil and: [parts size > 1]) ifTrue: [
 		2 to: parts size do: [:i |
-			v := aBuilder send: (parts at: i) asSymbol to: v with: { } env: 1]].
+			v := aBuilder send: #'___importFrom___:' to: v
+				with: { aBuilder obj: (parts at: i) asSymbol } env: 1]].
 	^ v
 
 ]
@@ -67,7 +69,7 @@ ImportAst >> ___emitIRStatementOn___: aBuilder [
 	"printSmalltalkOn: + valueSourceFor:'s shape, one statement per alias:
 	  name := (((Python @env0:at: #builtins) @env0:___instance___) ___import__: { 'a.b.c' } kw: nil)
 	and, for ``import a.b.c as x'', the leaf reached by walking the dotted
-	segments after the import: ``(...) @env1:b @env1:c''.  The varargs fast
+	segments after the import (___emitIRImportValueFor___:on:).  The varargs fast
 	path is used directly so the import does not depend on ``__import__''
 	being resolvable through the symbol list."
 
@@ -247,15 +249,19 @@ ImportAst >> valueSourceFor: anAlias [
 
 	``import a.b.c`` returns and binds the TOP-level package; only
 	``import a.b.c as x`` binds the leaf, reached by walking the dotted
-	segments after the import.  Shared by printSmalltalkOn: and by the
-	class-body attribute path so the two cannot drift."
+	segments after the import.  Each step is ___importFrom___:, as CPython
+	compiles it (one IMPORT_FROM a segment): in a cycle ``a.b'' may still be
+	running its body and so not be on ``a'' yet, and IMPORT_FROM then finds it
+	in sys.modules, where a plain attribute read fails (#3507).  Shared by
+	printSmalltalkOn: and by the class-body attribute path so the two cannot
+	drift."
 
 	| importName nameParts stream walks |
 	importName := anAlias name asString.
 	nameParts := $. split: importName.
 	walks := anAlias asName notNil and: [nameParts size > 1].
 	stream := WriteStream on: String new.
-	walks ifTrue: [stream nextPut: $(].
+	walks ifTrue: [nameParts size timesRepeat: [stream nextPut: $(]].
 	stream
 		nextPutAll: '((Python @env0:at: #builtins) @env0:___instance___) ';
 		nextPutAll: self ___importSelectorPrefix___;
@@ -265,7 +271,9 @@ ImportAst >> valueSourceFor: anAlias [
 	walks ifTrue: [
 		stream nextPut: $).
 		2 to: nameParts size do: [:i |
-			stream nextPutAll: ' @env1:'; nextPutAll: (nameParts at: i)]].
+			stream
+				nextPutAll: ' @env1:___importFrom___: #'''; nextPutAll: (nameParts at: i);
+				nextPutAll: ''')']].
 	^ stream contents
 
 ]
