@@ -9786,6 +9786,10 @@ builtins >> _eval: positional kw: kwargs [
 	((liveGlobals @env0:isNil) @env0:and: [localsDict @env0:== globalsDict]) ifTrue: [
 		[scope @env0:dynamicInstVarAt: #'___grailExecGlobals___' put: globalsDict]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	"With a live locals mapping, a lambda's free names still come from the
+	globals (NameError class >> ___resolveDoitGlobalPastLocals___:scope:)."
+	live @env0:notNil ifTrue: [
+		scope @env0:dynamicInstVarAt: #'___grailGlobalsBesideLiveLocals___' put: globalsDict].
 	seeded := liveGlobals @env0:isNil
 		ifTrue: [self ___seedDoitScope___: scope from: globalsDict]
 		ifFalse: [KeyValueDictionary @env0:new].
