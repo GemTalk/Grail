@@ -654,6 +654,32 @@ PythonParser >> ___addToken: anIndex renaming: aDictionary into: out [
 
 ]
 
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___anExpressionParsesAt___: anIndex [
+	"Does any run of tokens from anIndex parse as an expression?  A PEG rule
+	takes a prefix, so ``b +'' does, as ``b'', and ``(1 +) b'' does not.  An
+	expression that is no lambda parses when its first atom does, after the
+	``not'', the signs and the ``await'' before it, whatever follows; and a
+	lambda when its parameters and its body do.  A lookahead only."
+
+	| index body |
+	((tokens at: anIndex) isKeyword: 'lambda') ifTrue: [
+		body := self ___lookAheadAt___: anIndex + 1 do: [
+			[(self atOp: ':') ifFalse: [self parseFunctionParametersUntil: ':'].
+			 self expect: #OP value: ':'.
+			 position]
+				on: SyntaxError, Error do: [:ex | ex return: nil]].
+		^ body notNil and: [self ___anExpressionParsesAt___: body]].
+	index := anIndex.
+	[(tokens at: index) isKeyword: 'not'] whileTrue: [index := index + 1].
+	[#('-' '+' '~') anySatisfy: [:each | (tokens at: index) isOp: each]]
+		whileTrue: [index := index + 1].
+	((tokens at: index) isKeyword: 'await') ifTrue: [index := index + 1].
+	^ self ___lookAheadAt___: index do: [
+		[self parseAtom. true] on: SyntaxError, Error do: [:ex | ex return: false]]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___argumentsReadComprehensionAt___: anIndex [
 	"Does CPython's error pass read to the end of the input from the ``for''
@@ -4904,7 +4930,7 @@ PythonParser >> ___parseTernary___ [
 	expressionHeadNode := expr.
 	expressionHeadNamed := walrusAllowed == true.
 	(self atKeyword: 'if') ifTrue: [
-		| test orelse conditionStart failedAt bodyStart |
+		| test orelse conditionStart failedAt bodyStart elseStart |
 		"The conditional's errors run from the body NODE, as CPython's
 		RAISE_SYNTAX_ERROR_KNOWN_RANGE(a, b) does: parentheses make no node of
 		their own, so ``(a) if x'' starts at the ``a'', where its first token
@@ -4958,9 +4984,7 @@ PythonParser >> ___parseTernary___ [
 		(self ___canStartExpression___: self peek) ifFalse: [
 			(self ___stringRuleHides___: startIndex)
 				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
-			^ self ___syntaxErrorAtLastToken___:
-				'expected expression after ''else'', but statement is given'
-				at: self peek].
+			^ self ___refuseElseArmAt___: position].
 		"``disjunction 'if' disjunction 'else' expression'' -- the else arm
 		is EXPRESSION, so ``(a if b else c := 1)'' is not a walrus in the
 		arm but a walrus applied to the whole conditional, which the
@@ -4968,7 +4992,16 @@ PythonParser >> ___parseTernary___ [
 		conditional, where a named expression stands, and invalid syntax at
 		the ``:='' elsewhere (#leave, #3255).  Parsed permitted, the arm
 		swallowed the ``:='' and the construct was accepted."
-		orelse := self ___withWalrus___: #leave do: [self parseExpression].
+		elseStart := position.
+		orelse := [self ___withWalrus___: #leave do: [self parseExpression]]
+			on: SyntaxError do: [:ex |
+				"An arm of which no expression parses is no arm at all, as when
+				a statement follows: ``1 if a else (1 +)'' (#3724)."
+				((self ___messageOf___: ex) ~= 'invalid syntax'
+					or: [(self ___stringRuleHides___: startIndex)
+					or: [self ___anExpressionParsesAt___: elseStart]]) ifTrue: [ex pass].
+				ex return: nil].
+		orelse isNil ifTrue: [^ self ___refuseElseArmAt___: elseStart].
 		^IfExpAst new
 			test: test;
 			body: expr;
@@ -5682,6 +5715,18 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 		bad isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad]].
 	^ self ___invalidSyntaxAt___: (self ___tokenAfterDelTargetsFrom___: start)
+
+]
+
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___refuseElseArmAt___: anIndex [
+	"CPython's invalid_expression, for a conditional whose else no expression
+	follows: the error is at the token after the ``else''."
+
+	position := anIndex.
+	^ self ___syntaxErrorAtLastToken___:
+		'expected expression after ''else'', but statement is given'
+		at: self peek
 
 ]
 
