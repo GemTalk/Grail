@@ -131,6 +131,14 @@ Float class >> ___consumeDigitRun___: str from: startIdx into: ws [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Float class >> ___emptyInstanceOf___: aSubclass [
+	"See Object class >> ___emptyInstanceOf___:."
+
+	^ self __new__: aSubclass _: 0.0
+
+]
+
 { #category : 'Grail-String Representation' }
 Float class >> ___fixExponentSign___: str [
 	"GemStone's native Float>>printString omits the '+' on a POSITIVE
@@ -640,6 +648,8 @@ Float class >> __new__: obj _: value [
 	unambiguously the allocation form: build a cls instance carrying
 	float(value).  Mirrors int.__new__: obj _: base."
 
+	"float itself holds its value in the object, with no slot to store in."
+	obj == Float ifTrue: [^ self __new__: value].
 	(obj isKindOf: Behavior) ifTrue: [
 		| inst |
 		inst := obj @env0:new.

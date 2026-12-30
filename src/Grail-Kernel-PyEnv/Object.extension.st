@@ -570,6 +570,16 @@ Object class >> ___dropAnnotateFunctions___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___emptyInstanceOf___: aSubclass [
+	"An empty instance of aSubclass, a Python subclass of this built-in value
+	type (___staticNewOf___:).  str and float answer their own: their
+	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver."
+
+	^ aSubclass __new__
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object class >> ___grailAbcMetaclassInChain___ [
 	"True when this class's metaclass is abc.ABCMeta or a subclass of it --
@@ -7669,6 +7679,46 @@ Object class >> ___stampPythonIdentityAccessor___: aName value: aValue [
 		category: 'Grail-Class Attrs']
 			@env0:on: AbstractException do: [:e | nil].
 	^ self
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls [
+	"``X.__new__(cls)'' for a built-in value type X, called with nothing but the
+	class: an empty cls -- '' for str, 0.0 for float, an empty list.
+
+	The class-side ``__new__:'' cannot serve this call.  It is the constructor
+	``X(value)'' compiles to, so it read the class as the value:
+	``set.__new__(C)'' iterated it and ``str.__new__(C)'' answered the text of
+	its repr.  Nor can it guess from the argument, because ``str(C)'' is a call
+	of its own with a different answer (#2831).
+
+	Reached from the __new__ that reading it from X answers (BoundMethod >>
+	_setStaticNew) and from ``super().__new__(cls)'' (SuperBoundMethod >>
+	value:value:).  A subtype is judged by the MRO, not by inheritsFrom::
+	bytearray inherits from bytes here but not in Python, and a str subclass
+	is built on Unicode32, not on str."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
+		n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
+		ifFalse: [ | n c |
+			n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+			c := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
+			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
+				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewWithoutClass___ [
+	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
+
+	^ TypeError ___signal___: (self ___pyAttrLoad___: #'__name__') @env0:asString
+		@env0:, '.__new__(): not enough arguments'
 
 ]
 

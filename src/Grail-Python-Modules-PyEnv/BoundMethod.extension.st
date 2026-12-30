@@ -387,7 +387,9 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 		inst := importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
 	inst == nil ifTrue: [
 		inst := self @env0:new.
-		inst @env0:_setReceiver: aReceiver selector: aSymbol].
+		inst @env0:_setReceiver: aReceiver selector: aSymbol.
+		(aSymbol == #'__new__' and: [self ___isStaticNewType___: aReceiver])
+			ifTrue: [inst @env0:_setStaticNew]].
 	per @env0:at: aSymbol put: inst.
 	^ inst
 
@@ -420,6 +422,19 @@ BoundMethod class >> ___internTypeSingleton: aReceiver [
 	cached @env0:_setReceiver: aReceiver selector: #'type'.
 	st @env0:at: #'GrailTypeBuiltin' put: cached.
 	^ cached
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___isStaticNewType___: aClass [
+	"Is aClass one of the built-in value types whose class-side ``__new__:'' is
+	the class-call CONSTRUCTOR, so that ``X.__new__(cls)'' with nothing but the
+	class needs an entry of its own (Object class >> ___staticNewOf___:)?"
+
+	^ aClass == Unicode7 or: [aClass == ByteArray or: [aClass == bytearray
+		or: [aClass == Integer or: [aClass == Float or: [aClass == complex
+		or: [aClass == OrderedCollection or: [aClass == tuple
+		or: [aClass == PyDict or: [aClass == set or: [aClass == frozenset]]]]]]]]]]
 
 ]
 
@@ -470,6 +485,24 @@ BoundMethod class >> ___new__: positional kw: kwargs [
 		@env0:, (positional @env0:size @env0:> 1
 			ifTrue: [(positional @env0:at: 2) ___pyTypeNameForError___]
 			ifFalse: ['nothing'])
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___staticNewTypeOf___: aClass under: anOwner [
+	"The built-in value type (___isStaticNewType___:) aClass is a Python
+	subtype of, when anOwner -- the class whose ``__new__'' super() found --
+	is that type, the kernel class it inherits its constructor from, or the
+	class its subclasses are built on.  nil otherwise."
+
+	| type |
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	type := (importlib @env0:___visibleMroOf___: aClass)
+		@env0:detect: [:each | self ___isStaticNewType___: each] ifNone: [nil].
+	type == nil ifTrue: [^ nil].
+	^ (type == anOwner or: [(type @env0:inheritsFrom: anOwner)
+			or: [anOwner == AbstractPyFloat or: [anOwner == AbstractPyInt]]])
+		ifTrue: [type] ifFalse: [nil]
 
 ]
 

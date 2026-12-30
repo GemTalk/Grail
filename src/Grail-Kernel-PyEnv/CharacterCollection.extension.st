@@ -54,6 +54,14 @@ CharacterCollection class >> ___decodingStrMessage [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+CharacterCollection class >> ___emptyInstanceOf___: aSubclass [
+	"See Object class >> ___emptyInstanceOf___:."
+
+	^ self __new__: aSubclass _: ''
+
+]
+
 { #category : 'Grail-Initialization' }
 CharacterCollection class >> ___grailStrSubclassNew___: positional kw: keywords [
 	"The content of a NEW INSTANCE of a str subclass with no __new__ of its

@@ -169,25 +169,6 @@ KeyValueDictionary class >> __new__: source [
 	sequences."
 
 	| result iter done keysMethod keysIter k idx |
-	"``X.__new__(cls)'' -- CPython's first argument to a type's __new__ is the
-	TARGET CLASS, not the contents: a class that inherits from the receiver
-	can only be that.  Built as a plain constructor argument it was
-	iterated -- ``'type' object is not iterable'' -- which is what
-	SQLAlchemy's ``ImmutableDictBase.__new__(cls)'' (FacadeDict) raised at
-	MetaData() construction.  A STRICT subclass only: ``list(list)'' reaches
-	here too and must raise as CPython's does, and a class that does not
-	inherit from the receiver stays an iterable (``list(SomeEnum)'')."
-	((source @env0:isKindOf: Behavior)
-		@env0:and: [source @env0:inheritsFrom: self])
-			@env0:ifTrue: [^ source ___new___].
-	"...and the class ITSELF when the receiver is a Python subclass: that is
-	``super().__new__(cls)'' inside the subclass's own __new__, which Super
-	performs with the subclass as receiver -- so the strict test above saw
-	the class compared with itself and iterated it (test_descr's
-	test_reduce_copying).  ``list(list)'' still iterates: list is no Python
-	class."
-	((source == self) @env0:and: [self ___grailIsPythonClass___])
-		@env0:ifTrue: [^ self ___new___].
 	result := self ___new___.
 
 	"Mapping fast path: a plain dict / raw KeyValueDictionary copies straight
