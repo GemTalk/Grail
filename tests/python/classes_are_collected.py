@@ -1,4 +1,4 @@
-"""Classes made at run time are freed by gc.collect() (#3308).
+"""Classes made at run time are freed by gc.collect() (#3308, #3370).
 
 Each check is (name, function); the function answers what CPython answers.
 FREED: nothing refers to the class any more.  KEPT: something still does, so it
@@ -361,6 +361,20 @@ def abc_registration_survives():
     return issubclass(Other, Base), isinstance(Other(), Base), issubclass(int, Base)
 
 
+def exec_namespace_goes_with_its_class():
+    """A class exec() makes keeps its namespace only while it lives (#3370)."""
+    def freed(source):
+        ns = {}
+        exec(source, ns)
+        refs = weakref.ref(ns['C']), weakref.ref(ns['c'])
+        del ns
+        gc.collect()
+        return [r() is None for r in refs]
+    return [freed('class C: pass\nc = C()'),
+            freed('class C:\n def m(self): return 1\nc = C()'),
+            freed('class C:\n def __init__(self): self.x = 1\nc = C()')]
+
+
 CHECKS = [('freed: ' + make.__name__, lambda make=make: _freed(make), True)
           for make in MAKERS]
 CHECKS += [
@@ -385,6 +399,8 @@ CHECKS += [
     ('an enum survives', enum_survives, ('RED', 2, ['RED', 'BLUE'])),
     ('an ABC registration survives', abc_registration_survives,
      (True, True, False)),
+    ('an exec namespace goes with its class', exec_namespace_goes_with_its_class,
+     [[True, True]] * 3),
 ]
 
 
