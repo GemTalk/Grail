@@ -2498,14 +2498,25 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	source's characters.
 
 	A spelled name whose Symbol does not exist cannot be a key of the scope,
-	so it is skipped without making the Symbol.  Memoized for the walk and
+	so it is skipped without making the Symbol.  A key that is empty and that
+	the body does not bind is left out (see below).  Memoized for the walk and
 	the build, which ask it in turn (whileCompilingDoitWithScope:do: drops
 	the memo)."
 
-	| spelled out memo add seen locals reserved |
+	| spelled out memo add seen locals reserved bound keep |
 	memo := SessionTemps current at: #'___grailIRDoitNames___' otherwise: nil.
 	(memo notNil and: [(memo at: 1) == self and: [(memo at: 2) == aScope]])
 		ifTrue: [^ memo at: 3].
+	"A key the body does not bind is a slot only while it holds a value, as
+	the text decides (NameAst >> ___pythonBindingShadows___: asks the scope
+	for the name's object): an empty one -- a global an earlier exec deleted
+	-- is a free name, resolved as the doit runs, and so reaches the builtin
+	it no longer shadows."
+	bound := IdentitySet new.
+	(body variables ifNil: [#()]) do: [:v | bound add: (NameAst doitScopeNameFor: v)].
+	#(#'___pyGlobals___' #'__annotate__' #'__conditional_annotations__' #'__annotations__')
+		do: [:k | bound add: k].
+	keep := [:assoc | assoc value notNil or: [bound includes: assoc key]].
 	"Reading the source costs by its length, a name found in it a Symbol
 	lookup, and a key taken unread a leaf; so a scope of a few dozen keys, or
 	a small one under a long source, takes every key."
@@ -2516,7 +2527,7 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	spelled isNil
 		ifTrue: [
 			out := OrderedCollection new.
-			aScope associationsDo: [:assoc | out add: assoc].
+			aScope associationsDo: [:assoc | (keep value: assoc) ifTrue: [out add: assoc]].
 			out do: [:assoc | locals add: (PyMethodIRBuilder doitLeafNameFor: assoc key) asString]]
 		ifFalse: [
 			out := OrderedCollection new.
@@ -2533,7 +2544,7 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 					ifFalse: [py].
 				(Symbol _existingWithAll: key) ifNotNil: [:sym |
 					(aScope associationAt: sym otherwise: nil) ifNotNil: [:assoc |
-						(seen includes: assoc) ifFalse: [
+						((seen includes: assoc) not and: [keep value: assoc]) ifTrue: [
 							seen add: assoc.
 							out add: assoc.
 							locals add: py]]]].

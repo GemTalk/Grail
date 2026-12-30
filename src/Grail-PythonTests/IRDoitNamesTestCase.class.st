@@ -199,6 +199,27 @@ except NameError as e:
 ]
 
 { #category : 'Grail-Tests' }
+IRDoitNamesTestCase >> testAGlobalAnEarlierExecDeletedReadsTheBuiltinAgain [
+	"An exec that deletes a global that shadowed a builtin leaves the scope's
+	key empty; a later exec that reads the name reads the builtin, as on the
+	text path (test_descrtut's ``del property'').  The empty key is no slot of
+	the later doit: it is not one of that doit's leaves."
+
+	| g |
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	g := self eval: '{}'.
+	ModuleAst ___irDoitsForce: true.
+	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'len = 5'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'del len'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'r = len(''abc'')
+s = repr(len)'. g } kw: nil]
+		ensure: [ModuleAst ___irDoitsForce: nil].
+	self assert: (self ___reprOf___: 'r' in: g) equals: '3'.
+	self assert: (self ___reprOf___: 's' in: g) equals: '''<built-in function len>'''
+
+]
+
+{ #category : 'Grail-Tests' }
 IRDoitNamesTestCase >> testAGlobalInADefIsTheExecs [
 	"A def the doit holds that declares a name ``global'' reads, writes,
 	augments and deletes the exec's binding -- the dict, not only the doit's
