@@ -31,6 +31,16 @@ def run(src, g=None):
         return 'raised ' + type(e).__name__ + ': ' + str(e)
 
 
+def run2(src):
+    g = {'c': 'gc', 'd': 'gd'}
+    l = {'b': 'lb', 'd': 'ld'}
+    try:
+        exec(src, g, l)
+        return l.get('r')
+    except Exception as e:
+        return 'raised ' + type(e).__name__ + ': ' + str(e)
+
+
 def in_a_function():
     g = {'z': 5}
     exec('''
@@ -154,6 +164,33 @@ class CB:
     def m(self, d=v):
         return d
 r = (CB.a, CB.b, CB().m())
+''')
+
+RESULTS['the class body reads its own names first'] = run('''
+b = 'g'
+class K:
+    b = 1
+    x = b + 1
+    def f(self):
+        return 'f'
+    g = f
+    class N:
+        pass
+    n = N.__name__
+    def m(self):
+        return b
+r = (K.x, K().g(), K.n, K().m())
+''')
+
+RESULTS['a class body in an exec with separate locals reads the globals'] = run2('''
+class K:
+    b = 1
+    x = b
+    y = d
+    z = c
+    def m(self):
+        return d
+r = (K.x, K.y, K.z, K().m())
 ''')
 
 RESULTS['a lambda in the class body reads the class'] = run('''
@@ -333,6 +370,8 @@ EXPECTED = {
     'a class in a def of the doit calls super': 'BA',
     'the class body reads the global the class rebinds': 1,
     'the class body reads doit globals': (11, [10, 10], 10),
+    'the class body reads its own names first': (2, 'f', 'N', 'g'),
+    'a class body in an exec with separate locals reads the globals': (1, 'gd', 'gc', 'gd'),
     'a lambda in the class body reads the class': True,
     'a nested class': ('in', 'Outer.Inner'),
     'a class decorator': 'd:D',
