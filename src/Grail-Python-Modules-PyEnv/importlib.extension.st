@@ -168,10 +168,18 @@ importlib class >> ___committedNamespacePackage___: moduleName portions: portion
 	The parent's own child IS the committed namespace package -- binding it
 	there is what committed it -- so it is reused when it still matches.  A
 	portion added or removed since, or a regular module in its place, falls
-	through to a fresh build, which writes, as it should."
+	through to a fresh build, which writes, as it should.
+
+	Only for the session's FIRST load of it, which _stateMap records.  An
+	import after that means the program deleted it from sys.modules, and CPython
+	then builds a new package without the submodules the old one held (#3572;
+	test_import's test_crossreference2)."
 
 	| child |
+	((self @env0:_stateMap) @env0:at: moduleName @env0:asSymbol otherwise: nil) == nil
+		ifFalse: [^ nil].
 	child := self ___childOnParentOf___: moduleName.
+	(child ~~ nil and: [child @env0:isCommitted]) ifFalse: [^ nil].
 	(self ___isNamespacePackage___: child withPortions: portions) ifFalse: [^ nil].
 	^ child
 
@@ -981,6 +989,9 @@ importlib class >> ___loadNamespacePackage___: moduleName portions: dirs [
 	spec reaches this method too (___loadFromSpec___:name:).  Adopted first, as
 	the warm bind adopts a committed instance."
 	committed := self ___committedNamespacePackage___: moduleName portions: dirs.
+	"This session has loaded it from here on, as for a module with a file."
+	(self @env0:_stateMap) @env0:at: moduleName @env0:asSymbol
+		put: (committed == nil ifTrue: [#'stale'] ifFalse: [#'match']).
 	committed == nil ifFalse: [
 		committed @env0:class @env0:___adoptInstance___: committed.
 		self @env0:registerModule: moduleName with: committed.
