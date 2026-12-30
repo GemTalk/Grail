@@ -576,6 +576,21 @@ NameAst >> ___classBodyNameHasAccessor___ [
 
 ]
 
+{ #category : 'other' }
+NameAst >> ___classBodyReadsPastDoitLocals___ [
+	"Is this name one the class body around it binds, in source exec() ran with
+	separate locals, that only those locals bind outside the class (#3636)?
+
+	CPython reads such a name with LOAD_NAME: the class namespace, then the
+	globals, then the builtins.  So ``b = b'' does not find a ``b'' of the
+	locals.  ___readsPastDoitLocals___ answers for a name the body never binds."
+
+	^ ModuleAst compilingDoitScope notNil
+		and: [self ___classBodyBindsLocally___
+		and: [self ___onlyDoitLocalsBind___]]
+
+]
+
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___classBodySiblingDescriptorClass___ [
 	"For a class-body read of a sibling @staticmethod or @classmethod def: the
@@ -2301,9 +2316,10 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			doit identifier below, which names no slot here, so ``q = q'' or
 			``q += 1'' in an exec'd class body failed to compile the whole
 			exec (``undefined symbol q'') rather than raise when it ran."
-			((NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not
+			(self ___classBodyReadsPastDoitLocals___
+				or: [(NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not
 				and: [(self isModuleVariableName: id) not
-				and: [self ___classBodyBindsLocally___]]) ifTrue: [
+				and: [self ___classBodyBindsLocally___]]]) ifTrue: [
 				aStream
 					nextPutAll: '((';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -3798,6 +3814,33 @@ NameAst >> ___noteNamesIn___: aScope [
 
 ]
 
+{ #category : 'other' }
+NameAst >> ___onlyDoitLocalsBind___ [
+	"Is this a name that, of the two namespaces exec() or eval() was given, only
+	the LOCALS bind or may bind?  False with one mapping for both.  See
+	___readsPastDoitLocals___."
+
+	| list scope record globalNames |
+	list := ModuleAst compilingDoitScope.
+	list isNil ifTrue: [^ false].
+	scope := list objectNamed: #'___pyGlobals___'.
+	(scope isKindOf: SymbolDictionary) ifFalse: [^ false].
+	(scope includesKey: #'___pyGlobalsView___') ifFalse: [
+		((builtins ___instance___) @env1:___grailLiveLocals___) isNil ifTrue: [^ false].
+		globalNames := IdentitySet new.
+		ModuleAst collectGlobalNamesFrom: self module into: globalNames.
+		(globalNames includes: id asSymbol) ifTrue: [^ false].
+		^ (self ___boundAtTopLevel___: id)
+			or: [(NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not]].
+	record := scope dynamicInstVarAt: #'___grailDoitLocals___'.
+	record isNil ifTrue: [^ false].
+	"eval()'s source has no statements, and so no set of these."
+	((record at: 3) notNil and: [(record at: 3) includes: id asSymbol]) ifTrue: [^ false].
+	^ (self ___boundAtTopLevel___: id)
+		or: [((record at: 1) @env1:__contains__: (NameAst ___bindingKeyFor___: id) asString) == true]
+
+]
+
 { #category : 'Grail-code generation' }
 NameAst >> ___printSiblingFunctionOn___: aStream [
 	"A class-body read of a sibling def's name answers THE FUNCTION -- the
@@ -4214,26 +4257,9 @@ NameAst >> ___readsPastDoitLocals___ [
 	A locals mapping read live (a dict subclass, or no dict at all) is never
 	copied into the scope, so there every name the scope lacks is resolved."
 
-	| list scope record globalNames |
 	(ctx isKindOf: LoadAst) ifFalse: [^ false].
-	list := ModuleAst compilingDoitScope.
-	list isNil ifTrue: [^ false].
-	(self ___isFreeInScopeNestedInDoit___) ifFalse: [^ false].
-	scope := list objectNamed: #'___pyGlobals___'.
-	(scope isKindOf: SymbolDictionary) ifFalse: [^ false].
-	(scope includesKey: #'___pyGlobalsView___') ifFalse: [
-		((builtins ___instance___) @env1:___grailLiveLocals___) isNil ifTrue: [^ false].
-		globalNames := IdentitySet new.
-		ModuleAst collectGlobalNamesFrom: self module into: globalNames.
-		(globalNames includes: id asSymbol) ifTrue: [^ false].
-		^ (self ___boundAtTopLevel___: id)
-			or: [(NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not]].
-	record := scope dynamicInstVarAt: #'___grailDoitLocals___'.
-	record isNil ifTrue: [^ false].
-	"eval()'s source has no statements, and so no set of these."
-	((record at: 3) notNil and: [(record at: 3) includes: id asSymbol]) ifTrue: [^ false].
-	^ (self ___boundAtTopLevel___: id)
-		or: [((record at: 1) @env1:__contains__: (NameAst ___bindingKeyFor___: id) asString) == true]
+	ModuleAst compilingDoitScope isNil ifTrue: [^ false].
+	^ self ___isFreeInScopeNestedInDoit___ and: [self ___onlyDoitLocalsBind___]
 
 ]
 
@@ -4483,6 +4509,12 @@ NameAst >> emitDoitEnclosingScopeLoad: aSymbol on: aStream [
 	is bound neither on the class under construction nor in the enclosing
 	scope of the compiled source."
 
+	self ___classBodyReadsPastDoitLocals___ ifTrue: [
+		aStream
+			nextPutAll: '(NameError @env0:___resolveDoitGlobalPastLocals___: ''';
+			nextPutAll: (NameAst ___bindingKeyFor___: aSymbol);
+			nextPutAll: ''' scope: ___pyGlobals___)'.
+		^ self].
 	((self isModuleVariableName: aSymbol)
 		or: [CallAst moduleFunctionNames notNil
 			and: [CallAst moduleFunctionNames includes: aSymbol asSymbol]])
