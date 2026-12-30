@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
-| P3 | 52 | 3 | 1 | 56 |
+| P3 | 52 | 4 | 1 | 57 |
 | P4 | 68 | 7 | 0 | 75 |
-| **In-scope** | **240** | **14** | **1** | **255** |
+| **In-scope** | **240** | **15** | **1** | **256** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -79,13 +79,13 @@ committed and nothing gates CI.
 
 | Bucket | Modules |
 |--------|--------:|
-| **In-scope — total** | **255** |
+| **In-scope — total** | **256** |
 | &nbsp;&nbsp;P1 — Core language & built-in types | 90 |
 | &nbsp;&nbsp;P2 — Core stdlib (data structures · numbers · algorithms · text) | 34 |
-| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 56 |
+| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 57 |
 | &nbsp;&nbsp;P4 — Web · async · net · security · advanced protocols | 75 |
-| **Out-of-scope — total** | **179** |
-| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 57 |
+| **Out-of-scope — total** | **178** |
+| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 56 |
 | &nbsp;&nbsp;GUI / terminal-UI / interactive REPL | 15 |
 | &nbsp;&nbsp;C runtime · interpreter internals · bytecode · CPython tooling | 80 |
 | &nbsp;&nbsp;Refcount/GC timing · weakref · real & free-threading | 9 |
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **254 are wired into the harness** (P1 90 · P2 34 · P3 55 · P4 75) and **240 of those score OK**.
+Of the 256 in-scope modules, **255 are wired into the harness** (P1 90 · P2 34 · P3 56 · P4 75) and **240 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -322,7 +322,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
 
-### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  56 modules
+### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  57 modules
 
 Larger pure-Python stdlib. Mostly implementable; a few need modest runtime support (in-memory io, UCD/tz data tables, light introspection).
 
@@ -372,6 +372,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_strftime` | time.strftime formatting — pure. |
 | ✅ | `test_strptime` | _strptime parsing — pure. |
 | ✅ | `test_struct` | struct — binary packing; C-accelerated but pure semantics. *(edge — see below)* |
+| ❗ | `test_tempfile` | tempfile (vendored) — files and directories in a temporary directory. |
 | ✅ | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
 | ✅ | `test_timeit` | timeit — pure timing harness. |
 | ✅ | `test_tokenize` | tokenize — pure Python tokenizer. |
@@ -471,7 +472,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 
 ## Out-of-scope
 
-### OS — process control, syscalls, real filesystem  ·  57 modules
+### OS — process control, syscalls, real filesystem  ·  56 modules
 
 Grail runs inside the GemStone object server; there is no child-process model or general POSIX filesystem to test against.
 
@@ -522,7 +523,6 @@ Grail runs inside the GemStone object server; there is no child-process model or
 | `test_subprocess` | subprocess — child processes.  *(Was excluded because Grail had no child processes; it now does, over `GsHostProcess`.  The module is a re-scoping candidate — the blocker is no longer the capability but the fd/signal control the test exercises.)* |
 | `test_syslog` | syslog. |
 | `test_tarfile` | tarfile — archive + filesystem. |
-| `test_tempfile` | tempfile — real temp files. |
 | `test_termios` | termios — terminal I/O control. |
 | `test_threadedtempfile` | Threads + temp files. |
 | `test_threadsignals` | Signals delivered to threads. |
@@ -866,6 +866,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_json` CRASH, 0 tests: 0 failed, 0 errors, 0 skipped
 - `test.test_import` ERROR, 119 tests: 5 failed, 3 errors, 61 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_tempfile`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
