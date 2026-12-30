@@ -34,30 +34,25 @@ CPythonHarnessTestCase >> setUp [
 ]
 
 { #category : 'Grail-Tests - unittest features' }
-CPythonHarnessTestCase >> testBigmemtestDecoratorInjection [
-	"CPython's @bigmemtest / @bigaddrspacetest decorators wrap a test
-	method and, in a dry run (no ``-M'' memory limit), call it with a
-	small maxsize (5147).  Grail excludes this decorator from class-body
-	decorator application (the def is normalised instead), so FunctionDefAst
-	instead recognises it and injects that dry-run ``size'' default plus a
-	unary forwarder: the method becomes callable with no arguments
-	(size == 5147) AND discoverable by unittest's dir()-based
-	getTestCaseNames.  Regresses both the bare-name (``@bigmemtest'')
-	and attribute (``@support.bigaddrspacetest'') decorator shapes.
-	Without the fix, test_math's test_isqrt_huge / test_log_huge_integer
-	errored (required-argument) or vanished from discovery.  Fixture-
-	based: a class can only be instantiated in a real module scope, not
-	in PythonTestCase>>eval:."
+CPythonHarnessTestCase >> testBigmemDecorators [
+	"test.support's @bigmemtest and @bigaddrspacetest are CPython's and run as
+	ordinary decorators: with no memory limit the first runs the test at size
+	5147, or skips it with dry_run=False, and the second skips it.  The
+	compiler used to give such a method a default size instead, whatever the
+	arguments of the decorator, and made a bare @bigaddrspacetest method that
+	called itself."
 
-	| mod result |
-	mod := self loadByName: 'test.grail_bigmem_check'.
-	result := mod @env1:RESULT.
-	"Dry-run size default injected for a required trailing param."
+	| result skipped |
+	result := (self loadByName: 'test.grail_bigmem_check') @env1:RESULT.
 	self assert: (result @env1:__getitem__: 0) equals: 5147.
 	self assert: (result @env1:__getitem__: 1) equals: 5147.
-	"Unary forwarder keeps the method visible to dir()-based discovery."
-	self assert: (result @env1:__getitem__: 2) equals: true.
-	self assert: (result @env1:__getitem__: 3) equals: true
+	skipped := 'skipped: not enough memory: 4.0G minimum needed'.
+	self assert: (result @env1:__getitem__: 2) equals: skipped.
+	skipped := 'skipped: not enough memory: 8589934592.0G minimum needed'.
+	self assert: (result @env1:__getitem__: 3) equals: skipped.
+	self assert: (result @env1:__getitem__: 4) equals: skipped.
+	self assert: (result @env1:__getitem__: 5) equals: true.
+	self assert: (result @env1:__getitem__: 6) equals: true
 
 ]
 

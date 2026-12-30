@@ -7,34 +7,6 @@
 # Plus, further down, CPython implementation-detail tests that no
 # non-refcounted / non-CPython VM can satisfy.  A test Grail merely FAILS
 # does NOT belong here: that is the board doing its job.
-test.test_itertools|RegressionTests.test_long_chain_of_empty_iterables|10M generator yields: each suspended producer GsProcess pins its frame; hard VM OOM kills the session
-test.test_itertools|TestBasicOps.test_tee_concurrent|real-thread contention test: Grail's cooperative green threads deadlock and the session hangs
-# These four overflow tests are each reduced to a single self.skipTest() (the
-# real CPython bodies materialize on the order of 2**29-2**30 elements, guarded
-# upstream by @support.bigaddrspacetest -- a decorator Grail's codegen drops
-# entirely, see test/support/__init__.py).  Despite the trivial body, all four
-# still raise AlmostOutOfStack (notification 2059) when run as part of the full
-# module: each is immediately preceded, alphabetically, by that function's own
-# heavy correctness test (test_combinations/test_combinations_with_replacement/
-# test_permutations/test_product), which drives many thousands of __next__
-# calls through Grail's Python-interpretation call chain within the SAME
-# GsProcess/topaz session -- confirmed via isolated reproduction attempts that
-# the trivial skipTest body runs cleanly alone or paired with a same-scale
-# preceding test, but not reproducible in isolation at all, meaning whatever
-# elevates the Smalltalk stack high-water-mark needs the full ~50-test run
-# leading up to this point. This is a session-wide, uncatchable VM condition
-# (escapes Python's own try/except), not a bug in the overflow test itself or
-# in itertools.py -- hence a harness-level skip rather than a test-file edit.
-test.test_itertools|TestBasicOps.test_combinations_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see test_tee_concurrent-adjacent comment above
-test.test_itertools|TestBasicOps.test_combinations_with_replacement_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
-test.test_itertools|TestBasicOps.test_permutations_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
-# test_json's encode_basestring_ascii overflow test builds a 715-million-
-# character string to overflow a C Py_ssize_t.  Upstream guards it with
-# @bigaddrspacetest, which skips it unless the run is given a -M memory limit
-# that large, as CPython's own test run is not; Grail's codegen drops the
-# decorator (see the itertools rows above), so the test runs and ends in a
-# MemoryError instead.
-test.test_json|TestCEncodeBasestringAscii.test_overflow|@bigaddrspacetest: CPython skips it without -M; Grail drops the decorator and the 715M-character string is a MemoryError
 # json's pure-Python encoder recurses through nested generators, and recursion
 # through generators never raises RecursionError in Grail: each generator has a
 # stack of its own, so the session runs until memory gives out (#3452).  The
@@ -45,7 +17,6 @@ test.test_json|TestPyRecursion.test_highly_nested_objects_encoding|200,000 neste
 # raised and caught, but if the stack runs out inside such a call the session
 # is left unusable: later tests fail with error 6011 (#3645).
 test.test_json|TestPyRecursion.test_highly_nested_objects_decoding|200,000 levels of regex calls: error 6011 in this test and later ones once the RecursionError is caught (#3645)
-test.test_itertools|TestBasicOps.test_product_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
 # --- CPython implementation-detail tests: not applicable to Grail (GemStone) ---
 # gc: Grail has no refcounting / cycle collector, so refcycle-collection and
 # __del__-after-iterate timing tests cannot pass on any non-refcounted VM.
@@ -737,8 +708,7 @@ test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and 
 # while the main thread waits for at least one signal to arrive.  Grail's
 # threads are cooperative green threads, so the busy thread never yields and
 # the wait never ends; in CI's Linux container the module hit the 1800s
-# watchdog here and scored TIMEOUT (refresh run 40106128072).  The same shape
-# as test_itertools' test_tee_concurrent above.
+# watchdog here and scored TIMEOUT (refresh run 40106128072).
 test.test_signal|StressTest.test_stress_modifying_handlers|real-thread contention: a busy raise_signal() loop in a thread never yields under Grail's cooperative green threads, so the waiting main thread hangs the session (Linux TIMEOUT at 1800s, refresh run 40106128072)
 # test_tokenize's test_random_files round-trips 10 test*.py files picked at
 # random, or every one of them when the "cpu" resource is enabled.  Grail's
