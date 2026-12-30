@@ -1872,8 +1872,8 @@ test.test_pkgutil
 # Python half against json.decoder and json.encoder's own code, as in
 # CPython.  Skipped: test_tool's 34 tests (no subprocess support), one
 # cpu-resource test, the 715M-character test_overflow, and TestPyRecursion's
-# three runaway recursions, which end the session where CPython raises
-# RecursionError (#3452, #3458).
+# three runaway recursions, which end or break the session where CPython
+# raises RecursionError (#3452, #3645).
 # Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
 #
 #   225t 0F 0E 39 skip [225t 1 skip], 61 s

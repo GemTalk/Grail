@@ -71,6 +71,31 @@ PyLazyExceptSelector class >> on: aBlock shieldedFor: aToken [
 
 ]
 
+{ #category : 'Grail-Exception Selector' }
+PyLazyExceptSelector >> ___passOn___: anException [
+	"This clause does not handle anException: answer false, so that on:do: asks
+	the next one out.
+
+	Not for ever, though (#3458).  on:do: with a selector that is no class or
+	ExceptionSet asks from inside a handler of its own and then sends #pass, so
+	every clause asked leaves four frames on the stack and five slots in the
+	exception.  A stack overflow has only the reserve to search in, and ran out
+	of it before any RecursionError existed; any exception at all ended the
+	session with error 6011 once it had passed a few hundred clauses.
+
+	So after some clauses the stack is unwound to this try and the same
+	exception is signalled from there.  Nothing can tell: a Python exception
+	is never resumed, and the frames between the raise and this try are done
+	for once no clause among them handles it.  BaseException class >>
+	___ensureFinally___:finally: propagates one the same way."
+
+	anException _basicSize < 100 ifTrue: [^ false].
+	(BaseException ___isPythonPropagation___: anException) ifFalse: [^ false].
+	^ anException retryUsing: [
+		BaseException ___signalOnward___: (BaseException ___payloadOf___: anException)]
+
+]
+
 { #category : 'Grail-Private' }
 PyLazyExceptSelector >> _selector [
 	"Evaluate the handler expression once, on first use."
@@ -124,10 +149,13 @@ PyLazyExceptSelector >> handles: anException [
 	escaped uncaught, where CPython catches it.  ___handlerTokenActive___: asks
 	the question the shield actually means."
 	(shieldToken notNil
-		and: [BaseException ___handlerTokenActive___: shieldToken]) ifTrue: [^ false].
+		and: [BaseException ___handlerTokenActive___: shieldToken])
+			ifTrue: [^ self ___passOn___: anException].
 	"The depth form is kept for any selector still built the old way."
 	(shieldAbove notNil
-		and: [BaseException ___handlerDepth___ > shieldAbove]) ifTrue: [^ false].
-	^ self _selector handles: anException
+		and: [BaseException ___handlerDepth___ > shieldAbove])
+			ifTrue: [^ self ___passOn___: anException].
+	(self _selector handles: anException) ifTrue: [^ true].
+	^ self ___passOn___: anException
 
 ]
