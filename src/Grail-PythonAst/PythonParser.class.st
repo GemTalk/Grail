@@ -1813,7 +1813,9 @@ PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
 	rules off and memoizes the expressions inside it, so none of their own
 	errors is raised here (memoizedStarts): ``foo a if b else c {b: }'' is
 	plain invalid syntax at the ``a'', and ``foo c {b: }'' the
-	dictionary's error (#3605)."
+	dictionary's error (#3605).  The operand itself was read so too, so no
+	error in the braces after it is raised (___signalBraceErrorBefore___:):
+	``foo a {b} {c d}'' is plain invalid syntax."
 
 	| saved head headNode named memoized |
 	saved := position.
@@ -5463,6 +5465,46 @@ PythonParser >> ___readCountsHere___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readInvalidComprehension___ [
+	"Read what CPython's invalid_comprehension does from the ``{'' at the
+	cursor, and leave the cursor at the token it stops at: a first item, and
+	after a comma more items; then, after a comma or a starred first item, a
+	comprehension's clauses.  Those raise the rule's own error once they
+	parse."
+
+	| first elts comma starTok |
+	self advance.
+	starTok := self peek.
+	first := (self matchOp: '*')
+		ifTrue: [
+			"A starred_expression, whose operand is a whole expression."
+			StarredAst new
+				value: (self ___invalidStarExpressionIn___: [self parseExpression]);
+				ctx: self loadCtx;
+				from: starTok to: self lastToken ; yourself]
+		ifFalse: [self parseExpression].
+	self ___checkStrayEquals___: first.
+	self ___signalRuleErrorBefore___: self peek.
+	elts := OrderedCollection with: first.
+	comma := false.
+	[self matchOp: ','] whileTrue: [
+		comma := true.
+		((self atOp: '*') or: [self ___canStartExpression___: self peek]) ifTrue: [
+			elts add: self parseStarExpression.
+			self ___checkStrayEquals___: elts last.
+			self ___signalRuleErrorBefore___: self peek]].
+	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifFalse: [^ self].
+	(comma or: [first isKindOf: StarredAst]) ifFalse: [^ self].
+	self ___lookAheadAt___: position do: [self parseComprehensions].
+	comma ifFalse: [
+		^ self ___syntaxError___: 'iterable unpacking cannot be used in comprehension' node: first].
+	"Over the items, or the one item and its comma."
+	^ self ___syntaxError___: 'did you forget parentheses around the comprehension target?'
+		from: first to: (elts size = 1 ifTrue: [self lastToken] ifFalse: [elts last])
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readsComprehensionAt___: anIndex within: aStart [
 	"Where a parse from the token at aStart failed at the token at anIndex,
 	would one of CPython's comprehension rules read to the end of the input
@@ -6092,8 +6134,10 @@ PythonParser >> ___reportForTargetFrom___: aPosition stoppedAt: stop comprehensi
 			 (self matchOp: ',') and: [self ___canStartExpression___: self peek]] whileTrue.
 			self atKeyword: 'in'].
 		followed == false ifTrue: [
+			| read |
+			read := (self ___signalBraceErrorBefore___: self peek) ifNil: [position].
 			^ self ___syntaxError___: '''in'' expected after for-loop variables'
-				at: (tokens at: (position max: stop))]].
+				at: (tokens at: (read max: stop))]].
 	expr := self ___forTargetPrefixFrom___: aPosition parsing: [
 		| read |
 		read := self parseStarExpressions.
@@ -6753,6 +6797,41 @@ PythonParser >> ___signalBareStarTypeCommentAfter___: aComma [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalBraceErrorBefore___: aTok [
+	"Raise the error in the braces that open at aTok, right after a primary,
+	if they have one.  With the error rules on, CPython tries a call with a
+	generator expression after every primary, and invalid_comprehension takes
+	a ``{'' to open one.  So it reads the first items of the braces, and
+	``a {b c}'' is the missing comma between b and c (#3726).
+
+	Answer the index of the token where that reading stopped, or nil when
+	aTok is no such brace, or when the primary was read with the error rules
+	off (___stringRuleHides___:).  The expression the primary ends is still
+	open while the braces are read, so a string that opens it hides what the
+	string rule has read already: ``'s' {(b c)}'' is plain invalid syntax."
+
+	| index hidden stop named |
+	(aTok notNil and: [aTok isOp: '{']) ifFalse: [^ nil].
+	index := tokens indexOf: aTok.
+	primaryEnd = index ifFalse: [^ nil].
+	hidden := expressionStarts notNil or: [
+		expressionHead notEmpty and: [expressionHead last + 1 = index
+			and: [(self ___stringRuleHides___: expressionHead first)
+				or: [self ___stringRuleReadsOperandOf___: expressionHead node: expressionHeadNode]]]].
+	hidden ifTrue: [^ nil].
+	named := nil.
+	stop := self ___lookAheadAt___: index do: [
+		expressionHead notEmpty ifTrue: [openExpressions addLast: expressionHead first].
+		[self ___withWalrus___: true do: [self ___readInvalidComprehension___]. position]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+				ex return: position]].
+	named isNil ifTrue: [^ stop].
+	^ self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___signalBytesMixAt___: aToken [
 	"CPython's ``cannot mix bytes and nonbytes literals'', at the token its
@@ -7186,6 +7265,7 @@ PythonParser >> ___signalRuleErrorBefore___: aTok [
 	expression, when one applies with aTok right after it.  Answer self when
 	none does."
 
+	self ___signalBraceErrorBefore___: aTok.
 	self ___signalStringInterruptionBefore___: aTok.
 	self ___signalDictionaryErrorBefore___: aTok.
 	self ___signalLegacyCallBefore___: aTok.
@@ -7688,6 +7768,23 @@ PythonParser >> ___stringRuleHidesError___: anError [
 						(index = start or: [depth > 0]) ifTrue: [
 							depth := depth + (self ___bracketStepAt___: index)]]].
 			depth <= 0]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___stringRuleReadsOperandOf___: head node: aNode [
+	"Has CPython read the last operand of the expression whose tokens are
+	head before it comes to it, because a string opens that expression and
+	an operator that is also a sign follows?  The string rule reads what is
+	after the string as an expression of its own, with the error rules off:
+	the ``-a'' of ``'s' -a {b, for c}'' (___stringRuleHides___:)."
+
+	| first next |
+	first := tokens at: head first.
+	(first isString or: [first isBytes]) ifFalse: [^ false].
+	(aNode isKindOf: BinOpAst) ifFalse: [^ false].
+	next := tokens at: head first + 1.
+	^ #('-' '+') anySatisfy: [:each | next isOp: each]
 
 ]
 
@@ -9905,9 +10002,10 @@ PythonParser >> parseDelete [
 	not'' is invalid syntax at the ``not'' (___tokenReadPast___:).  Inside
 	brackets the comparison has already failed."
 	bareNotIndex := nil.
-	"CPython reads the targets as expressions before it names one, and a
-	dictionary after the last is read there: ``del 1 {b: }'' (#3605)."
-	self ___signalDictionaryErrorBefore___: self peek.
+	"CPython reads the targets as expressions before it names one, and raises
+	there what it meets after the last: ``del 1 {b: }'' (#3605), ``del 1 {b
+	c}'' (#3726)."
+	self ___signalRuleErrorBefore___: self peek.
 	bad := self ___invalidTarget___: expr kind: #del.
 	bad isNil ifFalse: [
 		^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad].
