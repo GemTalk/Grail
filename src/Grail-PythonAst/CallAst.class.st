@@ -3951,7 +3951,11 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 			namespace.  Guarded on there being a target to inject, so a
 			module-scope bare eval OUTSIDE a comprehension keeps the empty-scope
 			behaviour that already resolved module names."
-			self ___enclosingComprehensionTargetNames___ notEmpty])
+			self ___enclosingComprehensionTargetNames___ notEmpty
+			"AT THE TOP LEVEL OF A DOIT the caller's namespaces are the doit's own,
+			which the source knows and the frame search at run time does not find
+			(#3616)."
+			or: [ModuleAst compilingDoitScope notNil]])
 				ifTrue: [
 					^ self ___printScopeCallProbedOn___: aStream
 						then: [self printBareEvalExecOn: aStream]]].
@@ -7132,7 +7136,8 @@ CallAst >> printBareEvalExecOn: aStream [
 	tolerates a receiver that is no module.
 
 	The caller (printSmalltalkOn: section 0c) guarantees a NameAst eval/exec, a
-	single positional, no keywords, and function scope, or a comprehension."
+	single positional, no keywords, and function scope, a comprehension, or a
+	doit's top level."
 
 	| fn scope |
 	fn := CallAst functionBeingCompiled.
@@ -7156,8 +7161,10 @@ CallAst >> printBareEvalExecOn: aStream [
 	"A LAMBDA's own frame, not the def it is written in (#2326's eval
 	sibling); a comprehension in a CLASS body is a scope of its own, whose
 	locals are its targets, not the enclosing def's names (#2341).  MODULE
-	SCOPE reaches here only from inside a comprehension (the caller's guard):
-	its locals() is the module's names with the targets over them."
+	SCOPE reaches here from inside a comprehension, whose locals() is the
+	module's names with the targets over them, or at the top level of a DOIT,
+	whose locals() is the mapping exec() or eval() was handed: what an inner
+	exec() binds there the doit's source reads (#3616)."
 	scope := self ___frameScope___.
 	(scope isKindOf: LambdaAst)
 		ifTrue: [self printLambdaLocalsSnapshotOn: aStream lambda: scope]
@@ -7167,6 +7174,11 @@ CallAst >> printBareEvalExecOn: aStream [
 					self ___printCompTargetLocalsOn___: aStream
 						names: self ___enclosingComprehensionTargetNames___]
 				ifFalse: [
+					(fn isNil and: [self ___enclosingComprehensionTargetNames___ isEmpty]) ifTrue: [
+						aStream
+							nextPutAll: self ___localsOnlyViewExpr___;
+							nextPutAll: '. } kw: nil)'.
+						^ self].
 					fn isNil
 						ifTrue: [
 							aStream

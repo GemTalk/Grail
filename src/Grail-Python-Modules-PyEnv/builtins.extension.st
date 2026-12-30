@@ -4651,6 +4651,29 @@ builtins >> ___doitModuleName___: aScope [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___doitNamespacesOfCaller___: aFrame [
+	"{globals. locals} of a frame of source that exec() or eval() is running, or
+	nil when aFrame -- { receiver. temporaries. method } -- is no such frame.
+
+	Its globals() and, at the source's top level, its locals() are the doit's
+	own.  A function the source defines has its temporaries for locals, as a
+	module's has (___grailCallerExecNamespaces___)."
+
+	| scope globalsView |
+	scope := [ModuleAst @env0:___doitScopeFor: (aFrame @env0:at: 3)]
+		@env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+	scope @env0:isNil ifTrue: [^ nil].
+	globalsView := self ___evalGlobalsFor___: (self ___doitGlobalsView___: scope).
+	^ Array @env0:with: globalsView
+		with: ((ModuleAst @env0:___isDoitMethod___: (aFrame @env0:at: 3))
+			ifTrue: [self ___doitLocalsView___: scope]
+			ifFalse: [self ___evalScopeFor___: nil locals: (aFrame @env0:at: 2)])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___doitScopeViewedBy___: aMapping [
 	"The doit scope aMapping is a view of, or nil.
 
@@ -5645,8 +5668,9 @@ builtins >> ___grailCallerExecNamespaces___ [
 	alone -- ``exec(src, None)'', a keyword ``globals=None'' -- because the bare
 	one-argument form in a function arrives with its locals already supplied.
 
-	A frame whose module cannot be identified -- a Smalltalk-side call, a doit
-	whose receiver is no module -- answers nil and keeps the empty namespace it
+	SOURCE RUN BY exec() OR eval() has no module, but a scope of its own that
+	answers for it (___doitNamespacesOfCaller___:, #3616).  A frame with neither
+	-- a Smalltalk-side call -- answers nil and keeps the empty namespace it
 	always had."
 
 	| pair mod globalsView |
@@ -5657,7 +5681,7 @@ builtins >> ___grailCallerExecNamespaces___ [
 	pair @env0:isNil ifTrue: [^ nil].
 	mod := self ___grailModuleForFrameReceiver___: (pair @env0:at: 1)
 		method: (pair @env0:at: 3).
-	mod @env0:isNil ifTrue: [^ nil].
+	mod @env0:isNil ifTrue: [^ self ___doitNamespacesOfCaller___: pair].
 	globalsView := PyModuleDict @env0:on: mod.
 	(self ___grailIsModuleBodyFrameMethod___: (pair @env0:at: 3))
 		ifTrue: [^ Array @env0:with: globalsView with: globalsView].
@@ -8834,6 +8858,43 @@ builtins >> ___sysStdin___ [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___takeDoitLocals___: localsDict into: aScope [
+	"An exec() or eval() has finished with localsDict.  When aScope is the scope
+	of source that is itself running with localsDict for its separate locals,
+	bring the scope up to date with what the inner source bound and deleted
+	there: ``exec('exec(''c = 1'')\nd = c', {}, {})'' reads c (#3616).
+
+	The outer source runs over a COPY of that mapping (_exec:), so a store into
+	the mapping is not one into the scope.  The record of what the two last
+	agreed on moves with it, as ___reflectDoitLocalsNow___:record: moves it the
+	other way, and only what differs from it is taken: anything else in the
+	mapping may be older than what the outer source has bound since."
+
+	| record seeded globalsDict |
+	aScope @env0:isNil ifTrue: [^ self].
+	record := [aScope @env0:dynamicInstVarAt: #'___grailDoitLocals___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(record @env0:isNil or: [(record @env0:at: 1) @env0:~~ localsDict]) ifTrue: [^ self].
+	(localsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ self].
+	seeded := record @env0:at: 2.
+	localsDict @env0:keysAndValuesDo: [:key :value | | sym |
+		sym := NameAst @env0:doitScopeNameFor: key @env0:asString @env0:asSymbol.
+		(seeded @env0:at: sym otherwise: nil) @env0:== value ifFalse: [
+			aScope @env0:at: sym put: value.
+			seeded @env0:at: sym put: value]].
+	"_eval: records no globals: what is missing from the locals may be one of
+	them, so nothing can be called deleted."
+	globalsDict := record @env0:at: 4.
+	globalsDict @env0:isNil ifTrue: [^ self].
+	seeded @env0:keys @env0:do: [:sym | | name |
+		name := (NameAst @env0:doitScopeNameToPythonName: sym) @env0:asString @env0:asUnicodeString.
+		((localsDict __contains__: name) or: [globalsDict __contains__: name]) ifFalse: [
+			aScope @env0:at: sym put: nil.
+			seeded @env0:removeKey: sym ifAbsent: [nil]]]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___topLevelAwaitFlagsFor___: aSource [
 	"``co_flags'' for a source compiled with PyCF_ALLOW_TOP_LEVEL_AWAIT:
 	CO_COROUTINE (128) when the body awaits at MODULE scope, 0 otherwise.
@@ -9894,6 +9955,7 @@ builtins >> _eval: positional kw: kwargs [
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 		self ___grailOptimizeLevel___: savedOpt].
 	self ___reflectDoitScope___: scope seeded: seeded into: localsDict.
+	self ___takeDoitLocals___: localsDict into: savedScope.
 	^ result
 
 ]
@@ -10211,6 +10273,7 @@ builtins >> _exec: positional kw: kwargs [
 	self ___reflectDoitScope___: scope seeded: seeded into: localsDict
 		globalNames: globalNames globals: globalsDict.
 	self ___noteExecScopeReflected___: scope for: globalsDict.
+	self ___takeDoitLocals___: localsDict into: savedScope.
 	^ None
 
 ]
