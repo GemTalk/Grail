@@ -1379,9 +1379,14 @@ FileIO >> seek: pos _: whence [
 
 { #category : 'Grail-State' }
 FileIO >> seekable [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782), and False too over a descriptor lseek(2) refuses,
+	as a pipe's (_io_FileIO_seekable_impl)."
 
-	^ super seekable
+	| file |
+	super seekable ifFalse: [^ false].
+	file := self @env0:dynamicInstVarAt: #_gsfile.
+	(file @env0:isKindOf: DescriptorFile) ifFalse: [^ true].
+	^ [file @env0:position. true] @env0:on: OSError do: [:ex | ex @env0:return: false]
 
 ]
 

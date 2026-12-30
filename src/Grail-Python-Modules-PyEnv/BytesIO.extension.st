@@ -407,7 +407,7 @@ BytesIO >> ___startOver: anInitialValue [
 	self @env0:dynamicInstVarAt: #_buffer put: ByteArray @env0:new.
 	self @env0:dynamicInstVarAt: #_pos put: 0.
 	(anInitialValue == nil or: [anInitialValue == None]) ifTrue: [^ self].
-	self write: anInitialValue.
+	self ___writeBytes___: anInitialValue.
 	self @env0:dynamicInstVarAt: #_pos put: 0
 
 ]
@@ -443,6 +443,29 @@ BytesIO >> ___store: someBytes intoItemsOf: aByteView [
 
 	someBytes @env0:doWithIndex: [:each :index |
 		aByteView __setitem__: index @env0:- 1 _: each]
+
+]
+
+{ #category : 'Grail-Private' }
+BytesIO >> ___writeBytes___: data [
+	"What write() does (write_bytes_lock_held).  The initial value, a restored
+	state and writelines() come here and not to write:, which a subclass can
+	override: CPython's reach the buffer without a method call."
+
+	| written position endPosition buffer |
+	written := ByteArray ___bytesOfBuffer___: data.
+	self _checkOpen.
+	self ___checkExports.
+	written @env0:isEmpty ifTrue: [^ 0].
+	position := self @env0:dynamicInstVarAt: #_pos.
+	buffer := self @env0:dynamicInstVarAt: #_buffer.
+	endPosition := position @env0:+ written @env0:size.
+	endPosition @env0:> buffer @env0:size ifTrue: [
+		buffer := buffer @env0:, (ByteArray @env0:new: endPosition @env0:- buffer @env0:size).
+		self @env0:dynamicInstVarAt: #_buffer put: buffer].
+	buffer @env0:replaceFrom: position @env0:+ 1 to: endPosition with: written startingAt: 1.
+	self @env0:dynamicInstVarAt: #_pos put: endPosition.
+	^ written @env0:size
 
 ]
 
@@ -514,7 +537,7 @@ BytesIO >> __setstate__: aState [
 	self ___checkExports.
 	self @env0:dynamicInstVarAt: #_buffer put: ByteArray @env0:new.
 	self @env0:dynamicInstVarAt: #_pos put: 0.
-	self write: (aState @env0:at: 1).
+	self ___writeBytes___: (aState @env0:at: 1).
 	position := aState @env0:at: 2.
 	(position isKindOf: Integer) ifFalse: [
 		^ TypeError ___signal___: (self @env0:class ___statePositionMessageFor: position)].
@@ -875,20 +898,7 @@ BytesIO >> write: data [
 	that takes a view of this stream is refused
 	(test_write_concurrent_export)."
 
-	| written position endPosition buffer |
-	written := ByteArray ___bytesOfBuffer___: data.
-	self _checkOpen.
-	self ___checkExports.
-	written @env0:isEmpty ifTrue: [^ 0].
-	position := self @env0:dynamicInstVarAt: #_pos.
-	buffer := self @env0:dynamicInstVarAt: #_buffer.
-	endPosition := position @env0:+ written @env0:size.
-	endPosition @env0:> buffer @env0:size ifTrue: [
-		buffer := buffer @env0:, (ByteArray @env0:new: endPosition @env0:- buffer @env0:size).
-		self @env0:dynamicInstVarAt: #_buffer put: buffer].
-	buffer @env0:replaceFrom: position @env0:+ 1 to: endPosition with: written startingAt: 1.
-	self @env0:dynamicInstVarAt: #_pos put: endPosition.
-	^ written @env0:size
+	^ self ___writeBytes___: data
 
 ]
 
@@ -904,6 +914,6 @@ BytesIO >> writelines: lines [
 	it := lines __iter__.
 	[true] @env0:whileTrue: [ | line |
 		line := [it __next__] @env0:on: StopIteration do: [:ex | ^ None].
-		self write: line]
+		self ___writeBytes___: line]
 
 ]

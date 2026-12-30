@@ -222,13 +222,14 @@ _warn_on_full_buffer = True
 def set_wakeup_fd(fd, /, *, warn_on_full_buffer=True):
     """The descriptor raise_signal writes a signal's number to, answering the
     one it replaces; -1 for none.  As CPython does, a descriptor that is not
-    open is an OSError.  NOT MODELLED: CPython also refuses a blocking one
-    (``the fd 5 must be in non-blocking mode''); Grail's os cannot ask."""
+    open is an OSError, and a blocking one a ValueError."""
     global _wakeup_fd, _warn_on_full_buffer
     fd = _index(fd)
     if fd != -1:
         import os
         os.fstat(fd)
+        if os.get_blocking(fd):
+            raise ValueError("the fd %d must be in non-blocking mode" % fd)
     old, _wakeup_fd = _wakeup_fd, fd
     _warn_on_full_buffer = bool(warn_on_full_buffer)
     return old
