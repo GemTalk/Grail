@@ -1461,6 +1461,17 @@ UnboundMethod >> ___lacksAnnotations___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+UnboundMethod >> ___lacksDict___ [
+	"Has CPython's object for this callable no __dict__?  True of a built-in
+	type's method read off the type, a descriptor, and of its __new__, a
+	built-in function; a Python class's method is a function and has one
+	(BoundMethod >> ___lacksDict___, #3623)."
+
+	^ self @env0:___isBuiltinTypeMethod___
+
+]
+
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___lookupChainFrom___: aClass [
 	"The classes a search for this handle's class-side metadata visits, nearest
@@ -2460,6 +2471,8 @@ UnboundMethod >> __delattr__: name [
 	exception, and one that reads as though functions have no __dict__ at all.
 	Same rule and same message as the closure case in ExecBlockAttrs."
 
+	(self ___lacksDict___ and: [name @env0:asSymbol @env0:~~ #'__class__']) ifTrue: [
+		^ BoundMethod @env0:___refuseAttribute___: name of: self ___pyTypeNameForError___].
 	name @env0:asSymbol == #'__dict__' ifTrue: [
 		TypeError ___signal___: 'cannot delete __dict__'].
 	((BoundMethod @env0:___readOnlyFunctionAttrNames___) @env0:includes: name @env0:asSymbol)
@@ -2524,6 +2537,9 @@ UnboundMethod >> __dict__ [
 	caller's own handle to ``d'' would no longer be visible on the function."
 
 	attrDict @env0:isNil ifFalse: [^ attrDict].
+	self ___lacksDict___ ifTrue: [
+		^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+			@env0:, ''' object has no attribute ''__dict__'''].
 	"Made ONCE and kept.  A fresh view per read is just as live, but it is a
 	different object every time, and ``m.__dict__ is m.__dict__'' is false --
 	which is not a nicety: identity is how CPython code checks that two handles
@@ -2531,6 +2547,19 @@ UnboundMethod >> __dict__ [
 	there is exactly one namespace to hold."
 	dictView @env0:isNil ifTrue: [dictView := PyInstanceDict @env0:on: self].
 	^ dictView
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+UnboundMethod >> __dir__ [
+	"Object's listing, less __dict__ for a built-in type's method, which has
+	none (___lacksDict___, #3623)."
+
+	| names |
+	names := super __dir__.
+	self ___lacksDict___ ifFalse: [^ names].
+	^ names @env0:reject: [:n |
+		(n @env0:isKindOf: CharacterCollection) and: [n @env0:asString @env0:= '__dict__']]
 
 ]
 
@@ -2939,6 +2968,8 @@ UnboundMethod >> __setattr__: name _: value [
 	somewhere else as a missing attribute.  ``F.a.__name__ = 7'' was accepted
 	just as quietly."
 
+	(self ___lacksDict___ and: [name @env0:asSymbol @env0:~~ #'__class__']) ifTrue: [
+		^ BoundMethod @env0:___refuseAttribute___: name of: self ___pyTypeNameForError___].
 	BoundMethod @env0:___checkFunctionAttrWritable___: name writing: value.
 	(self ___writeDefaultsThrough___: name value: value)
 		ifTrue: [^ ExecBlock @env0:___pyNone___].
