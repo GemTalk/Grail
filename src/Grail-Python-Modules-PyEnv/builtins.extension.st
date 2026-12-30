@@ -4733,10 +4733,29 @@ builtins >> ___doitStarImport___: aModule into: aScope [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___evalGlobalsFor___: moduleOrNil [
+	"The globals of a bare eval() or exec() in a function (CallAst >>
+	printBareEvalExecOn:): the enclosing module's live view, as globals()
+	answers it.  A receiver that is no namespace -- code compiled with no
+	module instance -- contributes an empty dict rather than failing.
+
+	A module and a doit's scope are both SymbolDictionaries, and a doit handed
+	a dict for its globals names that dict (___doitGlobalsView___:)."
+
+	((moduleOrNil @env0:isKindOf: SymbolDictionary)
+		or: [(moduleOrNil @env0:isKindOf: PyDict)
+		or: [moduleOrNil @env0:isKindOf: PyInstanceDict]]) ifFalse: [^ dict ___new___].
+	^ PyModuleDict @env0:on: moduleOrNil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___evalScopeFor___: moduleOrNil locals: localsDict [
-	"Evaluation namespace for a bare in-function eval()/exec() (CallAst >>
-	printBareEvalExecOn:): the enclosing module's globals with the
-	function's locals laid OVER them.
+	"One namespace holding the module's globals with the locals laid OVER
+	them: locals() in a comprehension at module scope, and what an eval()
+	given no namespace runs in when its caller is not a function.  A bare
+	eval() or exec() in a function gets the two separately
+	(___evalGlobalsFor___:, #3584).
 
 	Only the locals used to be passed, so an expression could read an
 	enclosing local but not a module-level name -- eval('date(1, 2, 3)')
@@ -5609,14 +5628,13 @@ builtins >> ___grailBuiltinsOverride___: aMappingOrNil [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___grailCallerExecNamespaces___ [
-	"{globals. locals} of the Python frame that called exec() with no globals,
+	"{globals. locals} of the Python frame that called exec() or eval() with no globals,
 	or nil when there is no module to take them from.
 
 	THE GLOBALS ARE THE LIVE MODULE VIEW, which is where this parts company
-	with ___grailCallerNamespace___.  eval() is handed a merged COPY because a
-	binding an expression makes (a walrus) must not become a module global;
-	exec() at module scope is the opposite case -- ``exec('def f(): ...')'' is
-	how a module defines f, and CPython's module-level locals() IS globals().
+	with ___grailCallerNamespace___, the merged copy eval() falls back to when
+	this answers nil.  ``exec('def f(): ...')'' at module scope is how a module
+	defines f, and CPython's module-level locals() IS globals().
 	So a MODULE-BODY frame answers the one live view as both namespaces, exactly
 	the ``exec(src, globals())'' that already worked.
 
@@ -5651,7 +5669,7 @@ builtins >> ___grailCallerExecNamespaces___ [
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___grailCallerNamespace___ [
 	"The namespace of the Python frame that called eval(), for the case where no
-	globals were supplied.
+	globals were supplied and ___grailCallerExecNamespaces___ finds no module.
 
 	PyFrame >> ___innermostPythonFrameLocals___ finds it BY MARKER: every method
 	the AST codegen emits carries a ___curPos___ temp and no hand-written
@@ -9746,14 +9764,22 @@ builtins >> _eval: positional kw: kwargs [
 	``args[1] is not None'' and evals it inside a wrapper whose ``args'' is a
 	local.
 
+	Its globals and its locals are two namespaces, as for exec()
+	(___grailCallerExecNamespaces___, #3584).
+
 	CallAst rewrites the BARE one-argument ``eval(expr)'' at compile time and
-	hands the locals in as this same globals argument, so that path arrives here
-	with a namespace already and never reaches this fallback.  The rewrite
+	hands both namespaces in, so that path never reaches this fallback.  The rewrite
 	cannot help here: it is gated on the argument SHAPE, and ``eval(e, g, l)''
 	says nothing at compile time about what g and l will hold."
 	suppliedGlobals := globalsDict.
 	globalsDict @env0:isNil ifTrue: [
-		globalsDict := self ___grailCallerNamespace___].
+		| callerNs |
+		callerNs := self ___grailCallerExecNamespaces___.
+		callerNs @env0:isNil
+			ifTrue: [globalsDict := self ___grailCallerNamespace___]
+			ifFalse: [
+				globalsDict := callerNs @env0:at: 1.
+				localsDict @env0:isNil ifTrue: [localsDict := callerNs @env0:at: 2]]].
 	(localsDict @env0:isNil) ifTrue: [localsDict := globalsDict].
 	"A LOCALS MAPPING GRAIL CANNOT COPY is not seeded -- it is read LIVE.
 	CPython reads the locals argument through __getitem__ as the code runs, so
