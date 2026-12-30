@@ -75,7 +75,7 @@ def text_encoding(encoding, stacklevel=2):
 # See init_set_builtins_open() in Python/pylifecycle.c.
 @staticmethod
 def open(file, mode="r", buffering=-1, encoding=None, errors=None,
-         newline=None, closefd=True, opener=None):
+         newline=None, closefd=True, opener=None, *, _grail_io=False):
 
     r"""Open file and return a stream.  Raise OSError upon failure.
 
@@ -253,19 +253,23 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
             if binary:
                 return result
             raise ValueError("can't have unbuffered text I/O")
+        # GRAIL ADAPTATION: io.open comes here for an opener or an os.open
+        # descriptor, and asks for io's classes (_GRAIL_IO_CLASSES).
+        classes = _GRAIL_IO_CLASSES if _grail_io else globals()
         if updating:
-            buffer = BufferedRandom(raw, buffering)
+            buffer = classes['BufferedRandom'](raw, buffering)
         elif creating or writing or appending:
-            buffer = BufferedWriter(raw, buffering)
+            buffer = classes['BufferedWriter'](raw, buffering)
         elif reading:
-            buffer = BufferedReader(raw, buffering)
+            buffer = classes['BufferedReader'](raw, buffering)
         else:
             raise ValueError("unknown mode: %r" % mode)
         result = buffer
         if binary:
             return result
         encoding = text_encoding(encoding)
-        text = TextIOWrapper(buffer, encoding, errors, newline, line_buffering)
+        text = classes['TextIOWrapper'](buffer, encoding, errors, newline,
+                                        line_buffering)
         result = text
         text.mode = mode
         return result
@@ -3042,8 +3046,8 @@ class StringIO(TextIOWrapper):
 #
 # Subclasses rather than copies, and in this direction, so that what _pyio's
 # own code builds is still one of io's.  Grail's open() falls through to
-# _pyio.open for an opener or an os.open descriptor, and the file it answers
-# must stay an io.BufferedReader.  The methods above that name a class --
+# _pyio.open for an opener or an os.open descriptor, and asks it for io's
+# classes (_grail_io).  The methods above that name a class --
 # BufferedRandom's ``BufferedReader.read(self, size)`` -- now find _pyio's
 # subclass, which inherits the same method, so they work on either.
 _GRAIL_IO_CLASSES = {}

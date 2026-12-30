@@ -8,9 +8,11 @@ Class {
 GrailTmpDirTestCase >> fixedTmpPathLineOffends: aLine [
 	"True when aLine names a FIXED path under /tmp.
 
-	Exempt, both deliberately:
+	Exempt, each deliberately:
 	  * a line that also says ``getpid'' or ``mkdtemp'' -- the two sanctioned
 	    ways to make a fixture path unique per gem; and
+	  * the two paths in the docstring of tempfile.py, which show names mkstemp
+	    and mkdtempb made up; that file is CPython's, unedited; and
 	  * a line carrying the marker ``grail-tmp-ok'', for a literal that never
 	    reaches the filesystem.  That marker is a comment written WITH A REASON,
 	    so an exemption is visible in review rather than baked silently into
@@ -27,6 +29,8 @@ GrailTmpDirTestCase >> fixedTmpPathLineOffends: aLine [
 	(aLine indexOfSubCollection: 'getpid' startingAt: 1) > 0 ifTrue: [^ false].
 	(aLine indexOfSubCollection: 'mkdtemp' startingAt: 1) > 0 ifTrue: [^ false].
 	(aLine indexOfSubCollection: 'grail-tmp-ok' startingAt: 1) > 0 ifTrue: [^ false].
+	(aLine indexOfSubCollection: '/tmp/tmptpu9nin8' startingAt: 1) > 0 ifTrue: [^ false].
+	(aLine indexOfSubCollection: '/tmp/tmppbi8f0hy' startingAt: 1) > 0 ifTrue: [^ false].
 	^ true
 
 ]
@@ -292,6 +296,7 @@ GrailTmpDirTestCase >> testTheFixedTmpPathGuardCanActuallyFail [
 		description: 'a bare prefix names no file'.
 	self deny: (self fixedTmpPathLineOffends: 'return "/tmp/x"  # grail-tmp-ok: never opened')
 		description: 'the marker must exempt'.
+	self deny: (self fixedTmpPathLineOffends: '    (4, ''/tmp/tmptpu9nin8'')').
 	self deny: (self fixedTmpPathLineOffends: 'nothing to see here')
 		description: 'an unrelated line must not trip it'.
 
