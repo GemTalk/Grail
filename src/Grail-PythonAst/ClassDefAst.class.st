@@ -787,6 +787,31 @@ ClassDefAst >> ___classBodyDefines___: aSelector [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDefinesOrBindsDef___: aSelector [
+	"___classBodyDefines___:, or a def of aSelector the body binds as a VALUE
+	(___classBodyValueBindings___) that no later statement unbinds.  Such a
+	def is no method of the class, but its name is in the namespace all the
+	same, which is what CPython's __eq__ / __hash__ rule asks about: every
+	def of a body that reads its locals() is one (#2840, #3035)."
+
+	| values unbinds |
+	(self ___classBodyDefines___: aSelector) ifTrue: [^ true].
+	body isNil ifTrue: [^ false].
+	values := self ___classBodyValueBindings___.
+	values isEmpty ifTrue: [^ false].
+	body body doWithIndex: [:stmt :pos |
+		((stmt isKindOf: FunctionDefAst)
+			and: [stmt name notNil
+			and: [stmt name asSymbol == aSelector
+			and: [values includes: stmt]]]) ifTrue: [
+				unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
+				(unbinds at: stmt ___mangledName___ asSymbol otherwise: 0) > pos
+					ifFalse: [^ true]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyDefSelfAliasNames___ [
 	"The names a class body rebinds TO THEMSELVES where the name is already a
 	def of that body -- ``plain = plain''.  Answer them as an IdentitySet.
@@ -1268,8 +1293,7 @@ ClassDefAst >> ___classBodySeesItsLocals___ [
 	statement names: ``exec(''del f'')'', ``ns = locals(); del ns[''f'']'',
 	``locals().pop(''f'')'' (#2840).  So ___classBodyValueBindings___ binds
 	every top-level def of such a body as a value, which those deletes take
-	back as CPython's do -- every def but a dunder or sunder one
-	(___isClassHookName___:).
+	back as CPython's do, dunder and sunder defs included (#3035).
 
 	Narrower than ___classBodyCanBindDynamically___ in two ways.  A metaclass
 	keyword does not count: its __prepare__ namespace can hold names before the
@@ -1358,10 +1382,10 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    in its own scope (___classBodySeesItsLocals___, #2840).  Such a body
 	    can unbind a def no statement names -- ``exec(''del f'')'',
 	    ``locals().pop(''f'')'' -- and only a value binding is there to take.
-	    Not a dunder or sunder def (___isClassHookName___:): the runtime
-	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
-	    method the class compiled, and as a value it is lost.  So
-	    ``exec(''del __init__'')'' still raises NameError.
+	    Dunder and sunder defs too: an enum finds its ``__new__'',
+	    ``__init__'', ``_missing_'' and ``_generate_next_value_'' as values
+	    as well as methods (#3035), so ``exec(''del __init__'')'' takes
+	    __init__ away as it does in CPython.
 	  * a ``def __qualname__'' (#3252).  type.__new__ makes the namespace's
 	    ``__qualname__'' the class's qualified name and refuses anything but a
 	    str; compiled to a method, the def bound nothing and the class was
@@ -1407,7 +1431,7 @@ ClassDefAst >> ___classBodyValueBindings___ [
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
 							seesLocals isNil ifTrue: [seesLocals := self ___classBodySeesItsLocals___].
-							(seesLocals and: [(self ___isClassHookName___: stmt name asString) not])
+							seesLocals
 								ifTrue: [result add: stmt]
 								ifFalse: [
 									unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
@@ -5772,19 +5796,6 @@ ClassDefAst >> ___isClassBodyUnderscoreStatement___: stmt [
 ]
 
 { #category : 'Grail-Class Compilation' }
-ClassDefAst >> ___isClassHookName___: aString [
-	"Is aString a dunder or sunder name -- ``__init__'', ``_missing_'' --
-	the shape of every name the runtime may look up on a class as a method it
-	compiled (an enum's ``__new__'', ``_missing_'', ``_generate_next_value_'')?
-	___classBodyValueBindings___ keeps such a def a method in a body that sees
-	its locals (#2840): bound as a value, an enum loses it."
-
-	^ aString size > 2
-		and: [(aString at: 1) == $_ and: [(aString at: aString size) == $_]]
-
-]
-
-{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isFunctionLocal___ [
 	"Does this class statement stand in a def -- at any depth, through class
 	bodies -- so that it makes a new class each time the def runs?  The scope
@@ -6743,7 +6754,7 @@ ClassDefAst >> ___unhashableByClassBody___ [
 	defines __eq__ and must stay hashable (CPython exceptions are)."
 
 	| hashAttr namesAssigned |
-	(self ___classBodyDefines___: #'__hash__') ifTrue: [^ false].
+	(self ___classBodyDefinesOrBindsDef___: #'__hash__') ifTrue: [^ false].
 	"``__hash__ = some_sibling_method'' is a real hash function.  It does NOT
 	appear in classBodyAttributes -- that deliberately excludes sibling-method
 	aliases, which are compiled as delegating METHODS instead -- so without this
@@ -6769,7 +6780,7 @@ ClassDefAst >> ___unhashableByClassBody___ [
 	"No __hash__ in the body at all -- unhashable iff __eq__ is there, whether
 	as a def or as an assignment (CPython only asks whether the name is in the
 	class namespace)."
-	(self ___classBodyDefines___: #'__eq__') ifTrue: [^ true].
+	(self ___classBodyDefinesOrBindsDef___: #'__eq__') ifTrue: [^ true].
 	^ (namesAssigned detect: [:p | p key == #'__eq__'] ifNone: [nil]) notNil
 
 ]

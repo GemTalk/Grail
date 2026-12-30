@@ -4638,7 +4638,7 @@ CallAst >> ___irCallShapeUnguarded___ [
 			((function id = #'locals' or: [function id = #'vars'])
 				and: [arguments isEmpty
 				and: [keywords isEmpty
-				and: [CallAst inClassBodyValueEmit not
+				and: [(CallAst inClassBodyValueEmit not or: [self ___isInADefOfTheClassBody___])
 				and: [CallAst functionBeingCompiled notNil
 					or: [self ___irSnapshotScopeIsAFunction___]]]]])
 					ifTrue: [^ #localsSnapshot].
@@ -4652,9 +4652,10 @@ CallAst >> ___irCallShapeUnguarded___ [
 				and: [arguments isEmpty
 				and: [keywords isEmpty
 				and: [CallAst inClassBodyValueEmit == true
+				and: [self ___isInADefOfTheClassBody___ not
 				and: [CallAst classBeingCompiled notNil
 				and: [ModuleAst compilingDoitScope isNil
-				and: [self ___enclosingComprehensionTargetNames___ isEmpty]]]]]])
+				and: [self ___enclosingComprehensionTargetNames___ isEmpty]]]]]]])
 					ifTrue: [^ #classBodyLocals].
 			"...and in a COMPREHENSION of a class body (plan P3.7b): the
 			comprehension's own targets, as printLocalsCallOn: writes them there
@@ -5521,6 +5522,18 @@ CallAst >> ___isClassBodyComprehensionBareEvalExec___ [
 ]
 
 { #category : 'Grail-scoping' }
+CallAst >> ___isInADefOfTheClassBody___ [
+	"Does this call run in the frame of a def that the class body's emit window
+	holds?  A def under a class-body ``if'', ``try'', loop or ``with'' is
+	emitted inline there, so the window being open does not say that the class
+	body is the scope (#3576)."
+
+	^ CallAst inClassBodyValueEmit
+		and: [self ___frameScope___ isKindOf: FunctionDefAst]
+
+]
+
+{ #category : 'Grail-scoping' }
 CallAst >> ___isScopeReadingCall___ [
 	"Is this a bare call, with no arguments, of one of the four builtins that read
 	the calling scope -- ``globals()'', ``locals()'', ``vars()'', ``dir()'' -- the
@@ -5816,14 +5829,20 @@ CallAst >> ___readsAsClassBodySiblingCall___ [
 	bound by now -- which the class build makes as an UnboundMethod on the
 	class under construction, run non-virtually with the first argument as
 	the receiver (``__add__, __radd__ = _operator_fallbacks(_add, ...)'')?
-	Both the text and the IR backend (#classBodySiblingCall) test it here."
+	Both the text and the IR backend (#classBodySiblingCall) test it here.
+
+	Not from a function scope inside the class body, which does not see the
+	class's names: a def under a class-body ``if'', ``try'', ``for'' or ``with''
+	is emitted inline, inside this window, and so are a lambda and a
+	comprehension (#3564)."
 
 	^ (self class inClassBodyValueEmit)
 		and: [(function isKindOf: NameAst)
+		and: [function ___inNestedScopeWithinClassBody___ not
 		and: [self class classFunctionNames notNil
 		and: [(self class classFunctionNames includes: function id asSymbol)
 		and: [self class classBodyBoundNames isNil
-			or: [self class classBodyBoundNames includes: function id asSymbol]]]]]
+			or: [self class classBodyBoundNames includes: function id asSymbol]]]]]]
 
 ]
 
@@ -7641,8 +7660,9 @@ CallAst >> printLocalsCallOn: aStream [
 	ENCLOSING function (the classdef is emitted in its scope), so without
 	this test a class-body locals() answered that function's locals -- names
 	from a different scope entirely, and CPython's rule is that a class body
-	does not even see them."
-	CallAst inClassBodyValueEmit ifTrue: [
+	does not even see them.  A def under a class-body ``if'', ``try'' or loop is
+	emitted in the class body's window too, and is a function (#3576)."
+	(CallAst inClassBodyValueEmit and: [(scope isKindOf: FunctionDefAst) not]) ifTrue: [
 		| compNames |
 		compNames := self ___enclosingComprehensionTargetNames___.
 		"A comprehension in a CLASS BODY is a scope of its own, and PEP 709 does

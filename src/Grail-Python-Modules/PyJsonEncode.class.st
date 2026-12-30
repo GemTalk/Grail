@@ -32,7 +32,8 @@ Class {
 		'depth',
 		'kinds',
 		'containers',
-		'keys'
+		'keys',
+		'deepest'
 	],
 	#category : 'Grail-Modules'
 }
@@ -75,6 +76,34 @@ PyJsonEncode >> annotate: anException [
 							ifTrue: [((keys at: d) - 1) printString]
 							ifFalse: [(keys at: d) @env1:__repr__])])]].
 	depth := 0
+
+]
+
+{ #category : 'Grail-Encoding' }
+PyJsonEncode >> checkStack [
+	"Refuse to call Python from a stack that is nearly used up, as _json.c's
+	_Py_EnterRecursiveCall does: a RecursionError, with a note for each level.
+
+	Asked before each call to Python that a runaway recursion makes on its way
+	down: default(), a mapping's items(), the sort of a dict's items, and a
+	string encoder that is not _json's own.  Without it the VM's stack overflow
+	ends the recursion, and that did not always work: in a CI run, under native
+	code, test_json's test_endless_recursion ran on through the reserve and the
+	session died (#3324; why is not known).  Refused here, it never reaches the
+	overflow.  Lists and exact dicts recurse in this class alone and are not
+	checked, so they keep all of the stack.
+
+	The VM's limit is in bytes and stackDepth counts frames.  Measured at
+	limits of 1000 and 74000, a nested list overflows at 1.05 frames for each
+	one of stackLimit and a nested dict, whose frames are larger, at 0.78, both
+	after about 900 more.  deepest is under both.  stackDepth walks the
+	stack, so it is not for every level of a list: about 50 microseconds at
+	40,000 frames."
+
+	deepest == nil ifTrue: [deepest := System stackLimit * 7 // 10 + 900].
+	System stackDepth > deepest ifTrue: [
+		^ RecursionError @env1:___signal___:
+			'maximum recursion depth exceeded while encoding a JSON object']
 
 ]
 
@@ -184,6 +213,7 @@ PyJsonEncode >> itemsOf: aDict [
 	answers one, as CPython does; with sort_keys, sorted by list.sort."
 
 	| items |
+	self checkStack.
 	aDict class == PyDict
 		ifTrue: [
 			items := list new.
@@ -387,6 +417,7 @@ PyJsonEncode >> putOther: obj level: level [
 	"Anything else is default(obj), serialized in obj's place."
 
 	| replacement |
+	self checkStack.
 	self mark: obj.
 	replacement := encoder defaultFn @env1:___pyCallValue___: { obj } kw: nil.
 	self enter: obj kind: #object.
@@ -403,6 +434,7 @@ PyJsonEncode >> putString: aStr [
 
 	| encoded |
 	fast == nil ifFalse: [^ self quote: aStr ascii: fast].
+	self checkStack.
 	encoded := encoder encoderFn @env1:___pyCallValue___: { aStr } kw: nil.
 	encoded ___isPyStr___ ifFalse: [
 		^ TypeError @env1:___signal___: 'encoder() must return a string, not '

@@ -367,7 +367,14 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	ask.  Keyed by receiver IDENTITY, in SessionTemps: each session mints its
 	own handles, including for a DEPLOYED (committed, shared) module instance,
 	so answering a function attribute never writes a COMMITTED module (issue
-	#851; module >> ___mayCacheFunctionHandles___)."
+	#851; module >> ___mayCacheFunctionHandles___).
+
+	A MODULE's miss first takes the handle its build recorded, if there is
+	one (importlib >> ___recordedFunctionHandleOf___:selector:): that handle
+	is committed, and it is the one any module built against this one holds,
+	so ``os.path.exists is genericpath.exists'' holds in every session, not
+	only the one that built them (#3033).  The record is only peeked, so the
+	miss still writes nothing but SessionTemps."
 
 	| tbl per inst |
 	tbl := SessionTemps @env0:current
@@ -376,8 +383,11 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	per := tbl @env0:at: aReceiver ifAbsentPut: [KeyValueDictionary @env0:new].
 	inst := per @env0:at: aSymbol otherwise: nil.
 	inst == nil ifFalse: [^ inst].
-	inst := self @env0:new.
-	inst @env0:_setReceiver: aReceiver selector: aSymbol.
+	(aReceiver @env0:isKindOf: Behavior) ifFalse: [
+		inst := importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
+	inst == nil ifTrue: [
+		inst := self @env0:new.
+		inst @env0:_setReceiver: aReceiver selector: aSymbol].
 	per @env0:at: aSymbol put: inst.
 	^ inst
 

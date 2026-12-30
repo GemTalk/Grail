@@ -867,7 +867,7 @@ importlib class >> ___bodyRecordKeys___ [
 
 	^ #(#'GrailCanonicalFunctionMeta' #'GrailCanonicalBodyClassAttrs'
 		#'GrailCanonicalBodyDeletedDefs' #'GrailCanonicalDirectMetaclasses'
-		#'GrailCanonicalFunctionSlots')
+		#'GrailCanonicalFunctionSlots' #'GrailCanonicalFunctionHandles')
 
 ]
 
@@ -4633,6 +4633,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___forgetFunctionSlotsOf___: modName.
+	self ___forgetFunctionHandlesOf___: modName.
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
 	"Class registry is keyed ``<module>.<class>''.  Collect the classes as we go:
@@ -4683,6 +4684,20 @@ importlib class >> ___forgetDirectMetaclassesOf___: aModuleName [
 
 	| reg |
 	reg := self ___grailNamespace___ at: #'GrailCanonicalDirectMetaclasses' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___forgetFunctionHandlesOf___: aModuleName [
+	"Drop aModuleName's committed record of the handles its functions answer
+	(___recordFunctionHandlesOf___:name:).  For an un-deploy
+	(___forgetCanonicalModule___:); a body that runs again supersedes it
+	through ___beginBodyRecordsOf___: instead.  PEEKS the registry."
+
+	| reg |
+	reg := self ___grailNamespace___ at: #'GrailCanonicalFunctionHandles' otherwise: nil.
 	reg isNil ifTrue: [^ self].
 	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
 
@@ -11886,7 +11901,10 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 		"What the body stamped on the functions it made, while this session
 		still holds it (#2407).  Inside the handler: a body whose record
 		cannot be made is a failed load, not a deployment missing its names."
-		self ___recordFunctionSlotsOf___: moduleInstance name: moduleName]
+		self ___recordFunctionSlotsOf___: moduleInstance name: moduleName.
+		"...and the handle each of its functions answers, so a later session's
+		``m.f'' is the one another module's build captured (#3033)."
+		self ___recordFunctionHandlesOf___: moduleInstance name: moduleName]
 		on: AbstractException do: [:ex |
 			"A NOTIFICATION IS NOT A FAILURE.  AlmostOutOfMemory (6013) arrives
 			asynchronously whenever temporary object memory runs low, and it is
@@ -14508,6 +14526,49 @@ importlib class >> ___recordDirectMetaclass___: aClass meta: aMetaclass [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___recordedFunctionHandleOf___: aModule selector: aSymbol [
+	"The handle aModule's build recorded for its function aSymbol
+	(___recordFunctionHandlesOf___:name:), or nil.  BoundMethod's per-session
+	intern asks this on a MISS for a module receiver, so a session's first
+	``m.f'' answers the handle the deploy committed -- the very object any
+	module built against m captured -- instead of minting one of its own
+	(#3033).  Asked once per (module, name) per session.
+
+	The running body's own record first, while it has one: it is what this
+	session's build handed out.  Then the committed one, in each namespace the
+	session reads and each it adopted a module from.  An entry counts only if
+	its receiver IS aModule: a record left by a module since forgotten and
+	built anew, or one under the same name in another namespace, names a
+	different instance and is passed over.
+
+	PEEKS every registry and writes nothing: a read leaves nothing to commit
+	(#851)."
+
+	| modName found look temps app |
+	modName := aModule at: #'__name__' otherwise: nil.
+	modName isNil ifTrue: [^ nil].
+	modName := modName asString.
+	look := [:rec |
+		(found isNil and: [rec isKindOf: AbstractDictionary]) ifTrue: [
+			(rec at: aSymbol otherwise: nil) ifNotNil: [:h |
+				((h isKindOf: BoundMethod) and: [h receiver == aModule])
+					ifTrue: [found := h]]]].
+	(self ___pendingBodyRecordsOf___: modName) ifNotNil: [:recs |
+		look value: (recs at: #'GrailCanonicalFunctionHandles' otherwise: nil)].
+	found isNil ifFalse: [^ found].
+	temps := SessionTemps current.
+	app := temps at: #'GrailCurrentApp' otherwise: nil.
+	({ UserGlobals. app }
+		, ((temps at: #'GrailAdoptedNamespaces' otherwise: nil)
+			ifNil: [#()] ifNotNil: [:adopted | adopted asArray])) do: [:ns |
+		(found isNil and: [ns notNil]) ifTrue: [
+			(ns at: #'GrailCanonicalFunctionHandles' otherwise: nil) ifNotNil: [:reg |
+				look value: (reg at: modName otherwise: nil)]]].
+	^ found
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___recordedGenerationOf___: aName [
 	"aName's build generation as recorded, or nil when it is not tracked.  A
 	tracked module without a dependency record (deployed before records
@@ -14547,6 +14608,87 @@ importlib class >> ___recordedInstanceOf___: aModuleClass [
 	apps isNil ifFalse: [
 		apps do: [:ns | (ns == app or: [ns == UserGlobals]) ifFalse: [look value: ns]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___recordFunctionHandlesOf___: aModule name: aModuleName [
+	"Record, COMMITTED, the handle each of aModule's top-level defs answers,
+	so that every session answers the SAME object for ``m.f'' (#3033).
+
+	A module function's handle (a BoundMethod on the module) is cached in the
+	module's slot only while the module is being built: once it is committed,
+	a read answers BoundMethod's per-session intern, so that a read writes
+	nothing (#851, module >> ___mayCacheFunctionHandles___).  But a module
+	built LATER that reads ``m.f'' -- ``from m import f'', ``from m import *''
+	-- stores the handle that read answered, and its deploy commits it.  Every
+	later session then minted another, and ``os.path.exists is
+	genericpath.exists'' and ``hmac.compare_digest is
+	_hashlib.compare_digest'' were False, as were most such cross-module pairs
+	in the deployed stdlib.
+
+	So the build hands out one handle per def and records it here; the intern
+	reads this record on a miss (___recordedFunctionHandleOf___:selector:).
+	The handle is, in order: the one the body cached in the def's slot; the
+	one this session already interned, which something built in it may hold;
+	the one the previous build recorded, so a rebuild keeps every captured
+	handle valid and an unchanged record writes nothing; else a new one,
+	which is also made this session's intern.
+
+	The SLOT stays empty: a def's slot holding its handle would block rebinding
+	detection in CallAst's bare-call dispatch (module >> ___globalAt___:otherwise:).
+
+	Only a def whose slot is empty or holds its own handle: a decorated or
+	rebound def's name answers the slot's value, never a handle, and an
+	unbound one (#2166) answers no function.  Into the run's own record set
+	(___beginBodyRecordsOf___:), so it commits with the deployment only if it
+	changed, is superseded when the body runs again, and goes with the module
+	(___forgetFunctionHandlesOf___:).  Nothing for a session-local module,
+	which nothing binds."
+
+	| cls md previous interned names rec |
+	(self ___pendingBodyRecordsOf___: aModuleName) isNil ifTrue: [^ self].
+	cls := aModule class.
+	md := cls methodDictForEnv: 1.
+	md isNil ifTrue: [^ self].
+	previous := (self ___grailNamespace___ at: #'GrailCanonicalFunctionHandles' otherwise: nil)
+		ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	interned := (SessionTemps current at: #'GrailBoundMethodCache' otherwise: nil)
+		ifNotNil: [:tbl | tbl at: aModule otherwise: nil].
+	"A def's names, from what it compiled into the module class: ``_f:kw:''
+	for its varargs entry, ``f'', ``f:'', ``f:_:'' ... for its fixed arities
+	(a def with no parameters has only the unary one)."
+	names := IdentitySet new.
+	md keysDo: [:sel |
+		| s |
+		s := sel asString.
+		((cls categoryOfSelector: sel environmentId: 1) ifNil: ['']) asString = 'Grail-Methods'
+			ifTrue: [
+				((s size > 5) and: [(s at: 1) == $_ and: [s endsWith: ':kw:']])
+					ifTrue: [s := s copyFrom: 2 to: s size - 4]
+					ifFalse: [(s indexOf: $:) > 0 ifTrue: [s := s copyFrom: 1 to: (s indexOf: $:) - 1]].
+				(s isEmpty or: [s includes: $:]) ifFalse: [names add: s asSymbol]]].
+	rec := KeyValueDictionary new.
+	names do: [:defName |
+		| slot h |
+		slot := aModule dynamicInstVarAt: defName.
+		(slot isNil
+			or: [(slot isKindOf: BoundMethod)
+				and: [slot receiver == aModule and: [slot selector == defName]]])
+			ifTrue: [
+				h := slot.
+				(h isNil and: [interned notNil]) ifTrue: [
+					h := interned at: defName otherwise: nil].
+				(h isNil and: [previous isKindOf: AbstractDictionary]) ifTrue: [
+					h := (previous at: defName otherwise: nil) ifNotNil: [:p |
+						((p isKindOf: BoundMethod) and: [p receiver == aModule])
+							ifTrue: [p] ifFalse: [nil]]].
+				"The intern: a miss reads ``previous'' too, so this is the case
+				nothing has made one yet, and it becomes this session's."
+				h isNil ifTrue: [h := BoundMethod @env1:receiver: aModule selector: defName].
+				rec at: defName put: h]].
+	rec isEmpty ifTrue: [^ self].
+	self ___bodyRecord___: #'GrailCanonicalFunctionHandles' of: aModuleName put: rec
 
 ]
 

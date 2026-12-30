@@ -939,7 +939,7 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	| scope view given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	scope @env0:isNil ifTrue: [^ nil].
+	scope @env0:isNil ifTrue: [^ self ___doitNamespacesForMethodOfClass___: aMethod].
 	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	view @env0:isNil ifTrue: [^ nil].
@@ -956,6 +956,51 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
 	^ { given.
 		(scope @env0:includesKey: #'___pyGlobalsView___') ifTrue: [view] ifFalse: [given] }
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
+	"___doitNamespacesFor___:'s answer for a method, or a block in one, of a
+	class a DOIT made (#3505); nil for any other method.
+
+	The method is compiled into its class, not into the doit, so the doit
+	registry does not know it.  The class does: it recorded the mapping when
+	it was made (builtins >> ___doitGlobalsMapping___:), which is what
+	``C.m.__globals__'' answers.  Read from that class's own holder, with no
+	walk of its bases: the class that compiles the method is the one whose
+	globals it has, and every frame of every method asks this.
+
+	While an exec into the mapping still runs, the view of its scope, as for
+	a function the exec defined."
+
+	| cls holder given link |
+	cls := aMethod @env0:inClass.
+	cls @env0:isNil ifTrue: [^ nil].
+	(cls @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1) ifFalse: [
+		"A classmethod's or staticmethod's class is the metaclass."
+		cls @env0:isMeta ifFalse: [^ nil].
+		cls := cls @env0:thisClass.
+		(cls @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1)
+			ifFalse: [^ nil]].
+	holder := cls @env0:perform: #'___dynInstVars___' env: 1.
+	holder @env0:isNil ifTrue: [^ nil].
+	given := holder @env0:dynamicInstVarAt: #'___grailDoitGlobals___'.
+	given @env0:isNil ifTrue: [^ nil].
+	link := [given @env0:dynamicInstVarAt: #'___grailExecScope___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	((link @env0:isKindOf: Array)
+		@env0:and: [link @env0:size @env0:>= 2
+		@env0:and: [(link @env0:at: 1) @env0:== given
+		@env0:and: [((Python @env0:at: #builtins) @env0:___instance___)
+			@env1:___execRunsIn___: (link @env0:at: 2)]]]) ifTrue: [
+				| view |
+				view := (Python @env0:at: #'PyModuleDict') @env0:on: (link @env0:at: 2).
+				^ { view. view }].
+	given := [((Python @env0:at: #builtins) @env0:___instance___)
+			@env1:___doitGlobalsCurrent___: given]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
+	^ { given. given }
 
 ]
 
