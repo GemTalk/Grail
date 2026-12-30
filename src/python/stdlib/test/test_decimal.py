@@ -5946,26 +5946,15 @@ def load_tests(loader, tests, pattern):
     # Dynamically build custom test definition for each file in the test
     # directory and add the definitions to the DecimalTest class.  This
     # procedure insures that new files do not get skipped.
-    # CPython walks ``directory'' unconditionally here even though it has
-    # already computed ``skip_expected'' from os.path.isdir(directory) -- in
-    # CPython the directory always exists, so the listdir never fails.  Grail
-    # deliberately does NOT vendor the decimaltestdata/ corpus (several MB of
-    # .decTest files), so the directory is absent and the bare listdir raised
-    # FileNotFoundError out of load_tests, which aborts the WHOLE module
-    # before a single test runs.  Guarding on the flag the file already
-    # maintains keeps every other test class in this file reachable; the
-    # IBMTestCases classes are then built with no test_* methods and pass
-    # vacuously, exactly as they do in CPython when the corpus is missing.
-    if not skip_expected:
-        for filename in os.listdir(directory):
-            if '.decTest' not in filename or filename.startswith("."):
-                continue
-            head, tail = filename.split('.')
-            if TODO_TESTS is not None and head not in TODO_TESTS:
-                continue
-            tester = lambda self, f=filename: self.eval_file(directory + f)
-            setattr(IBMTestCases, 'test_' + head, tester)
-            del filename, head, tail, tester
+    for filename in os.listdir(directory):
+        if '.decTest' not in filename or filename.startswith("."):
+            continue
+        head, tail = filename.split('.')
+        if TODO_TESTS is not None and head not in TODO_TESTS:
+            continue
+        tester = lambda self, f=filename: self.eval_file(directory + f)
+        setattr(IBMTestCases, 'test_' + head, tester)
+        del filename, head, tail, tester
     for prefix, mod in ('C', C), ('Py', P):
         if not mod:
             continue
