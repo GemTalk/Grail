@@ -7140,7 +7140,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	Such a raise yields only the frames inside the generator, and the single-frame
 	fallback still applies when that leaves nothing."
 
-	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen |
+	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx |
 	st := walkable @env0:at: 1.
 	"Record the frame just pushed, against the capture triple it came from.
 	Read back off ``tracebackObj'' rather than returned by the push, because
@@ -7224,6 +7224,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		ifTrue: [nil]
 		ifFalse: [BaseException ___catchingHandlerIndexIn___: st for: self].
 	pushed := 0.
+	boundaryIdx := 1.
 	2 to: st @env0:size by: 3 do: [:i |
 		| meth ip name home isDoitFrame |
 		"The generator/consumer boundary: everything before it ran in the
@@ -7232,11 +7233,18 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		this is the only place its own frame can come from -- and start the
 		consumer's half with nothing pending, or the first consumer frame would
 		read as an already-unwound one (§9.11)."
-		(boundary notNil and: [boundary @env0:includes: i]) ifTrue: [
+		"The boundaries rise, as i does, so only the next one can be here: a search
+		of them all for every frame made a deep nest of generators take time that
+		grew with the cube of its depth (#3452).  An empty section repeats one."
+		[boundary notNil and: [boundaryIdx @env0:<= boundary @env0:size
+			and: [(boundary @env0:at: boundaryIdx) @env0:< i]]]
+				whileTrue: [boundaryIdx := boundaryIdx @env0:+ 1].
+		(boundary notNil and: [boundaryIdx @env0:<= boundary @env0:size
+			and: [(boundary @env0:at: boundaryIdx) @env0:= i]]) ifTrue: [
 			"The section ending here is stashed level k, for boundary k."
 			flushGen := gens isNil
 				ifTrue: [nil]
-				ifFalse: [gens @env0:atOrNil: (boundary @env0:indexOf: i)].
+				ifFalse: [gens @env0:atOrNil: boundaryIdx].
 			flushPending @env0:value.
 			flushGen := nil].
 		meth := st @env0:at: i.
