@@ -914,7 +914,7 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 	A method's receiver is no temp, so it is not among them: the frame readers
 	add it under the name its def gave it (___withReceiverFrom___:into:class:)."
 
-	| s sz |
+	| s sz fourth inner |
 	aName isNil ifTrue: [^ nil].
 	s := aName asString.
 	sz := s size.
@@ -924,12 +924,20 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 		and: [(s copyFrom: 9 to: sz - 3) allSatisfy: [:c | c isDigit]]]])
 			ifTrue: [^ '.0'].
 	(self ___isInternalTempName___: s) ifFalse: [^ s].
-	"``___nil___'' is the shortest of them."
-	(sz >= 9 and: [(s copyFrom: sz - 2 to: sz) = '___']) ifFalse: [^ nil].
-	(NameAst ___isUnderscoreBinding___: s) ifTrue: [^ '_'].
-	(NameAst isReservedSmalltalkIdentifier: (s copyFrom: 4 to: sz - 3))
-		ifTrue: [^ s copyFrom: 4 to: sz - 3].
-	^ nil
+	"Every frame read asks this of each of Grail's own temps (``___curPos___'',
+	``___f___'', ...), so the fourth character decides before any copy is
+	made.  ``___nil___'' is the shortest of these spellings, and
+	``___thisContext___'' the longest reserved one."
+	sz < 9 ifTrue: [^ nil].
+	fourth := s at: 4.
+	fourth == $u ifTrue: [
+		^ (NameAst ___isUnderscoreBinding___: s) ifTrue: ['_'] ifFalse: [nil]].
+	(sz <= 17 and: [fourth == $s or: [fourth == $t or: [fourth == $n or: [fourth == $f]]]])
+		ifFalse: [^ nil].
+	inner := s copyFrom: 4 to: sz - 3.
+	^ (#('self' 'super' 'thisContext' 'nil' 'true' 'false') includes: inner)
+		ifTrue: [inner]
+		ifFalse: [nil]
 
 ]
 
