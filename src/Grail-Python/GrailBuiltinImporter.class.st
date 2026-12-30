@@ -82,11 +82,13 @@ GrailBuiltinImporter >> ___pySpecFor___: aName [
 	"A ModuleSpec for aName, or nil.  Built from the Python-side importlib
 	facade's _ModuleSpec (the class ``importlib.machinery.ModuleSpec'' is
 	exported as), because that is the spec object every other Grail path
-	produces and third-party code compares against."
+	produces and third-party code compares against.  A module implemented in
+	Smalltalk has no source path; its spec is the built-in one it carries once
+	imported."
 
 	| path pyImportlib specClass search |
 	path := self ___grailPathFor___: aName.
-	path isNil ifTrue: [^ nil].
+	path isNil ifTrue: [^ importlib ___nativeSpecFor___: aName].
 	pyImportlib := (importlib ___instance___) @env1:import_module: 'importlib'.
 	specClass := pyImportlib @env1:___pyAttrLoad___: #'_ModuleSpec'.
 	"A package's spec is marked by having submodule_search_locations at all;

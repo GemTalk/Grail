@@ -514,6 +514,13 @@ class LazyLoader(Loader):
         import threading
         module.__spec__.loader = self.loader
         module.__loader__ = self.loader
+        # GRAIL: a module implemented in Smalltalk is whole once it is created,
+        # and its class cannot be swapped for _LazyModule, so it is loaded now
+        # (#3500).
+        from importlib._bootstrap import BuiltinImporter
+        if self.loader is BuiltinImporter:
+            self.loader.exec_module(module)
+            return
         # Don't need to worry about deep-copying as trying to set an attribute
         # on an object would have triggered the load,
         # e.g. ``module.__spec__.loader = None`` would trigger a load from
