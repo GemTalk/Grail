@@ -103,11 +103,19 @@ AttributeError class >> ___signalMissing___: aName on: anObject [
 	attribute 'foo'''.  Grail said ``C1 class object has no attribute 'foo''',
 	because the metaclass's own name IS ``C1 class'' -- plausible-looking and
 	wrong in both halves."
+	"An UNSET SLOT names the class in full, ``'mod.C' object has no attribute
+	'a''': CPython's member descriptor formats the type with %T
+	(Python/structmember.c member_get_object), where the generic miss prints
+	its tp_name (#3306)."
 	msg := (anObject @env0:isKindOf: Behavior)
 		ifTrue: ['type object ''' @env0:,
 			(anObject @env0:___pyClassNameForError___) @env0:asString @env0:,
 			''' has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
-		ifFalse: ['''' @env0:, (anObject @env0:___pyDnuTypeName___) @env0:asString @env0:,
+		ifFalse: ['''' @env0:, ((((anObject @env0:class @env0:whichClassIncludesSelector:
+						#'___pyDeclaresSlots___' environmentId: 1) @env0:notNil)
+					and: [anObject @env1:___grailSlotDeclaredBefore___: nil name: aName @env0:asSymbol])
+				ifTrue: [bytes @env1:___pyQualifiedTypeNameOf___: anObject]
+				ifFalse: [anObject @env0:___pyDnuTypeName___]) @env0:asString @env0:,
 			''' object has no attribute ''' @env0:, aName @env0:asString @env0:, ''''].
 	"A MODULE reads differently again: ``module 'os' has no attribute 'x'''.
 	Grail's modules are each an instance of their own class, so the generic
