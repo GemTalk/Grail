@@ -14,6 +14,39 @@ PyHostProcess class >> ___children___ [
 ]
 
 { #category : 'Grail-Private' }
+PyHostProcess class >> ___forkUntilExec___: proc [
+	"Fork proc, a GsHostProcess, and return once its child has called exec, as
+	CPython's Popen does.
+
+	Until then the child is a copy of this gem, with the gem's own signal
+	handlers.  A signal sent as soon as Popen returned met those: SIGBUS and
+	SIGSEGV printed the gem's fault report instead of killing the child, and
+	SIGSTOP was lost (#3638).
+
+	The child holds the write end of a close-on-exec pipe, so the read end
+	reports a hangup when it calls exec, or exits without managing to.  The
+	wait is a few milliseconds inside poll(2), with a turn for the other Python
+	threads every 10.  It gives up after 5 seconds: a child that slow is
+	still a child, and Popen must not hang on it."
+
+	| module ends pollfd deadline |
+	module := os instance.
+	ends := module pipe.
+	[[proc @env0:fork] @env0:ensure: [module close: (ends @env0:at: 2)].
+	pollfd := CByteArray @env0:gcMalloc: 8.
+	deadline := System @env0:_timeMs @env0:+ 5000.
+	[pollfd @env0:int32At: 0 put: (ends @env0:at: 1).
+	pollfd @env0:int16At: 4 put: 1.
+	pollfd @env0:int16At: 6 put: 0.
+	(module ___libc: #poll with: { pollfd. 1. 10 } ifFail: [:errno | 0]) @env0:= 0
+		@env0:and: [System @env0:_timeMs @env0:< deadline]]
+			@env0:whileTrue: [Processor @env0:yield]]
+				@env0:ensure: [module close: (ends @env0:at: 1)].
+	^ proc
+
+]
+
+{ #category : 'Grail-Private' }
 PyHostProcess class >> ___hostProcessText___: aString [
 	"aString as GsHostProcess accepts it -- a one-byte String or a Utf8 -- and
 	as CPython passes it to execve: its UTF-8 bytes.  So every string is
@@ -118,7 +151,7 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 			outM @env0:= 1 ifFalse: [proc @env0:redirectStderrToStdout]]
 		ifFalse: [errM @env0:= 1 ifFalse: [proc @env0:stderrPath: '/dev/null']].
 
-	[proc @env0:fork]
+	[self ___forkUntilExec___: proc]
 		@env0:on: Error
 		do: [:ex |
 			OSError ___signal___:
