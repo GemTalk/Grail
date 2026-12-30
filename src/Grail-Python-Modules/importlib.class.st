@@ -937,7 +937,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 	recompiles the SAME class in place -- preserving the module instance's
 	identity.  Shared by loadModuleFromPath: and reload:."
 
-	| moduleClass moduleClassName variables variableNames stream methodSource sl topLevelDefs functionNames lf savedFuture previousMethods seam |
+	| moduleClass moduleClassName classes variables variableNames stream methodSource sl topLevelDefs functionNames lf savedFuture previousMethods seam |
 	"The module's classes are about to be made anew: release the builders the
 	previous build cached for them (___irBuilderCache___)."
 	self ___irBuilderCacheForgetModule___: moduleName.
@@ -960,6 +960,10 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 	((self ___moduleNameShadowsCompileScope___: moduleClassName)
 		or: [self ___moduleDefinesItsOwnName___: moduleAst as: moduleClassName])
 			ifTrue: [moduleClassName := ('Py' , moduleClassName asString) asSymbol].
+	classes := (self ___isSessionLocalModule___: moduleName)
+		ifTrue: [self ___sessionModuleClasses___]
+		ifFalse: [self ___grailModuleClassesIn___: self ___grailNamespace___ create: true].
+	moduleClassName := self ___moduleClassKeyFor___: moduleName spelled: moduleClassName in: classes.
 
 	"Create or recreate the Smalltalk class for this module.  Always go
 	through ``module subclass:`` rather than reusing a previously-
@@ -982,10 +986,10 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		classVars: #()
 		classInstVars: #()
 		poolDictionaries: #()
-		inDictionary: ((self ___isSessionLocalModule___: moduleName)
-			ifTrue: [self ___sessionModuleClasses___]
-			ifFalse: [self ___grailModuleClassesIn___: self ___grailNamespace___ create: true])
+		inDictionary: classes
 		options: #().
+	(moduleClass _extraDictAt: #'GrailModuleName') = moduleName asString ifFalse: [
+		moduleClass _extraDictAt: #'GrailModuleName' put: moduleName asString].
 	"``__transient__'' names: kept per session, never committed (§5.3)."
 	self ___installTransientGlobals___: (self ___transientNamesIn___: moduleAst) on: moduleClass.
 	"What the PREVIOUS build generated, when this is a rebuild -- swept at the
@@ -4692,7 +4696,10 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	"And the generated module class, from the dictionary of the namespace it
 	was filed in (an app's own, or PythonModules)."
 	(self ___grailModuleClassesIn___: self ___grailNamespace___ create: false) ifNotNil: [:d |
-		d removeKey: (self ___asSmalltalkModuleName___: modName) asSymbol ifAbsent: []]
+		d removeKey: (self
+			___moduleClassKeyFor___: modName
+			spelled: (self ___asSmalltalkModuleName___: modName)
+			in: d) ifAbsent: []]
 
 ]
 
@@ -9537,10 +9544,12 @@ importlib class >> ___irModuleNamed___: aModuleName [
 	canonical modules and sys.modules refused every such install as
 	``no-module'' (itertools' chain under AnIdIsUniqueAmongLiveObjectsTestCase).
 
-	A session instance is matched by its __name__ entry, else by its class's
-	name: a minted instance has no __name__, as the body does not set one.
-	The class is named by ___asSmalltalkModuleName___:, with ``Py'' before it
-	when that would shadow the compile scope (___buildModuleClass:name:).  More
+	A session instance is matched by its __name__ entry, else by the module
+	its class records (___moduleClassKeyFor___:spelled:in:): a minted instance
+	has no __name__, as the body does not set one.  A class built before
+	classes recorded that is matched by its name, which
+	___asSmalltalkModuleName___: made, with ``Py'' before it when that would
+	shadow the compile scope (___buildModuleClass:name:).  More
 	than one class-name match and no __name__ match answers nil rather than
 	guess."
 
@@ -9558,8 +9567,10 @@ importlib class >> ___irModuleNamed___: aModuleName [
 				ifNil: [false] ifNotNil: [:n | n asString = wanted])
 					ifTrue: [named := mod]
 					ifFalse: [
-						(cls name asString = className or: [cls name asString = ('Py' , className)])
-							ifTrue: [byClass add: mod]]]]]
+						((cls _extraDictAt: #'GrailModuleName')
+							ifNil: [cls name asString = className or: [cls name asString = ('Py' , className)]]
+							ifNotNil: [:owner | owner = wanted])
+								ifTrue: [byClass add: mod]]]]]
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil].
@@ -12914,6 +12925,36 @@ importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedIn
 
 ]
 
+{ #category : 'Grail-Naming' }
+importlib class >> ___moduleClassKeyFor___: aPythonName spelled: aSymbol in: classes [
+	"The name aPythonName's module class has, or is to be given, in classes:
+	aSymbol, unless that is another module's.
+
+	A GemStone class name has no ``.'', so ``pkg.sub'' is spelled pkg_sub, and
+	so is a module named ``pkg_sub'' (and 'Py' makes PyArray of Array).  Both
+	were given the one class: each build recompiled the other's methods, and a
+	module importing its twin ran on without the ones that build had removed.
+	The body of a long module is several methods, so it stopped partway, with no
+	error (#2747).
+
+	So a class records the module it was built for, and the second module to
+	want a spelling takes its escaped one instead (___escapedModuleName___:),
+	which no two names share.  It keeps that from then on, whether or not the
+	first is still there: the class is the committed module's.  Which of the two
+	has the plain spelling depends on which was built first, so nothing may
+	compute a module's class name but by asking here."
+
+	| wanted escaped existing owner |
+	wanted := aPythonName asString.
+	escaped := (self ___escapedModuleName___: wanted) asSymbol.
+	(classes includesKey: escaped) ifTrue: [^ escaped].
+	existing := classes at: aSymbol otherwise: nil.
+	existing == nil ifTrue: [^ aSymbol].
+	owner := self ___moduleNameOfClass___: existing.
+	^ (owner == nil or: [owner = wanted]) ifTrue: [aSymbol] ifFalse: [escaped]
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___moduleClassKeys___ [
 	"class -> the PythonModules key it was filed under, for the module
@@ -13075,6 +13116,22 @@ importlib class >> ___moduleInitOwners___ [
 
 	^ SessionTemps current at: #'GrailModuleInitOwners'
 		ifAbsentPut: [KeyValueDictionary new]
+
+]
+
+{ #category : 'Grail-Naming' }
+importlib class >> ___moduleNameOfClass___: aClass [
+	"The Python name of the module aClass was built for, or nil if it cannot be
+	told.  A class built before classes recorded it is a module's that this
+	session or the repository still holds, if any: that module's __name__."
+
+	| recorded |
+	recorded := aClass _extraDictAt: #'GrailModuleName'.
+	recorded == nil ifFalse: [^ recorded].
+	{ self ___canonicalModules___ . self @env1:modules } do: [:registry |
+		registry keysAndValuesDo: [:name :mod |
+			mod class == aClass ifTrue: [^ name asString]]].
+	^ nil
 
 ]
 
