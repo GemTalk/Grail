@@ -35,6 +35,33 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-other' }
+CompareAst >> ___chainTempClearing___ [
+	"``___1 := ___2 := nil'': an expression clearing every temp a chained
+	comparison holds an operand in, answering nil; nil when unchained."
+
+	| ws |
+	cmpopList size > 1 ifFalse: [^ nil].
+	ws := WriteStream on: String new.
+	self ___chainTempNames___ do: [:t | ws nextPutAll: t; nextPutAll: ' := '].
+	ws nextPutAll: 'nil'.
+	^ ws contents
+
+]
+
+{ #category : 'Grail-other' }
+CompareAst >> ___chainTempNames___ [
+	"The temps a chained comparison keeps operands in: the shared one, then
+	each non-final membership test's container temp."
+
+	| out |
+	out := OrderedCollection new.
+	rhsTemp ifNotNil: [out add: rhsTemp asString].
+	opTemps ifNotNil: [opTemps do: [:t | t ifNotNil: [out add: t asString]]].
+	^ out asArray
+
+]
+
 { #category : 'Grail-compile warnings' }
 CompareAst >> ___compileWarningsDo___: aBlock [
 	"``is'' or ``is not'' with a literal on either side -- CPython's
@@ -62,14 +89,24 @@ CompareAst >> ___compileWarningsDo___: aBlock [
 
 { #category : 'Grail-IR Codegen' }
 CompareAst >> ___emitIRChainFrom___: i on: aBuilder [
-	"The i-th comparison of the chain, and:-folded with the rest."
+	"The i-th comparison of the chain, folded with the rest as the text folds
+	it (___emitSmalltalkOn___:): ``cmp ifTrue: [<rest>] ifFalse: [<clear>.
+	false]'', the inlined and: plus the clearing of the chain's temps on the
+	way out.  The last comparison clears them as its left operand is read."
 
-	| leaf leftV rightV carry isLast cmp blk |
+	| leaf leftV rightV carry isLast cmp |
 	leaf := aBuilder leafFor: rhsTemp asSymbol.
+	isLast := i = cmpopList size.
 	leftV := i = 1
 		ifTrue: [left ___emitIRValueOn___: aBuilder]
-		ifFalse: [aBuilder var: leaf].
-	isLast := i = cmpopList size.
+		ifFalse: [
+			(isLast and: [self ___irOpIsMembershipAt___: i])
+				ifTrue: [
+					"The operand is the ARGUMENT here, read after the container:
+					``(t ___ignore___: (t := nil))'' answers it and clears it."
+					aBuilder send: #'___ignore___:' to: (aBuilder var: leaf)
+						with: { self ___emitIRClearTempsOn___: aBuilder }]
+				ifFalse: [aBuilder var: leaf]].
 	carry := nil.
 	(isLast not and: [self ___irOpIsMembershipAt___: i])
 		ifTrue: [
@@ -83,16 +120,41 @@ CompareAst >> ___emitIRChainFrom___: i on: aBuilder [
 			carry := aBuilder assign: leaf from: (aBuilder var: own)]
 		ifFalse: [
 			rightV := isLast
-				ifTrue: [(comparatorList at: i) ___emitIRValueOn___: aBuilder]
+				ifTrue: [
+					(i > 1 and: [(self ___irOpIsMembershipAt___: i) not])
+						ifTrue: [
+							"The operand is the RECEIVER, already read when the
+							argument runs: ``((t := nil) ifNil: [<c>])'', inlined,
+							clears it first."
+							aBuilder
+								ifNilValue: (self ___emitIRClearTempsOn___: aBuilder)
+								then: [aBuilder add: ((comparatorList at: i) ___emitIRValueOn___: aBuilder)]]
+						ifFalse: [(comparatorList at: i) ___emitIRValueOn___: aBuilder]]
 				ifFalse: [aBuilder
 					assign: leaf
 					from: ((comparatorList at: i) ___emitIRValueOn___: aBuilder)]].
 	cmp := self ___emitIROpAt___: i left: leftV right: rightV carry: carry on: aBuilder.
 	isLast ifTrue: [^ cmp].
-	blk := aBuilder inBlockDo: [
-		aBuilder add: (self ___emitIRChainFrom___: i + 1 on: aBuilder)].
 	aBuilder atNode: self.
-	^ aBuilder send: #and: to: cmp with: { blk } env: 0
+	^ aBuilder
+		ifValue: cmp
+		then: [aBuilder add: (self ___emitIRChainFrom___: i + 1 on: aBuilder)]
+		else: [
+			aBuilder add: (self ___emitIRClearTempsOn___: aBuilder).
+			aBuilder add: aBuilder falseLit]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+CompareAst >> ___emitIRClearTempsOn___: aBuilder [
+	"``t := o := nil'' as an un-added VALUE node: the chain's temps cleared,
+	answering nil -- the text's ___chainTempClearing___."
+
+	| node |
+	node := aBuilder nilLit.
+	self ___chainTempNames___ reverseDo: [:t |
+		node := aBuilder assign: (aBuilder leafFor: t asSymbol) from: node].
+	^ node
 
 ]
 
@@ -171,16 +233,34 @@ CompareAst >> ___emitIRValueOn___: aBuilder [
 
 { #category : 'Grail-other' }
 CompareAst >> ___emitSmalltalkOn___: aStream [
+	"Chained: a < b < c ->
 
-	"Chained: a < b < c → (((a) __lt__: (___1 := b)) and: [(___1) __lt__: (c)])"
-	1 to: cmpopList size do: [:i |
+	    (((a) ___cmpLt___: (___1 := b)) ifTrue: [((___1) ___cmpLt___:
+	        ((___1 := nil) ifNil: [(c)]))] ifFalse: [___1 := nil. false])
+
+	The inlined ``and:'' it was, with the chain's temps cleared on every way
+	out of it.  A middle operand lives in a method temp so that it is
+	evaluated once, and a temp lives as long as its frame: kept there, it
+	outlived every name bound to it until the function returned, where
+	CPython holds it on the value stack only while the comparison runs
+	(#3310).  So the last comparison clears it as its left operand is read --
+	the receiver is on the stack by then, and a membership test reads it
+	through ___ignore___: instead, being its argument -- and a chain cut
+	short clears it before answering false.  Inlined, it costs a store."
+
+	| clear n |
+	n := cmpopList size.
+	clear := self ___chainTempClearing___.
+	1 to: n do: [:i |
 		| thisLeft subRight |
 		thisLeft := i == 1 ifTrue: [left] ifFalse: [nil].
-		subRight := comparatorList copyFrom: i to: comparatorList size.
-		(cmpopList at: i) printSmalltalkOn: aStream left: thisLeft rightList: subRight rhsTemp: rhsTemp lhsTemp: (opTemps ifNotNil: [opTemps at: i]).
-		i < cmpopList size ifTrue: [aStream nextPutAll: ' and: ['].
+		subRight := comparatorList copyFrom: i to: n.
+		(cmpopList at: i) printSmalltalkOn: aStream left: thisLeft rightList: subRight
+			rhsTemp: rhsTemp lhsTemp: (opTemps ifNotNil: [opTemps at: i])
+			clearing: ((i == n and: [i > 1]) ifTrue: [clear] ifFalse: [nil]).
+		i < n ifTrue: [aStream nextPutAll: ' ifTrue: ['].
 	].
-	cmpopList size - 1 timesRepeat: [aStream nextPutAll: ']'].
+	n - 1 timesRepeat: [aStream nextPutAll: '] ifFalse: ['; nextPutAll: clear; nextPutAll: '. false]'].
 
 ]
 

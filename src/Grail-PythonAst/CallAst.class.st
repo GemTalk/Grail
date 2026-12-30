@@ -66,6 +66,19 @@ CallAst class >> ___classBeingCompiledVar___ [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+CallAst class >> ___classBetween___: aNode and: aScope [
+	"Is there a class statement between aNode and its enclosing aScope?"
+
+	| node |
+	node := aNode parent.
+	[node notNil and: [node ~~ aScope]] whileTrue: [
+		(node isKindOf: ClassDefAst) ifTrue: [^ true].
+		node := node parent].
+	^ false
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> ___classCellReadOf___: aName [
 	"The text of the read of aName, a variable of a function enclosing the
@@ -84,6 +97,65 @@ CallAst class >> ___classCellSetterOf___: aName [
 
 	^ '(self @env1:___classCellSetter___: #''___cellSetter_' , aName asString , '___'' of: '
 		, PyMethodIRBuilder definingClassName , ')'
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+CallAst class >> ___closesOverClassCell___: aScope [
+	"Does aScope -- a def or lambda NESTED in a method, at any depth -- close over the enclosing class's implicit
+	``__class__'' cell, so that CPython lists ``__class__'' in its co_freevars
+	and holds the cell in its __closure__ (#3151)?
+
+	CPython's symbol table makes ``__class__'' a free variable of any
+	function-like scope that loads ``super'' or ``__class__'' (PEP 3135), and
+	the free variable goes on out through every enclosing function to the
+	nearest class body, which provides the cell.  So a def nested in a method
+	has it when it, or a scope nested in it, calls ``super()''; a method's own
+	is stamped at run time instead (Behavior >>
+	___grailStampClassCellFreevars___:owner:), from the names the class
+	records as it emits the methods, so a def directly in a class body is not
+	asked here.  Nor, for now, a lambda of the class body: its cell would be
+	read in the class body, where Grail's build has no ``__class__'' to read.
+
+	A use inside a nested CLASS is that class's cell, not this one, and a
+	scope that binds ``__class__'' itself has an ordinary local."
+
+	| node sawFunction own uses |
+	node := aScope parent.
+	sawFunction := false.
+	[node notNil and: [(node isKindOf: ClassDefAst) not]] whileTrue: [
+		(node isKindOf: ModuleAst) ifTrue: [^ false].
+		(node isKindOf: FunctionDefAst) ifTrue: [sawFunction := true].
+		node := node parent].
+	(node isNil or: [sawFunction not]) ifTrue: [^ false].
+	(aScope isKindOf: FunctionDefAst)
+		ifTrue: [
+			aScope body isNil ifTrue: [^ false].
+			own := aScope body variables ifNil: [#()].
+			(own includes: #'__class__') ifTrue: [^ false].
+			uses := aScope body reads ifNil: [^ false].
+			((uses includes: #'super') or: [uses includes: #'__class__']) ifFalse: [^ false]]
+		ifFalse: [
+			((aScope writes ifNil: [#()]) includes: #'__class__') ifTrue: [^ false]].
+	(aScope isKindOf: FunctionDefAst)
+		ifTrue: [
+			aScope body body do: [:stmt |
+				stmt ___descendantsDo___: [:n |
+					((n isKindOf: NameAst)
+						and: [(n ctx isKindOf: LoadAst)
+						and: [(#(#'super' #'__class__') includes: n id asSymbol)
+						and: [(self ___classBetween___: n and: aScope) not]]])
+							ifTrue: [^ true]]].
+			"A decorator, default or annotation of the def runs outside it."
+			^ false]
+		ifFalse: [
+			aScope body ___descendantsDo___: [:n |
+				((n isKindOf: NameAst)
+					and: [(n ctx isKindOf: LoadAst)
+					and: [(#(#'super' #'__class__') includes: n id asSymbol)
+					and: [(self ___classBetween___: n and: aScope) not]]])
+						ifTrue: [^ true]].
+			^ false]
 
 ]
 
@@ -366,7 +438,7 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 	variables, so they arrive here through the free-variable path, which is
 	exactly where CPython puts them."
 
-	| mentions bound node own globals |
+	| mentions bound node own globals free |
 	mentions := aFunctionDefAst body reads ifNil: [^ #()].
 	own := aFunctionDefAst body variables.
 	globals := aFunctionDefAst body globalNames ifNil: [#()].
@@ -383,11 +455,17 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 	"Sorted by CODE POINT, as CPython sorts co_freevars (Python/compile.c,
 	dictbytype): GemStone's own String compare is a collation, which ignores
 	case, so ('B', 'Z', '_b', 'a') came out ('_b', 'a', 'B', 'Z') (#2821)."
-	^ (mentions select: [:n |
+	"And ``__class__'' for a def nested in a method that calls ``super()'' or
+	reads ``__class__'' (___closesOverClassCell___:, #3151): the cell is the
+	class body's, which the walk above skips."
+	free := (mentions select: [:n |
 		(bound includes: n)
 			and: [(own includes: n) not
-			and: [(globals includes: n) not]]])
-				asSortedCollection: [:a :b | (a asString @env1:___codePointCompare___: b asString) <= 0]
+			and: [(globals includes: n) not]]]) asOrderedCollection.
+	((free includes: #'__class__') not
+		and: [self ___closesOverClassCell___: aFunctionDefAst])
+			ifTrue: [free add: #'__class__'].
+	^ free asSortedCollection: [:a :b | (a asString @env1:___codePointCompare___: b asString) <= 0]
 
 ]
 
@@ -4016,6 +4094,13 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 								and: [CallAst functionBeingCompiled
 									___receiverParamName___ == nil]]]]]]])
 		ifTrue: [
+			"CPython still closes such a def over the class cell -- a
+			@staticmethod that calls super() lists ``__class__'' in its
+			co_freevars, though the call raises (#3151) -- so the class
+			injects the cell and records the method, as for any other."
+			CallAst classBeingCompiled notNil ifTrue: [
+				CallAst classNeedsClassCell: true.
+				CallAst ___recordClassCellMethod___].
 			self ___printShadowableSuperOn___: aStream arm: [
 				aStream nextPutAll: 'Super @env1:___noArguments___'].
 			^ self].
@@ -4188,11 +4273,13 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	symbol table to create the implicit ``__class__'' cell -- it does not wait
 	to see the zero-argument form.  So the EXPLICIT ``super(C, self)'' gets a
 	__classcell__ too, which was measured rather than assumed: the fixture
-	predicted no cell here and CPython disagreed."
+	predicted no cell here and CPython disagreed.  The method closes over that
+	cell too, so it is recorded for its co_freevars and __closure__ (#3151)."
 	((function isKindOf: NameAst)
 		and: [function id = #'super'
 			and: [CallAst classBeingCompiled notNil
-				and: [CallAst classNeedsClassCell: true. true]]]) ifTrue: [].
+				and: [CallAst classNeedsClassCell: true. true]]]) ifTrue: [
+					CallAst ___recordClassCellMethod___].
 	((function isKindOf: NameAst)
 		and: [function id = #'super'
 			and: [arguments size = 2
@@ -4806,15 +4893,9 @@ CallAst >> ___irCallShapeUnguarded___ [
 		it loads, 20 compiled, 0 fallbacks, where the note above records it
 		still raising ``NameError: name 'args' is not defined''.
 
-		ONE ASYMMETRY IS LEFT AND IT FAVOURS THIS PATH.  The text wraps a nested
-		def's body in ``[[...] value. None] on: PythonReturn do: [...]'', and the
-		frame that walk lands on is the inner block's, whose temps are not the
-		2-argument block's -- so the text cannot see a nested def's PARAMETERS
-		at all.  Measured with ``eval('sorted(locals().keys())', None)'' in a
-		nested ``def inner(p)'': text reports ``b'' and not ``p''; the IR path
-		and CPython report both.  Reproducing that would mean emitting a bug on
-		purpose, so it is not reproduced; the divergence is recorded in
-		EvalInNestedScopeTestCase and is the text path's to fix.
+		The text path wraps a nested def's body in a block of its own, so its
+		walk landed on a block without the def's PARAMETERS.  Both paths now read
+		the whole call (PyFrame class >> ___innermostPythonCall___, #3625).
 
 		SO THE REFUSAL IS NOW THE BARE REWRITE ALONE.  Nothing above is a reason
 		to refuse the shapes that were measured to agree.  The one refusing
@@ -4871,7 +4952,9 @@ CallAst >> ___irCallShapeUnguarded___ [
 		The exceptions are the text's own: a splat (arity unknown at compile
 		time) or a name that is also a class with a varargs constructor, where
 		the text defers to the generic form and so must this."
-		self knownBuiltinName notNil ifTrue: [
+		"Not under a ``__builtins__'' override, where the text binds no builtin
+		at compile time and the call is the generic one (plan P5.2, D2)."
+		(self ___builtinsAreOverridden___ not and: [self knownBuiltinName notNil]) ifTrue: [
 			(self ___hasVarargsClassConstructor___ or: [self hasStarredArgument])
 				ifFalse: [^ #arityMismatch]].
 		self moduleSelfSendSelector notNil ifTrue: [^ #moduleSelfSend].
@@ -4967,8 +5050,7 @@ CallAst >> ___irEvalExecRefusalReason___ [
 	walk ran past it to the enclosing method and read the wrong temps, measured
 	diverging in both directions.  The fix was to give those two blocks the
 	marker the text has always put in them; see the long note in
-	___irEligibleValueLocals___: for what it closed and the one asymmetry it
-	leaves.  A nested BARE eval still refuses, under #bareRewrite, which is a
+	___irEligibleValueLocals___: for what it closed.  A nested BARE eval still refuses, under #bareRewrite, which is a
 	different gap.
 
 	EVERY OTHER SHAPE COMPILES.  Nothing above is a reason to refuse
@@ -6513,7 +6595,28 @@ CallAst >> bareCallFastPathSelector [
 	      2 args  → `name:_:`
 	      N args  → `name:` followed by `(N-1)` `_:` keywords."
 
-	| funcName nargs candidate |
+	| funcName nargs candidate memo |
+
+	"While an IR doit is judged and built (ModuleAst >> ___irDoitRun:as:), the
+	answer is kept per call: the walk and the build each ask it, more than
+	once, and nothing it reads changes in between -- outside a class body,
+	whose attribute names and class are the state that could.  Not for
+	module or class code, which are judged and built as before."
+	memo := SessionTemps current at: #'___grailIRDoitCallShapes___' otherwise: nil.
+	"true until the doit's first bare call: most doits have none."
+	memo == true ifTrue: [
+		memo := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'___grailIRDoitCallShapes___' put: memo].
+	(memo notNil and: [CallAst inClassBodyValueEmit not
+		and: [CallAst classAttrNames isNil and: [CallAst classBeingCompiled isNil]]]) ifTrue: [
+			| known |
+			known := memo at: self otherwise: memo.
+			known == memo ifFalse: [^ known].
+			SessionTemps current removeKey: #'___grailIRDoitCallShapes___'.
+			[known := self bareCallFastPathSelector]
+				ensure: [SessionTemps current at: #'___grailIRDoitCallShapes___' put: memo].
+			memo at: self put: known.
+			^ known].
 
 	"A doit under a ``__builtins__'' override must not bind a builtin at
 	compile time -- see AbstractNode >> ___builtinsAreOverridden___."

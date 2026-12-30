@@ -9702,6 +9702,78 @@ importlib class >> ___irNoteCompiled___: aFunctionDef [
 
 ]
 
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irNoteDoit___: aKey [
+	"Count one doit under aKey in ___irStats___'s #doit (since
+	___irStatsReset___) and #sessionDoit (the whole session)."
+
+	| temps |
+	temps := SessionTemps current.
+	#(#'___grailIRDoits___' #'___grailIRDoitsTotal___') do: [:slot |
+		| d |
+		d := temps at: slot otherwise: nil.
+		d isNil ifTrue: [d := KeyValueDictionary new. temps at: slot put: d].
+		d at: aKey put: (d at: aKey otherwise: 0) + 1]
+
+]
+
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irNoteDoitBuilt___: aKind [
+	"A doit ran through IR (plan P5.2, ModuleAst >> ___irDoitRun:as:): count it
+	(``built'' in ___irStats___'s #doit), and in the census
+	(``ir:doit:built''), where the text it replaced would have counted
+	``tx:doit''."
+
+	self ___irNoteDoit___: 'built'.
+	self ___irCensusOn___ ifTrue: [
+		self ___irCensusNote___: #'ir:doit:built'
+			module: self ___irCensusModuleName___ def: aKind asString count: 1]
+
+]
+
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irNoteDoitText___: aReason detail: aStringOrNil kind: aKind source: aSource [
+	"A doit went to the text path, whole (plan P5.2, decision D1), for
+	aReason -- ModuleAst >> ___irDoitRefusalIn___:'s census reason, or
+	``buildRaised'' when a build the walk admitted raised (aStringOrNil is the
+	error, or a refused def's inner reason).  Counted in ___irStats___'s #doit
+	as ``text'' and ``text:<reason>''; the census counts it on the text path,
+	whose probe judges the doit again.
+
+	STRICT MODE REPORTS IT, AND DOES NOT RAISE (decision D7): until plan P5.5
+	every refusal names a gap that a later part of P5 owns, and raising would
+	fail every test that execs a class statement.  The report is one line on
+	the gem's log (stdout in a linked session) per reason per session, and the
+	shard runner's summary reads the counts (``GRAIL_SHARD_IR'').  It is not a
+	Python warning, which a program can see -- record it, count it, turn it
+	into an exception under -W error -- and which would make the doit's
+	behaviour depend on the mode.  From P5.5 a refused doit raises."
+
+	| temps reported key |
+	self ___irNoteDoit___: 'text'.
+	key := 'text:' , (aReason ifNil: ['?']) asString.
+	self ___irNoteDoit___: key.
+	self ___irStrict___ ifFalse: [^ self].
+	temps := SessionTemps current.
+	reported := temps at: #'___grailIRDoitTextReported___' otherwise: nil.
+	reported isNil ifTrue: [
+		reported := Set new.
+		temps at: #'___grailIRDoitTextReported___' put: reported].
+	(reported includes: key) ifTrue: [^ self].
+	reported add: key.
+	[| head |
+	 head := (aSource ifNil: ['']) asString.
+	 (head indexOf: Character lf) > 0 ifTrue: [head := head copyFrom: 1 to: (head indexOf: Character lf) - 1].
+	 head size > 60 ifTrue: [head := head copyFrom: 1 to: 60].
+	 GsFile gciLogServer: 'Grail IR strict mode (GRAIL_IR_STRICT): a doit (' , aKind asString
+		, ') ran through the text path: ' , key
+		, (aStringOrNil isNil ifTrue: [''] ifFalse: [' (' , aStringOrNil asString , ')'])
+		, ' -- first seen in: ' , head printString
+		, '. Further doits for this reason are counted in importlib ___irStats___ #doit, not reported.']
+			on: Error do: [:ex | ex return: nil]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irNoteFallback___: aFunctionDef error: anException [
 	"___irNoteFallback___:error:file: for a def compiled under the live compile
@@ -10756,7 +10828,12 @@ importlib class >> ___irStats___ [
 	#frameLimitCountOnlyLog the same for module-body statements and exec/eval
 	code, which are counted only (___frameLimitCountOnlyKinds___).  #frameMax, with the census
 	on, is the largest last-step ip per kind of method and block
-	(___irCensusFrameSizeOf___:kind:label:), or nil."
+	(___irCensusFrameSizeOf___:kind:label:), or nil.
+
+	#doit and #sessionDoit count exec / eval / REPL / SUnit doits by path
+	(plan P5.2): ``built'' ran through IR, ``text'' ran as text, and
+	``text:<reason>'' says why (___irNoteDoitText___:detail:kind:source:),
+	since ___irStatsReset___ and for the session."
 
 	| temps |
 	temps := SessionTemps current.
@@ -10776,6 +10853,8 @@ importlib class >> ___irStats___ [
 		at: #frameLimitCountOnlyLog put: (temps at: #'___grailIRFrameLimitCountOnlyLog___' otherwise: #());
 		at: #frameMax put: ((temps at: #'___grailIRCensus___' otherwise: nil)
 			ifNotNil: [:c | c at: #frameMax otherwise: nil]);
+		at: #doit put: (temps at: #'___grailIRDoits___' otherwise: KeyValueDictionary new) copy;
+		at: #sessionDoit put: (temps at: #'___grailIRDoitsTotal___' otherwise: KeyValueDictionary new) copy;
 		yourself
 
 ]
@@ -10796,6 +10875,7 @@ importlib class >> ___irStatsReset___ [
 	temps removeKey: #'___grailIRFrameLimitLog___' ifAbsent: [].
 	temps at: #'___grailIRFrameLimitCountOnlyCount___' put: 0.
 	temps removeKey: #'___grailIRFrameLimitCountOnlyLog___' ifAbsent: [].
+	temps removeKey: #'___grailIRDoits___' ifAbsent: [].
 
 ]
 
@@ -13809,22 +13889,31 @@ importlib class >> ___noteImport___: absoluteName fromlist: fromlist [
 	packages, and any ``from absoluteName import sub'' submodule, against the
 	innermost module body being executed.  Outside a module body (a function
 	called later) this is a no-op, which is right: a function-level import
-	goes through the import machinery on every call, so it checks itself."
+	goes through the import machinery on every call, so it checks itself.  (A
+	script's functions run inside its __main__ body, so their imports do come
+	here, on every call.)
 
-	| stack names parts prefix |
+	A submodule the statement imported is in sys.modules by now, so that is the
+	only place to look.  lookupModule: went on to search the symbol list and the
+	disk for a module named after every function and class imported: 120 us for
+	``from types import SimpleNamespace'' (#3378)."
+
+	| stack names dotted dot |
 	stack := self ___depCollectorStack___.
 	stack isEmpty ifTrue: [^ self].
 	names := stack last at: 2.
-	parts := absoluteName asString subStrings: '.'.
-	prefix := nil.
-	parts do: [:p |
-		prefix := prefix isNil ifTrue: [p] ifFalse: [prefix , '.' , p].
-		names add: prefix].
+	dotted := absoluteName asString.
+	dot := dotted indexOf: $. .
+	[dot > 1] whileTrue: [
+		names add: (dotted copyFrom: 1 to: dot - 1).
+		dot := dotted indexOf: $. startingAt: dot + 1].
+	names add: dotted.
 	fromlist == nil ifTrue: [^ self].
 	fromlist do: [:each | | sub |
 		(each isKindOf: CharacterCollection) ifTrue: [
-			sub := absoluteName asString , '.' , each asString.
-			(self @env1:lookupModule: sub) notNil ifTrue: [names add: sub]]]
+			sub := dotted , '.' , each asString.
+			(self @env1:___registeredModule___: sub ifAbsent: [nil]) notNil
+				ifTrue: [names add: sub]]]
 
 ]
 
@@ -18951,12 +19040,20 @@ importlib class >> registerModule: aName with: aModule bindOnParent: bindNow [
 	and the import's loader class, which importlib.machinery names
 	SourceFileLoader (#3041): the import gives every source module one before
 	any .py has run, so, as with ModuleSpec, the facade takes this class rather
-	than defining a second one."
+	than defining a second one.
+	Each name is stored only when the module does not already hold that
+	value.  A session that binds the deployed importlib registers its
+	COMMITTED instance, and re-storing the same four values wrote it and its
+	four associations: a bare ``import importlib'' left the session needing a
+	commit (#3586), as ___bind:onParent:as: once did for a dotted import."
 	(aName = 'importlib') ifTrue: [
-		[aModule @env0:at: #'_ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'_NamespacePath' put: _NamespacePath.
-		aModule @env0:at: #'_SourceFileLoader' put: PySourceFileLoader]
+		[| spec |
+		spec := self ___moduleSpecClass___.
+		{#'_ModuleSpec' -> spec. #'ModuleSpec' -> spec.
+		 #'_NamespacePath' -> _NamespacePath.
+		 #'_SourceFileLoader' -> PySourceFileLoader} do: [:each |
+			(aModule @env0:at: each key otherwise: nil) == each value
+				ifFalse: [aModule @env0:at: each key put: each value]]]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"``__doc__'' -- the module's own docstring, copied from the class-side
 	``___pyModuleDoc___'' the compiler stamped at build time.  Here, beside the

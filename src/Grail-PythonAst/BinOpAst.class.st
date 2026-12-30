@@ -190,22 +190,18 @@ BinOpAst >> ___pyBinOpHelperFor___: sel [
 	"Map an arithmetic dunder selector to its NotImplemented-aware helper on
 	object; nil for non-arithmetic operators (which keep the bare send)."
 
-	| m |
-	m := Dictionary new.
-	m at: '__add__:' put: '___binOpAdd___:';
-		at: '__sub__:' put: '___binOpSub___:';
-		at: '__mul__:' put: '___binOpMul___:';
-		at: '__truediv__:' put: '___binOpTrueDiv___:';
-		at: '__floordiv__:' put: '___binOpFloorDiv___:';
-		at: '__mod__:' put: '___binOpMod___:';
-		at: '__pow__:' put: '___binOpPow___:';
-		at: '__lshift__:' put: '___binOpLShift___:';
-		at: '__rshift__:' put: '___binOpRShift___:';
-		at: '__and__:' put: '___binOpAnd___:';
-		at: '__or__:' put: '___binOpOr___:';
-		at: '__xor__:' put: '___binOpXor___:';
-		at: '__matmul__:' put: '___binOpMatMul___:'.
-	^ m at: sel otherwise: nil
+	"A literal table, searched in place: this is asked for every operator the
+	IR predicates judge, and a doit is judged each time it runs (plan P5.2)."
+	| t |
+	t := #('__add__:' '___binOpAdd___:' '__sub__:' '___binOpSub___:'
+		'__mul__:' '___binOpMul___:' '__truediv__:' '___binOpTrueDiv___:'
+		'__floordiv__:' '___binOpFloorDiv___:' '__mod__:' '___binOpMod___:'
+		'__pow__:' '___binOpPow___:' '__lshift__:' '___binOpLShift___:'
+		'__rshift__:' '___binOpRShift___:' '__and__:' '___binOpAnd___:'
+		'__or__:' '___binOpOr___:' '__xor__:' '___binOpXor___:'
+		'__matmul__:' '___binOpMatMul___:').
+	1 to: t size by: 2 do: [:i | (t at: i) = sel ifTrue: [^ t at: i + 1]].
+	^ nil
 
 ]
 

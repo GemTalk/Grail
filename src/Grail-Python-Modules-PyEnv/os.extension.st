@@ -173,11 +173,11 @@ os class >> ___fdCallouts [
 	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
 	and recvfrom, v9: pipe, dup2
 	and poll, v10: kill, killpg, waitpid, waitid, getppid, getpgrp, getpgid
-	and getsid, v11: confstr, pathconf and fpathconf), so a session that cached the older table does not answer
-	nil for the new one."
+	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd), so a session
+	that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v11'
+		@env0:at: #'Grail_os_fd_callouts_v12'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -199,6 +199,10 @@ os class >> ___fdCallouts [
 				result: #'int32' args: #(#'int32')).
 			d @env0:at: #unlink put: (CCallout @env0:library: lib name: 'unlink'
 				result: #'int32' args: #(#'ptr')).
+			d @env0:at: #chdir put: (CCallout @env0:library: lib name: 'chdir'
+				result: #'int32' args: #(#'ptr')).
+			d @env0:at: #getcwd put: (CCallout @env0:library: lib name: 'getcwd'
+				result: #'uint64' args: #(#'ptr' #'uint64')).
 			d @env0:at: #rmdir put: (CCallout @env0:library: lib name: 'rmdir'
 				result: #'int32' args: #(#'ptr')).
 			d @env0:at: #access put: (CCallout @env0:library: lib name: 'access'
@@ -688,6 +692,21 @@ os class >> ___waitNumbersDarwin___: isDarwin [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___adoptPipe___: n [
+	"A descriptor of this session's own for the parent's end of a child's pipe,
+	which GsHostProcess holds as the non-blocking GsSocket over descriptor n.  It
+	is in blocking mode, as CPython's is; the two share the mode, so the caller
+	closes the socket."
+
+	| fd |
+	fd := self ___dupNonInheritable___: n.
+	self @env0:class ___pipeFds @env0:add: fd.
+	self set_blocking: fd _: true.
+	^ fd
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___applyChmod___: aPath mode: aMode [
 	"Set aPath's permission bits to aMode and answer None.  The one place that
@@ -779,22 +798,14 @@ os >> ___awaitPipe___: n for: events [
 	Python threads are GsProcesses in ONE operating system thread, so waiting
 	inside read(2) would stop them all, the one about to write included: a
 	reader thread started before its writer hung the session.  So ask poll(2)
-	without waiting, and let the others run between the asks.  An end of file
-	or an error counts as ready -- the call that follows reports it."
+	without waiting, and let the others run between the asks."
 
-	| pollfd pause |
+	| pause |
 	(self ___waitsOnPipe___: n for: events) ifFalse: [^ self].
-	pollfd := CByteArray @env0:gcMalloc: 8.
 	pause := 1.
-	[pollfd @env0:int32At: 0 put: n.
-	pollfd @env0:int16At: 4 put: events.
-	pollfd @env0:int16At: 6 put: 0.
-	(self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
-		"EINTR: ask again."
-		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:= 0]
-			@env0:whileTrue: [
-				(Delay @env0:forMilliseconds: pause) @env0:wait.
-				pause := (pause @env0:* 2) @env0:min: 8].
+	[self ___isReady___: n for: events] @env0:whileFalse: [
+		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		pause := (pause @env0:* 2) @env0:min: 8].
 	^ self
 
 ]
@@ -920,12 +931,27 @@ os >> ___cwdBytes___ [
 
 	| result |
 	result := GsFile @env0:_directoryPrim: 2 with: nil with: nil.
+	"ERANGE: a path of more than 1,024 bytes."
+	result @env0:= 34 ifTrue: [^ self ___longCwdBytes___].
 	(result @env0:isKindOf: SmallInteger) ifTrue: [^ self ___signalErrno: result].
 	(result @env0:isKindOf: CharacterCollection) ifFalse: [
 		^ OSError ___signal___: 'getcwd: the current directory could not be read'].
 	(result @env0:isKindOf: Utf16) ifTrue: [
 		^ bytes @env0:withAll: result @env0:decodeToUnicode @env0:encodeAsUTF8 @env0:asByteArray].
 	^ bytes @env0:withAll: result @env0:asByteArray
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___cwdByteSize___ [
+	"The length of the current directory's path in bytes.  Where it cannot be
+	read, a length no path fits beside, so that libc answers for what a
+	relative path means there."
+
+	| cwd |
+	cwd := GsFile @env0:_directoryPrim: 2 with: nil with: nil.
+	(cwd @env0:isKindOf: String) ifTrue: [^ cwd @env0:size].
+	^ 1024
 
 ]
 
@@ -1351,6 +1377,17 @@ os >> ___idCall: aName [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___isAbsolutePath___: aPath [
+	"Whether aPath, a str or bytes, starts with a slash."
+
+	aPath @env0:size @env0:= 0 ifTrue: [^ false].
+	(aPath @env0:isKindOf: ByteArray) ifTrue: [^ (aPath @env0:at: 1) @env0:= 47].
+	(aPath @env0:isKindOf: CharacterCollection) ifTrue: [^ (aPath @env0:at: 1) == $/].
+	^ (self ___pathBytes___: aPath) @env0:first @env0:= 47
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___isDescriptorArgument___: anObject [
 	"Does a path-or-descriptor function take anObject as a descriptor?  Anything
@@ -1485,6 +1522,22 @@ os >> ___isPathLike___: anObject [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___isReady___: n for: events [
+	"Would a read (events 1) or a write (events 4) of descriptor n return now?
+	An end of file or an error counts -- the call that follows reports it."
+
+	| pollfd |
+	pollfd := CByteArray @env0:gcMalloc: 8.
+	pollfd @env0:int32At: 0 put: n.
+	pollfd @env0:int16At: 4 put: events.
+	pollfd @env0:int16At: 6 put: 0.
+	^ (self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
+		"EINTR: ask again."
+		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:~= 0
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___isShellExpandedPath___: aPath [
 	"Whether GemStone's server-file primitives would reach a file other than
@@ -1565,6 +1618,27 @@ os >> ___libc: aName with: anArray ifFail: aBlock [
 		@env0:callWith: anArray errno: errno.
 	result @env0:= -1 ifTrue: [^ aBlock @env0:value: (errno @env0:at: 1)].
 	^ result
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___longCwdBytes___ [
+	"The current directory's bytes from getcwd(3), whose buffer is doubled until
+	the path fits, as CPython's is (posix_getcwd).  It answers the buffer's
+	address, and 0 where it failed."
+
+	| errno buffer size |
+	size := 4096.
+	[
+		errno := { 0 }.
+		buffer := CByteArray @env0:gcMalloc: size.
+		((self @env0:class ___fdCallouts @env0:at: #getcwd)
+			@env0:callWith: { buffer. size } errno: errno) @env0:= 0
+	] @env0:whileTrue: [
+		(errno @env0:at: 1) @env0:= 34 ifFalse: [^ self ___signalErrno: (errno @env0:at: 1)].
+		size := size @env0:* 2].
+	buffer := buffer @env0:byteArrayFrom: 0 to: size @env0:- 1.
+	^ bytes @env0:withAll: (buffer @env0:copyFrom: 1 to: (buffer @env0:indexOf: 0) @env0:- 1)
 
 ]
 
@@ -1702,6 +1776,40 @@ os >> ___pathBytes___: aPath [
 	(aPath @env0:isKindOf: ByteArray) ifTrue: [^ aPath].
 	(aPath isKindOf: PyStrSurrogate) ifTrue: [^ aPath encode: 'utf-8' _: 'surrogateescape'].
 	^ aPath @env0:encodeAsUTF8 @env0:asByteArray
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___pathByteSize___: aPath [
+	"How many bytes aPath, a str or bytes, is to libc.  A str of ASCII, which
+	most are, is not encoded to find out."
+
+	(aPath @env0:isKindOf: ByteArray) ifTrue: [^ aPath @env0:size].
+	((aPath @env0:isKindOf: Unicode7) or: [aPath @env0:isKindOf: Utf8])
+		ifTrue: [^ aPath @env0:size].
+	^ (self ___pathBytes___: aPath) @env0:size
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___pathNeedsLibc___: aPath [
+	"Whether the operations that create, open, remove or rename a file must
+	hand aPath to libc rather than to GemStone's server-file primitives: the
+	primitives would reach another file (___isShellExpandedPath___:), or
+	aPath is too long for them.
+
+	They make a path absolute first, and take 1,023 bytes of that.  For a
+	longer one they raised OutOfRange, an error no Python handler sees, which
+	ended the program (#3695).  libc measures the path as it was given, and
+	reports one that is too long as ENAMETOOLONG.  Its limit is 1,023 bytes on
+	macOS and 4,095 on Linux."
+
+	| size |
+	(self ___isShellExpandedPath___: aPath) ifTrue: [^ true].
+	size := self ___pathByteSize___: aPath.
+	size @env0:> 1023 ifTrue: [^ true].
+	(self ___isAbsolutePath___: aPath) ifTrue: [^ false].
+	^ ((self ___cwdByteSize___ @env0:+ size) @env0:+ 1) @env0:> 1023
 
 ]
 
@@ -2693,10 +2801,13 @@ os >> _getpgid: positional kw: kwargs [
 os >> _listdir: positional kw: kwargs [
 	"os.listdir([path]) — list directory contents. 0-arg uses cwd."
 
-	| actualPath dirContents result |
+	| actualPath named dirContents result |
 	actualPath := (positional @env0:size @env0:>= 1) ifTrue: [positional @env0:at: 1] ifFalse: [None].
-	"None is the current directory, as an omitted path is."
-	actualPath == None ifTrue: [actualPath := self getcwd].
+	"None is the current directory, as an omitted path is.  '.' names it, as
+	in CPython, for its own path may be longer than the system takes (#3695).
+	An error then names no file."
+	named := actualPath ~~ None.
+	named ifFalse: [actualPath := '.'].
 	"listdir: routes its 1-arg fast path through here, so this one
 	coercion covers both spellings."
 	actualPath := self
@@ -2740,7 +2851,9 @@ os >> _listdir: positional kw: kwargs [
 	EACCES, which the wrapper could not distinguish at all), names that survive
 	a ``$'', and no per-entry path stripping to undo."
 	(dirContents @env0:isKindOf: SmallInteger) ifTrue: [
-		^ self ___signalErrno: dirContents filename: actualPath].
+		^ named
+			ifTrue: [self ___signalErrno: dirContents filename: actualPath]
+			ifFalse: [self ___signalErrno: dirContents]].
 	(dirContents @env0:isKindOf: Array) ifFalse: [
 		^ OSError ___signal___: (self @env0:class ___listingFailedMessage: actualPath)].
 	result := list ___new___.
@@ -3107,6 +3220,12 @@ os >> chdir: aPath [
 	"The primitive answers 0 on success and the ERRNO on failure, never nil --
 	the one answer this tested for, so a chdir to a missing directory changed
 	nothing and said nothing, exactly as os.rename did (see Issues.md)."
+	"The primitive takes 1,023 bytes, and raised an error no Python handler
+	sees for a longer path (#3695)."
+	(self ___pathByteSize___: path) @env0:> 1023 ifTrue: [
+		self ___libc: #chdir with: { self ___cPathFor: path }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
 	result := GsFile @env0:_directoryPrim: 0 with: (self ___primPath___: path) with: nil.
 	result == 0 ifTrue: [^ None].
 	(result @env0:isKindOf: SmallInteger) ifFalse: [
@@ -3784,12 +3903,13 @@ os >> makedirs: aPath [
 
 	| parts currentPath sep path |
 	path := self ___fsPathChecked___: aPath for: 'mkdir' arg: 'path'.
-	"A path the primitive would expand goes the same way as bytes: the
+	"A path the primitives cannot take as written goes the same way as bytes.
+	For one they would expand (___isShellExpandedPath___:), the
 	existence probe below is GsFile's, and expanding, so a component with a
 	double quote in it was answered for the name without it, and created
-	under that name (___isShellExpandedPath___:)."
+	under that name."
 	((path @env0:isKindOf: ByteArray)
-		or: [(path isKindOf: PyStrSurrogate) or: [self ___isShellExpandedPath___: path]])
+		or: [(path isKindOf: PyStrSurrogate) or: [self ___pathNeedsLibc___: path]])
 			ifTrue: [^ self ___makedirsOf___: path].
 	sep := '/'.
 	parts := $/ @env0:split: path.
@@ -3837,7 +3957,7 @@ os >> mkdir: aPath _: mode [
 
 	| result path |
 	path := self ___fsPathChecked___: aPath for: 'mkdir' arg: 'path'.
-	(self ___isShellExpandedPath___: path) ifTrue: [
+	(self ___pathNeedsLibc___: path) ifTrue: [
 		self ___libc: #mkdir
 			with: { self ___cPathFor: path. (self ___asCInt: mode) @env0:bitAnd: 16rFFFFFFFF }
 			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
@@ -4058,11 +4178,11 @@ os >> remove: aPath [
 
 	| result path |
 	path := self ___fsPathChecked___: aPath for: 'remove' arg: 'path'.
-	"A path the primitive would expand is unlink(2)'s, which takes it as
-	written (___isShellExpandedPath___:).  BEFORE the existence check below,
+	"A path the primitive would expand, or that is too long for it, is
+	unlink(2)'s (___pathNeedsLibc___:).  BEFORE the existence check below,
 	whose answer would not matter: the primitive removed whatever the
 	expansion named."
-	(self ___isShellExpandedPath___: path) ifTrue: [
+	(self ___pathNeedsLibc___: path) ifTrue: [
 		self ___libc: #unlink with: { self ___cPathFor: path }
 			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 		^ None].
@@ -4089,10 +4209,10 @@ os >> rename: anOldPath _: aNewPath [
 	| result oldPath newPath |
 	oldPath := self ___fsPathChecked___: anOldPath for: 'rename' arg: 'src'.
 	newPath := self ___fsPathChecked___: aNewPath for: 'rename' arg: 'dst'.
-	"Either end the primitive would expand makes it rename(2)'s: a rename can
+	"Either end the primitive cannot take as written makes it rename(2)'s: a rename can
 	destroy the destination as surely as remove does, and an expanded SOURCE
-	renames a file the caller never named (___isShellExpandedPath___:)."
-	((self ___isShellExpandedPath___: oldPath) or: [self ___isShellExpandedPath___: newPath])
+	renames a file the caller never named (___pathNeedsLibc___:)."
+	((self ___pathNeedsLibc___: oldPath) or: [self ___pathNeedsLibc___: newPath])
 		ifTrue: [
 			self ___libc: #rename
 				with: { self ___cPathFor: oldPath. self ___cPathFor: newPath }
@@ -4122,7 +4242,7 @@ os >> rmdir: aPath [
 
 	| result path |
 	path := self ___fsPathChecked___: aPath for: 'rmdir' arg: 'path'.
-	(self ___isShellExpandedPath___: path) ifTrue: [
+	(self ___pathNeedsLibc___: path) ifTrue: [
 		self ___libc: #rmdir with: { self ___cPathFor: path }
 			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 		^ None].

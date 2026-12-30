@@ -16,6 +16,21 @@ Class {
 	#category : 'Grail-Tracebacks'
 }
 
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___addGeneratorLocalsTo___: aDict method: aMethod process: aProcessOrNil [
+	"When aMethod is the body of the generator that aProcessOrNil, or the
+	running process for nil, belongs to, add the body's variables its stack
+	levels do not show (PyGeneratorBase >> ___addCapturedLocalsTo___:).  Answer
+	aDict."
+
+	| gen |
+	gen := (aProcessOrNil ifNil: [GsProcess _current]) environmentAt: #'GrailPyGenerator' ifAbsent: [nil].
+	(gen notNil and: [aMethod notNil and: [gen @env1:___bodyMethod___ == aMethod]])
+		ifFalse: [^ aDict].
+	^ gen @env1:___addCapturedLocalsTo___: aDict
+
+]
+
 { #category : 'Grail-Tracebacks' }
 PyFrame class >> ___bodyHomeMethodOf___: aMethod [
 	"The METHOD whose body the marked frame is running, or nil when the frame is
@@ -107,6 +122,18 @@ PyFrame class >> ___frameTempsWithoutTransports___: aFrameContents [
 
 ]
 
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___homeOfFrameContents___: aFrameContents [
+	"The home method of the method or block a frame runs, or nil."
+
+	| meth |
+	meth := aFrameContents atOrNil: 1.
+	meth isNil ifTrue: [^ nil].
+	^ [meth homeMethod] on: Error do: [:e |
+		(e isKindOf: AlmostOutOfStackError) ifTrue: [e pass] ifFalse: [e return: nil]]
+
+]
+
 { #category : 'Grail-Tracebacks' }
 PyFrame class >> ___homeTransportNamesIn___: aFrameContents [
 	"The names of the HOME method's transport arguments, as a Set, when this
@@ -157,6 +184,94 @@ PyFrame class >> ___homeTransportNamesIn___: aFrameContents [
 	(names isNil or: [names size < 2]) ifTrue: [^ out].
 	1 to: 2 do: [:i | out add: (names at: i) asString].
 	^ out
+
+]
+
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___innermostPythonCall___ [
+	"The innermost running Python call, as
+
+	    { receiver. locals. homeMethod. isWholeMethod }
+
+	or nil when there is none or when it is a class body's.  ``locals'' is a
+	PyDict, nil when nothing is bound.  ``isWholeMethod'' is true when the call
+	is the home method's own -- a method, a module body, a doit's top level --
+	and false for a nested def, a lambda or a generator, which run a block.
+
+	ONE CALL IS SEVERAL SMALLTALK FRAMES (#3625): a loop, a try, a with and a
+	comprehension each run a block of the same home method, whose names are only
+	those it mentions.  So the frames are merged, as a frame's f_locals merges
+	them (___pyLocalsFromFrameContentsList___:), out to the one the call began
+	with: the block taking ___positional___, the home method, or, for a
+	generator, the last of its process.
+
+	It costs the few levels it reads, where BaseException class >>
+	___liveFrameChain___ rebuilds the whole live stack.
+
+	A generator expression's frames carry no ___curPos___, so it answers nil for
+	one.
+
+	AN EXCEPT CLAUSE RUNS ON TOP OF THE CALLS THAT RAISED: nothing unwinds until
+	it ends.  Those are not part of this call, though one of them can be another
+	activation of the same function, so from a handler block the walk goes on at
+	the on:do: that was given it (___onDoLevelOf___:from:in:).  On the IR path a
+	handler block has no marker either, so it is taken for the start by its
+	``___savedExc''."
+
+	| levels answer |
+	levels := self ___liveFrameContentsByLevel___: 128.
+	answer := self ___innermostPythonCallIn___: levels whole: levels size < 128.
+	answer == #incomplete ifFalse: [^ answer].
+	^ self ___innermostPythonCallIn___: (self ___liveFrameContentsByLevel___: 100000)
+		whole: true
+
+]
+
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___innermostPythonCallIn___: levels whole: isWhole [
+	"___innermostPythonCall___'s answer from these stack levels.  When isWhole is
+	false they are only the innermost ones, and the answer is #incomplete if the
+	call began further out."
+
+	| contents home names meth first last i onDo locals |
+	first := levels findFirst: [:fc |
+		names := fc isNil ifTrue: [nil] ifFalse: [fc atOrNil: 9].
+		names notNil and: [(self ___namesIncludeCodegenMarker___: names)
+			or: [names size > 1 and: [(names at: 2) asString = '___savedExc']]]].
+	first == 0 ifTrue: [^ isWhole ifTrue: [nil] ifFalse: [#incomplete]].
+	home := self ___homeOfFrameContents___: (levels at: first).
+	home isNil ifTrue: [^ nil].
+	(BaseException ___classBodyHelperClassNameFor___: home selector) notNil ifTrue: [^ nil].
+	"From the innermost frame, not from ``first'': a comprehension's block holds
+	its variable and has no marker."
+	contents := OrderedCollection new.
+	last := nil.
+	i := 1.
+	[last isNil and: [i <= levels size]] whileTrue: [ | fc |
+		fc := levels at: i.
+		(fc notNil and: [(self ___homeOfFrameContents___: fc) == home]) ifTrue: [
+			contents add: fc.
+			meth := fc at: 1.
+			names := fc atOrNil: 9.
+			(i >= first and: [meth == home
+				or: [names notNil and: [names size >= 2
+					and: [(names at: 1) asString = '___positional___']]]])
+						ifTrue: [last := fc]].
+		onDo := self ___onDoLevelOf___: fc from: i in: levels.
+		(onDo == 0 and: [isWhole not]) ifTrue: [^ #incomplete].
+		i := (onDo max: i) + 1].
+	last isNil ifTrue: [
+		isWhole ifFalse: [^ #incomplete].
+		last := contents last].
+	locals := self ___pyLocalsFromFrameContentsList___: contents.
+	(last at: 1) == home ifFalse: [
+		locals := self ___addGeneratorLocalsTo___: (locals ifNil: [
+			self ___pyDictFrom___: Dictionary new])
+			method: (last at: 1) process: nil].
+	^ {	last atOrNil: 10.
+		locals.
+		home.
+		(last at: 1) == home }
 
 ]
 
@@ -392,6 +507,9 @@ PyFrame class >> ___isInternalTempName___: aString [
 	sz == 0 ifTrue: [^ true].
 	(aString at: 1) == $. ifTrue: [^ true].
 	aString = 'self' ifTrue: [^ true].
+	"An except clause's own block: its argument and the exception it saved."
+	((sz == 5 and: [aString = '___ex']) or: [sz == 11 and: [aString = '___savedExc']])
+		ifTrue: [^ true].
 	^ (sz >= 7)
 		and: [((aString copyFrom: 1 to: 3) = '___')
 			and: [(aString copyFrom: sz - 2 to: sz) = '___']]
@@ -637,6 +755,34 @@ PyFrame class >> ___namesIncludeCodegenMarker___: names [
 			((str size == 12) and: [str = '___curPos___'])
 				or: [(str size == 17) and: [str = '___grailPython___']]]) ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___onDoLevelOf___: aFrameContents from: anIndex in: levels [
+	"When aFrameContents, level anIndex of levels, runs a handler block, the
+	level of the on:do: it was given to; otherwise anIndex.  A block's frame has
+	the block for its receiver (10), and that on:do: has the same block for its
+	second argument (12).
+
+	0 when the on:do: is further out than levels go: the caller has to read more
+	of them, because the frames in between are not this call's.  Codegen names a
+	handler block's argument ``___ex'' or ``___ex___''; any other block of one
+	argument need not have been given to an on:do: at all."
+
+	| blk names |
+	(aFrameContents notNil and: [aFrameContents size >= 10]) ifFalse: [^ anIndex].
+	blk := aFrameContents at: 10.
+	((blk isKindOf: ExecBlock) and: [blk numArgs == 1]) ifFalse: [^ anIndex].
+	anIndex + 1 to: levels size do: [:j | | fc |
+		fc := levels at: j.
+		(fc notNil and: [(fc atOrNil: 12) == blk
+			and: [(fc at: 1) selector == #'on:do:']]) ifTrue: [^ j]].
+	names := aFrameContents at: 9.
+	^ (names notNil and: [names notEmpty
+		and: [(names at: 1) asString at: 1 equals: '___ex']])
+			ifTrue: [0]
+			ifFalse: [anIndex]
 
 ]
 

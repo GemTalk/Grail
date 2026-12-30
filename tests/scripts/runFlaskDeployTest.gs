@@ -15,7 +15,8 @@ output pushnew runFlaskDeployTest.out
 !
 ! Session B2 builds a NEW app in a fresh session on the deployed framework:
 ! its first request binds the deployed re, itertools, threading and
-! dataclasses rather than rebuilding them (#2938).
+! dataclasses rather than rebuilding them (#2938), and the modules it imports
+! at call time, and writes nothing at all (#2952).
 !
 ! Session C removes everything session A's commit swept (registry keys
 ! + PythonModules snapshot-diff), leaving the repository clean.
@@ -169,10 +170,13 @@ logout
 ! rebuilt them: about 700 written objects, among them their classes.  Now each
 ! is the deployed instance, bound, and no class or metaclass is written.
 !
-! The request still writes: test_client() imports flask.testing,
-! click.testing, importlib.metadata and encodings.idna, which nothing deploys,
-! and a cold import of a submodule sets it on its committed parent.  That is
-! reported (INFO), not checked here.
+! Nor anything else (#2952).  test_client() and the request import
+! flask.testing, click.testing, importlib.metadata (with _adapters and _text)
+! and encodings.idna at call time; until scripts/deployFrameworks.gs deployed
+! them, each cold import set the new module on its committed parent and the
+! request wrote about 150 objects.  And a bare ``import importlib'' re-stored
+! four names into the committed importlib module (#3586).  So any written
+! object fails here, and the failure names the written objects' classes.
 login
 run
 | dir |
@@ -183,10 +187,11 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures r written deployed sysMods |
+| out failures r written deployed sysMods before |
 out := GsFile stdout.
 failures := OrderedCollection new.
 [
+  before := (importlib @env1:modules) keys asSet.
   r := (PythonTestCase new) eval: 'import flask
 app = flask.Flask("grail_flask_deploy_b2")
 @app.route("/")
@@ -207,9 +212,25 @@ app.test_client().get("/").data'.
   (written select: [:o | o isBehavior]) isEmpty
     ifFalse: [failures add: 'a new app''s first request wrote no class (#2938): '
       , ((written select: [:o | o isBehavior]) collect: [:c | c name]) asArray printString].
-  out nextPutAll: 'INFO  a new app''s first request wrote ' , written size printString
-    , ' object(s), needsCommit ' , System needsCommit printString
-    , ' (call-time imports of modules nothing deploys)'; cr.
+  (written isEmpty and: [System needsCommit not]) ifFalse: [| byClass |
+    "By class, with a count, so the failure says what was written: a module
+    instance or a SymbolAssociation names a cold import, a registry
+    collection names a registration."
+    byClass := Dictionary new.
+    written do: [:o | | nm |
+      nm := o class name asString.
+      byClass at: nm put: (byClass at: nm ifAbsent: [0]) + 1].
+    failures add: 'a new app''s first request wrote nothing (#2952): wrote '
+      , written size printString , ' object(s), needsCommit '
+      , System needsCommit printString , ': '
+      , ((byClass keys asSortedCollection asArray)
+          collect: [:k | k , ' ' , (byClass at: k) printString]) printString.
+    "The modules the request added to sys.modules that are not a committed
+    instance: the cold imports a deploy would cover."
+    out nextPutAll: '  cold imports in this request: '
+      , ((((importlib @env1:modules) keys asArray reject: [:k | before includes: k])
+          select: [:k | ((importlib @env1:modules) at: k) isCommitted not])
+          collect: [:k | k asString]) asSortedCollection asArray printString; cr].
 ] on: AbstractException do: [:e |
   failures add: 'B2 UNEXPECTED ERROR: ' , e messageText printString.
   e return: nil].

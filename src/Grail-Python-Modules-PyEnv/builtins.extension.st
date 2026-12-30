@@ -3783,6 +3783,24 @@ builtins >> ___builtinsOverrideIn___: globalsDict [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___callerFrameOutsideBuiltins___ [
+	"The innermost live Python frame that is not this module's own, or nil: the
+	frame whose names a builtin called with no namespace reads.
+
+	By the method's class rather than the frame's name, since a program may
+	well name a function of its own ``eval'' or ``exec''."
+
+	| frame meth |
+	frame := BaseException @env0:___liveFrameChain___.
+	[(frame == nil or: [frame == None]) ifTrue: [^ nil].
+	meth := frame @env0:dynamicInstVarAt: #'___liveMethod___'.
+	meth @env0:notNil and: [meth @env0:inClass @env0:== self @env0:class]]
+		@env0:whileTrue: [frame := frame @env0:dynamicInstVarAt: #'f_back'].
+	^ frame
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___callSelector___: aSelector isOwnIn: aClass [
 	"Does aClass answer aSelector with a call of its own?  Not when the method
 	is PythonInstance's forwarder or object's raiser, which every object
@@ -4670,6 +4688,21 @@ builtins >> ___doitNamespacesOfCaller___: aFrame [
 		with: ((ModuleAst @env0:___isDoitMethod___: (aFrame @env0:at: 3))
 			ifTrue: [self ___doitLocalsView___: scope]
 			ifFalse: [self ___evalScopeFor___: nil locals: (aFrame @env0:at: 2)])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___doitScopeOfTopLevelFrame___: aFrame [
+	"The scope of the source exec() or eval() is running, when aFrame is its
+	top level, a block of it included; nil for a function's frame, a class
+	body's and a module's."
+
+	(((sys @env0:___instance___) ___frameName___: aFrame) @env0:= '<module>')
+		ifFalse: [^ nil].
+	^ [ModuleAst @env0:___doitScopeFor: (aFrame @env0:dynamicInstVarAt: #'___liveMethod___')]
+		@env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil]
 
 ]
 
@@ -5671,22 +5704,58 @@ builtins >> ___grailCallerExecNamespaces___ [
 	SOURCE RUN BY exec() OR eval() has no module, but a scope of its own that
 	answers for it (___doitNamespacesOfCaller___:, #3616).  A frame with neither
 	-- a Smalltalk-side call -- answers nil and keeps the empty namespace it
-	always had."
+	always had.
 
-	| pair mod globalsView |
-	pair := [PyFrame @env0:___innermostPythonFrameReceiverAndTemps___]
+	THE LOCALS ARE THE WHOLE CALL'S (PyFrame class >> ___innermostPythonCall___,
+	#3625), a loop's or a try's block being only part of it.  A generator
+	expression or a class body is not found that way, nor is every module, and
+	then the frame is sys._getframe()'s, as for globals() and locals() called
+	through a variable.  That one is not asked first because it rebuilds the
+	whole live stack, which costs a hundred times as much on a deep one."
+
+	| call home given mod globalsView |
+	call := [PyFrame @env0:___innermostPythonCall___]
 		@env0:on: Error do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil].
-	pair @env0:isNil ifTrue: [^ nil].
-	mod := self ___grailModuleForFrameReceiver___: (pair @env0:at: 1)
-		method: (pair @env0:at: 3).
-	mod @env0:isNil ifTrue: [^ self ___doitNamespacesOfCaller___: pair].
-	globalsView := PyModuleDict @env0:on: mod.
-	(self ___grailIsModuleBodyFrameMethod___: (pair @env0:at: 3))
-		ifTrue: [^ Array @env0:with: globalsView with: globalsView].
+	call @env0:isNil ifTrue: [^ self ___grailCallerFrameNamespaces___].
+	home := call @env0:at: 3.
+	((call @env0:at: 4) and: [ModuleAst @env0:___isDoitMethod___: home])
+		ifTrue: [^ self ___doitNamespacesOfCaller___: call].
+	given := BaseException @env0:___doitNamespacesFor___: home.
+	given @env0:isNil
+		ifTrue: [
+			mod := self ___grailModuleForFrameReceiver___: (call @env0:at: 1) method: home.
+			mod @env0:isNil ifTrue: [^ self ___grailCallerFrameNamespaces___].
+			globalsView := PyModuleDict @env0:on: mod.
+			((call @env0:at: 4) and: [self ___grailIsModuleBodyFrameMethod___: home])
+				ifTrue: [^ Array @env0:with: globalsView with: globalsView]]
+		ifFalse: [globalsView := given @env0:at: 1].
 	^ Array @env0:with: globalsView
-		with: (self ___evalScopeFor___: nil locals: (pair @env0:at: 2))
+		with: ((call @env0:at: 2) @env0:ifNil: [dict ___new___])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___grailCallerFrameNamespaces___ [
+	"___grailCallerExecNamespaces___ from the frame sys._getframe() answers, or
+	nil when it names no globals."
+
+	| frame scope globalsView localsView |
+	frame := self ___callerFrameOutsideBuiltins___.
+	frame @env0:isNil ifTrue: [^ nil].
+	globalsView := frame f_globals.
+	(globalsView == nil or: [globalsView == None]) ifTrue: [^ nil].
+	"A three-argument exec keeps its locals apart from its globals, and its top
+	level's f_locals is the two merged."
+	scope := self ___doitScopeOfTopLevelFrame___: frame.
+	scope @env0:isNil ifFalse: [
+		^ Array @env0:with: (self ___evalGlobalsFor___: (self ___doitGlobalsView___: scope))
+			with: (self ___doitLocalsView___: scope)].
+	localsView := frame f_locals.
+	(localsView @env0:isKindOf: PyFrameLocals)
+		ifTrue: [localsView := localsView ___snapshot___].
+	^ Array @env0:with: globalsView with: localsView
 
 ]
 
@@ -6075,6 +6144,12 @@ builtins >> ___import__: positional kw: kwargs [
 	leading underscores, two trailing before `:kw:`."
 
 	| args nm level |
+	"A module this session has loaded already, which is what nearly every
+	import inside a function asks for, needs none of what follows (#3378)."
+	kwargs == nil ifTrue: [
+		| loaded |
+		loaded := importlib ___loadedModuleFor___: positional.
+		loaded == nil ifFalse: [^ loaded]].
 	"``name'' IS NAMEABLE.  CPython's __import__ takes name / globals / locals
 	/ fromlist / level as ordinary parameters, so ``__import__(name='sys')''
 	is legal; Grail read only positionals and reported the argument MISSING
@@ -8115,8 +8190,7 @@ builtins >> ___requireDictGlobals___: anObject [
 	"NIL OR THE ``None'' SINGLETON.  ``exec(src, None)'' reaches here holding
 	Python's None, not Smalltalk nil -- _exec: tests only for nil, so None
 	arrives as an ordinary argument value.  It means the same thing as a
-	missing argument and must not be refused; what Grail then does with it is
-	a separate, older gap that eval_in_nested_scope.py records as an XFAIL."
+	missing argument and must not be refused."
 	(self ___isAbsentMapping___: anObject) ifTrue: [^ anObject].
 	(anObject @env0:isKindOf: KeyValueDictionary) ifTrue: [^ anObject].
 	(anObject @env0:isKindOf: module) ifTrue: [^ anObject].
@@ -9027,11 +9101,13 @@ builtins >> ___validateSlots___: namespace bases: bases [
 
 	Every refusal here is one that otherwise produces a class with a slot
 	nobody can use -- a slot named '42' is unreachable from Python source, and
-	a slot that collides with a class variable silently loses one of the two."
+	a slot that collides with a class variable silently loses one of the two.
+
+	Answers the slot names, or nil when namespace has no __slots__."
 
 	| slots names |
-	namespace @env0:isNil ifTrue: [^ self].
-	(namespace @env1:__contains__: '__slots__') ifFalse: [^ self].
+	namespace @env0:isNil ifTrue: [^ nil].
+	(namespace @env1:__contains__: '__slots__') ifFalse: [^ nil].
 	slots := namespace @env1:__getitem__: '__slots__'.
 	"A bare STRING is ONE slot name rather than a sequence of one-character
 	ones, so it is taken first and never iterated.
@@ -9112,7 +9188,7 @@ builtins >> ___validateSlots___: namespace bases: bases [
 					@env0:and: [(b @env1:___grailProvidesInstanceSlot___: special) == true]) ifTrue: [
 						^ TypeError ___signal___: special @env0:,
 							' slot disallowed: we already got one']]]].
-	^ self
+	^ names
 
 ]
 
@@ -12443,7 +12519,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	``___pyAttrStore___'' puts a class attribute, and which the compile-time
 	path in ClassDefAst emits for every class it builds.  Ensured below."
 
-	| il baseArray storageBase nameSym newClass ownAttrNames orderedKeys |
+	| il baseArray storageBase nameSym newClass ownAttrNames orderedKeys slotNames |
 	"INSIDE a class statement whose ``metaclass='' is no class, the callable's
 	own ``type(name, bases, ns)'' for that class is the type.__new__ the
 	statement is waiting for (object class >> ___grailDispatchMetaclassCallable___:):
@@ -12461,7 +12537,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	a class it cannot have, and gets one that is subtly wrong (``type(b'A',
 	(), {})'' made a class NAMED 'aByteArray') instead of being told.
 	test_builtin test_bad_args and test_bad_slots."
-	self ___validateTypeArgs___: className bases: bases namespace: namespace.
+	slotNames := self ___validateTypeArgs___: className bases: bases namespace: namespace.
 	"A NON-STRING KEY is legal but warned about, as type_new warns (gh-55664):
 	it can never be an attribute name.  A metaclass that adds one before its
 	``super().__new__'' arrives here too (test_descr's test_gh55664)."
@@ -12694,40 +12770,9 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	(``__slots__ = ()'') the store was refused and the read raised -- which is
 	every ``@dataclass(slots=True)'' over such a base, since CPython's
 	dataclasses rebuilds the class through type(): annotated_types' Predicate,
-	and pydantic with it.  Names as type() accepted them above (a str is one
-	name, otherwise an iterable of them)."
-	(namespace notNil and: [(namespace @env1:__contains__: '__slots__') ___isTruthy___]) ifTrue: [
-		| spec declared |
-		spec := namespace @env1:__getitem__: '__slots__'.
-		declared := (spec @env0:isKindOf: CharacterCollection)
-			ifTrue: [Array @env0:with: spec @env0:asSymbol]
-			ifFalse: [((builtins @env1:instance) @env1:list: spec) @env0:asArray
-				@env0:collect: [:n | n @env0:asString @env0:asSymbol]].
-		"The markers a class statement compiles for a declared __slots__
-		(ClassDefAst, before its installer line), in the same order: the
-		value-visibility marker and the slot index table, the declaration
-		marker and its names, then strictness -- no ``__dict__'' entry, and
-		only when the whole chain is slotted (___pyStrictSlotsAllowed___)."
-		newClass ___compileMethod: '___pyHasSlots___
-	^ true' category: 'Grail-Slots'.
-		newClass ___grailCompileSlotIndexTable___.
-		newClass ___compileMethod: '___pyDeclaresSlots___
-	^ true' category: 'Grail-Slots'.
-		newClass @env0:class ___compileMethod: (declared @env0:inject: '___pyDeclaredSlotNames___
-	^ #(' into: [:src :n | src @env0:, ' #''' @env0:, n @env0:asString @env0:, '''']) @env0:, ' )'
-			category: 'Grail-Slots'.
-		((declared @env0:includes: #'__dict__') @env0:not
-			and: [newClass ___pyStrictSlotsAllowed___]) ifTrue: [
-				newClass ___compileMethod: '___pySlotsStrict___
-	^ true' category: 'Grail-Slots'].
-		"Naming __dict__ asks for one outright, so a strict marker inherited
-		from a slotted base is overridden, as a class statement does (#1658)."
-		((declared @env0:includes: #'__dict__') and: [newClass ___pyInheritsStrictSlots___]) ifTrue: [
-			newClass ___compileMethod: '___pySlotsStrict___
-	^ false' category: 'Grail-Slots'].
-		declared @env0:isEmpty ifFalse: [
-			newClass ___grailInstallInferredSlots___: #() declared: declared
-				properties: #() indexed: false]].
+	and pydantic with it.  Names as type() accepted them above; the value is
+	not read again, since a generator would be spent (#2722)."
+	slotNames == nil ifFalse: [newClass ___grailLayOutSlots___: slotNames bases: bases].
 	"...and with no __slots__ at all a class has a __dict__ whatever its bases
 	declare -- the class statement's mirror rule (ClassDefAst), which type()
 	did not apply: ``type('U', (Empty,), {})'' over ``__slots__ = ()'' could

@@ -14,6 +14,39 @@ PyHostProcess class >> ___children___ [
 ]
 
 { #category : 'Grail-Private' }
+PyHostProcess class >> ___forkUntilExec___: proc [
+	"Fork proc, a GsHostProcess, and return once its child has called exec, as
+	CPython's Popen does.
+
+	Until then the child is a copy of this gem, with the gem's own signal
+	handlers.  A signal sent as soon as Popen returned met those: SIGBUS and
+	SIGSEGV printed the gem's fault report instead of killing the child, and
+	SIGSTOP was lost (#3638).
+
+	The child holds the write end of a close-on-exec pipe, so the read end
+	reports a hangup when it calls exec, or exits without managing to.  The
+	wait is a few milliseconds inside poll(2), with a turn for the other Python
+	threads every 10.  It gives up after 5 seconds: a child that slow is
+	still a child, and Popen must not hang on it."
+
+	| module ends pollfd deadline |
+	module := os instance.
+	ends := module pipe.
+	[[proc @env0:fork] @env0:ensure: [module close: (ends @env0:at: 2)].
+	pollfd := CByteArray @env0:gcMalloc: 8.
+	deadline := System @env0:_timeMs @env0:+ 5000.
+	[pollfd @env0:int32At: 0 put: (ends @env0:at: 1).
+	pollfd @env0:int16At: 4 put: 1.
+	pollfd @env0:int16At: 6 put: 0.
+	(module ___libc: #poll with: { pollfd. 1. 10 } ifFail: [:errno | 0]) @env0:= 0
+		@env0:and: [System @env0:_timeMs @env0:< deadline]]
+			@env0:whileTrue: [Processor @env0:yield]]
+				@env0:ensure: [module close: (ends @env0:at: 1)].
+	^ proc
+
+]
+
+{ #category : 'Grail-Private' }
 PyHostProcess class >> ___hostProcessText___: aString [
 	"aString as GsHostProcess accepts it -- a one-byte String or a Utf8 -- and
 	as CPython passes it to execve: its UTF-8 bytes.  So every string is
@@ -41,7 +74,7 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 	Raises FileNotFoundError when the program cannot be resolved, which is the
 	one failure CPython reports before the child exists."
 
-	| argv cwd envPairs prog resolved needShell cmdLine args proc inM outM errM child |
+	| argv cwd envPairs prog resolved merged needShell cmdLine args proc inM outM errM child |
 	argv := OrderedCollection @env0:new.
 	argvList @env0:do: [:a | argv @env0:add: (a @env0:asString)].
 	argv @env0:isEmpty ifTrue: [ValueError ___signal___: 'argv must not be empty'].
@@ -64,17 +97,20 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 	resolved == nil ifTrue: [
 		(os instance) ___signalErrno: 2 filename: prog].
 
-	"A cd, an env replacement, or a space in the path all need a shell."
+	"A cd, an env replacement, a space in the path, or stderr=STDOUT over a pipe
+	all need a shell."
+	merged := errM @env0:= 3 @env0:and: [outM @env0:= 1].
 	needShell := (cwd ~~ nil) @env0:or: [
-		(envPairs ~~ nil) @env0:or: [resolved @env0:includesValue: $ ]].
+		(envPairs ~~ nil) @env0:or: [(resolved @env0:includesValue: $ ) @env0:or: [merged]]].
 
 	needShell
 		ifTrue: [ | ws |
-			"Shape:  [cd DIR &&] exec [/usr/bin/env -i K=V ...] ``$@''
+			"Shape:  [exec 2>&1;] [cd DIR &&] exec [/usr/bin/env -i K=V ...] ``$@''
 			 ``exec'' has to come FIRST: written the other way round the shell
 			 hands ``exec'' to env(1) as the program name, env cannot find a
 			 binary called exec, and the child produces nothing at all."
 			ws := WriteStream @env0:on: String @env0:new.
+			merged ifTrue: [ws @env0:nextPutAll: 'exec 2>&1; '].
 			cwd == nil ifFalse: [
 				ws @env0:nextPutAll: 'cd '.
 				ws @env0:nextPutAll: (PyHostProcess @env0:___shellQuote___: cwd).
@@ -114,11 +150,14 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 	errM @env0:= 3
 		ifTrue: [
 			"redirectStderrToStdout requires a stdout PATH; with a stdout pipe the
-			 two streams are merged on the Python side instead."
-			outM @env0:= 1 ifFalse: [proc @env0:redirectStderrToStdout]]
+			 shell above has pointed stderr at it, which keeps the order the child
+			 wrote in."
+			merged
+				ifTrue: [proc @env0:stderrPath: '/dev/null']
+				ifFalse: [proc @env0:redirectStderrToStdout]]
 		ifFalse: [errM @env0:= 1 ifFalse: [proc @env0:stderrPath: '/dev/null']].
 
-	[proc @env0:fork]
+	[self ___forkUntilExec___: proc]
 		@env0:on: Error
 		do: [:ex |
 			OSError ___signal___:
@@ -134,9 +173,9 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 
 { #category : 'Grail-Termination' }
 PyHostProcess >> ___abandon___ [
-	"The Popen is gone: nobody is left to use the parent's ends of the pipes."
+	"The Popen is gone while the child runs.  Its streams stay open, as CPython's
+	do, until the child is reaped (___keep___:)."
 
-	self ___closePipes___.
 	^ None
 
 ]
@@ -167,7 +206,12 @@ PyHostProcess >> ___closeStdin___ [
 
 { #category : 'Grail-IO' }
 PyHostProcess >> ___communicate___: inputBytesOrNone _: timeoutMs [
-	"Write input, drain stdout+stderr, wait for exit.  Answers a 3-element
+	"SUPERSEDED by ___exchange___, and so are ___readAvailable___:,
+	___writeStdin___: and ___closeStdin___: they use the GsSockets that
+	___takePipe___: closes.  They stay because a method cannot be removed from a
+	-PyEnv package yet (rowan/needs-newer-rowan.txt).
+
+	Write input, drain stdout+stderr, wait for exit.  Answers a 3-element
 	list {stdoutBytes. stderrBytes. timedOut}.
 
 	This is the only safe way to run a child with pipes, and the loop shape is
@@ -244,6 +288,103 @@ PyHostProcess >> ___communicate___: inputBytesOrNone _: timeoutMs [
 
 ]
 
+{ #category : 'Grail-IO' }
+PyHostProcess >> ___exchange___: inFd _: input _: offset _: outFd _: errFd _: timeoutMs [
+	"Write input (bytes, those before offset already written) to inFd while
+	reading outFd and errFd, each a descriptor or None; reading has to go on
+	WHILE writing, or a child that outruns the pipe stops and neither side moves.
+
+	Answers a list {stdout. stderr. offset. state}.  State 0: both outputs have
+	ended.  1: timeoutMs passed.  2: the input is all written, or the child no
+	longer reads it -- the caller closes its end, so that the child sees the end
+	of its input, and asks again for the rest."
+
+	| theOs fds outs buffer chunk size done deadline pause answer |
+	theOs := os instance.
+	fds := { inFd. outFd. errFd } @env0:collect: [:each | each == None ifTrue: [nil] ifFalse: [each]].
+	outs := { nil. OrderedCollection @env0:new. OrderedCollection @env0:new }.
+	size := (fds @env0:at: 1) == nil ifTrue: [0] ifFalse: [input @env0:size].
+	done := offset.
+	"What a pipe that is ready to write takes without waiting: PIPE_BUF."
+	chunk := os ___isDarwin ifTrue: [512] ifFalse: [4096].
+	buffer := CByteArray @env0:gcMalloc: 65536.
+	deadline := timeoutMs == None
+		ifTrue: [nil]
+		ifFalse: [(System @env0:timeNs) @env0:+ (timeoutMs @env0:* 1000000)].
+	answer := [:state | | res |
+		res := list ___new___.
+		res append: (self ___joined___: (outs @env0:at: 2)).
+		res append: (self ___joined___: (outs @env0:at: 3)).
+		res append: done.
+		res append: state.
+		res].
+	pause := 1.
+	[true] @env0:whileTrue: [ | idle |
+		idle := true.
+		((fds @env0:at: 1) ~~ nil @env0:and: [theOs ___isReady___: (fds @env0:at: 1) for: 4]) ifTrue: [ | part |
+			idle := false.
+			part := input @env0:copyFrom: done @env0:+ 1 to: ((done @env0:+ chunk) @env0:min: size).
+			done := done @env0:+ (theOs
+				___libc: #write
+				with: { fds @env0:at: 1. CByteArray @env0:withAll: part nullTerminate: false. part @env0:size }
+				ifFail: [:errno |
+					"EINTR: nothing written.  EPIPE: nobody reads the rest."
+					errno @env0:= 4 ifTrue: [0] ifFalse: [
+						errno @env0:= 32
+							ifTrue: [size @env0:- done]
+							ifFalse: [theOs ___signalErrno: errno]]]).
+			done @env0:>= size ifTrue: [^ answer @env0:value: 2]].
+		2 @env0:to: 3 do: [:i | | fd got |
+			fd := fds @env0:at: i.
+			(fd ~~ nil @env0:and: [theOs ___isReady___: fd for: 1]) ifTrue: [
+				idle := false.
+				got := theOs ___libc: #read with: { fd. buffer. 65536 } ifFail: [:errno |
+					errno @env0:= 4 ifTrue: [nil] ifFalse: [theOs ___signalErrno: errno]].
+				got == nil ifFalse: [
+					got @env0:= 0
+						ifTrue: [fds @env0:at: i put: nil]
+						ifFalse: [(outs @env0:at: i) @env0:add: (buffer @env0:byteArrayFrom: 0 numBytes: got)]]]].
+		((fds @env0:at: 1) == nil @env0:and: [(fds @env0:at: 2) == nil @env0:and: [(fds @env0:at: 3) == nil]])
+			ifTrue: [^ answer @env0:value: 0].
+		(deadline ~~ nil @env0:and: [(System @env0:timeNs) @env0:>= deadline])
+			ifTrue: [^ answer @env0:value: 1].
+		idle
+			ifTrue: [
+				(Delay @env0:forMilliseconds: pause) @env0:wait.
+				pause := (pause @env0:* 2) @env0:min: 8]
+			ifFalse: [
+				pause := 1.
+				Processor @env0:yield]]
+
+]
+
+{ #category : 'Grail-Private' }
+PyHostProcess >> ___joined___: chunks [
+	"The ByteArrays of chunks as one."
+
+	| total joined at |
+	chunks @env0:size @env0:= 1 ifTrue: [^ chunks @env0:first].
+	total := chunks @env0:inject: 0 into: [:sum :each | sum @env0:+ each @env0:size].
+	joined := ByteArray @env0:new: total.
+	at := 1.
+	chunks @env0:do: [:each |
+		joined @env0:replaceFrom: at to: at @env0:+ each @env0:size @env0:- 1 with: each startingAt: 1.
+		at := at @env0:+ each @env0:size].
+	^ joined
+
+]
+
+{ #category : 'Grail-Termination' }
+PyHostProcess >> ___keep___: streams [
+	"Hold the Popen's streams for as long as the child is unreaped, as
+	___children___ holds this: a Popen that is dropped leaves them open, so the
+	child can still write."
+
+	pyArgs := streams.
+	^ None
+
+]
+
 { #category : 'Grail-Termination' }
 PyHostProcess >> ___kill___ [
 	"SIGKILL, matching CPython's Popen.kill() on POSIX."
@@ -310,6 +451,24 @@ PyHostProcess >> ___signal___: signum [
 	(os instance) ___libc: #kill with: { pid. (os instance) ___asCInt: signum }
 		ifFail: [:errno | errno @env0:= 3 ifFalse: [(os instance) ___signalErrno: errno]].
 	^ None
+
+]
+
+{ #category : 'Grail-IO' }
+PyHostProcess >> ___takePipe___: whichStream [
+	"The descriptor of the parent's end of the child's stdin (0), stdout (1) or
+	stderr (2), for a Python file object to own; None when it is not a pipe."
+
+	| mode sock fd |
+	mode := whichStream @env0:= 0 ifTrue: [inMode] ifFalse: [
+		whichStream @env0:= 1 ifTrue: [outMode] ifFalse: [errMode]].
+	mode @env0:= 1 ifFalse: [^ None].
+	sock := whichStream @env0:= 0 ifTrue: [hostProc @env0:stdin] ifFalse: [
+		whichStream @env0:= 1 ifTrue: [hostProc @env0:stdout] ifFalse: [hostProc @env0:stderr]].
+	fd := (os instance) ___adoptPipe___: sock @env0:id.
+	sock @env0:close.
+	whichStream @env0:= 0 ifTrue: [stdinClosed := true].
+	^ fd
 
 ]
 

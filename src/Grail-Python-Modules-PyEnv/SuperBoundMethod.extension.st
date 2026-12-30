@@ -302,7 +302,14 @@ SuperBoundMethod >> value: positional value: kwargs [
 		(((owner == module) or: [owner @env0:inheritsFrom: module])
 			and: [(owner @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 				environmentId: 1) == nil])
-					ifTrue: [^ owner ___moduleStaticNew: positional kw: kwargs]].
+					ifTrue: [^ owner ___moduleStaticNew: positional kw: kwargs].
+		"...and ``super().__new__(cls)'' reaching a built-in VALUE type, whose
+		``__new__:'' would convert the class (Object class >>
+		___staticNewOf___:)."
+		(nargs == 1 and: [kwOk]) ifTrue: [ | type |
+			type := BoundMethod ___staticNewTypeOf___: (positional @env0:at: 1) under: owner.
+			type == nil ifFalse: [
+				^ type ___staticNewOf___: (positional @env0:at: 1)]]].
 	"A CLASS-SIDE parent method takes the CLASS as its receiver.  Grail compiles
 	a Python @classmethod onto the metaclass, so when super() from an instance
 	method reaches one -- ``def cm(cls): return super().cm()'' whose MRO
