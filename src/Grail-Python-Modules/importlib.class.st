@@ -10835,7 +10835,13 @@ importlib class >> ___irTextOfDef___: anEntry [
 	Generated with the IR helper's ``no ___curPos___'' flag cleared: the text is
 	a whole method, which declares ___curPos___, and the flag a class helper's
 	emit sets would suppress its line stores (P4.6a Q3).  So the text equals
-	what the text arm compiles for the def."
+	what the text arm compiles for the def.
+
+	A property accessor the class body moved off the plain name is renamed as
+	the class body renames it; its private name is in the snapshot (CallAst
+	class >> redirectedAccessor).  Under the plain name a setter's body was
+	never found, and storing to the property recursed; a deleter's replaced
+	the getter (#3569)."
 
 	| def temps had |
 	def := anEntry at: 1.
@@ -10843,14 +10849,18 @@ importlib class >> ___irTextOfDef___: anEntry [
 	had := temps at: #'___grailIRHelperHasCurPos___' otherwise: #'___none___'.
 	temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: [].
 	^ [CallAst ___withCompileContext___: (anEntry at: 2) do: [
-			| s |
+			| s redirect |
 			s := PrettyWriteStream on: Unicode7 new.
 			s markStartOfMethod.
 			(def isKindOf: StaticFunctionDefAst)
 				ifTrue: [def generateModuleMethodSourceOn: s]
 				ifFalse: [def generateMethodSourceOn: s].
-			s writeMapAsComment.
-			s contents]]
+			redirect := CallAst redirectedAccessor.
+			(redirect notNil and: [redirect key == def])
+				ifTrue: [ClassDefAst ___redirectedSourceOn___: s def: def to: redirect value]
+				ifFalse: [
+					s writeMapAsComment.
+					s contents]]]
 		ensure: [
 			had == #'___none___'
 				ifTrue: [temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: []]
