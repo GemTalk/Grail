@@ -5,7 +5,9 @@ so they have no source file.  Once one was out of sys.modules, find_spec could
 not find it: math answered None, and html a namespace package made of the
 directory that holds its submodules.  ``import math`` still worked, so only
 code that asks for the spec failed: module_from_spec, and LazyLoader's
-documented recipe (#3500).
+documented recipe (#3500).  The modules Grail's C code provides (_bisect,
+_statistics, _sre) were not found either, and the loader their spec named
+refused them (#3603).
 
 Every check is about what CPython and Grail share.  Where a module comes from
 (its loader and origin) is not compared: CPython reads html from a file.
@@ -17,7 +19,8 @@ import os
 import sys
 import tempfile
 
-NAMES = ('math', 'cmath', 'html', 'zlib', 'datetime', 'enum', 'functools')
+NAMES = ('math', 'cmath', 'html', 'zlib', 'datetime', 'enum', 'functools',
+         '_bisect', '_statistics', '_sre')
 
 
 def raised(body):
@@ -112,7 +115,9 @@ R['nothing_is_imported'] = [without(n, lambda: find_leaves_it_unloaded(n))
                             for n in ('math', 'html')]
 R['module_from_spec'] = [
     without('math', lambda: from_spec('math', 'sqrt')),
-    without('html', lambda: from_spec('html', 'escape'))]
+    without('html', lambda: from_spec('html', 'escape')),
+    without('_bisect', lambda: from_spec('_bisect', 'insort_left')),
+    without('_sre', lambda: from_spec('_sre', 'MAGIC'))]
 R['lazy_loader'] = [
     without('math', lambda: lazy_import('math', 'sqrt')),
     without('cmath', lambda: lazy_import('cmath', 'sqrt')),
@@ -127,7 +132,8 @@ EXPECTED = {
     'as_the_import_made_it': [E_TRUE for n in NAMES],
     'a_meta_path_finder_answers': [True for n in NAMES],
     'nothing_is_imported': [False, False],
-    'module_from_spec': [['math', True], ['html', True]],
+    'module_from_spec': [['math', True], ['html', True], ['_bisect', True],
+                         ['_sre', True]],
     'lazy_loader': [['math', True, True], ['cmath', True, True],
                     ['html', True, True]],
     'submodule_of_html': ['html.parser', 'parser.py'],

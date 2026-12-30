@@ -13556,14 +13556,18 @@ importlib class >> ___nativeSpecFor___: aName [
 	"The spec an import of aName would give it when it is a module implemented
 	in Smalltalk (sys.builtin_module_names), or nil.  A module file found under
 	that name on sys.path is what the import loads (lookupModule:), so then it
-	is nil too.  Nothing is imported: this is what find_spec answers for math
-	or html once it is out of sys.modules (#3500)."
+	is nil too.  So is one of the C shim's modules in a session whose C
+	extensions come from the embedded interpreter.  Nothing is imported: this is
+	what find_spec answers for math or html once it is out of sys.modules
+	(#3500)."
 
 	| nm cls |
 	nm := aName asString.
 	(((Python at: #sys) ___instance___ @env1:builtin_module_names) includes: nm)
 		ifFalse: [^ nil].
 	(self @env1:___moduleNameToPath___: nm) isNil ifFalse: [^ nil].
+	((CPythonShim builtinModuleNames includes: nm asSymbol)
+		and: [CPythonShim isImportBackend not]) ifTrue: [^ nil].
 	cls := Python at: nm asSymbol otherwise: nil.
 	cls isNil ifTrue: [^ nil].
 	^ self ___builtinSpecFor___: nm

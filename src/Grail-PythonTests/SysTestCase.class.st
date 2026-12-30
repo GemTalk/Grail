@@ -266,8 +266,7 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	Smalltalk.  The set is derived the way importlib class >> lookupModule:
 	finds such a module: a class in the Python dictionary that inherits from
 	module, under its own module name, not a loaded .py module's class
-	(PythonModules), not shadowed by a .py file, and not one of the C shim's
-	extension stand-ins.  Two more rules keep out what is not a module of its
+	(PythonModules), and not shadowed by a .py file.  Two more rules keep out what is not a module of its
 	own: a class whose instance answers another __name__ (___importlib___ is
 	importlib), and a base class of other module classes (NativeModule).  _grail_posixpath, which sys class >>
 	initializeBuiltinModules seeds with the os_path class's module, is not
@@ -276,11 +275,10 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	Smalltalk module fails this test
 	until its name is added to the constant (#3448)."
 
-	| py pm mod shim cands derived actual |
+	| py pm mod cands derived actual |
 	py := System myUserProfile symbolList objectNamed: #Python.
 	pm := System myUserProfile symbolList objectNamed: #PythonModules.
 	mod := py at: #module.
-	shim := CPythonShim builtinModuleNames.
 	cands := OrderedCollection new.
 	py keysAndValuesDo: [:k :v |
 		((v isKindOf: Behavior) and: [v isMeta not and: [v ~~ mod and: [v inheritsFrom: mod]]])
@@ -291,9 +289,8 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	cands do: [:a | | k v nm |
 		k := a key.
 		v := a value.
-		((shim includes: k)
-			or: [(importlib @env1:___moduleNameToPath___: k asString) notNil
-			or: [cands anySatisfy: [:b | b value ~~ v and: [b value inheritsFrom: v]]]])
+		((importlib @env1:___moduleNameToPath___: k asString) notNil
+			or: [cands anySatisfy: [:b | b value ~~ v and: [b value inheritsFrom: v]]])
 				ifFalse: [
 					nm := [v ___instance___ @env1:__name__] on: Error do: [:ex | ex return: nil].
 					nm = k asString ifTrue: [derived add: k asString]]].
