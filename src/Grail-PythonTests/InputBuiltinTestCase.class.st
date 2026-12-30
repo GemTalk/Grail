@@ -185,6 +185,7 @@ InputBuiltinTestCase >> testSysStdinEofRaisesEofError [
 
 	| result |
 	result := self eval: 'import sys, io
+saved_in = sys.stdin
 sys.stdin = io.StringIO("")
 try:
     input()
@@ -192,7 +193,7 @@ try:
 except EOFError:
     r = "EOFError"
 finally:
-    sys.stdin = None
+    sys.stdin = saved_in
 r'.
 	self assert: result equals: 'EOFError'
 
@@ -208,11 +209,12 @@ InputBuiltinTestCase >> testSysStdinRedirectBeatsProvider [
 	provider := GrailTestStdinProvider lines: { 'from provider' }.
 	builtins stdinProvider: provider.
 	result := self eval: 'import sys, io
+saved_in = sys.stdin
 sys.stdin = io.StringIO("from redirect\n")
 try:
     line = input()
 finally:
-    sys.stdin = None
+    sys.stdin = saved_in
 line'.
 	self assert: result equals: 'from redirect'.
 	self assert: provider prompts isEmpty
@@ -226,12 +228,13 @@ InputBuiltinTestCase >> testSysStdinRedirectDrivesInput [
 
 	| result |
 	result := self eval: 'import sys, io
+saved_in = sys.stdin
 sys.stdin = io.StringIO("first\nsecond\n")
 try:
     a = input()
     b = input()
 finally:
-    sys.stdin = None
+    sys.stdin = saved_in
 a + ":" + b'.
 	self assert: result equals: 'first:second'
 

@@ -1,6 +1,15 @@
 Extension { #name : 'PyCode' }
 
 { #category : 'Grail-Attribute Access' }
+PyCode class >> ___grailDataDescriptorNamed___: aSym [
+	"co_filename is read through PyCode >> ___grailDataDescriptorRead___:stored:
+	rather than taken as stored.  It is a member descriptor in CPython too."
+
+	^ aSym == #'co_filename' or: [super ___grailDataDescriptorNamed___: aSym]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 PyCode >> ___declaresParameters___ [
 	"Does this code object take any parameter -- positional, keyword-only, or
 	the *args / **kwargs that co_flags' VARARGS (4) and VARKEYWORDS (8) bits
@@ -165,12 +174,18 @@ PyCode >> __repr__ [
 	"A <code object NAME, file FILE, line N> style string -- close enough to
 	CPython for debugging; nothing conformance-critical reads this."
 
-	| stream |
+	| stream file |
 	stream := AppendStream @env0:on: (Unicode7 ___new___).
 	stream @env0:nextPutAll: '<code object '.
 	stream @env0:nextPutAll: (self @env0:dynamicInstVarAt: #'co_name') @env0:asString.
 	stream @env0:nextPutAll: ', file "'.
-	stream @env0:nextPutAll: (self @env0:dynamicInstVarAt: #'co_filename') @env0:asString.
+	file := importlib @env0:___pythonFilenameOf___: (self @env0:dynamicInstVarAt: #'co_filename').
+	"A file whose name holds surrogate escapes cannot go in a stream (#3553)."
+	(file @env0:isKindOf: PyStrSurrogate) ifTrue: [
+		^ (stream @env0:contents __add__: file)
+			__add__: '", line ' @env0:,
+				(self @env0:dynamicInstVarAt: #'co_firstlineno') @env0:printString @env0:, '>'].
+	stream @env0:nextPutAll: file @env0:asString.
 	stream @env0:nextPutAll: '", line '.
 	stream @env0:nextPutAll: (self @env0:dynamicInstVarAt: #'co_firstlineno') @env0:printString.
 	stream @env0:nextPut: $>.

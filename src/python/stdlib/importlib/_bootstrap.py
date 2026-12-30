@@ -942,11 +942,16 @@ def _find_spec(name, path, target=None):
     # search finds first, and the search's spec is the one answered: its
     # loader compiles the source, where the importer's own spec names the
     # importer, whose get_code is None, and runpy runs a module by get_code.
+    # A module implemented in Smalltalk has no file, and the importer's own
+    # spec is the answer: the search takes html's directory of submodules for
+    # a namespace package (#3500).
     for finder in meta_path:
         if _is_grail_importer(finder):
             spec = finder.find_spec(name, path)
             if spec is not None:
-                return _found(name, _search(name, path) or spec, is_reload)
+                if spec.has_location:
+                    spec = _search(name, path) or spec
+                return _found(name, spec, is_reload)
     # GRAIL: the import system's path search plays CPython's PathFinder, at
     # PathFinder's place in the list (#3091), or after every finder when the
     # list has no PathFinder.
