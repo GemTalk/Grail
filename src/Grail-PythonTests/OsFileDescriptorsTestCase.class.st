@@ -101,6 +101,12 @@ OsFileDescriptorsTestCase >> testEveryPlatformRowOfTheOpenFlags [
 		equals: #(1024 64 512 128 131072 524288 2048).
 	self assert: (row value: false value: 'aarch64')
 		equals: #(1024 64 512 128 32768 524288 2048).
+	row := [:arch | | d |
+		d := os @env1:___openFlagsDarwin: false arch: arch.
+		#(#O_DIRECTORY #O_DIRECT #O_TMPFILE) collect: [:k | d at: k]].
+	self assert: (row value: 'x86_64') equals: #(65536 16384 4259840).
+	self assert: (row value: 'aarch64') equals: #(16384 65536 4210688).
+	self assert: ((os @env1:___openFlagsDarwin: true arch: 'arm64') at: #O_DIRECTORY) equals: 1048576.
 	"And the row this machine installed is the one its platform asks for."
 	installed := os @env1:___openFlags.
 	self assert: (self eval:

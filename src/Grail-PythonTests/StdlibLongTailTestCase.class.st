@@ -387,15 +387,15 @@ StdlibLongTailTestCase >> testMaketransTwoArgumentForm [
 
 { #category : 'Grail-Tests - os' }
 StdlibLongTailTestCase >> testOsSupportsSetsListOnlyWhatGrailServes [
-	"The HONEST answer, not a placeholder: os.stat is the one Grail os function
-	that takes a file descriptor, and none takes a dir_fd.  filelock probes
+	"The HONEST answer, not a placeholder: os.stat and os.pathconf are the Grail
+	os functions that take a file descriptor, and none takes a dir_fd.  filelock probes
 	``os.utime in os.supports_fd'' at import time, and a no both lets it import
 	AND steers it onto the path-based branch, which is the branch Grail can
 	serve."
 
 	| result |
 	result := self eval: 'import os
-(os.supports_fd == {os.stat} and len(os.supports_dir_fd) == 0
+(os.supports_fd == {os.stat, os.pathconf} and len(os.supports_dir_fd) == 0
  and len(os.supports_follow_symlinks) == 0
  and len(os.supports_effective_ids) == 0)'.
 	self assert: result
