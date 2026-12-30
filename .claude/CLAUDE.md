@@ -140,7 +140,8 @@ symbol dictionary and method environment:
 ## How much CPython suite to run before a PR
 
 **Do not run the full CPython suite on a branch, locally or in CI, by default.**
-CI runs it on `main` every six hours (`cpython-conformance.yml`). Before a PR:
+CI runs it on `main` every six hours if anything has merged since the last run
+(`cpython-conformance.yml`). Before a PR:
 
 1. **The CPython modules the change can affect**, locally:
    `./scripts/run_cpython_suite.sh test.test_iter test.test_list`. For shared
