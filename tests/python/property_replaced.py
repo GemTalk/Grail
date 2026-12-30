@@ -377,6 +377,10 @@ class Slots(HasArea):
         self.area = 9
 
 
+# An unset slot's error names the class in full, except in __main__.
+MODULE = '' if __name__ == '__main__' else __name__ + '.'
+
+
 def a_slot():
     s, t = Slots(), Slots()
     s.area = 10
@@ -386,7 +390,7 @@ def a_slot():
 
 
 check('a __slots__ name over a property', a_slot,
-      (9, 10, 10, "AttributeError: 'Slots' object has no attribute 'area'",
+      (9, 10, 10, f"AttributeError: '{MODULE}Slots' object has no attribute 'area'",
        'AttributeError: area'))
 
 
