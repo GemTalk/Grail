@@ -1312,17 +1312,48 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRDecoratorApply___: i count: n fns: fnsLeaf base: baseBlock on: aBuilder applicable: applicable [
+FunctionDefAst >> ___emitIRDecoratedFunctionValueOn___: aBuilder [
+	"___printDecoratedFunctionValueOn___: as a node: the function, with every
+	decorator applied that the parser's re-classing did not realise.  One is the
+	receiver of its call; a chain is evaluated into the argument of a block,
+	in source order, before any is applied."
+
+	| applicable blk vals |
+	applicable := self ___applicableLocalDecorators___.
+	applicable isEmpty ifTrue: [^ self ___emitIRNestedFunctionValueOn___: aBuilder].
+	"Each decorator is made and called at its OWN node (#1406), as CPython
+	reports it."
+	applicable size = 1 ifTrue: [
+		| node dv fn |
+		node := (self ___decoratorNodeFor___: applicable index: 1) ifNil: [self].
+		aBuilder atNode: node.
+		dv := self ___emitIRDecoratorValue___: applicable first on: aBuilder.
+		fn := self ___emitIRNestedFunctionValueOn___: aBuilder.
+		aBuilder atNode: node.
+		^ aBuilder
+			send: #'value:value:' to: dv
+			with: { aBuilder arrayOf: { fn }. aBuilder nilLit } env: 1].
+	blk := aBuilder blockWithArg: #'___grailDecoFns___' do: [:fl |
+		aBuilder add: (self ___emitIRDecoratorApply___: 1 count: applicable size
+			fns: fl on: aBuilder applicable: applicable)].
+	vals := (1 to: applicable size) collect: [:i |
+		aBuilder atNode: ((self ___decoratorNodeFor___: applicable index: i) ifNil: [self]).
+		self ___emitIRDecoratorValue___: (applicable at: i) on: aBuilder].
+	aBuilder atNode: self.
+	^ aBuilder send: #'value:' to: blk with: { aBuilder arrayOf: vals asArray } env: 0
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___emitIRDecoratorApply___: i count: n fns: fnsLeaf on: aBuilder applicable: applicable [
 	"emitOrderedLocalDecoratorApplicationOn:index:count:lines:: ``((fns at: i)
-	value: { <apply i+1> } value: nil)'', the undecorated function at the base
-	-- read by baseBlock, the enclosing temp for a local def, the module slot
-	for a module-scope one (emitOrderedLocalDecoratorBaseOn:'s two reads).
+	value: { <apply i+1> } value: nil)'', the function itself at the base.
 	The inner application is built FIRST so that this call can be positioned
 	at its own decorator afterwards (#1406)."
 
 	| inner |
-	i > n ifTrue: [^ baseBlock value].
-	inner := self ___emitIRDecoratorApply___: i + 1 count: n fns: fnsLeaf base: baseBlock
+	i > n ifTrue: [^ self ___emitIRNestedFunctionValueOn___: aBuilder].
+	inner := self ___emitIRDecoratorApply___: i + 1 count: n fns: fnsLeaf
 		on: aBuilder applicable: applicable.
 	aBuilder atNode: ((self ___decoratorNodeFor___: applicable index: i) ifNil: [self]).
 	^ aBuilder
@@ -1616,8 +1647,8 @@ FunctionDefAst >> ___emitIRMissingPositionalCheckOn___: aBuilder pos: posLeaf kw
 FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i pre: preLeaf on: aBuilder [
 	"printDecoratorChainOn:decorators:index:, send for send: ``(deco
 	___pyCallValue___: { <inner> } kw: nil)'' for the i-th decorator, nearest
-	the def innermost, and at the base the function the def compiled to, read
-	as a BoundMethod from the module instance.  Each decorator is the i-th
+	the def innermost, and at the base the function the def compiled to
+	(module >> ___undecoratedDef___:).  Each decorator is the i-th
 	element of preLeaf, the array the statement evaluated them into first
 	(___emitIRModuleDefStatementOn___:), as the text's receiver is
 	(printDecoratorReceiverWith:deco:).  Each call is stamped at its OWN
@@ -1627,9 +1658,9 @@ FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i pre: preLe
 	| node recv inner |
 	i > decoList size ifTrue: [
 		^ aBuilder
-			send: #'___moduleAttrLoad___:'
+			send: #'___undecoratedDef___:'
 			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
-			with: { aBuilder obj: name asSymbol } env: 1].
+			with: { aBuilder obj: name asSymbol } env: 0].
 	node := (self ___decoratorNodeFor___: decoList index: i) ifNil: [self].
 	aBuilder atNode: node.
 	recv := aBuilder send: #at: to: (aBuilder var: preLeaf) with: { aBuilder obj: i } env: 0.
@@ -1696,8 +1727,8 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 	is the module class's method, compiled before the body runs (importlib's
 	topLevelDefs pass); what the statement does is record what that method
 	cannot carry -- the PEP 649 annotate function, the inspect.signature spec,
-	the default values -- clear a slot an earlier statement stored over the
-	name, and apply the decorators, storing their result in the slot.
+	the default values -- and either clear a slot an earlier statement stored
+	over the name or apply the decorators, storing their result in the slot.
 
 	The statement also BINDS the name (#2166): the body's first act marked it
 	unbound, and the statement removes that marker -- or clears the slot, when
@@ -1708,13 +1739,11 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 	the rest of the statement runs in a one-argument block over the array they
 	were evaluated into --
 
-	    [:___grailPreDeco___ | <defaults>. <clear>.
+	    [:___grailPreDeco___ | <defaults>.
 	        self ___storeDecoratedDef___: #f value: ((___grailPreDeco___ at: 1)
 	            ___pyCallValue___: { <the method> } kw: nil)] value: { <decorator 1>. ... }
 
-	-- so a default sees what a decorator expression did (#2933), and a
-	decorator reads the binding the def is about to replace, not the new
-	function the clear exposes (#2943)."
+	-- so a default sees what a decorator expression did (#2933)."
 
 	| decos blk vals |
 	decos := self applicableModuleDecorators.
@@ -1735,8 +1764,8 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder pre: preLeaf [
 	"___emitIRModuleDefStatementOn___:'s statement, after the decorator
 	expressions: record the annotate function, the signature spec and the
-	defaults, clear or bind the slot, and apply the decorators -- the elements
-	of preLeaf, nil for an undecorated def -- storing their result in it."
+	defaults, then clear or bind the slot -- or apply the decorators, the elements
+	of preLeaf, and store their result in it."
 
 	| decos |
 	self hasAnnotations ifTrue: [
@@ -1759,17 +1788,20 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder pre: preLeaf [
 			env: 0)].
 	self ___emitIRModuleDefaultsOn___: aBuilder.
 	decos := self applicableModuleDecorators.
-	"The clear, or else the binding itself: the statement removes the marker
-	that kept the name unbound until now (#2166, module >> ___bindModuleDef___:)."
+	"Undecorated: the clear, or else the binding itself -- the statement removes
+	the marker that kept the name unbound until now (#2166, module >>
+	___bindModuleDef___:).  A decorated def's name keeps what it is bound to
+	until the decorators have answered (#3788)."
 	aBuilder atNode: self.
-	aBuilder add: (aBuilder
-		send: ((decos notEmpty or: [self ___rebindsAnEarlierModuleBinding___])
-			ifTrue: [#'removeDynamicInstVar:']
-			ifFalse: [#'___bindModuleDef___:'])
-		to: aBuilder selfNode
-		with: { aBuilder obj: name asSymbol }
-		env: 0).
-	decos isEmpty ifTrue: [^ self].
+	decos isEmpty ifTrue: [
+		aBuilder add: (aBuilder
+			send: (self ___rebindsAnEarlierModuleBinding___
+				ifTrue: [#'removeDynamicInstVar:']
+				ifFalse: [#'___bindModuleDef___:'])
+			to: aBuilder selfNode
+			with: { aBuilder obj: name asSymbol }
+			env: 0).
+		^ self].
 	[:chain |
 		aBuilder atNode: self.
 		aBuilder add: (aBuilder
@@ -1955,51 +1987,6 @@ FunctionDefAst >> ___emitIRNestedBodyOn___: aBuilder [
 			with: { genBlk. aBuilder obj: self ___pythonName___. aBuilder obj: qual asString. codeThunk }
 			env: 1)
 	] ensure: [aBuilder genLeaf: nil].
-	^ self
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRNestedDecoratorsOn___: aBuilder read: readBlock store: storeBlock [
-	"printSmalltalkOn:'s decorator tail for a function-local def.  One
-	decorator: ``name := deco value: { name } value: nil''.  A chain: the
-	ordered one-statement form (emitOrderedLocalDecoratorsOn:) --
-	``name := [:___grailDecoFns___ | ((fns at: 1) value: { ((fns at: 2)
-	value: { name } value: nil) } value: nil)] value: { d1. d2 }'' -- every
-	decorator expression evaluated in source order before any is applied.
-
-	readBlock answers a read of the binding and storeBlock the statement
-	storing its argument there: the enclosing temp for a local def, the module
-	instance's slot for ``global g; @deco def g()'' -- the text's
-	``dynamicInstVarAt:put:'' / ``dynamicInstVarAt:ifAbsent:'' pair, which
-	re-stores the binding after each step exactly as the leaf form does."
-
-	| applicable |
-	applicable := (decorator_list ifNil: [#()]) reject: [:deco |
-		self ___decoratorRealisedByReclass___: deco].
-	applicable isEmpty ifTrue: [^ self].
-	"Each decorator is made and called at its OWN node (#1406), as CPython
-	reports it; the def's node was used for all of them."
-	applicable size = 1 ifTrue: [
-		| dv |
-		aBuilder atNode: ((self ___decoratorNodeFor___: applicable index: 1) ifNil: [self]).
-		dv := self ___emitIRDecoratorValue___: applicable first on: aBuilder.
-		aBuilder add: (storeBlock value: (aBuilder
-			send: #'value:value:' to: dv
-			with: { aBuilder arrayOf: { readBlock value }. aBuilder nilLit } env: 1)).
-		^ self].
-	[
-		| blk vals |
-		blk := aBuilder blockWithArg: #'___grailDecoFns___' do: [:fl |
-			aBuilder add: (self ___emitIRDecoratorApply___: 1 count: applicable size
-				fns: fl base: readBlock on: aBuilder applicable: applicable)].
-		vals := (1 to: applicable size) collect: [:i |
-			aBuilder atNode: ((self ___decoratorNodeFor___: applicable index: i) ifNil: [self]).
-			self ___emitIRDecoratorValue___: (applicable at: i) on: aBuilder].
-		aBuilder atNode: self.
-		aBuilder add: (storeBlock value: (aBuilder
-			send: #'value:' to: blk with: { aBuilder arrayOf: vals asArray } env: 0))
-	] value.
 	^ self
 
 ]
@@ -2311,70 +2298,6 @@ FunctionDefAst >> ___emitIRPositionalBindingOn___: aBuilder pos: posLeaf kw: kwL
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___: aBuilder leaf: leaf [
-	"___emitIRPreEvaluatedDecoratedStatementOn___:'s emit, binding leaf: the
-	def's own local, or (plan P3.7) the value-block temp a class-body ``if'',
-	loop, ``try'' or ``with'' builds the def into
-	(ClassBuildIREmitter >> ___valueDef___:)."
-
-	^ self ___emitIRPreEvaluatedDecoratedOn___: aBuilder
-		read: [aBuilder var: leaf]
-		store: [:v | aBuilder assign: leaf from: v]
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___: aBuilder read: readBlock store: storeBlock [
-	"___emitIRPreEvaluatedDecoratedStatementOn___:'s emit, over the binding
-	readBlock answers a read of and storeBlock: a store into: a local's leaf
-	(___emitIRPreEvaluatedDecoratedOn___:leaf:), or the module slot of a def
-	that binds a module name (___emitIRStatementOn___:)."
-
-	| applicable blk vals |
-	applicable := self ___applicableLocalDecorators___.
-	aBuilder atNode: self.
-	blk := aBuilder blockWithArg: #'___grailPreDeco___' do: [:fl |
-		| fn |
-		fn := self ___emitIRNestedFunctionValueOn___: aBuilder.
-		aBuilder atNode: self.
-		aBuilder add: (storeBlock value: fn).
-		aBuilder add: (storeBlock value: (self ___emitIRDecoratorApply___: 1
-			count: applicable size fns: fl base: readBlock on: aBuilder
-			applicable: applicable))].
-	vals := (1 to: applicable size) collect: [:i |
-		aBuilder atNode: ((self ___decoratorNodeFor___: applicable index: i) ifNil: [self]).
-		self ___emitIRDecoratorValue___: (applicable at: i) on: aBuilder].
-	aBuilder atNode: self.
-	aBuilder add: (aBuilder
-		send: #'value:' to: blk with: { aBuilder arrayOf: vals asArray } env: 0).
-	^ self
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRPreEvaluatedDecoratedStatementOn___: aBuilder [
-	"___printWithPreEvaluatedDecoratorsOn___:'s shape, for a nested def whose
-	decorator READS THE DEF'S OWN NAME (``@g.register def g'', ``@lambda f:
-	null(f) def f'' in test_grammar test_funcdef): every decorator expression
-	is evaluated FIRST, into the argument of a one-argument block, and only
-	then is the function made, bound and decorated --
-
-	    [:___grailPreDeco___ |
-	        g := <the function>.
-	        g := ((___grailPreDeco___ at: 1) value: { g } value: nil) ...
-	    ] value: { <decorator 1>. ... }
-
-	so ``g.register'' reads the binding as it stood before the def (an unbound
-	local raises, as CPython's UnboundLocalError) rather than the new plain
-	function.  The application chain is ___emitIRDecoratorApply___:'s, over the
-	block argument instead of an array built after the bind."
-
-	^ self ___emitIRPreEvaluatedDecoratedOn___: aBuilder
-		leaf: (aBuilder leafFor: self ___mangledName___ asSymbol)
-
-]
-
-{ #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname [
 	"emitPyCodeExprOn:qualname: as an IR value node -- the PyCode a
 	generator / coroutine answers for gi_code / cr_code, field for field the
@@ -2506,12 +2429,11 @@ FunctionDefAst >> ___emitIRSmalltalkForwarderOn___: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
-	"A nested def as a statement (cut 64): bind the closure to the enclosing
-	local of its name, then apply the decorators as the text does --
-	``<name> := <deco> value: { <name> } value: nil'' each, nearest first, or
-	the one-statement ordered form for a chain."
+	"A nested def as a statement (cut 64): bind the enclosing local of its name
+	to the function, its decorators applied
+	(___emitIRDecoratedFunctionValueOn___:)."
 
-	| leaf fn moduleRead moduleStore |
+	| fn |
 	"A def a class-body loop, ``try'' or ``with'' binds (plan P3.7): built as
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
@@ -2521,68 +2443,30 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 	records the rest -- printSmalltalkOn:'s module-level branch."
 	(CallAst moduleClassBeingCompiled notNil and: [self isModuleLevelDef])
 		ifTrue: [^ self ___emitIRModuleDefStatementOn___: aBuilder].
+	fn := self ___emitIRDecoratedFunctionValueOn___: aBuilder.
+	aBuilder atNode: self.
 	"``global f; def f(): ...'' binds the MODULE, not an enclosing temp: there
 	is no leaf to assign, because the parser declared the name in the module
 	body's variables rather than this scope's.  The text's store, send for send
 	-- and the receiver is the shared one, so a def and an assignment to the
-	same global cannot reach different objects.  A decorated one reads the slot
-	back between steps, as emitOrderedLocalDecoratorsOn: does for this shape.
-	The read goes to the same module receiver as the store."
-	moduleStore := [:v |
-		aBuilder
+	same global cannot reach different objects."
+	self isModuleScopeNestedDefTarget ifTrue: [
+		aBuilder add: (aBuilder
 			send: #dynamicInstVarAt:put:
 			to: (self ___emitIRModuleReceiverOn___: aBuilder)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___). v }
-			env: 0].
-	moduleRead := [aBuilder
-		send: #dynamicInstVarAt:ifAbsent:
-		to: (self ___emitIRModuleReceiverOn___: aBuilder)
-		with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___).
-			aBuilder inBlockDo: [aBuilder add: aBuilder nilLit] }
-		env: 0].
-	"A def whose decorators must be evaluated before the def exists -- one
-	reads the def's own name, a default is an expression, or the def binds a
-	module name (___needsPreEvaluatedDecorators___): the text's pre-evaluated
-	wrapper, binding the def's local or the module slot
-	(nestedDef:decoratorReadsOwnName and nestedDef:moduleScopeTargetDecorated
-	are retired)."
-	self ___needsPreEvaluatedDecorators___ ifTrue: [
-		^ self isModuleScopeNestedDefTarget
-			ifTrue: [self ___emitIRPreEvaluatedDecoratedOn___: aBuilder
-				read: moduleRead store: moduleStore]
-			ifFalse: [self ___emitIRPreEvaluatedDecoratedStatementOn___: aBuilder]].
-	fn := self ___emitIRNestedFunctionValueOn___: aBuilder.
-	self isModuleScopeNestedDefTarget ifTrue: [
-		aBuilder atNode: self.
-		aBuilder add: (moduleStore value: fn).
-		self ___emitIRNestedDecoratorsOn___: aBuilder read: moduleRead store: moduleStore.
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___). fn }
+			env: 0).
 		^ self].
 	"``nonlocal f; def f(): ...'' in a method of a function-local class: f is
-	no temp of this method.  The function and its decorators are bound in a
-	temp of the def's own, and the result is written to the enclosing
-	function's f through the class's setter cell (#2332), once -- as the text
-	does (___printClassCellBoundDefOn___:).  After the module route, which a
+	no temp of this method, and the value is written to the enclosing
+	function's f through the class's setter cell (#2332), as the text does
+	(___printClassCellBoundDefOn___:).  After the module route, which a
 	``global f'' takes."
 	(self ___nameStoreRoutesToClassCell___: self ___mangledName___ asSymbol) ifTrue: [
-		| sym |
-		sym := ('___irCellDef_' , self ___mangledName___ , '___') asSymbol.
-		leaf := (aBuilder leafFor: sym) ifNil: [aBuilder tempNamed: sym].
-		aBuilder atNode: self.
-		aBuilder add: (aBuilder assign: leaf from: fn).
-		self ___emitIRNestedDecoratorsOn___: aBuilder
-			read: [aBuilder var: leaf]
-			store: [:v | aBuilder assign: leaf from: v].
-		aBuilder atNode: self.
 		aBuilder add: (self ___emitIRClassCellStoreOf___: self ___mangledName___
-			from: (aBuilder var: leaf) on: aBuilder).
-		aBuilder add: (aBuilder assign: leaf from: aBuilder nilLit).
+			from: fn on: aBuilder).
 		^ self].
-	leaf := aBuilder leafFor: self ___mangledName___ asSymbol.
-	aBuilder atNode: self.
-	aBuilder add: (aBuilder assign: leaf from: fn).
-	self ___emitIRNestedDecoratorsOn___: aBuilder
-		read: [aBuilder var: leaf]
-		store: [:v | aBuilder assign: leaf from: v].
+	aBuilder add: (aBuilder assign: (aBuilder leafFor: self ___mangledName___ asSymbol) from: fn).
 	^ self
 
 ]
@@ -3102,20 +2986,6 @@ FunctionDefAst >> ___grailDedentAndStripNonlocal___: aString [
 			ifFalse: ['']).
 		out nextPut: lf].
 	^ out contents
-
-]
-
-{ #category : 'Grail-code generation' }
-FunctionDefAst >> ___hasEvaluatedDefault___ [
-	"Does a parameter default, positional or keyword-only, run code when the
-	def statement evaluates it -- anything but a literal constant?  Such a
-	default can observe a decorator expression, or be observed by one, so
-	the decorators have to be evaluated first, as CPython does (#2933).  A
-	keyword-only parameter without a default has nil in kw_defaults."
-
-	args isNil ifTrue: [^ false].
-	^ ((args defaults ifNil: [#()]) , (args kw_defaults ifNil: [#()])) anySatisfy: [:d |
-		d notNil and: [(d isKindOf: ConstantAst) not]]
 
 ]
 
@@ -4695,14 +4565,8 @@ FunctionDefAst >> ___irNestedDefReasonUnguarded___: localNames [
 	assignment and the unpack all route a module-bound name through; only the
 	binding target differs, and the closure itself is unchanged.
 
-	A DECORATED one no longer refuses either (P1.2).  printSmalltalkOn:
-	re-stores the module binding for EACH decorator step and reads it back with
-	``dynamicInstVarAt: #f ifAbsent: [nil]'' between them; the IR tail is the
-	leaf form's own emit, ___emitIRNestedDecoratorsOn___:read:store:, handed
-	that read and store instead of a leaf.  Every decorated one now takes the
-	pre-evaluated wrapper (___needsPreEvaluatedDecorators___), which is handed
-	the same read and store (___emitIRPreEvaluatedDecoratedOn___:read:store:),
-	so the row nestedDef:moduleScopeTargetDecorated is retired too."
+	A DECORATED one no longer refuses either (P1.2): the decorators are applied
+	to the closure before it is stored (___emitIRDecoratedFunctionValueOn___:)."
 	"...and the name need not be a LOCAL when the def binds the MODULE: the
 	parser declared it in the module body's variables precisely because
 	``global f'' said so, which is what makes ``localNames includes:'' false
@@ -4716,14 +4580,9 @@ FunctionDefAst >> ___irNestedDefReasonUnguarded___: localNames [
 	scope, while ``name'' is ``__m''.  Checking the unmangled name refused it
 	only after its class had been judged buildable, so the build raised."
 	"...nor when it binds the enclosing function's name past a method-local
-	class, through the class's setter cell (#2332).  Not under the
-	pre-evaluated wrapper, which is written against a leaf: that one stays on
-	text, as the module-scope one above does."
+	class, through the class's setter cell (#2332)."
 	(self isModuleScopeNestedDefTarget not
 		and: [self ___nameStoreRoutesToClassCell___: self ___mangledName___ asSymbol])
-			ifTrue: [
-				self ___needsPreEvaluatedDecorators___
-					ifTrue: [^ #'nestedDef:classCellTargetPreDecorated']]
 			ifFalse: [
 				((localNames includes: name asString)
 					or: [(localNames includes: self ___mangledName___ asString)
@@ -4814,11 +4673,6 @@ FunctionDefAst >> ___irNestedDefReasonUnguarded___: localNames [
 	(decorator_list ifNil: [#()]) do: [:d |
 		(self ___irNestedDecoratorRefusal___: d locals: localNames)
 			ifNotNil: [:r | ^ r]].
-	"A decorator that reads the def's own name has to be evaluated before the
-	def binds it; the text emit wraps the def to do that
-	(___printWithPreEvaluatedDecoratorsOn___:), and so does this one now
-	(___emitIRPreEvaluatedDecoratedStatementOn___:) -- except for a def whose
-	name lands at module scope, whose decorated form refuses above."
 	(args defaults ifNil: [#()]) do: [:d |
 		(d ___irEligibleValueLocals___: localNames) ifFalse: [^ #'nestedDef:defaultExpr']].
 	nestedLocals := self ___irNestedLocals___: localNames.
@@ -5755,55 +5609,6 @@ FunctionDefAst >> ___namesEnclosingReceiver___: aSymbolOrNil [
 
 ]
 
-{ #category : 'Grail-code generation' }
-FunctionDefAst >> ___needsPreEvaluatedDecorators___ [
-	"Must this def, emitted in the closure form, evaluate its decorator
-	expressions first -- and is it not already being emitted inside the
-	wrapper that does (___printWithPreEvaluatedDecoratorsOn___:)?
-
-	CPython evaluates the decorator expressions, then the defaults, then makes
-	the function, applies the decorators and only then binds the name.  The
-	closure emit evaluates the defaults while it makes the function, binds the
-	name, and evaluates each decorator after.  That is invisible except in
-	three shapes, and those take the wrapper:
-
-	* the def binds a MODULE name (a def in a module-level ``if'', loop,
-	  ``try'' or ``with'', or under ``global''), where any code a decorator
-	  runs can read the binding: ``@factory() def m'' whose factory calls the
-	  previous ``m'' called the new one;
-	* a default is an expression, which a decorator expression can observe or
-	  be observed by -- ``@deco('x') def g(a=tag('y'))'' ran tag first (#2933);
-	* a decorator reads the name it is about to replace: ``@alias.setter def
-	  alias'' then read ``.setter'' off the NEW plain function, not the
-	  property -- ``ExecBlock object has no attribute 'setter''', which is how
-	  beautifulsoup4's _deprecated_alias failed to import.
-
-	A module-level def that compiles to the module's method takes the same
-	wrapper whenever it is decorated (printSmalltalkOn:'s module branch)."
-
-	| own |
-	(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) == self
-		ifTrue: [^ false].
-	self ___applicableLocalDecorators___ isEmpty ifTrue: [^ false].
-	self isModuleScopeNestedDefTarget ifTrue: [^ true].
-	self ___hasEvaluatedDefault___ ifTrue: [^ true].
-	"Compared as binding KEYS (NameAst class >> ___bindingKeyFor___:): a module's
-	``_'' is one binding whatever the parser numbered each mention (#2854), so
-	``@_.wrap def _'' reads the name its def is about to replace even though
-	the read is spelled ``___unused___'' and the def ``___unused2___''."
-	own := (NameAst ___bindingKeyFor___: self ___mangledName___) asString.
-	"A BARE decorator spelled like the def counts too -- ``h = mark(); @h def
-	h()'', where CPython applies the OLD binding.  The parser records a bare
-	decorator as a Symbol, which the expression walk below never sees, so the
-	local emit bound the new function first and then called it on itself
-	(TypeError, both paths)."
-	^ self ___applicableLocalDecorators___ anySatisfy: [:deco |
-		(deco isKindOf: Symbol)
-			ifTrue: [(NameAst ___bindingKeyFor___: deco) asString = own]
-			ifFalse: [self ___node: deco readsName: own]]
-
-]
-
 { #category : 'Grail-Class Method Compilation' }
 FunctionDefAst >> ___node: aNode namesFree: aSymbol [
 	"Does aNode's subtree read or write the name aSymbol anywhere it is not
@@ -5945,18 +5750,6 @@ FunctionDefAst >> ___parserReclassedThisDef___ [
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> ___preEvaluableDecorators___ [
-	"The decorators the pre-evaluated wrapper evaluates first, in source order:
-	a module-level def's (applicableModuleDecorators) when it compiles to the
-	module's method, the closure emit's otherwise."
-
-	^ (CallAst moduleClassBeingCompiled notNil and: [self isModuleLevelDef])
-		ifTrue: [self applicableModuleDecorators]
-		ifFalse: [self ___applicableLocalDecorators___]
-
-]
-
-{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___preEvaluatedDecoratorIndexOf___: deco [
 	"While this def is emitted inside ___printWithPreEvaluatedDecoratorsOn___:,
 	the position of deco in the array its decorators were evaluated into;
@@ -5965,7 +5758,7 @@ FunctionDefAst >> ___preEvaluatedDecoratorIndexOf___: deco [
 	| i |
 	(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) == self
 		ifFalse: [^ nil].
-	i := self ___preEvaluableDecorators___ indexOfIdentical: deco.
+	i := self applicableModuleDecorators indexOfIdentical: deco.
 	^ i = 0 ifTrue: [nil] ifFalse: [i]
 
 ]
@@ -6000,6 +5793,30 @@ FunctionDefAst >> ___printClassCellBoundDefOn___: aStream [
 	self ___printClassCellStoreOf___: self ___mangledName___
 		from: self ___mangledName___ on: aStream.
 	aStream nextPutAll: '. ] @env0:value.'; lf
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___printDecoratedFunctionValueOn___: aStream [
+	"What a def in the closure form binds its name to: the function, or for
+	``@A @B def f'' the value of A(B(<the function>)).
+
+	The name is bound ONCE, to the result, as CPython binds it: a decorator runs
+	with the name as it was before the def (#3788), and one that raises leaves
+	it so.  One decorator is the receiver of the call and the function its
+	argument, so the decorator expression is evaluated before the defaults are,
+	and ``@alias.setter def alias'' reads the property the def is about to
+	replace.  A chain is emitOrderedLocalDecoratorsOn:decorators:'s."
+
+	| applicable |
+	applicable := self ___applicableLocalDecorators___.
+	applicable isEmpty ifTrue: [^ self ___printFunctionValueOn___: aStream].
+	applicable size = 1 ifTrue: [
+		^ self ___printLocalDecoratorCallOn___: aStream
+			line: (self ___curPosStoreAvailable___ ifTrue: [self ___decoratorLineFor___: applicable index: 1])
+			receiver: [self printDecoratorReceiverOn: aStream deco: applicable first]
+			argument: [self ___printFunctionValueOn___: aStream]].
+	self emitOrderedLocalDecoratorsOn: aStream decorators: applicable
 
 ]
 
@@ -6055,6 +5872,431 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 				to: [CallAst ___emitModuleInstanceOn___: e]
 				with: {[e symbol: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
 	e var: aSymbol asString
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___printFunctionValueOn___: aStream [
+	"The function a def in the closure form evaluates to, as an expression: a copy
+	of the closure's block with the def's name, code, signature and cells stamped
+	on it, and no decorator applied (___printDecoratedFunctionValueOn___:)."
+
+	| fixedCount paramNames savedReturnMode savedFunction savedScopeDepth
+	  poCount regCount kwoCount hasKwonly hasPosDefaults needsOuterBlock |
+	"Block params are renamed to underscored sentinels so a user
+	parameter named ``positional`` or ``kwargs`` (Jinja2's
+	``optimizeconst`` wraps ``def new_func(self, node, frame,
+	**kwargs):``) doesn't collide with the dispatch temps —
+	Smalltalk rejects a block where the same name appears as both
+	a parameter and a declared temp.  The dispatch code below
+	(printPositionalUnpackingOn: + the *vararg / **kwarg bindings)
+	is rerouted to the sentinel names to match.
+
+	Defaults are pre-evaluated in the OUTER scope (wrapped in a
+	zero-arg outer block invoked immediately with ``value``) so a
+	default expression that references its own parameter name —
+	jinja2's ``def root(context, missing=missing):`` — sees the
+	enclosing module binding rather than the (nil) inner temp.
+	Python's semantics evaluate defaults at def-time in the
+	enclosing scope; matching that here is the only way ``X=X``
+	default-capture works without raising UnboundLocalError."
+	"A def-time outer wrapper block (run immediately via ``] value'') is needed
+	when there are positional defaults (evaluated once, in the enclosing scope)
+	OR keyword-only parameters (whose mutable ___kwdefaults___ cell must also be
+	built once at def-time and captured by the inner block)."
+	hasPosDefaults := args notNil and: [args defaults notNil and: [args defaults notEmpty]].
+	hasKwonly := args notNil and: [args kwonlyargs notNil and: [args kwonlyargs notEmpty]].
+	needsOuterBlock := hasPosDefaults or: [hasKwonly].
+	"Open the paren that ``) @env0:shallowCopy'' (or, for a keyword-only def, the
+	wrapper's own ``] value)'') closes once the block is built -- see the comment
+	there for why the def's value must be a copy."
+	aStream nextPut: $(.
+	"Emit a def-time default-capture outer block when there are defaults or
+	keyword-only params.  The outer block runs immediately (``] value``) and
+	returns the inner function block; defaults that reference the enclosing
+	scope (jinja2's ``missing=missing``) resolve there at def-time instead of
+	failing in the inner block where the same name is the local being bound."
+	needsOuterBlock ifTrue: [
+		| numDefaults firstWithDefault positionals |
+		"``defaults'' covers the POSITIONAL-ONLY params and the regular ones
+		together -- CPython's arguments node applies it to
+		``posonlyargs , args'' as one sequence -- so the name each default
+		belongs to has to be looked up in that combined list.  Indexing
+		``args args'' alone made the arithmetic go off the front of it for any
+		def whose defaults reach back into the posonly section: ``def f(a=1, /,
+		b=2)'' has 2 defaults over 1 regular arg, so firstWithDefault was 0 and
+		codegen died with a raw OffsetError (2003 objErrBadOffsetIncomplete,
+		max:1 actual:0) -- an uncatchable Smalltalk error during compilation, so
+		the whole module failed to import rather than one def failing.  That is
+		both of test_call's and test_positional_only_arg's IMPORTERRORs."
+		positionals := (args posonlyargs ifNil: [#()]) , (args args ifNil: [#()]).
+		numDefaults := hasPosDefaults ifTrue: [args defaults size] ifFalse: [0].
+		firstWithDefault := positionals size - numDefaults + 1.
+		aStream nextPut: $[; lf; nextPutAll: '| '.
+		1 to: numDefaults do: [:i |
+			aStream
+				nextPutAll: '___default_';
+				nextPutAll: (self transportParamName: (positionals at: firstWithDefault + i - 1) name);
+				nextPutAll: '___ '].
+		hasKwonly ifTrue: [aStream nextPutAll: '___kwdefaults___ '].
+		aStream nextPutAll: '|'; lf.
+		1 to: numDefaults do: [:i |
+			| pname |
+			"THE TRANSPORT NAME, not the Python one.  printPositionalUnpackingOn:
+			is handed transported names and spells the read as
+			``___default_<transported>___'', so declaring the temp under the
+			Python name left the two disagreeing -- invisibly, because the two
+			are the SAME string for every name that is not a Smalltalk reserved
+			word.  ``def handler(x, self=self)'' declared ___default_self___ and
+			read ___default__self___, and the whole method then failed to
+			compile."
+			pname := self transportParamName: (positionals at: firstWithDefault + i - 1) name.
+			aStream nextPutAll: '___default_'; nextPutAll: pname; nextPutAll: '___ := '.
+			(args defaults at: i) printSmalltalkOn: aStream.
+			aStream nextPut: $.; lf].
+		hasKwonly ifTrue: [self emitKwDefaultsCellInitOn: aStream].
+	].
+	"For a keyword-only def, the inner block gets its OWN paren so shallowCopy +
+	the ___kwdefaults___ stamp apply to it INSIDE the wrapper (where the cell is
+	in scope); other defs let the outer paren above serve."
+	hasKwonly ifTrue: [aStream nextPut: $(].
+	aStream
+		nextPutAll: '[:___positional___ :___kwargs___ |';
+		lf;
+		increaseIndent.
+	"Collect every name we need as a block temp: fixed positionals,
+	*vararg, **kwarg, AND every variable declared in the body.  The
+	body's BlockAst now includes parameter names (added by
+	PythonParser>>parseFunctionDefWithDecorators), so we must declare
+	all locals here in a single `| ... |` pane and emit the body's
+	statements without re-declaring temps.
+
+	Reserved-name params (``self'', ``super'', ``nil'', ``true'',
+	``false'', ``thisContext'') are transported as ``_<name>'' — the
+	Smalltalk pseudo-variables can't be declared as temps or used as
+	assignment targets.  Body references to the Python name resolve
+	to the transport identifier via NameAst's reserved-param rename."
+	"Combined positional sequence: posonlyargs come before args (the
+	regular positional params).  Both feed the same ___positional___
+	unpacking below — Python's ``/'' is a parse-time marker, not a
+	runtime dispatch boundary."
+	fixedCount := args posonlyargs size + args args size.
+	paramNames := OrderedCollection new.
+	args posonlyargs do: [:arg | paramNames add: (self transportParamName: arg name)].
+	args args do: [:arg | paramNames add: (self transportParamName: arg name)].
+	args vararg ifNotNil: [paramNames add: (self transportParamName: args vararg name)].
+	args kwarg ifNotNil: [paramNames add: (self transportParamName: args kwarg name)].
+	"Merge bodyVars while preserving uniqueness.  Reserved-name body
+	locals (``self = cls(**initkwargs)'' in django's View.as_view
+	inner function) are declared via their ``_<name>'' transport —
+	NameAst's reserved-name rename points every read and write at
+	that temp; the pseudo-variable itself can't be declared."
+	body sortedVariables do: [:n |
+		((paramNames includes: n)
+			or: [paramNames includes: (self transportParamName: n)])
+			ifFalse: [paramNames add: (self transportParamName: n)].
+	].
+	"Traceback: every function carries a ___curPos___ temp holding its current
+	execution position (set by ___emitCurPosBefore: before each statement)."
+	paramNames add: '___curPos___'.
+	paramNames isEmpty ifFalse: [
+		aStream nextPutAll: '| '.
+		paramNames do: [:n | aStream nextPutAll: n; space].
+		aStream nextPut: $|; lf.
+	].
+	"Bind fixed positionals (with default fallback) — closure path
+	uses the underscored sentinels declared as block params.  Pass
+	transported param names so reserved-name params resolve to the
+	``_<name>'' temp the body actually references."
+	self
+		printPositionalUnpackingOn: aStream
+		paramNames: ((args posonlyargs, args args)
+			collect: [:a | self transportParamName: a name])
+		positionalName: '___positional___'
+		kwargsName: '___kwargs___'.
+	"Bind *vararg to the tail of positional, wrapped as a tuple. When
+	the call passed exactly the fixed args, the tail is empty."
+	args vararg ifNotNil: [
+		aStream
+			nextPutAll: (self transportParamName: args vararg name);
+			nextPutAll: ' := ___tuple___ perform: #withAll: env: 0 withArguments: { ___positional___ @env0:copyFrom: ';
+			print: fixedCount + 1;
+			nextPutAll: ' to: ___positional___ @env0:size }.';
+			lf.
+	].
+	"Bind **kwarg to the keyword dict (or an empty dict if nil was passed).
+	When the def also has keyword-only or regular named params, COPY first and
+	drop those names so they bind to their own parameters, not into **kwargs
+	(mirrors the module-method path); with neither, the plain alias is kept
+	unchanged.
+
+	The regular named params used to be missing here, although the method path
+	has dropped them since twilio: a NESTED ``def f(tag=None, **kw)'' called as
+	``f(tag=1)'' bound tag AND left it in kw.  A class-body def under ``if'' is
+	emitted in this closure form too, so ``__init_subclass__(cls, tag=None,
+	**kw)'' there passed tag on to ``super().__init_subclass__(**kw)''.
+	Positional-only names stay, as on the method path: a keyword spelled like
+	one legitimately lands in **kwargs."
+	args kwarg ifNotNil: [
+		(hasKwonly or: [args args notEmpty])
+			ifTrue: [
+				aStream
+					nextPutAll: (self transportParamName: args kwarg name);
+					nextPutAll: ' := (___kwargs___ ifNil: [(PyDict perform: #new env: 0)]) @env0:copy.';
+					lf.
+				((args kwonlyargs ifNil: [#()]) , args args) do: [:each |
+					aStream
+						nextPutAll: (self transportParamName: args kwarg name);
+						nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
+						nextPutAll: ''' ifAbsent: []. '; lf]]
+			ifFalse: [
+				aStream
+					nextPutAll: (self transportParamName: args kwarg name);
+					nextPutAll: ' := ___kwargs___ ifNil: [(PyDict perform: #new env: 0)].';
+					lf].
+	].
+	"Bind keyword-only params (previously left UNBOUND in the closure form --
+	a nested ``def f(*, k): ...'' raised UnboundLocalError on any use of k)."
+	hasKwonly ifTrue: [self emitKeywordOnlyBindingOn: aStream].
+	"Generator functions wrap the entire body in ``PythonGenerator
+	@env1:withBlock: [:___gen___ | ... ]`` so a call returns a lazy
+	generator instead of running the body to completion.  Matches
+	the module-method path's ``printBodyOn:``; without this, a
+	closure-form ``def gen(): yield x`` would emit ``___gen___
+	___yield___:`` references with no surrounding declaration —
+	compile error ``undefined symbol ___gen___``.  Eval and exec
+	paths both flow through this closure form."
+	self ___wrapsBody___ ifTrue: [
+		aStream nextPutAll: self ___lazyWrapperClass___ , ' @env1:withBlock: [:___gen___ |'; lf.
+	].
+	aStream
+		nextPutAll: '[';
+		lf;
+		increaseIndent.
+	aStream
+		nextPutAll: '[';
+		lf;
+		increaseIndent.
+	"Iterate body statements directly so BlockAst doesn't re-declare temps
+	(parameters are now in body.variables via the parser change, and the
+	outer `| ... |` above already declares them).
+
+	Force #exception return-emit mode here: this body is a Smalltalk
+	*block*, not a method.  A ``^'' inside would do a non-local return
+	out of the enclosing Smalltalk method (the wrong frame from
+	Python's standpoint — Python's ``return'' should only exit this
+	nested function, not its containing scope).  The surrounding
+	``[...] on: PythonReturn do: [...]'' handler catches PythonReturn
+	and yields the value as the block's result, which is what the
+	caller of the nested function sees."
+	savedReturnMode := CallAst returnEmitMode.
+	savedFunction := CallAst functionBeingCompiled.
+	"...and onto the LEXICAL SCOPE STACK, beside functionBeingCompiled and for
+	the same window: a def or class written inside this body reads its own
+	__qualname__ off the stack, and the single slot cannot spell a chain."
+	savedScopeDepth := CallAst ___pushScope___: self kind: #function name: name.
+	[
+		CallAst returnEmitMode: #exception.
+		"Expose this def as the current function scope for the body
+		emit — the locals() rewrite reads it (same save/restore as
+		printBodyOn:, which this closure path bypasses)."
+		CallAst functionBeingCompiled: self.
+		self ___wrapsBody___ ifTrue: [self ___printParameterCaptureOn___: aStream].
+		(self ___reachableStatements___: body body) do: [:stmt |
+			self ___emitCurPosBefore: stmt on: aStream.
+			stmt printSmalltalkOn: aStream.
+			aStream lf].
+	] ensure: [
+		CallAst returnEmitMode: savedReturnMode.
+		CallAst functionBeingCompiled: savedFunction.
+		CallAst ___restoreScopeDepth___: savedScopeDepth].
+	aStream
+		decreaseIndent;
+		nextPutAll: '] @env0:value.';
+		lf.
+	"Implicit fall-off return value is Python ``None``. Explicit ``return``
+	signals PythonReturn (caught by the outer handler) and bypasses this."
+	aStream nextPutAll: 'None.'; lf.
+	aStream
+		decreaseIndent;
+		nextPutAll: '] @env0:on: PythonReturn do: [:___ex___ | ___ex___ @env0:returnValue]';
+		lf.
+	"nested: true names the closure form, whose def-time ___pyCode___:
+	cascade a few lines below stamps the def's own __code__."
+	self ___wrapsBody___ ifTrue: [
+		self ___emitLazyWrapperTailOn___: aStream nested: true.
+	].
+	aStream nextPutAll: '.'; lf.
+	aStream decreaseIndent; nextPutAll: ']'.
+	"Close the default-pre-eval outer block if any.  When defaults exist,
+	``name := [ ___default_X___ := X. [inner] ] value`` — the outer block
+	evaluates immediately to capture defaults at def-time, returning the inner
+	block as the actual callable.  With no defaults (and no keyword-only params)
+	the outer wrapper is the inner block directly.
+
+	A keyword-only def closes DIFFERENTLY: its inner block got its own paren, so
+	close it here, shallowCopy it, and stamp the ___kwdefaults___ cell -- all
+	still INSIDE the wrapper, the only place the cell temp is in scope -- then
+	close+eval the wrapper and the outer value paren.  The def-site stamps below
+	then cascade onto the block the wrapper returns."
+	hasKwonly ifTrue: [
+		aStream nextPutAll: ') @env0:shallowCopy @env0:___pyKwDefaults___: ___kwdefaults___'; lf.
+		aStream nextPutAll: '] @env0:value)'.
+	] ifFalse: [
+		hasPosDefaults ifTrue: [aStream nextPutAll: '] @env0:value'].
+	].
+	"Every execution of a ``def'' must yield a DISTINCT function object -- that
+	is what CPython does, and Python code depends on it.  GemStone reuses a
+	CLEAN block (one referencing no self, instance variable, enclosing temp or
+	thisContext) as a compile-time literal, so a nested def whose body captures
+	nothing answers the SAME ExecBlock on every execution, and everything keyed
+	on that object -- user attributes, a __doc__ or __name__ written by
+	functools.update_wrapper, the memoized __annotations__ -- is shared across
+	invocations:
+
+		def run_once(tag):
+			def inner(x): pass
+			seen = getattr(inner, 'stamp', 'ABSENT')
+			inner.stamp = tag
+			return seen
+		# CPython: ('ABSENT', 'ABSENT').  Shared block: ('ABSENT', 'first').
+
+	The copy is taken HERE, before the stamps below, so the stamps address the
+	object the def's name will actually be bound to.  Taking it afterwards (as
+	the last cascade message) also defeats the sharing, but then every stamp
+	writes against the original -- which works only for the DEF-SITE stamps,
+	keyed by ``method'', and silently loses any PER-OBJECT one.  ``__annotate__''
+	is per-object (it closes over the enclosing scope, so it is NOT the same
+	function for every execution of the def), and stamping it on the original
+	left every annotated def reporting ``{}''.
+
+	shallowCopy preserves ``method'' -- so the def-site slots still resolve to
+	one shared entry, which is correct because those values are identical for
+	every execution -- and preserves the captured home context, so closures and
+	shared mutable enclosing temps behave unchanged.
+
+	Why a copy rather than forcing the block to be non-clean: both defeat the
+	sharing, but a marker that makes the block non-clean must be a USED
+	reference (the compiler eliminates a discarded one) and therefore executes
+	on every invocation, measured at +2ns per CALL.  The copy costs ~10ns once
+	per def execution and nothing per call."
+	"For a keyword-only def the ``) shallowCopy'' already happened INSIDE the
+	wrapper (with the ___kwdefaults___ stamp); here we only close the plain
+	cases."
+	hasKwonly ifFalse: [aStream nextPutAll: ') @env0:shallowCopy'].
+	"Stamp the closure's ``__name__'' from the def's lexical name so
+	``func.__name__'' answers 'name', not the ``<closure>'' placeholder.
+	``___pyNamed___:'' returns self, so it sits transparently in front of
+	the assignment / decorator pipeline.  flask's ``@app.route'' reads
+	``view_func.__name__'' to key ``view_functions'' and the rule
+	endpoint; without a real name the lookup KeyErrors."
+	"Stamp __name__ (always), plus __annotations__ when the def carries
+	annotations and __doc__ when it opens with a docstring -- as ONE
+	keyword send, because two chained keyword sends would parse as a
+	single combined selector.  The four shapes are
+	``___pyNamed___:''/``:annotations:''/``:doc:''/``:annotations:doc:'',
+	each defined on ExecBlock.  All stamps return self, so this composes
+	transparently in the ``name := <block>'' assignment / decorator
+	pipeline.  The annotate FUNCTION is built HERE, in the enclosing
+	scope, so it captures that scope -- but it is not called until
+	``__annotations__'' is read (PEP 649)."
+	aStream nextPutAll: ' @env0:___pyNamed___: '''; nextPutAll: self ___pythonName___; nextPutAll: ''''.
+	self hasAnnotations ifTrue: [
+		aStream nextPutAll: ' annotate: '.
+		self emitAnnotateBlockOn: aStream].
+	"NO DOCSTRING AT optimize >= 2.  ``python -OO'' strips them, and
+	compile(..., optimize=2) is the same request one compile at a time --
+	test_compile reads ``f.__doc__'' back at each level and expects None only
+	at 2."
+	(self ___docString___ notNil and: [self ___grailOptimizeLevel___ < 2])
+		ifTrue: [
+			aStream nextPutAll: ' doc: '.
+			self emitStringLiteral: self ___docString___ on: aStream].
+		"Stamp func.__code__ (a PyCode) at def-time -- a CASCADE onto the same
+		block receiver as ___pyNamed___ (chaining another keyword send would
+		instead form one combined selector).  ___pyCode___: returns self, so the
+		cascade value stays the block.  co_firstlineno (the def line) drives
+		tracebacks; the three parameter counts (co_argcount / co_posonlyargcount
+		/ co_kwonlyargcount) are what introspection reads -- co_argcount counts
+		posonly+regular positional params (self/cls included, as in CPython),
+		co_kwonlyargcount the keyword-only ones."
+		poCount := args isNil ifTrue: [0] ifFalse: [(args posonlyargs ifNil: [#()]) size].
+		regCount := args isNil ifTrue: [0] ifFalse: [(args args ifNil: [#()]) size].
+		kwoCount := args isNil ifTrue: [0] ifFalse: [(args kwonlyargs ifNil: [#()]) size].
+		"__qualname__ when this def is nested inside something.  A CASCADE, like
+		___pyCode___: below and for the same reason: emitted as another keyword
+		part of ``___pyNamed___:'' it would swallow the following ``annotate:'' /
+		``doc:'' into one combined selector that does not exist -- which turned 22
+		tests into uncatchable Smalltalk errors when tried that way."
+		self ___emitQualnameOn___: aStream name: name.
+		"PEP 695 type parameters, when the def declares any.  A CASCADE, for the
+		same reason as the qualname beside it."
+		(type_params notNil and: [type_params notEmpty]) ifTrue: [
+			aStream nextPutAll: '; @env0:___pyTypeParams___: #('.
+			type_params do: [:n |
+				aStream nextPutAll: ''''; nextPutAll: n asString; nextPutAll: ''' '].
+			aStream nextPutAll: ')'].
+		aStream
+			nextPutAll: '; @env0:___pyCode___: '.
+		self emitCodeExtrasOpenOn: aStream.
+		"co_qualname as well as co_name: the qualified name the stamp above
+		gives __qualname__, not the bare name it used to be (#2329)."
+		aStream
+			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: self ___pythonName___;
+			nextPutAll: ''' qualname: '''; nextPutAll: (self ___qualifiedNameFor___: name);
+			nextPutAll: ''' filename: '.
+		self emitSourceFilenameLiteralOn: aStream.
+		aStream
+			nextPutAll: ' firstlineno: '; nextPutAll: self beginLine printString;
+			nextPutAll: ' argcount: '; nextPutAll: (poCount + regCount) printString;
+			nextPutAll: ' posonlyargcount: '; nextPutAll: poCount printString;
+			nextPutAll: ' kwonlyargcount: '; nextPutAll: kwoCount printString;
+			nextPutAll: ')'.
+		self emitCodeExtrasOn: aStream.
+		"Stamp the def-time PARAMETER SPEC, another cascade onto the same
+		receiver.  This is what makes inspect.signature real: Grail has no code
+		object to introspect, so the compiler records the parameter names, kinds
+		and default SOURCE TEXT it already has.  Only emitted for a def that has
+		parameters -- a niladic def needs no spec, and signature() renders ``()''
+		for one either way."
+		self hasSignatureSpec ifTrue: [
+			aStream nextPutAll: '; @env0:___pySig___: '.
+			self emitSignatureSpecOn: aStream].
+		"Stamp func.__closure__ -- one PyCell per FREE VARIABLE, cascaded onto
+		the same block receiver.  Each cell carries the reader/writer block pair
+		for that variable, so it reads and writes the enclosing scope's LIVE
+		binding (Smalltalk blocks capture by reference) rather than a snapshot;
+		the ___cell_<name>___ / ___cellSetter_<name>___ pair ClassDefAst emits
+		for class-method capture works the same way.
+		Only emitted when the def actually closes over something -- CPython's
+		__closure__ is None otherwise, which the accessor answers when no stamp
+		is present, so a niladic-capture def pays nothing."
+		self emitClosureCellsOn: aStream.
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___printLocalDecoratorCallOn___: aStream line: aLine receiver: receiverBlock argument: argumentBlock [
+	"``((<decorator>) value: { <function> } value: nil)''.  It is made at its
+	decorator's line when that is known (#1406), as
+	printDecoratorCallWith:line:receiver:argument: lays it out."
+
+	aLine ifNil: [
+		aStream nextPutAll: '(('.
+		receiverBlock value.
+		aStream nextPutAll: ') value: { '.
+		argumentBlock value.
+		aStream nextPutAll: ' } value: nil)'.
+		^ self].
+	aStream nextPutAll: '(((___curPos___ := '; nextPutAll: aLine printString; nextPutAll: ') @env0:-> ('.
+	receiverBlock value.
+	aStream
+		nextPutAll: ')) @env0:value'; lf; tab;
+		nextPutAll: 'value: {'; lf; tab;
+		nextPutAll: '(('.
+	argumentBlock value.
+	aStream nextPutAll: ') @env0:-> (___curPos___ := '; nextPutAll: aLine printString;
+		nextPutAll: ')) @env0:key } value: nil)'
 
 ]
 
@@ -6118,30 +6360,27 @@ FunctionDefAst >> ___printReceiverRefusalOn___: aStream positional: posName kw: 
 
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___printWithPreEvaluatedDecoratorsOn___: aStream [
-	"Emit the def wrapped so that its decorator expressions are evaluated
-	FIRST, as CPython does:
+	"Emit a decorated module-level def that compiles to the module's method,
+	wrapped so that its decorator expressions are evaluated FIRST, as CPython
+	does:
 
 	    [:___grailPreDeco___ |
-	        alias := <the function>.
-	        alias := (___grailPreDeco___ @env0:at: 1) value: { alias } value: nil.
+	        <record the defaults>.
+	        self ___storeDecoratedDef___: #f value: ((___grailPreDeco___ @env0:at: 1)
+	            ___pyCallValue___: { <the function> } kw: nil).
 	    ] @env0:value: { <decorator 1 expr>. ... }.
 
-	The brace array is evaluated before the block runs, so ``alias.setter''
-	reads the property still bound to the name, and a default sees what a
-	decorator expression did; the def and its decorators then run as they
-	always do, each decorator taken from the array
+	The brace array is evaluated before the block runs, so a default sees what a
+	decorator expression did; each decorator is then taken from the array
 	(___preEvaluatedDecoratorIndexOf___:).  A block parameter because there
 	is no way to declare a temp at this point in the emit -- the trick
-	emitOrderedLocalDecoratorsOn: uses for a chain.  Only where the order is
-	observable (___needsPreEvaluatedDecorators___), and for every decorated
-	module-level def that compiles to the module's method: there the block
-	holds the whole def statement -- its defaults, the slot clear, and the
-	chain stored into the slot (printSmalltalkOn:'s module branch, #2943)."
+	emitOrderedLocalDecoratorsOn:decorators: uses for a chain.  A def in the
+	closure form needs none of this (___printDecoratedFunctionValueOn___:)."
 
 	| ctx previous applicable |
 	ctx := CallAst ___compileContext___.
 	previous := ctx at: #'grailPreDecoratedDef' otherwise: nil.
-	applicable := self ___preEvaluableDecorators___.
+	applicable := self applicableModuleDecorators.
 	aStream nextPutAll: '[:___grailPreDeco___ |'; lf.
 	ctx at: #'grailPreDecoratedDef' put: self.
 	[self printSmalltalkOn: aStream]
@@ -7780,45 +8019,12 @@ FunctionDefAst >> emitOrderedLocalDecoratorApplicationOn: aStream index: i count
 	"The nested application expression, reading the ALREADY-EVALUATED
 	decorators out of the block's array argument.  i is the 1-based index into
 	that array; 1 is the outermost decorator, which CPython applies LAST, so it
-	is the outermost call here.  At the base case emit the undecorated
-	function.  Each call is made at its decorator's line when that is known
-	(#1406), as printDecoratorCallOn:line:receiver:argument: lays it out."
+	is the outermost call here.  At the base is the function itself."
 
-	i > n ifTrue: [^ self emitOrderedLocalDecoratorBaseOn: aStream].
-	(lines at: i) ifNotNil: [:___line |
-		aStream nextPutAll: '(((___curPos___ := '; nextPutAll: ___line printString;
-			nextPutAll: ') @env0:-> (___grailDecoFns___ @env0:at: '; nextPutAll: i printString;
-			nextPutAll: ')) @env0:value'; lf; tab;
-			nextPutAll: 'value: {'; lf; tab;
-			nextPutAll: '(('.
-		self emitOrderedLocalDecoratorApplicationOn: aStream index: i + 1 count: n lines: lines.
-		aStream nextPutAll: ') @env0:-> (___curPos___ := '; nextPutAll: ___line printString;
-			nextPutAll: ')) @env0:key } value: nil)'.
-		^ self].
-	aStream
-		nextPutAll: '((___grailDecoFns___ @env0:at: ';
-		nextPutAll: i printString;
-		nextPutAll: ') value: { '.
-	self emitOrderedLocalDecoratorApplicationOn: aStream index: i + 1 count: n lines: lines.
-	aStream nextPutAll: ' } value: nil)'
-
-]
-
-{ #category : 'Grail-code generation' }
-FunctionDefAst >> emitOrderedLocalDecoratorBaseOn: aStream [
-	"The undecorated function at the base of the chain, read the same way the
-	one-decorator-at-a-time path reads it: a module-scope nested def has no
-	Smalltalk temp to name, so it comes back out of the module instance's
-	dynamic-instVar storage."
-
-	(self isModuleScopeNestedDefTarget)
-		ifTrue: [
-			aStream
-				nextPut: $(; nextPutAll: self ___moduleStoreReceiverExpr___;
-				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
-				nextPutAll: ''' ifAbsent: [nil])']
-		ifFalse: [aStream nextPutAll: self ___mangledName___]
+	i > n ifTrue: [^ self ___printFunctionValueOn___: aStream].
+	self ___printLocalDecoratorCallOn___: aStream line: (lines at: i)
+		receiver: [aStream nextPutAll: '___grailDecoFns___ @env0:at: '; nextPutAll: i printString]
+		argument: [self emitOrderedLocalDecoratorApplicationOn: aStream index: i + 1 count: n lines: lines]
 
 ]
 
@@ -7828,15 +8034,15 @@ FunctionDefAst >> emitOrderedLocalDecoratorsOn: aStream decorators: decoList [
 	def in CPython's order: evaluate every decorator EXPRESSION top-down, then
 	call the resulting decorators bottom-up.
 
-	Emitted as ONE statement, because splitting the phases needs somewhere to
+	Emitted as ONE expression, because splitting the phases needs somewhere to
 	keep the evaluated decorators and there is no way to declare a temp at this
 	point in the emit.  A block parameter is that somewhere:
 
-		foo := [:___grailDecoFns___ |
+		([:___grailDecoFns___ |
 			((___grailDecoFns___ @env0:at: 1) value: {
-				((___grailDecoFns___ @env0:at: 2) value: { foo } value: nil) }
+				((___grailDecoFns___ @env0:at: 2) value: { <the function> } value: nil) }
 					value: nil)
-		] @env0:value: { <deco 1 expr>. <deco 2 expr> }.
+		] @env0:value: { <deco 1 expr>. <deco 2 expr> })
 
 	The brace array is the point of the shape: its elements evaluate
 	left-to-right, in SOURCE order, and all of them before the block is
@@ -7850,19 +8056,7 @@ FunctionDefAst >> emitOrderedLocalDecoratorsOn: aStream decorators: decoList [
 	printDecoratorCallOn:line:receiver:argument: for the two stores."
 	lines := (1 to: n) collect: [:i |
 		self ___curPosStoreAvailable___ ifTrue: [self ___decoratorLineFor___: decoList index: i]].
-	aStream lf.
-	(self isModuleScopeNestedDefTarget)
-		ifTrue: [
-			aStream
-				nextPutAll: self ___moduleStoreReceiverExpr___;
-				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
-				nextPutAll: ''' put: ([']
-		ifFalse: [
-			aStream
-				nextPutAll: self ___mangledName___;
-				nextPutAll: ' := ['].
-	aStream nextPutAll: ':___grailDecoFns___ |'; lf.
+	aStream nextPutAll: '([:___grailDecoFns___ |'; lf.
 	self emitOrderedLocalDecoratorApplicationOn: aStream index: 1 count: n lines: lines.
 	aStream nextPutAll: '] @env0:value: { '.
 	1 to: n do: [:i |
@@ -7875,10 +8069,7 @@ FunctionDefAst >> emitOrderedLocalDecoratorsOn: aStream decorators: decoList [
 					nextPutAll: ') @env0:-> ('.
 				self printDecoratorReceiverOn: aStream deco: (decoList at: i).
 				aStream nextPutAll: ')) @env0:value']].
-	aStream nextPutAll: ' }'.
-	(self isModuleScopeNestedDefTarget)
-		ifTrue: [aStream nextPutAll: ').']
-		ifFalse: [aStream nextPutAll: '.']
+	aStream nextPutAll: ' })'
 
 ]
 
@@ -10045,16 +10236,14 @@ FunctionDefAst >> printDecoratorChainOn: aStream decorators: decoList index: i [
 	"Recursively emit the nested decorator-application expression
 	A(B(...(f)...)) as ``(decoRecv ___pyCallValue___: { <inner> } kw: nil)''.
 	index i is the 1-based position in decoList (1 = outermost decorator);
-	at the base case (i past the end) emit the original function read as
-	a BoundMethod from the module instance."
+	at the base case (i past the end) emit the function the def compiled to
+	(module >> ___undecoratedDef___:), whatever its name is bound to."
 
-	| modName |
 	i > decoList size ifTrue: [
-		modName := CallAst moduleClassBeingCompiled name.
 		aStream
 			nextPutAll: '((';
 			nextPutAll: CallAst ___moduleInstanceSource___;
-			nextPutAll: ') @env1:___moduleAttrLoad___: #''';
+			nextPutAll: ') @env0:___undecoratedDef___: #''';
 			nextPutAll: name;
 			nextPutAll: ''')'.
 		^ self].
@@ -10478,10 +10667,10 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 	route a bare call to the fast self-send of the undecorated method), and
 	through module >> ___storeDecoratedDef___:value:, so that another
 	module's direct send ``mod f: x'' calls it too (#2870).
-	The original function is read ONCE as a BoundMethod (the innermost
-	base of the chain) via ___moduleAttrLoad___:, and the decorators
-	nest around it — so a chain threads correctly even when an inner
-	decorator returns a fresh wrapper rather than the original.
+	The original function is the innermost base of the chain
+	(module >> ___undecoratedDef___:), and the decorators nest around it —
+	so a chain threads correctly even when an inner decorator returns a
+	fresh wrapper rather than the original.
 
 	A decorator that raises propagates, as in CPython: the module stops at
 	that def.  It used to be applied inside ``on: AbstractException do:'',
@@ -10778,8 +10967,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 	assignment so the instVar holds a callable reference for first-class use
 	(e.g. `f = add; f(1, 2)`). Nested defs still use the block form."
 
-	| fixedCount paramNames savedReturnMode savedFunction savedScopeDepth moduleDecorators
-	  poCount regCount kwoCount hasKwonly hasPosDefaults needsOuterBlock |
+	| moduleDecorators |
 	"A ``def'' inside a class-body try/for/while/with.  The value form below
 	emits ``<name> := ...'', which needs a declared temp AND a home on the
 	class -- neither exists in ClassDefAst's class-build code, so without this
@@ -10814,11 +11002,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		"A DECORATED one evaluates its decorator expressions first, as CPython
 		does, and runs the rest of the statement inside the wrapper that holds
 		them (___printWithPreEvaluatedDecoratorsOn___:, which emits this branch
-		again).  The rest clears the slot before the chain reads the base
-		through it, so a decorator evaluated afterwards read the NEW function
-		under the def's name -- ``@k.wrap def k'' found no ``wrap'' (#2943), and
-		a decorator factory that calls the previous ``k'' called the new one --
-		and the defaults ran before the decorators (#2933)."
+		again): the defaults used to run before the decorators (#2933)."
 		(self applicableModuleDecorators notEmpty
 			and: [(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) ~~ self])
 				ifTrue: [^ self ___printWithPreEvaluatedDecoratorsOn___: aStream].
@@ -10849,22 +11033,20 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		"...and its default VALUES, for __defaults__ / __kwdefaults__ and the
 		signature -- see ___emitModuleDefaultsBlockOn___:."
 		self ___emitModuleDefaultsBlockOn___: aStream.
-		"Clear a slot an earlier statement stored, for a decorated def as well:
-		its chain reads the base through the slot, so the real
-		``@pass_context def sync_do_map'' after two @overload stubs wrapped the
-		previous stub's _overload_dummy instead of its own method (jinja2's
-		|map filter).
-
-		A DECORATED def clears it whatever stored it, because the PREVIOUS body
-		can have: a module rebuilt into its committed instance (a source edit or
-		an install: docs/Persistent_Modules_and_Classes.md D2, D7) still holds
-		that body's decorated value there, and the chain then wrapped the old
-		wrapper, whose closure held the previous body's function and globals --
-		typing's ``@_tp_cache'' looked its function up in a ``_caches'' the new
-		body had replaced, and every generic subscript raised KeyError.  An
-		undecorated def keeps the narrower rule: clearing for every one was
-		tried and reverted (___rebindsAnEarlierModuleBinding___)."
-		(self applicableModuleDecorators notEmpty or: [self ___rebindsAnEarlierModuleBinding___])
+		"A DECORATED def binds its name once, to what the decorators answered.
+		The slot keeps what it holds until then -- an earlier value, or the
+		marker that says the name is not bound yet -- so a decorator sees what
+		CPython's does (#3788).  The function they are given does not come from
+		the slot (module >> ___undecoratedDef___:), so neither an earlier
+		statement's value nor one a previous body left in a committed module is
+		what they wrap."
+		moduleDecorators := self applicableModuleDecorators.
+		moduleDecorators isEmpty ifFalse: [
+			^ self printModuleDecoratorsOn: aStream decorators: moduleDecorators].
+		"An undecorated one clears a slot an earlier statement stored.  Clearing
+		it for every def was tried and reverted
+		(___rebindsAnEarlierModuleBinding___)."
+		self ___rebindsAnEarlierModuleBinding___
 			ifTrue: [
 				aStream
 					lf;
@@ -10881,39 +11063,14 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 					nextPutAll: 'self @env0:___bindModuleDef___: #''';
 					nextPutAll: name;
 					nextPutAll: '''.'].
-		moduleDecorators := self applicableModuleDecorators.
-		moduleDecorators isEmpty ifTrue: [^self].
-		self printModuleDecoratorsOn: aStream decorators: moduleDecorators.
 		^self
 	].
 
-	"A decorator that READS THIS DEF'S OWN NAME -- ``@alias.setter'' after
-	``@property def alias'' -- must be evaluated before the def rebinds the
-	name.  See ___printWithPreEvaluatedDecoratorsOn___:."
-	self ___needsPreEvaluatedDecorators___ ifTrue: [
-		^ self ___printWithPreEvaluatedDecoratorsOn___: aStream].
 	"``nonlocal f; def f(): ...'' in a method of a function-local class: the
 	function's f, through the class's setter cell (#2332).  See
 	___printClassCellBoundDefOn___:."
 	self ___bindsThroughClassCell___ ifTrue: [
 		^ self ___printClassCellBoundDefOn___: aStream].
-	"Block params are renamed to underscored sentinels so a user
-	parameter named ``positional`` or ``kwargs`` (Jinja2's
-	``optimizeconst`` wraps ``def new_func(self, node, frame,
-	**kwargs):``) doesn't collide with the dispatch temps —
-	Smalltalk rejects a block where the same name appears as both
-	a parameter and a declared temp.  The dispatch code below
-	(printPositionalUnpackingOn: + the *vararg / **kwarg bindings)
-	is rerouted to the sentinel names to match.
-
-	Defaults are pre-evaluated in the OUTER scope (wrapped in a
-	zero-arg outer block invoked immediately with ``value``) so a
-	default expression that references its own parameter name —
-	jinja2's ``def root(context, missing=missing):`` — sees the
-	enclosing module binding rather than the (nil) inner temp.
-	Python's semantics evaluate defaults at def-time in the
-	enclosing scope; matching that here is the only way ``X=X``
-	default-capture works without raising UnboundLocalError."
 	"Phase A: nested-def assignment target (inside an `if`/`for`/etc.
 	at module scope) needs to route through dynamicInstVarAt:put: when
 	the parser declared the name in module body variables.  Without
@@ -10932,499 +11089,10 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 			nextPutAll: self ___mangledName___;
 			nextPutAll: ' := '
 	].
-	"A def-time outer wrapper block (run immediately via ``] value'') is needed
-	when there are positional defaults (evaluated once, in the enclosing scope)
-	OR keyword-only parameters (whose mutable ___kwdefaults___ cell must also be
-	built once at def-time and captured by the inner block)."
-	hasPosDefaults := args notNil and: [args defaults notNil and: [args defaults notEmpty]].
-	hasKwonly := args notNil and: [args kwonlyargs notNil and: [args kwonlyargs notEmpty]].
-	needsOuterBlock := hasPosDefaults or: [hasKwonly].
-	"Open the paren that ``) @env0:shallowCopy'' (or, for a keyword-only def, the
-	wrapper's own ``] value)'') closes once the block is built -- see the comment
-	there for why the def's value must be a copy."
-	aStream nextPut: $(.
-	"Emit a def-time default-capture outer block when there are defaults or
-	keyword-only params.  The outer block runs immediately (``] value``) and
-	returns the inner function block; defaults that reference the enclosing
-	scope (jinja2's ``missing=missing``) resolve there at def-time instead of
-	failing in the inner block where the same name is the local being bound."
-	needsOuterBlock ifTrue: [
-		| numDefaults firstWithDefault positionals |
-		"``defaults'' covers the POSITIONAL-ONLY params and the regular ones
-		together -- CPython's arguments node applies it to
-		``posonlyargs , args'' as one sequence -- so the name each default
-		belongs to has to be looked up in that combined list.  Indexing
-		``args args'' alone made the arithmetic go off the front of it for any
-		def whose defaults reach back into the posonly section: ``def f(a=1, /,
-		b=2)'' has 2 defaults over 1 regular arg, so firstWithDefault was 0 and
-		codegen died with a raw OffsetError (2003 objErrBadOffsetIncomplete,
-		max:1 actual:0) -- an uncatchable Smalltalk error during compilation, so
-		the whole module failed to import rather than one def failing.  That is
-		both of test_call's and test_positional_only_arg's IMPORTERRORs."
-		positionals := (args posonlyargs ifNil: [#()]) , (args args ifNil: [#()]).
-		numDefaults := hasPosDefaults ifTrue: [args defaults size] ifFalse: [0].
-		firstWithDefault := positionals size - numDefaults + 1.
-		aStream nextPut: $[; lf; nextPutAll: '| '.
-		1 to: numDefaults do: [:i |
-			aStream
-				nextPutAll: '___default_';
-				nextPutAll: (self transportParamName: (positionals at: firstWithDefault + i - 1) name);
-				nextPutAll: '___ '].
-		hasKwonly ifTrue: [aStream nextPutAll: '___kwdefaults___ '].
-		aStream nextPutAll: '|'; lf.
-		1 to: numDefaults do: [:i |
-			| pname |
-			"THE TRANSPORT NAME, not the Python one.  printPositionalUnpackingOn:
-			is handed transported names and spells the read as
-			``___default_<transported>___'', so declaring the temp under the
-			Python name left the two disagreeing -- invisibly, because the two
-			are the SAME string for every name that is not a Smalltalk reserved
-			word.  ``def handler(x, self=self)'' declared ___default_self___ and
-			read ___default__self___, and the whole method then failed to
-			compile."
-			pname := self transportParamName: (positionals at: firstWithDefault + i - 1) name.
-			aStream nextPutAll: '___default_'; nextPutAll: pname; nextPutAll: '___ := '.
-			(args defaults at: i) printSmalltalkOn: aStream.
-			aStream nextPut: $.; lf].
-		hasKwonly ifTrue: [self emitKwDefaultsCellInitOn: aStream].
-	].
-	"For a keyword-only def, the inner block gets its OWN paren so shallowCopy +
-	the ___kwdefaults___ stamp apply to it INSIDE the wrapper (where the cell is
-	in scope); other defs let the outer paren above serve."
-	hasKwonly ifTrue: [aStream nextPut: $(].
-	aStream
-		nextPutAll: '[:___positional___ :___kwargs___ |';
-		lf;
-		increaseIndent.
-	"Collect every name we need as a block temp: fixed positionals,
-	*vararg, **kwarg, AND every variable declared in the body.  The
-	body's BlockAst now includes parameter names (added by
-	PythonParser>>parseFunctionDefWithDecorators), so we must declare
-	all locals here in a single `| ... |` pane and emit the body's
-	statements without re-declaring temps.
-
-	Reserved-name params (``self'', ``super'', ``nil'', ``true'',
-	``false'', ``thisContext'') are transported as ``_<name>'' — the
-	Smalltalk pseudo-variables can't be declared as temps or used as
-	assignment targets.  Body references to the Python name resolve
-	to the transport identifier via NameAst's reserved-param rename."
-	"Combined positional sequence: posonlyargs come before args (the
-	regular positional params).  Both feed the same ___positional___
-	unpacking below — Python's ``/'' is a parse-time marker, not a
-	runtime dispatch boundary."
-	fixedCount := args posonlyargs size + args args size.
-	paramNames := OrderedCollection new.
-	args posonlyargs do: [:arg | paramNames add: (self transportParamName: arg name)].
-	args args do: [:arg | paramNames add: (self transportParamName: arg name)].
-	args vararg ifNotNil: [paramNames add: (self transportParamName: args vararg name)].
-	args kwarg ifNotNil: [paramNames add: (self transportParamName: args kwarg name)].
-	"Merge bodyVars while preserving uniqueness.  Reserved-name body
-	locals (``self = cls(**initkwargs)'' in django's View.as_view
-	inner function) are declared via their ``_<name>'' transport —
-	NameAst's reserved-name rename points every read and write at
-	that temp; the pseudo-variable itself can't be declared."
-	body sortedVariables do: [:n |
-		((paramNames includes: n)
-			or: [paramNames includes: (self transportParamName: n)])
-			ifFalse: [paramNames add: (self transportParamName: n)].
-	].
-	"Traceback: every function carries a ___curPos___ temp holding its current
-	execution position (set by ___emitCurPosBefore: before each statement)."
-	paramNames add: '___curPos___'.
-	paramNames isEmpty ifFalse: [
-		aStream nextPutAll: '| '.
-		paramNames do: [:n | aStream nextPutAll: n; space].
-		aStream nextPut: $|; lf.
-	].
-	"Bind fixed positionals (with default fallback) — closure path
-	uses the underscored sentinels declared as block params.  Pass
-	transported param names so reserved-name params resolve to the
-	``_<name>'' temp the body actually references."
-	self
-		printPositionalUnpackingOn: aStream
-		paramNames: ((args posonlyargs, args args)
-			collect: [:a | self transportParamName: a name])
-		positionalName: '___positional___'
-		kwargsName: '___kwargs___'.
-	"Bind *vararg to the tail of positional, wrapped as a tuple. When
-	the call passed exactly the fixed args, the tail is empty."
-	args vararg ifNotNil: [
-		aStream
-			nextPutAll: (self transportParamName: args vararg name);
-			nextPutAll: ' := ___tuple___ perform: #withAll: env: 0 withArguments: { ___positional___ @env0:copyFrom: ';
-			print: fixedCount + 1;
-			nextPutAll: ' to: ___positional___ @env0:size }.';
-			lf.
-	].
-	"Bind **kwarg to the keyword dict (or an empty dict if nil was passed).
-	When the def also has keyword-only or regular named params, COPY first and
-	drop those names so they bind to their own parameters, not into **kwargs
-	(mirrors the module-method path); with neither, the plain alias is kept
-	unchanged.
-
-	The regular named params used to be missing here, although the method path
-	has dropped them since twilio: a NESTED ``def f(tag=None, **kw)'' called as
-	``f(tag=1)'' bound tag AND left it in kw.  A class-body def under ``if'' is
-	emitted in this closure form too, so ``__init_subclass__(cls, tag=None,
-	**kw)'' there passed tag on to ``super().__init_subclass__(**kw)''.
-	Positional-only names stay, as on the method path: a keyword spelled like
-	one legitimately lands in **kwargs."
-	args kwarg ifNotNil: [
-		(hasKwonly or: [args args notEmpty])
-			ifTrue: [
-				aStream
-					nextPutAll: (self transportParamName: args kwarg name);
-					nextPutAll: ' := (___kwargs___ ifNil: [(PyDict perform: #new env: 0)]) @env0:copy.';
-					lf.
-				((args kwonlyargs ifNil: [#()]) , args args) do: [:each |
-					aStream
-						nextPutAll: (self transportParamName: args kwarg name);
-						nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
-						nextPutAll: ''' ifAbsent: []. '; lf]]
-			ifFalse: [
-				aStream
-					nextPutAll: (self transportParamName: args kwarg name);
-					nextPutAll: ' := ___kwargs___ ifNil: [(PyDict perform: #new env: 0)].';
-					lf].
-	].
-	"Bind keyword-only params (previously left UNBOUND in the closure form --
-	a nested ``def f(*, k): ...'' raised UnboundLocalError on any use of k)."
-	hasKwonly ifTrue: [self emitKeywordOnlyBindingOn: aStream].
-	"Generator functions wrap the entire body in ``PythonGenerator
-	@env1:withBlock: [:___gen___ | ... ]`` so a call returns a lazy
-	generator instead of running the body to completion.  Matches
-	the module-method path's ``printBodyOn:``; without this, a
-	closure-form ``def gen(): yield x`` would emit ``___gen___
-	___yield___:`` references with no surrounding declaration —
-	compile error ``undefined symbol ___gen___``.  Eval and exec
-	paths both flow through this closure form."
-	self ___wrapsBody___ ifTrue: [
-		aStream nextPutAll: self ___lazyWrapperClass___ , ' @env1:withBlock: [:___gen___ |'; lf.
-	].
-	aStream
-		nextPutAll: '[';
-		lf;
-		increaseIndent.
-	aStream
-		nextPutAll: '[';
-		lf;
-		increaseIndent.
-	"Iterate body statements directly so BlockAst doesn't re-declare temps
-	(parameters are now in body.variables via the parser change, and the
-	outer `| ... |` above already declares them).
-
-	Force #exception return-emit mode here: this body is a Smalltalk
-	*block*, not a method.  A ``^'' inside would do a non-local return
-	out of the enclosing Smalltalk method (the wrong frame from
-	Python's standpoint — Python's ``return'' should only exit this
-	nested function, not its containing scope).  The surrounding
-	``[...] on: PythonReturn do: [...]'' handler catches PythonReturn
-	and yields the value as the block's result, which is what the
-	caller of the nested function sees."
-	savedReturnMode := CallAst returnEmitMode.
-	savedFunction := CallAst functionBeingCompiled.
-	"...and onto the LEXICAL SCOPE STACK, beside functionBeingCompiled and for
-	the same window: a def or class written inside this body reads its own
-	__qualname__ off the stack, and the single slot cannot spell a chain."
-	savedScopeDepth := CallAst ___pushScope___: self kind: #function name: name.
-	[
-		CallAst returnEmitMode: #exception.
-		"Expose this def as the current function scope for the body
-		emit — the locals() rewrite reads it (same save/restore as
-		printBodyOn:, which this closure path bypasses)."
-		CallAst functionBeingCompiled: self.
-		self ___wrapsBody___ ifTrue: [self ___printParameterCaptureOn___: aStream].
-		(self ___reachableStatements___: body body) do: [:stmt |
-			self ___emitCurPosBefore: stmt on: aStream.
-			stmt printSmalltalkOn: aStream.
-			aStream lf].
-	] ensure: [
-		CallAst returnEmitMode: savedReturnMode.
-		CallAst functionBeingCompiled: savedFunction.
-		CallAst ___restoreScopeDepth___: savedScopeDepth].
-	aStream
-		decreaseIndent;
-		nextPutAll: '] @env0:value.';
-		lf.
-	"Implicit fall-off return value is Python ``None``. Explicit ``return``
-	signals PythonReturn (caught by the outer handler) and bypasses this."
-	aStream nextPutAll: 'None.'; lf.
-	aStream
-		decreaseIndent;
-		nextPutAll: '] @env0:on: PythonReturn do: [:___ex___ | ___ex___ @env0:returnValue]';
-		lf.
-	"nested: true names the closure form, whose def-time ___pyCode___:
-	cascade a few lines below stamps the def's own __code__."
-	self ___wrapsBody___ ifTrue: [
-		self ___emitLazyWrapperTailOn___: aStream nested: true.
-	].
-	aStream nextPutAll: '.'; lf.
-	aStream decreaseIndent; nextPutAll: ']'.
-	"Close the default-pre-eval outer block if any.  When defaults exist,
-	``name := [ ___default_X___ := X. [inner] ] value`` — the outer block
-	evaluates immediately to capture defaults at def-time, returning the inner
-	block as the actual callable.  With no defaults (and no keyword-only params)
-	the outer wrapper is the inner block directly.
-
-	A keyword-only def closes DIFFERENTLY: its inner block got its own paren, so
-	close it here, shallowCopy it, and stamp the ___kwdefaults___ cell -- all
-	still INSIDE the wrapper, the only place the cell temp is in scope -- then
-	close+eval the wrapper and the outer value paren.  The def-site stamps below
-	then cascade onto the block the wrapper returns."
-	hasKwonly ifTrue: [
-		aStream nextPutAll: ') @env0:shallowCopy @env0:___pyKwDefaults___: ___kwdefaults___'; lf.
-		aStream nextPutAll: '] @env0:value)'.
-	] ifFalse: [
-		hasPosDefaults ifTrue: [aStream nextPutAll: '] @env0:value'].
-	].
-	"Every execution of a ``def'' must yield a DISTINCT function object -- that
-	is what CPython does, and Python code depends on it.  GemStone reuses a
-	CLEAN block (one referencing no self, instance variable, enclosing temp or
-	thisContext) as a compile-time literal, so a nested def whose body captures
-	nothing answers the SAME ExecBlock on every execution, and everything keyed
-	on that object -- user attributes, a __doc__ or __name__ written by
-	functools.update_wrapper, the memoized __annotations__ -- is shared across
-	invocations:
-
-		def run_once(tag):
-			def inner(x): pass
-			seen = getattr(inner, 'stamp', 'ABSENT')
-			inner.stamp = tag
-			return seen
-		# CPython: ('ABSENT', 'ABSENT').  Shared block: ('ABSENT', 'first').
-
-	The copy is taken HERE, before the stamps below, so the stamps address the
-	object the def's name will actually be bound to.  Taking it afterwards (as
-	the last cascade message) also defeats the sharing, but then every stamp
-	writes against the original -- which works only for the DEF-SITE stamps,
-	keyed by ``method'', and silently loses any PER-OBJECT one.  ``__annotate__''
-	is per-object (it closes over the enclosing scope, so it is NOT the same
-	function for every execution of the def), and stamping it on the original
-	left every annotated def reporting ``{}''.
-
-	shallowCopy preserves ``method'' -- so the def-site slots still resolve to
-	one shared entry, which is correct because those values are identical for
-	every execution -- and preserves the captured home context, so closures and
-	shared mutable enclosing temps behave unchanged.
-
-	Why a copy rather than forcing the block to be non-clean: both defeat the
-	sharing, but a marker that makes the block non-clean must be a USED
-	reference (the compiler eliminates a discarded one) and therefore executes
-	on every invocation, measured at +2ns per CALL.  The copy costs ~10ns once
-	per def execution and nothing per call."
-	"For a keyword-only def the ``) shallowCopy'' already happened INSIDE the
-	wrapper (with the ___kwdefaults___ stamp); here we only close the plain
-	cases."
-	hasKwonly ifFalse: [aStream nextPutAll: ') @env0:shallowCopy'].
-	"Stamp the closure's ``__name__'' from the def's lexical name so
-	``func.__name__'' answers 'name', not the ``<closure>'' placeholder.
-	``___pyNamed___:'' returns self, so it sits transparently in front of
-	the assignment / decorator pipeline.  flask's ``@app.route'' reads
-	``view_func.__name__'' to key ``view_functions'' and the rule
-	endpoint; without a real name the lookup KeyErrors."
-	"Stamp __name__ (always), plus __annotations__ when the def carries
-	annotations and __doc__ when it opens with a docstring -- as ONE
-	keyword send, because two chained keyword sends would parse as a
-	single combined selector.  The four shapes are
-	``___pyNamed___:''/``:annotations:''/``:doc:''/``:annotations:doc:'',
-	each defined on ExecBlock.  All stamps return self, so this composes
-	transparently in the ``name := <block>'' assignment / decorator
-	pipeline.  The annotate FUNCTION is built HERE, in the enclosing
-	scope, so it captures that scope -- but it is not called until
-	``__annotations__'' is read (PEP 649)."
-	aStream nextPutAll: ' @env0:___pyNamed___: '''; nextPutAll: self ___pythonName___; nextPutAll: ''''.
-	self hasAnnotations ifTrue: [
-		aStream nextPutAll: ' annotate: '.
-		self emitAnnotateBlockOn: aStream].
-	"NO DOCSTRING AT optimize >= 2.  ``python -OO'' strips them, and
-	compile(..., optimize=2) is the same request one compile at a time --
-	test_compile reads ``f.__doc__'' back at each level and expects None only
-	at 2."
-	(self ___docString___ notNil and: [self ___grailOptimizeLevel___ < 2])
-		ifTrue: [
-			aStream nextPutAll: ' doc: '.
-			self emitStringLiteral: self ___docString___ on: aStream].
-		"Stamp func.__code__ (a PyCode) at def-time -- a CASCADE onto the same
-		block receiver as ___pyNamed___ (chaining another keyword send would
-		instead form one combined selector).  ___pyCode___: returns self, so the
-		cascade value stays the block.  co_firstlineno (the def line) drives
-		tracebacks; the three parameter counts (co_argcount / co_posonlyargcount
-		/ co_kwonlyargcount) are what introspection reads -- co_argcount counts
-		posonly+regular positional params (self/cls included, as in CPython),
-		co_kwonlyargcount the keyword-only ones."
-		poCount := args isNil ifTrue: [0] ifFalse: [(args posonlyargs ifNil: [#()]) size].
-		regCount := args isNil ifTrue: [0] ifFalse: [(args args ifNil: [#()]) size].
-		kwoCount := args isNil ifTrue: [0] ifFalse: [(args kwonlyargs ifNil: [#()]) size].
-		"__qualname__ when this def is nested inside something.  A CASCADE, like
-		___pyCode___: below and for the same reason: emitted as another keyword
-		part of ``___pyNamed___:'' it would swallow the following ``annotate:'' /
-		``doc:'' into one combined selector that does not exist -- which turned 22
-		tests into uncatchable Smalltalk errors when tried that way."
-		self ___emitQualnameOn___: aStream name: name.
-		"PEP 695 type parameters, when the def declares any.  A CASCADE, for the
-		same reason as the qualname beside it."
-		(type_params notNil and: [type_params notEmpty]) ifTrue: [
-			aStream nextPutAll: '; @env0:___pyTypeParams___: #('.
-			type_params do: [:n |
-				aStream nextPutAll: ''''; nextPutAll: n asString; nextPutAll: ''' '].
-			aStream nextPutAll: ')'].
-		aStream
-			nextPutAll: '; @env0:___pyCode___: '.
-		self emitCodeExtrasOpenOn: aStream.
-		"co_qualname as well as co_name: the qualified name the stamp above
-		gives __qualname__, not the bare name it used to be (#2329)."
-		aStream
-			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: self ___pythonName___;
-			nextPutAll: ''' qualname: '''; nextPutAll: (self ___qualifiedNameFor___: name);
-			nextPutAll: ''' filename: '.
-		self emitSourceFilenameLiteralOn: aStream.
-		aStream
-			nextPutAll: ' firstlineno: '; nextPutAll: self beginLine printString;
-			nextPutAll: ' argcount: '; nextPutAll: (poCount + regCount) printString;
-			nextPutAll: ' posonlyargcount: '; nextPutAll: poCount printString;
-			nextPutAll: ' kwonlyargcount: '; nextPutAll: kwoCount printString;
-			nextPutAll: ')'.
-		self emitCodeExtrasOn: aStream.
-		"Stamp the def-time PARAMETER SPEC, another cascade onto the same
-		receiver.  This is what makes inspect.signature real: Grail has no code
-		object to introspect, so the compiler records the parameter names, kinds
-		and default SOURCE TEXT it already has.  Only emitted for a def that has
-		parameters -- a niladic def needs no spec, and signature() renders ``()''
-		for one either way."
-		self hasSignatureSpec ifTrue: [
-			aStream nextPutAll: '; @env0:___pySig___: '.
-			self emitSignatureSpecOn: aStream].
-		"Stamp func.__closure__ -- one PyCell per FREE VARIABLE, cascaded onto
-		the same block receiver.  Each cell carries the reader/writer block pair
-		for that variable, so it reads and writes the enclosing scope's LIVE
-		binding (Smalltalk blocks capture by reference) rather than a snapshot;
-		the ___cell_<name>___ / ___cellSetter_<name>___ pair ClassDefAst emits
-		for class-method capture works the same way.
-		Only emitted when the def actually closes over something -- CPython's
-		__closure__ is None otherwise, which the accessor answers when no stamp
-		is present, so a niladic-capture def pays nothing."
-		self emitClosureCellsOn: aStream.
-	"Phase A: close the dynamicInstVarAt:put: paren opened above when
-	this is a module-scope nested def; otherwise just emit the
-	statement-terminating period."
+	self ___printDecoratedFunctionValueOn___: aStream.
 	(self isModuleScopeNestedDefTarget)
 		ifTrue: [aStream nextPutAll: ').']
-		ifFalse: [aStream nextPutAll: '.'].
-	"Apply decorators bottom-up.  ``@A @B def f: ...`` rebinds f to
-	``A(B(f))`` — the decorator nearest the def (B) runs first, so
-	iterate in reverse.  Skip Symbol entries that are class-body
-	special markers -- but ONLY when the parser actually re-classed this node,
-	which is what handles them.
-
-	It re-classes under ``classNesting > 0'', and it zeroes classNesting while
-	parsing a body, so a def nested inside a FUNCTION is left a plain
-	FunctionDefAst and nothing has handled its ``@classmethod'' at all.  Skipping
-	it there silently DROPPED the decorator and left a plain function: that is why
-	functools' test_callable_register -- whose class and registrations live inside
-	the test METHOD -- registered a plain function with singledispatch, which was
-	then called without its class.
-
-	A def inside an ``if'' in a class BODY is the other case: classNesting is
-	still positive there, so it WAS re-classed, and applying the decorator again
-	double-wraps it (six ClassBodyConditionalTestCase errors when this
-	distinction was missing).  ___decoratorRealisedByReclass___: tells the two
-	apart, per decorator."
-	decorator_list isNil ifFalse: [ | applicable |
-		"CPython evaluates every decorator EXPRESSION top-down and only then
-		APPLIES the resulting decorators, bottom-up.  test_decorators
-		test_eval_order pins the exact interleaving:
-		makedec1/makedec2/makedec3 then calldec3/calldec2/calldec1.
-
-		The per-decorator emit below fuses the two phases -- it evaluates AND
-		applies each decorator before looking at the next, giving
-		makedec3/calldec3/makedec2/calldec2/... instead.  With a single decorator
-		the two orders coincide, so only a CHAIN needs the split emit; the
-		module-scope path (printModuleDecoratorsOn:) already nests its chain into
-		one expression and was never affected."
-		applicable := decorator_list reject: [:deco |
-			self ___decoratorRealisedByReclass___: deco].
-		applicable size > 1 ifTrue: [
-			self emitOrderedLocalDecoratorsOn: aStream decorators: applicable.
-			^ self].
-		applicable reverseDo: [:deco |
-			(self ___decoratorRealisedByReclass___: deco) not ifTrue: [
-				"At the decorator's own line (#1406): this is a statement, so
-				one store before it covers both making and calling it."
-				(self ___curPosStoreAvailable___ ifTrue: [self ___decoratorLineFor___: applicable index: 1]) ifNotNil: [:___line |
-					aStream lf; nextPutAll: '___curPos___ := '; nextPutAll: ___line printString;
-						nextPutAll: '.'].
-				"Phase A: decorator re-bind uses dynamicInstVarAt:put: when
-				the target name is module-scope (parser-declared in module
-				body and not shadowed by an enclosing function)."
-				(self isModuleScopeNestedDefTarget) ifTrue: [
-					aStream
-						lf;
-						nextPutAll: self ___moduleStoreReceiverExpr___;
-			nextPutAll: ' @env0:dynamicInstVarAt: #''';
-						nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
-						nextPutAll: ''' put: ('
-				] ifFalse: [
-					aStream
-						lf;
-						nextPutAll: self ___mangledName___;
-						nextPutAll: ' := '
-				].
-				(self ___preEvaluatedDecoratorIndexOf___: deco) ifNotNil: [:___i |
-					aStream nextPutAll: '(___grailPreDeco___ @env0:at: '; print: ___i; nextPutAll: ')']
-				ifNil: [
-				(deco isKindOf: Symbol)
-					ifTrue: [
-						"Phase A: a Symbol decorator (parser stored the bare
-						name as a Symbol rather than a NameAst) that names a
-						module-scope global needs to read through the module
-						instance's dynamic-instVar storage — bare emit would
-						compile-fail with ``undefined symbol''.  Route via
-						``___moduleAttrLoad___:'' so top-level defs lazy-wrap
-						as BoundMethods (the typical decorator case).
-
-						A name the class body binds, on a def the class body
-						builds as a value, is read from the class namespace
-						first (#2350): printDecoratorReceiverOn:deco:, which a
-						chain of decorators (emitOrderedLocalDecoratorsOn:)
-						already reaches."
-						((self ___readsDecoratorFromClassBody___: deco)
-							or: [self ___readsDecoratorThroughProbe___: deco])
-							ifTrue: [self printDecoratorReceiverOn: aStream deco: deco]
-							ifFalse: [
-						(self ___decoratorNameIsModuleGlobal___: deco)
-							ifTrue: [
-								aStream
-									nextPutAll: '((';
-									nextPutAll: CallAst ___moduleInstanceSource___;
-									nextPutAll: ') @env1:___moduleAttrLoad___: #''';
-									nextPutAll: (NameAst ___bindingKeyFor___: deco);
-									nextPutAll: ''')'
-							]
-							ifFalse: [self ___printDecoratorNameOn___: aStream name: deco]]
-					]
-					ifFalse: [deco printSmalltalkWithParenthesisOn: aStream]].
-				"Phase A: when the target is module-scope, the value-block
-				arg ``{ name }'' reads the just-defined function through
-				dynamicInstVarAt: (no Smalltalk temp exists), and the
-				trailing ``)'' closes the dynamicInstVarAt:put: paren
-				opened above.  Function-local targets keep the bare
-				``{ name }'' form."
-				(self isModuleScopeNestedDefTarget) ifTrue: [
-					aStream
-						nextPutAll: ' value: { (';
-						nextPutAll: self ___moduleStoreReceiverExpr___;
-						nextPutAll: ' @env0:dynamicInstVarAt: #''';
-						nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
-						nextPutAll: ''' ifAbsent: [nil]) } value: nil).'
-				] ifFalse: [
-					aStream
-						nextPutAll: ' value: { ';
-						nextPutAll: self ___mangledName___;
-						nextPutAll: ' } value: nil.'
-				].
-			].
-		].
-	].
+		ifFalse: [aStream nextPutAll: '.']
 
 ]
 
