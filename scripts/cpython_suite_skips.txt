@@ -184,6 +184,17 @@ test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionE
 # Landing __reduce__ does NOT unskip this test: the first bullet still holds.
 test.test_iter|TestCase.test_reduce_mutating_builtins_iter|CPython C-internal (gh-101765): needs a builtins.__dict__ lookup INSIDE __reduce__ to fire a planted non-string key's __eq__; Grail resolves builtins by dispatch (measured: iter is not builtins.iter) and cannot key a namespace dict by a non-string
 
+# --- test_raise --------------------------------------------------------------
+# test_attrs: `tb.tb_frame is sys._getframe()'.  CPython has one frame object for
+# each running call.  Grail builds a frame from the VM's stack each time one is
+# asked for, so two requests answer two objects.  The test's other assertions are
+# checked by tests/python/traceback_object.py.
+# test_3611: an object deleted in an except clause has to be finalized by
+# gc.collect(), but a local that was alive when the exception was raised stays
+# alive until the exception is gone (#3309).
+test.test_raise|TestTracebackType.test_attrs|asserts that tb.tb_frame is sys._getframe(), one frame object per running call; Grail builds a new one from the VM stack for each request; the other assertions are checked by tests/python/traceback_object.py
+test.test_raise|TestContext.test_3611|needs an object deleted inside an except clause to be finalized by gc.collect(); in Grail it stays alive until the exception is gone (#3309)
+
 # --- test_enum: _simple_enum / _test_simple_enum (CPython-internal helpers) ---
 # This test exercises two UNDERSCORE-prefixed, CPython-internal enum helpers:
 # _simple_enum(etype) -- a metaclass-free fast-path decorator that builds an
@@ -242,6 +253,19 @@ test.test_pickletools|OptimizedPickleTests.test_long|a 1,000,064-bit integer (``
 # The VM's own probe: 130143 bits builds, 130144 raises error 2503.
 test.test_long|LongTest.test_bit_count|its last case is 2**1234567; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; every smaller case passes
 test.test_long|LongTest.test_karatsuba|its largest operands are 210,000 bits; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; every smaller case passes
+# test_int crosses it in four tests, three of them run for int and for an int
+# subclass.  The two denial_of_service tests time conversions of 78,268 digits
+# and more; the limit itself is checked by test_int's other digit-limit tests and
+# by tests/python/int_str_digit_limit.py.  That file also runs the other two
+# below the ceiling: the power-of-two bases to 15,000 digits, and the round
+# trips to 120,011 bits.
+test.test_int|IntStrDigitLimitsTests.test_denial_of_service_prevented_int_to_str|a 260,000-bit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntStrDigitLimitsTests.test_denial_of_service_prevented_str_to_int|a 133,700-digit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntStrDigitLimitsTests.test_power_of_two_bases_unlimited|100,000 digits in base 4 to 32; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; 15,000 digits are checked by tests/python/int_str_digit_limit.py
+test.test_int|IntSubclassStrDigitLimitsTests.test_denial_of_service_prevented_int_to_str|a 260,000-bit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntSubclassStrDigitLimitsTests.test_denial_of_service_prevented_str_to_int|a 133,700-digit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntSubclassStrDigitLimitsTests.test_power_of_two_bases_unlimited|100,000 digits in base 4 to 32; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; 15,000 digits are checked by tests/python/int_str_digit_limit.py
+test.test_int|PyLongModuleTests.test_pylong_roundtrip|integers to 1,000,000 bits; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; the round trips below it are checked by tests/python/int_str_digit_limit.py
 # test_random's test_getrandbits_2G_bits asks for ONE 2**31-bit integer, 16500
 # times the same ceiling; it is not a bigmemtest, so CPython simply runs it.
 # getrandbits raises the catchable OverflowError past 130144 bits, and matches
