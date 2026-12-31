@@ -36,7 +36,6 @@ https://peps.python.org/pep-0205/
 from _weakref import (
      getweakrefcount,
      getweakrefs,
-     ref,
      ReferenceType,
      _remove_dead_weakref,
      _collect,
@@ -47,6 +46,9 @@ from _weakref import (
 
 from _grail_session import SessionDict as _SessionDict
 import sys
+
+# GRAIL: _weakref.ref is a function there; the class is what is subclassed.
+ref = ReferenceType
 
 __all__ = ["ref", "proxy", "getweakrefcount", "getweakrefs",
            "WeakKeyDictionary", "ReferenceType", "ProxyType",
