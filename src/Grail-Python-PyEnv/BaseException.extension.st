@@ -957,7 +957,10 @@ BaseException >> ___applyImplicitContext___ [
 	arrived at its handler with __traceback__ None (test_contextlib_async
 	test_contextmanager_traceback's StopIteration / StopAsyncIteration cases).
 	A chain built in except clauses still releases at every link, which is the
-	case the quadratic bound is about."
+	case the quadratic bound is about.
+
+	Reading __traceback__ builds it for an exception a finally is running for,
+	which goes no further if the new one leaves the clause (#3698)."
 	current __traceback__ == None ifFalse: [
 		current @env0:___releaseCapturedStack___].
 	^ self
@@ -1797,6 +1800,8 @@ BaseException >> __traceback__ [
 	is in ___pythonValueAttrs___ so ___pyAttrLoad___ returns THIS value
 	rather than BoundMethod-wrapping the selector."
 
+	"A finally clause running for it can look at it."
+	self @env0:___tracebackToFinally___.
 	^ tracebackObj ifNil: [ None ]
 
 ]
