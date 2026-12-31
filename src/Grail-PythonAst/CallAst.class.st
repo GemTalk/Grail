@@ -2909,8 +2909,8 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 
 	The source gets the enclosing MODULE's globals and the function's locals
 	as two namespaces, as ``eval(expr, globals(), locals())'' does (#3584).
-	The receiver is the text's ___moduleStoreReceiverExpr___ choice and the
-	locals are the snapshot locals() builds.
+	The receiver is the one globals() uses (___emitIRGlobalsOnlyViewReceiverOn___:)
+	and the locals are the snapshot locals() builds.
 
 	The shape test guarantees a NameAst eval/exec, one positional, no keywords,
 	and an innermost non-comprehension scope that is a def or a lambda
@@ -2927,7 +2927,7 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 	globals := aBuilder
 		send: #'___evalGlobalsFor___:'
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-		with: { self ___emitIRModuleStoreReceiverOn___: aBuilder }
+		with: { self ___emitIRGlobalsOnlyViewReceiverOn___: aBuilder }
 		env: 1.
 	locals := self ___emitIRLocalsSnapshotOn___: aBuilder.
 	"At MODULE scope the call is in a comprehension, and its locals() is the
@@ -2938,7 +2938,7 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 			locals := aBuilder
 				send: #'___evalScopeFor___:locals:'
 				to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-				with: { self ___emitIRModuleStoreReceiverOn___: aBuilder. locals }
+				with: { self ___emitIRLocalsViewReceiverOn___: aBuilder. locals }
 				env: 1].
 	aBuilder atNode: self.
 	^ aBuilder
@@ -3222,6 +3222,22 @@ CallAst >> ___emitIRGeneralCallOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+CallAst >> ___emitIRGlobalsOnlyViewReceiverOn___: aBuilder [
+	"AbstractNode >> ___globalsOnlyViewReceiverExpr___ in IR: what globals() is a
+	view of.  Code an exec() compiled has no module instance, and its globals are the
+	mapping it was handed."
+
+	| scope |
+	(ModuleAst compilingDoitScope isNil or: [(scope := aBuilder doitGlobalsVar) isNil])
+		ifTrue: [^ self ___emitIRModuleStoreReceiverOn___: aBuilder].
+	^ aBuilder
+		send: #'___doitGlobalsView___:'
+		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+		with: { scope } env: 1
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 CallAst >> ___emitIRGlobalsViewOn___: aBuilder [
 	"``(PyModuleDict @env0:on: <recv>)'' -- both sends env 0, and the receiver
 	is the text's ___moduleStoreReceiverExpr___ choice: ``self'' in the module
@@ -3396,6 +3412,18 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
 		with: { aBuilder arrayOf: pairs }
 		env: 1
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+CallAst >> ___emitIRLocalsViewReceiverOn___: aBuilder [
+	"AbstractNode >> ___localsViewReceiverExpr___ in IR: what locals() in a
+	comprehension at the top level lays the comprehension's targets over."
+
+	ModuleAst compilingDoitScope isNil
+		ifTrue: [^ self ___emitIRModuleStoreReceiverOn___: aBuilder].
+	ModuleAst compilingDoitNames notNil ifTrue: [^ aBuilder doitNamesVar].
+	^ aBuilder doitGlobalsVar ifNil: [self ___emitIRModuleStoreReceiverOn___: aBuilder]
 
 ]
 
@@ -3621,7 +3649,7 @@ CallAst >> ___emitIRScopeNamespaceOn___: aBuilder [
 	copy of the globals with the targets laid over them."
 	self ___enclosingComprehensionTargetNames___ isEmpty ifFalse: [
 		| recv targets |
-		recv := self ___emitIRModuleStoreReceiverOn___: aBuilder.
+		recv := self ___emitIRLocalsViewReceiverOn___: aBuilder.
 		targets := self ___emitIRLocalsSnapshotOn___: aBuilder.
 		aBuilder atNode: self.
 		^ aBuilder
@@ -6193,7 +6221,8 @@ CallAst >> ___scopeCallNameIsBound___ [
 	ModuleAst compilingDoitScope notNil ifTrue: [
 		(ModuleAst compilingDoitScope objectNamed: (NameAst doitScopeNameFor: nm))
 			notNil ifTrue: [^ true].
-		(function ___boundAtTopLevel___: nm) ifTrue: [^ true]].
+		(function ___boundAtTopLevel___: nm) ifTrue: [^ true].
+		(function ___doitMappingsBind___: nm) ifTrue: [^ true]].
 	^ false
 
 ]
@@ -7406,7 +7435,7 @@ CallAst >> printBareEvalExecOn: aStream [
 						ifTrue: [
 							aStream
 								nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: ';
-								nextPutAll: self ___globalsViewReceiverExpr___;
+								nextPutAll: self ___localsViewReceiverExpr___;
 								nextPutAll: ' locals: '.
 							self ___printCompTargetLocalsOn___: aStream
 								names: self ___enclosingComprehensionTargetNames___.
@@ -7952,7 +7981,7 @@ CallAst >> printLocalsCallOn: aStream [
 		compNames isEmpty ifFalse: [
 			aStream
 				nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: ';
-				nextPutAll: self ___globalsViewReceiverExpr___;
+				nextPutAll: self ___localsViewReceiverExpr___;
 				nextPutAll: ' locals: '.
 			self ___printCompTargetLocalsOn___: aStream names: compNames.
 			aStream nextPutAll: ')'.

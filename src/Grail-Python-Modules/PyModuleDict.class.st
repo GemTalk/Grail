@@ -94,17 +94,12 @@ PyModuleDict class >> on: aModule [
 	holds this very module; entries whose module has gone are dropped as the
 	memo grows (___pruneDictViews___:).
 
-	A DOIT SCOPE LENT TO A MODULE'S DICT is viewed through that dict.  While
-	``exec(src, m.__dict__)'' runs, m.__dict__ reads and writes the exec's
-	scope (builtins >> ___lendModuleDict___:to:), so globals(), and the
-	top-level locals(), vars() and dir() built on the same view, answer
-	m.__dict__ itself, as in CPython (#2767).  A doit scope is a plain
+	A DOIT SCOPE IS VIEWED THROUGH THE MAPPING exec() WAS GIVEN, when that is a
+	view of the scope (PyExecNamespace): globals(), and the top-level locals(),
+	vars() and dir(), answer it, as in CPython (#2767).  A doit scope is a plain
 	SymbolDictionary; a module is a subclass of it, hence the exact class.
 
-	A MAPPING IS ANSWERED AS IT IS.  A three-argument exec or eval parks its
-	globals mapping itself for globals() (builtins >> ___doitGlobalsViewFor___:),
-	and that may be a dict or a module's ``__dict__'', which globals() answers
-	unwrapped (#3007)."
+	A MAPPING IS ANSWERED AS IT IS (#3007)."
 
 	| st cache key entry inst |
 	((aModule isKindOf: PyDict) or: [aModule isKindOf: PyInstanceDict])
@@ -156,8 +151,7 @@ PyModuleDict >> ___doitNamesAndValuesDo___: aBlock [
 	path already uses.
 
 	Two kinds of slot never surface.  ``___pyGlobals___'' is the handle on the
-	scope itself: machinery, not a binding the source made, and builtins >>
-	___reflectDoitScope___: hides it for exactly that reason.  And a slot
+	scope itself: machinery, not a binding the source made.  And a slot
 	holding Smalltalk nil is DECLARED-BUT-UNBOUND -- ensureModuleScope:
 	pre-creates one per body variable before a line runs -- so reporting it
 	would have dir() and locals() list names nothing has bound yet.  Treating
@@ -212,6 +206,26 @@ PyModuleDict >> ___doitSlotFor___: aKey [
 ]
 
 { #category : 'Grail-Doit Scope' }
+PyModuleDict >> ___heldValueAt___: aString [
+	"What this namespace has for the name, or nil: __getitem__ for a name that
+	__contains__ has.
+
+	A read of the module's own goes through its attribute lookup, which can reach the
+	module object's attributes as well (``__repr__''), and only the list of names
+	tells them apart.  That list is slow to make, so it is asked only about a value
+	that the module does not store."
+
+	| value |
+	self ___isDoitScope___ ifFalse: [
+		value := source dynamicInstVarAt: aString asSymbol.
+		(value == nil or: [value ___isGrailUnboundDef___]) ifFalse: [^ value].
+		(self ___mayHoldUnstored___: aString asSymbol) ifFalse: [^ nil]].
+	value := self ___moduleValueAt___: aString ifAbsent: [^ nil].
+	^ (self @env1:__contains__: aString) == true ifTrue: [value] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Doit Scope' }
 PyModuleDict >> ___isDoitScope___ [
 	"True when this view wraps a DOIT''s symbol-list SymbolDictionary rather
 	than a module singleton.
@@ -236,6 +250,39 @@ PyModuleDict >> ___isDoitScope___ [
 
 	^ (source @env0:isKindOf: SymbolDictionary)
 		@env0:and: [(source @env0:isKindOf: module) @env0:not]
+
+]
+
+{ #category : 'Grail-Doit Scope' }
+PyModuleDict >> ___mayHoldUnstored___: aSymbol [
+	"Can the module answer for a name that it has no dynamic instVar for?  Only a
+	method of its class can, under one of the selectors module >>
+	___globalAt___:otherwise: looks for, or an entry of its dictionary.
+
+	Most often the answer is no: code that exec() ran asks here at each use of a
+	builtin's name (PyDoitGlobals).  So the selectors are made once for a name."
+
+	| memo selectors class name selector |
+	(aSymbol == #'__builtins__' or: [source includesKey: aSymbol]) ifTrue: [^ true].
+	memo := SessionTemps current at: #GrailGlobalSelectors otherwise: nil.
+	memo == nil ifTrue: [
+		memo := IdentityKeyValueDictionary new.
+		SessionTemps current at: #GrailGlobalSelectors put: memo].
+	selectors := memo at: aSymbol otherwise: nil.
+	selectors == nil ifTrue: [
+		name := aSymbol asString.
+		selectors := OrderedCollection with: aSymbol with: ('_' , name , ':kw:') asSymbol.
+		selector := name , ':'.
+		16 timesRepeat: [
+			selectors add: selector asSymbol.
+			selector := selector , '_:'].
+		selectors := selectors asArray.
+		memo at: aSymbol put: selectors].
+	class := source class.
+	1 to: selectors size do: [:i |
+		(class whichClassIncludesSelector: (selectors at: i) environmentId: 1) == nil
+			ifFalse: [^ true]].
+	^ false
 
 ]
 

@@ -6,21 +6,39 @@ Class {
 
 { #category : 'Grail-Name Errors' }
 NameError class >> ___deleteDoitGlobal___: aName scope: aScope [
-	"``global x; del x'' in code an exec() compiled: the twin of
-	___storeDoitGlobal___:value:scope:, emptying the exec's scope slot and
-	taking the name out of its globals dict.  CPython's DELETE_GLOBAL pops the
+	"``global x; del x'' in code an exec() compiled, the twin of
+	___storeDoitGlobal___:value:scope:.  CPython's DELETE_GLOBAL pops the
 	dict and raises NameError when it held no such name -- builtins do not
-	count (Python/bytecodes.c:1683-1695).
-
-	The dict goes FIRST, because it can be a view of this very scope: a
-	module's dict handed to exec() reads and writes the exec's scope while it
-	runs (builtins >> ___lendModuleDict___:to:).  Emptying the slot first left
-	that view nothing to delete, and its __delitem__ raised KeyError for a
-	name it had just reported holding (#2378).  For any other dict the order
-	makes no difference."
+	count (Python/bytecodes.c:1683-1695)."
 
 	(self ___unbindDoitGlobal___: aName scope: aScope)
 		ifFalse: [^ self ___signalUndefined___: aName]
+
+]
+
+{ #category : 'Grail-Name Errors' }
+NameError class >> ___doitGlobalAt___: aName scope: aScope [
+	"The global of the exec() or eval() whose scope aScope is, or nil.
+
+	The mapping hangs off the scope (PyExecNamespace, builtins >>
+	___freshExecScopeOver___:).  A scope with none -- a REPL's, an embedder's -- is
+	its own globals.
+
+	A module's globals() view answers for what the module holds, not for the module
+	object's attributes: ``exec(src, globals(), {})'' read __class__ from it
+	(test_super test_various___class___pathologies).  A dict subclass is asked as
+	Python asks it, so its __missing__ answers, as LOAD_GLOBAL's
+	PyMapping_GetOptionalItem lets it."
+
+	| globals key |
+	globals := aScope dynamicInstVarAt: #'___grailExecGlobals___'.
+	globals == nil ifTrue: [
+		^ aScope at: (NameAst doitScopeNameFor: aName asSymbol) otherwise: nil].
+	key := aName asString.
+	(globals class == PyDict or: [globals class == PyExecGlobals])
+		ifTrue: [^ globals at: key otherwise: nil].
+	(globals isKindOf: PyModuleDict) ifTrue: [^ globals ___heldValueAt___: key].
+	^ [globals @env1:__getitem__: key] on: KeyError do: [:ex | ex return: nil]
 
 ]
 
@@ -117,25 +135,6 @@ NameError class >> ___resolveBuiltinOrSignal___: aName [
 	b == nil ifTrue: [^ self ___signalUndefined___: aName].
 	inst := [b @env0:___instance___] @env0:on: Error do: [:ex | nil].
 	inst == nil ifTrue: [^ self ___signalUndefined___: aName].
-	"A RUNNING exec()/eval() MAY HAVE BEEN HANDED A LIVE LOCALS MAPPING, one
-	Grail could not copy into the doit's scope -- so the name misses the scope
-	and arrives here.  It is a LOCAL, so it is looked up before builtins and
-	before the override, exactly where the scope copy would have put it."
-	(inst @env1:___grailLiveLocals___) @env0:isNil ifFalse: [
-		| found |
-		found := inst
-			@env1:___lookUpInLiveLocals___: aName
-			ifAbsent: [#'___grailLiveLocalsMiss___'].
-		(found @env0:== #'___grailLiveLocalsMiss___') ifFalse: [^ found]].
-	"AND THE GLOBALS MAPPING MAY BE LIVE TOO, for the same reason and one
-	argument over.  After the locals, before builtins -- that is the order a
-	seeded scope would have produced."
-	(inst @env1:___grailLiveGlobals___) @env0:isNil ifFalse: [
-		| found |
-		found := inst
-			@env1:___lookUpInLiveGlobals___: aName
-			ifAbsent: [#'___grailLiveLocalsMiss___'].
-		(found @env0:== #'___grailLiveLocalsMiss___') ifFalse: [^ found]].
 	"A RUNNING exec()/eval() MAY HAVE REPLACED BUILTINS ENTIRELY.  CPython
 	takes a piece of code's builtins namespace from its globals, so
 	``exec(src, {'__builtins__': {}})'' runs source with none, and
@@ -182,119 +181,13 @@ NameError class >> ___resolveBuiltinOrSignal___: aName [
 
 { #category : 'Grail-Name Errors' }
 NameError class >> ___resolveDoitGlobal___: aName scope: aScope [
-	"A free name read by code an exec() compiled -- top level or inside a def
-	it defines -- that had no slot in the exec's scope when it was compiled
-	(NameAst >> emitDoitEnclosingScopeLoad:on:).  CPython's LOAD_GLOBAL reads
-	the GLOBALS DICT as the code runs, and a function an exec defines runs
-	long after the exec returned, so ``g['y'] = 2'' made afterwards, or a later
-	exec's ``me = g()'', must be visible to it.
+	"A global read by code that exec() or eval() compiled, for a name that has no
+	slot in aScope, the scope it was compiled against, or an empty one (NameAst >>
+	emitDoitEnclosingScopeLoad:on:).  CPython's LOAD_GLOBAL: the globals mapping as
+	it is now, then the builtins."
 
-	The exec's globals dict hangs off its scope (builtins >> ___execScopeFor___:).
-	Which of the two is current depends on whether that exec is still RUNNING:
-	while it is, its own bindings are in the scope and reach the dict only when
-	it finishes; once it is over, the dict is the truth and may have been
-	written since.  Builtins last, through the ordinary resolver, which also
-	answers the live mappings and the __builtins__ override of a running exec."
-
-	| inst d sym v found |
-	sym := NameAst doitScopeNameFor: aName asSymbol.
-	inst := [(System myUserProfile symbolList objectNamed: #builtins) ___instance___]
-		on: Error do: [:ex | ex return: nil].
-	d := [aScope dynamicInstVarAt: #'___grailExecGlobals___']
-		on: AbstractException do: [:ex | ex return: nil].
-	(inst notNil and: [(inst @env1:___grailDoitScope___) == aScope]) ifTrue: [
-		v := aScope at: sym ifAbsent: [nil].
-		v == nil ifFalse: [^ v]].
-	"A module's globals() view is asked whether it HOLDS the name first: its
-	 reads go through the module's attribute lookup, which reaches the module
-	 object's own attributes as well -- ``globals()['__class__']'' was the
-	 module's class, while ``'__class__' in globals()'' was False and CPython
-	 raises KeyError -- and ``exec(src, globals(), {})'' then read __class__
-	 from it (test_super test_various___class___pathologies).  Any other
-	 mapping is asked directly, so a dict subclass's __missing__ answers, as
-	 LOAD_GLOBAL's PyMapping_GetOptionalItem lets it."
-	(d ~~ nil and: [(d isKindOf: PyModuleDict) not
-		or: [(d @env1:__contains__: aName asString) == true]]) ifTrue: [
-			found := [d @env1:__getitem__: aName asString]
-				on: KeyError do: [:ex | ex return: #'___grailExecGlobalsMiss___'].
-			found == #'___grailExecGlobalsMiss___' ifFalse: [^ found]].
-	v := aScope at: sym ifAbsent: [nil].
-	v == nil ifFalse: [^ v].
-	^ self ___resolveBuiltinOrSignal___: aName
-
-]
-
-{ #category : 'Grail-Name Errors' }
-NameError class >> ___resolveDoitGlobalPastLocals___: aName scope: aScope [
-	"A free name read in a def, lambda, generator expression or class body of
-	source exec() or eval() ran with SEPARATE locals, when only those locals
-	bind it (NameAst >> ___readsPastDoitLocals___, #3617): CPython's
-	LOAD_GLOBAL, so the globals mapping as it is now and then the builtins.
-
-	aScope holds the locals laid over the globals, so it is not asked, and nor
-	is a locals mapping that is read live."
-
-	| view found inst live |
-	view := aScope at: #'___pyGlobalsView___' otherwise: nil.
-	view isNil ifTrue: [view := aScope dynamicInstVarAt: #'___grailExecGlobals___'].
-	view isNil ifTrue: [view := aScope dynamicInstVarAt: #'___grailGlobalsBesideLiveLocals___'].
-	"A module's view is asked first, as in ___resolveDoitGlobal___:scope:."
-	(view notNil and: [(view isKindOf: PyModuleDict) not
-		or: [(view @env1:__contains__: aName asString) == true]]) ifTrue: [
-			found := [view @env1:__getitem__: aName asString]
-				on: KeyError do: [:ex | ex return: #'___grailExecGlobalsMiss___'].
-			found == #'___grailExecGlobalsMiss___' ifFalse: [^ found]].
-	inst := (System myUserProfile symbolList objectNamed: #builtins) ___instance___.
-	live := inst @env1:___grailLiveLocals___.
-	live isNil ifTrue: [^ self ___resolveBuiltinOrSignal___: aName].
-	^ [inst @env1:___grailLiveLocals___: nil.
-		self ___resolveBuiltinOrSignal___: aName]
-			ensure: [inst @env1:___grailLiveLocals___: live]
-
-]
-
-{ #category : 'Grail-Name Errors' }
-NameError class >> ___resolveDoitName___: aName [
-	"A free name read by the top-level code of an exec()/eval() that was handed
-	a LIVE mapping (NameAst >> ___readsDoitLiveMapping___), resolved in
-	CPython's LOAD_NAME order as the code runs: the locals mapping, then the
-	doit's own scope (the seeded plain-dict globals, and anything the source
-	has bound), then the globals mapping if that is live too, then builtins.
-
-	A separate entry from ___resolveBuiltinOrSignal___: because that one is
-	also reached from ordinary MODULE code, which must never see an exec()'s
-	scope just because it was called from inside one."
-
-	| b inst scope v found liveLocals liveGlobals |
-	b := System myUserProfile symbolList objectNamed: #builtins.
-	b == nil ifTrue: [^ self ___signalUndefined___: aName].
-	inst := [b ___instance___] on: Error do: [:ex | nil].
-	inst == nil ifTrue: [^ self ___signalUndefined___: aName].
-	liveLocals := inst @env1:___grailLiveLocals___.
-	liveLocals isNil ifFalse: [
-		found := inst
-			@env1:___lookUpInLiveLocals___: aName
-			ifAbsent: [#'___grailLiveLocalsMiss___'].
-		found == #'___grailLiveLocalsMiss___' ifFalse: [^ found]].
-	scope := inst @env1:___grailDoitScope___.
-	(scope isKindOf: SymbolDictionary) ifTrue: [
-		v := scope at: (NameAst doitScopeNameFor: aName asSymbol) ifAbsent: [nil].
-		v == nil ifFalse: [^ v]].
-	liveGlobals := inst @env1:___grailLiveGlobals___.
-	(liveGlobals notNil and: [liveGlobals ~~ liveLocals]) ifTrue: [
-		found := inst
-			@env1:___lookUpInLiveGlobals___: aName
-			ifAbsent: [#'___grailLiveLocalsMiss___'].
-		found == #'___grailLiveLocalsMiss___' ifFalse: [^ found]].
-	"Builtins last, exactly as ___resolveBuiltinOrSignal___: finishes -- with
-	the live mappings masked, so it does not ask them a second time (a
-	mapping's __missing__ may have side effects, or answer differently)."
-	^ [inst @env1:___grailLiveLocals___: nil.
-		inst @env1:___grailLiveGlobals___: nil.
-		self ___resolveBuiltinOrSignal___: aName]
-			ensure: [
-				inst @env1:___grailLiveLocals___: liveLocals.
-				inst @env1:___grailLiveGlobals___: liveGlobals]
+	^ (self ___doitGlobalAt___: aName scope: aScope)
+		ifNil: [self ___resolveBuiltinOrSignal___: aName]
 
 ]
 
@@ -348,21 +241,21 @@ NameError class >> ___signalUndefined___: aName [
 
 { #category : 'Grail-Name Errors' }
 NameError class >> ___storeDoitGlobal___: aName value: aValue scope: aScope [
-	"``global x; x = v'' in code an exec() compiled: the exec's scope, as before,
-	and its globals DICT as well.  CPython's STORE_GLOBAL writes the dict the
-	exec was handed, and a function the exec defines can run long after the exec
-	returned -- ``def f(): global X; X = 2'' called then left ``ns['X']'' as it
-	was, the scope reaching the dict only through a later exec's reflect-back
-	(test_type_params test_name_non_collision_13).  While the exec still runs,
-	its own reflect-back carries the same value over, so writing now changes
-	nothing there.  Answers aValue, as an assignment does."
+	"``global x; x = v'' in code an exec() compiled.  CPython's STORE_GLOBAL writes
+	the dict the exec was handed, there and then, and a function the exec defines
+	can run long after the exec returned (test_type_params
+	test_name_non_collision_13).  A dict or module that is a view of aScope
+	changes the slot as well (PyExecNamespace).  A dict subclass's own __setitem__
+	is not called, as in CPython.  Answers aValue, as an assignment does."
 
 	| globals |
 	globals := aScope dynamicInstVarAt: #'___grailExecGlobals___'.
-	"A dict exec() ran in stores into the scope itself."
-	globals class == PyExecGlobals ifTrue: [^ globals at: aName asString put: aValue].
-	aScope at: (NameAst doitScopeNameFor: aName asSymbol) put: aValue.
-	globals == nil ifFalse: [globals @env1:__setitem__: aName asString _: aValue].
+	globals == nil
+		ifTrue: [aScope at: (NameAst doitScopeNameFor: aName asSymbol) put: aValue]
+		ifFalse: [
+			(globals isKindOf: PyDict)
+				ifTrue: [globals at: aName asString put: aValue]
+				ifFalse: [globals @env1:__setitem__: aName asString _: aValue]].
 	^ aValue
 
 ]
@@ -372,14 +265,20 @@ NameError class >> ___unbindDoitGlobal___: aName scope: aScope [
 	"Unbind the global aName as ___deleteDoitGlobal___:scope: says, and answer
 	whether it was bound."
 
-	| slot globals inGlobals |
-	slot := NameAst doitScopeNameFor: aName asSymbol.
-	globals := [aScope dynamicInstVarAt: #'___grailExecGlobals___']
-		on: AbstractException do: [:ex | ex return: nil].
-	inGlobals := globals notNil and: [(globals @env1:__contains__: aName asString) == true].
-	((aScope at: slot ifAbsent: [nil]) isNil and: [inGlobals not]) ifTrue: [^ false].
-	inGlobals ifTrue: [globals @env1:__delitem__: aName asString].
-	aScope at: slot put: nil.
+	| slot globals |
+	globals := aScope dynamicInstVarAt: #'___grailExecGlobals___'.
+	globals == nil ifTrue: [
+		slot := NameAst doitScopeNameFor: aName asSymbol.
+		(aScope at: slot otherwise: nil) == nil ifTrue: [^ false].
+		aScope at: slot put: nil.
+		^ true].
+	(globals isKindOf: PyDict) ifTrue: [
+		| found |
+		found := true.
+		globals removeKey: aName asString ifAbsent: [found := false].
+		^ found].
+	(globals @env1:__contains__: aName asString) == true ifFalse: [^ false].
+	globals @env1:__delitem__: aName asString.
 	^ true
 
 ]

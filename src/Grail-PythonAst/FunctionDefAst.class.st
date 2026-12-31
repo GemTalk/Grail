@@ -636,6 +636,22 @@ FunctionDefAst >> ___decoratorNameIsUnboundInModule___: aSymbol [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___decoratorNameMappingRead___: aSymbol [
+	"A read of this decorator name for source that exec() runs with locals of its own,
+	where its own namespaces answer for the name as the code runs (NameAst >>
+	___readsDoitNames___, ___readsPastDoitLocals___), or nil."
+
+	| read |
+	ModuleAst compilingDoitNames isNil ifTrue: [^ nil].
+	"In the scope the def is written in: a name under the def itself would be one of
+	its body."
+	read := CallAst ___freeVariableReadNode___: aSymbol parent: self parent.
+	^ (read ___readsDoitNames___ or: [read ___readsPastDoitLocals___])
+		ifTrue: [read] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___decoratorNameNeedsRuntimeLookup___: aSymbol [
 	"Would a bare Smalltalk identifier for this decorator name fail to
 	COMPILE?  Mirrors the four things NameAst's doit fallback accepts as
@@ -656,7 +672,7 @@ FunctionDefAst >> ___decoratorNameNeedsRuntimeLookup___: aSymbol [
 	sym := aSymbol asSymbol.
 	"ASK THE SYMBOL LIST FIRST, which is the only test that sees names the
 	CALLER supplied.  exec()/eval() seed their globals and locals into the
-	doit's scope (builtins >> ___seedDoitScope___:from:), so ``@nullval'' with
+	doit's scope (builtins >> ___execScopeFor___:), so ``@nullval'' with
 	``nullval'' in the passed-in globals resolves perfectly well -- while none
 	of the static records below know anything about it: moduleVariableNames
 	holds the module-body variables of the SOURCE, not the caller's namespace.
@@ -1405,10 +1421,11 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 	Tested after the module routes, as the IR does, which answer false in a
 	doit; the text tests it first, and the two agree because nothing before it
 	here fires in one."
+	(self ___decoratorNameMappingRead___: deco) ifNotNil: [:read |
+		^ read ___emitIRValueOn___: aBuilder].
 	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [
-		^ aBuilder
-			send: #'___resolveBuiltinOrSignal___:' to: (aBuilder globalNamed: #NameError)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) asString } env: 0].
+		^ (CallAst ___freeVariableReadNode___: deco parent: self parent)
+			___emitIRDoitGlobalReadOn___: aBuilder].
 	(aBuilder leafFor: deco asSymbol) ifNotNil: [:l | ^ aBuilder var: l].
 	^ aBuilder globalNamed: deco asSymbol
 
@@ -4467,6 +4484,7 @@ FunctionDefAst >> ___irNestedDecoratorRefusal___: deco locals: localNames [
 	(self ___decoratorNameIsModuleGlobal___: deco) ifTrue: [^ nil].
 	"A doit's name nothing binds is its runtime lookup
 	(___emitIRDecoratorValue___:on:, plan P5.1)."
+	(self ___decoratorNameMappingRead___: deco) ifNotNil: [^ nil].
 	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [^ nil].
 	"A name nothing static binds -- a star import, ``globals().update'', a
 	binding made at run time -- is the text's late module-name read
@@ -5844,9 +5862,11 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 	that: ``eval(compile('@undef\ndef f(): pass\n...'), ctx)'' must raise
 	NameError.
 
-	___resolveBuiltinOrSignal___: is the same emit NameAst's own free-name
-	fallback uses, so the two agree: it resolves a name injected into builtins
-	at run time and raises the identical NameError on a miss.
+	___resolveDoitGlobal___:scope: is the same emit NameAst's own free-name
+	fallback uses, so the two agree: it finds a global bound since the source was
+	compiled, then a name injected into builtins, and raises the identical NameError
+	on a miss.  A doit compiled with no ``___pyGlobals___'' asks the builtins alone
+	(___resolveBuiltinOrSignal___:).
 
 	A name from BEYOND the class whose method this decorator is evaluated in
 	(``def f(deco): class T: def m(self): class A: @deco def g...'') is no temp
@@ -5858,10 +5878,18 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 		and: [self ___headerLocalBeyondClass___: aSymbol]) ifTrue: [
 			CallAst addCapturedClassName: aSymbol.
 			^ e paren: [e classCell: aSymbol]].
+	(self ___decoratorNameMappingRead___: aSymbol) ifNotNil: [:read |
+		^ e parenthesizedNode: read].
 	(self ___decoratorNameNeedsRuntimeLookup___: aSymbol) ifTrue: [
 		^ e paren: [
-			e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
-				with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
+			ModuleAst compilingDoitGlobalsAssociation isNil
+				ifTrue: [
+					e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
+						with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString]}]
+				ifFalse: [
+					e send: #'___resolveDoitGlobal___:scope:' env: 0 to: [e var: 'NameError']
+						with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString].
+							[e var: '___pyGlobals___']}]]].
 	"Compiled module code has the same hole (#1517): a name bound nowhere the
 	compiler can see -- undefined, or bound only at run time through
 	globals() -- made the WHOLE MODULE fail to compile.  It reads the module's
