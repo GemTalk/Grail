@@ -4436,8 +4436,8 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 	exception gets past a non-matching Python except on its way out.
 	(stkSerialNum looks like an activation id and is not: measured, every
 	block on one stack carried the same one.)  A handler block with no
-	staticLink -- one that captures nothing -- matches nothing, and that
-	region is left as it was.
+	staticLink, one that captures nothing, is matched by its method instead
+	(___tryOfHandlerAt___:in:).
 
 	The dead frames are relabelled, not removed.  Positions matter: the
 	walk turns a triple index into an f_locals level by one constant
@@ -4445,10 +4445,8 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 	onto the wrong locals.  The kernel method put in their place is
 	skipped by the pair walk like any other non-Python frame."
 
-	| out linkIx execHandler i |
+	| out execHandler i |
 	out := triples @env0:copy.
-	linkIx := ExecBlock @env0:allInstVarNames @env0:indexOf: #staticLink.
-	linkIx @env0:= 0 ifTrue: [^ out].
 	execHandler := nil.
 	i := 1.
 	[i @env0:<= out @env0:size] whileTrue: [
@@ -4459,50 +4457,9 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 					@env0:includesIdentical: meth @env0:selector)
 			and: [meth @env0:inClass @env0:== AbstractException]])
 				ifTrue: [
-					| link home found j k |
+					| k |
 					execHandler := meth.
-					"The handler block: the nearest frame inward that is a block
-					 of code outside ExecBlock (whose own on:do: wraps a lazy
-					 except selector in a block of its own)."
-					link := nil.
-					home := nil.
-					found := false.
-					j := i @env0:- 3.
-					[found not and: [j @env0:>= 1]] whileTrue: [
-						| m r |
-						m := out @env0:at: j.
-						r := out @env0:at: j @env0:+ 2.
-						((r @env0:isKindOf: ExecBlock)
-							and: [(m @env0:isKindOf: GsNMethod)
-							and: [m @env0:homeMethod @env0:inClass @env0:~~ ExecBlock]])
-								ifTrue: [
-									found := true.
-									link := r @env0:instVarAt: linkIx.
-									home := m @env0:homeMethod].
-						j := j @env0:- 3].
-					"The try that caught: by the shared staticLink when the handler
-					 has one, which names the activation.  Failing that, a PROTECTED
-					 block with no staticLink of its own -- a try body that captures
-					 nothing, ``try: raise ValueError'' -- from the handler's own
-					 method: such a block has no context to share, so the link test
-					 can never match it, and the handler then reported the raise's
-					 line instead of its own (``h'' in an except body read as line
-					 11, the raise, where CPython says 13).  The nearest such on:do:
-					 outward is taken; only a recursive call of the same function,
-					 caught by a different try of the same method, could put a
-					 nearer one there."
-					k := nil.
-					found ifTrue: [
-						link @env0:isNil ifFalse: [
-							k := self ___catchingOnDoIn___: out from: i @env0:+ 3
-								matching: [:r | (r @env0:instVarAt: linkIx) @env0:== link]].
-						k @env0:isNil ifTrue: [
-							k := self ___catchingOnDoIn___: out from: i @env0:+ 3
-								matching: [:r |
-									(r @env0:instVarAt: linkIx) @env0:isNil
-										and: [([r @env0:method @env0:homeMethod]
-												@env0:on: Error do: [:e | e @env0:return: nil])
-											@env0:== home]]]].
+					k := self ___tryOfHandlerAt___: i in: out.
 					k @env0:isNil ifFalse: [
 						i @env0:+ 3 @env0:to: k @env0:- 3 by: 3 do: [:x |
 							out @env0:at: x put: execHandler].
@@ -6532,6 +6489,70 @@ BaseException class >> ___trimCapturedStack___: st [
 
 ]
 
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___tryOfHandlerAt___: i in: triples [
+	"The index of the on:do: frame (or a kernel helper of it) that installed the
+	handler the frame at i is running, or nil.  i is an _executeHandler: or
+	_executeOuterHandler: frame; ___neutralizeHandledRaiseFrames___: says how the
+	two are matched."
+
+	| link linkIx home found j k |
+	linkIx := ExecBlock @env0:allInstVarNames @env0:indexOf: #staticLink.
+	linkIx @env0:= 0 ifTrue: [^ nil].
+	"The handler block: the nearest frame inward that is a block
+	 of code outside ExecBlock (whose own on:do: wraps a lazy
+	 except selector in a block of its own)."
+	link := nil.
+	home := nil.
+	found := false.
+	j := i @env0:- 3.
+	[found not and: [j @env0:>= 1]] whileTrue: [
+		| m r |
+		m := triples @env0:at: j.
+		r := triples @env0:at: j @env0:+ 2.
+		((r @env0:isKindOf: ExecBlock)
+			and: [(m @env0:isKindOf: GsNMethod)
+			and: [m @env0:homeMethod @env0:inClass @env0:~~ ExecBlock]])
+				ifTrue: [
+					found := true.
+					link := r @env0:instVarAt: linkIx.
+					home := m @env0:homeMethod].
+		j := j @env0:- 3].
+	"The try that caught: by the shared staticLink when the handler
+	 has one, which names the activation.  Failing that, a PROTECTED
+	 block with no staticLink of its own -- a try body that captures
+	 nothing, ``try: raise ValueError'' -- from the handler's own
+	 method: such a block has no context to share, so the link test
+	 can never match it, and the handler then reported the raise's
+	 line instead of its own (``h'' in an except body read as line
+	 11, the raise, where CPython says 13).  The nearest such on:do:
+	 outward is taken; only a recursive call of the same function,
+	 caught by a different try of the same method, could put a
+	 nearer one there."
+	k := nil.
+	found ifTrue: [
+		link @env0:isNil ifFalse: [
+			k := self ___catchingOnDoIn___: triples from: i @env0:+ 3
+				matching: [:r | (r @env0:instVarAt: linkIx) @env0:== link]].
+		k @env0:isNil ifTrue: [
+			k := self ___catchingOnDoIn___: triples from: i @env0:+ 3
+				matching: [:r |
+					(r @env0:instVarAt: linkIx) @env0:isNil
+						and: [([r @env0:method @env0:homeMethod]
+								@env0:on: Error do: [:e | e @env0:return: nil])
+							@env0:== home]]].
+		"A clause that captures nothing under a try body that does: the nearest
+		 try of that method."
+		(k @env0:isNil and: [link @env0:isNil]) ifTrue: [
+			k := self ___catchingOnDoIn___: triples from: i @env0:+ 3
+				matching: [:r |
+					([r @env0:method @env0:homeMethod]
+						@env0:on: Error do: [:e | e @env0:return: nil])
+							@env0:== home]]].
+	^ k
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___unmangledFrameName___: aName of: aMethod [
 	"aName, the frame name aMethod's selector gives, as the def was WRITTEN
@@ -7236,7 +7257,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	Such a raise yields only the frames inside the generator, and the single-frame
 	fallback still applies when that leaves nothing."
 
-	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx |
+	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx skipTo execMeth outerMeth |
 	st := walkable @env0:at: 1.
 	"Record the frame just pushed, against the capture triple it came from.
 	Read back off ``tracebackObj'' rather than returned by the push, because
@@ -7321,6 +7342,9 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		ifFalse: [givenIdx ifNil: [self ___catchIndexIn___: walkable outside: nil]].
 	pushed := 0.
 	boundaryIdx := 1.
+	skipTo := 0.
+	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
+	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 	startIdx to: st @env0:size by: 3 do: [:i |
 		| meth ip name home isDoitFrame |
 		"The generator/consumer boundary: everything before it ran in the
@@ -7357,6 +7381,21 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 			^ pushed @env0:= 0
 				ifTrue: [nil]
 				ifFalse: [flushGen isNil ifTrue: [0] ifFalse: [i]]].
+		"RAISED IN AN EXCEPT CLAUSE: from the frame that runs its handler out to the
+		on:do: of its try, the frames are the handled exception's.  The tests below
+		know them by their method not being the pending block's, and in a recursive
+		function it is: the call that raised was taken for the one whose clause this
+		is, which then had two entries (#3684)."
+		(isFresh and: [pendingHome notNil
+			and: [i >= skipTo and: [meth == execMeth or: [meth == outerMeth]]]]) ifTrue: [
+				| try |
+				try := BaseException ___tryOfHandlerAt___: i in: st.
+				"In this section: a generator's body is a stack of its own."
+				(try notNil and: [boundary isNil
+					or: [boundaryIdx > boundary size
+					or: [try < (boundary at: boundaryIdx)]]])
+						ifTrue: [skipTo := try]].
+		i < skipTo ifTrue: [meth := execMeth].
 		ip := st @env0:at: i @env0:+ 1.
 		"Which METHOD a frame belongs to: a block answers its home, a method
 		answers itself.  CPython has no frame of its own for a block (a
