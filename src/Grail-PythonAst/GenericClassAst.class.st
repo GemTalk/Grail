@@ -11,8 +11,9 @@ the probe, the end-of-build mark, the registration and the overlay reset (#2509)
 Registering any earlier would make @dataclass's stores session-local, and lose
 them.
 
-Anywhere else, and in exec'd source, it is its value and nothing more: such a
-class is new at each execution, as in CPython.
+In exec'd source it is its value and nothing more, and in a def or a class the
+parser makes no such node: those classes are new at each execution, as in
+CPython.
 
 "
 Class {
