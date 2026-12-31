@@ -1557,14 +1557,10 @@ def load_package_tests(pkg_dir, loader, standard_tests, pattern):
 
 
 def has_no_debug_ranges():
-    # CPython gates this on _testcapi.config_get('code_debug_ranges').  Grail
-    # has no _testcapi, so the ImportError -> SkipTest path fires (matching
-    # CPython when _testcapi is absent).
-    try:
-        import _testcapi
-    except ImportError:
-        raise unittest.SkipTest("_testcapi required")
-    return not _testcapi.config_get('code_debug_ranges')
+    # CPython asks _testcapi.config_get('code_debug_ranges'), which its -X
+    # no_debug_ranges option turns off.  Grail has neither _testcapi nor that
+    # option, and always records the ranges.
+    return False
 
 
 def requires_debug_ranges(reason='requires co_positions / debug_ranges'):
