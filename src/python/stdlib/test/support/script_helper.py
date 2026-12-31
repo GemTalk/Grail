@@ -1,24 +1,140 @@
-# GRAIL trim of test.support.script_helper: everything here spawns a
-# fresh Python subprocess, which Grail's subprocess stub cannot do --
-# convert to clean SKIPs instead of opaque OSErrors (see the harness
-# plan in docs/CPython_Suite_Scoreboard.md).
+# GRAIL trim of test.support.script_helper.  Most of it starts a fresh Python,
+# which is ``./grail'' here, not sys.executable (the topaz binary).
 #
-# make_script is the ONE exception and is implemented for real; see below.
+# assert_python_ok and assert_python_failure start one, for the test modules
+# named in _MAY_START_PYTHON; in any other they skip, as every other entry point
+# still does.  Each child is another GemStone session and about a second, so a
+# module is added once its tests are known to work and its time is measured.
+#
+# make_script and make_zip_script start nothing and are implemented for real.
 
+import collections
 import os
-
 import unittest
+
+
+_MAY_START_PYTHON = {
+    'test.test_source_encoding',
+}
+
+# A child that runs longer than this is stopped, and its test fails.
+_CHILD_TIMEOUT = 120
 
 
 def _skip(*args, **kwargs):
     raise unittest.SkipTest("subprocess unavailable under Grail")
 
 
-assert_python_ok = _skip
-assert_python_failure = _skip
+class _PythonRunResult(collections.namedtuple("_PythonRunResult",
+                                          ("rc", "out", "err"))):
+    """Helper for reporting Python subprocess run results"""
+    def fail(self, cmd_line):
+        """Provide helpful details about failed subcommand runs"""
+        # Limit to 300 lines of ASCII characters
+        maxlen = 300 * 100
+        out, err = self.out, self.err
+        if len(out) > maxlen:
+            out = b'(... truncated stdout ...)' + out[-maxlen:]
+        if len(err) > maxlen:
+            err = b'(... truncated stderr ...)' + err[-maxlen:]
+        out = out.decode('utf8', 'replace').rstrip()
+        err = err.decode('utf8', 'replace').rstrip()
+
+        raise AssertionError(f"Process return code is {self.rc}\n"
+                             f"command line: {cmd_line!r}\n"
+                             f"\n"
+                             f"stdout:\n"
+                             f"---\n"
+                             f"{out}\n"
+                             f"---\n"
+                             f"\n"
+                             f"stderr:\n"
+                             f"---\n"
+                             f"{err}\n"
+                             f"---")
+
+
+def _grail():
+    """The launcher of the checkout this file belongs to."""
+    root = os.path.abspath(__file__)
+    for _ in 'support', 'test', 'stdlib', 'python', 'src', 'root':
+        root = os.path.dirname(root)
+    return os.path.join(root, 'grail')
+
+
+def _refuse_options(args):
+    """Skip a test that passes an option ./grail does not take.
+
+    Dropped, the option would leave a test that passes without checking what it
+    is about.  Only what comes before the script, -c or -m is Python's own."""
+    if args and args[0].startswith('-') and args[0] not in ('-c', '-m'):
+        raise unittest.SkipTest(f"Grail: ./grail does not take {args[0]}")
+
+
+def run_python_until_end(*args, **env_vars):
+    """Run ./grail with args, and answer its result and the command line.
+
+    CPython's, with these differences.  CPython adds ``-X faulthandler'', which
+    changes nothing a test sees, and -I or -E, to keep the caller's PYTHON*
+    variables from the child: here they are taken out of its environment.
+    ``__cleanenv'' keeps the variables a GemStone login needs."""
+    if os.environ.get('GRAIL_TEST_MODULE') not in _MAY_START_PYTHON:
+        _skip()
+    _refuse_options(args)
+    import subprocess
+    if env_vars.pop('__run_using_command', None):
+        raise unittest.SkipTest("Grail: __run_using_command is not supported")
+    cwd = env_vars.pop('__cwd', None)
+    isolated = env_vars.pop('__isolated', not env_vars)
+    clean = env_vars.pop('__cleanenv', None)
+    env = {}
+    for name, value in os.environ.items():
+        if isolated and name.startswith('PYTHON'):
+            continue
+        if clean and not (name in ('HOME', 'PATH', 'TMPDIR')
+                          or name.startswith(('GEMSTONE', 'GRAIL_'))):
+            continue
+        env[name] = value
+    env.pop('GRAIL_TEST_MODULE', None)
+    if 'TERM' not in env_vars:
+        env['TERM'] = ''
+    env.update(env_vars)
+    cmd_line = [_grail(), *args]
+    proc = subprocess.Popen(cmd_line, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env, cwd=cwd)
+    try:
+        out, err = proc.communicate(timeout=_CHILD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # ./grail is a shell and the topaz it started, and Grail's Popen has no
+        # start_new_session to stop both at once with.
+        subprocess.run(['pkill', '-KILL', '-P', str(proc.pid)])
+        proc.kill()
+        proc.communicate()
+        raise AssertionError(
+            f"{cmd_line!r} was still running after {_CHILD_TIMEOUT} s")
+    return _PythonRunResult(proc.returncode, out, err), cmd_line
+
+
+def _assert_python(expected_success, /, *args, **env_vars):
+    res, cmd_line = run_python_until_end(*args, **env_vars)
+    if (res.rc and expected_success) or (not res.rc and not expected_success):
+        res.fail(cmd_line)
+    return res
+
+
+def assert_python_ok(*args, **env_vars):
+    """Assert that Python run with args succeeds; answer (rc, out, err)."""
+    return _assert_python(True, *args, **env_vars)
+
+
+def assert_python_failure(*args, **env_vars):
+    """Assert that Python run with args fails; answer (rc, out, err)."""
+    return _assert_python(False, *args, **env_vars)
+
+
 spawn_python = _skip
 kill_python = _skip
-run_python_until_end = _skip
 # run_test_script runs the script in a child interpreter (assert_python_ok).
 run_test_script = _skip
 
