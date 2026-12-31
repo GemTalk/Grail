@@ -1,5 +1,18 @@
 Extension { #name : 'bytearray' }
 
+{ #category : 'Grail-Constructors' }
+bytearray class >> ___coerceByteValue___: obj [
+	"An item of a bytearray (_getbytevalue): through __index__, and with
+	``byte must be'' for one out of range, where bytes() says ``bytes''."
+
+	| v |
+	v := (obj isKindOf: Integer) ifTrue: [obj] ifFalse: [obj ___asIndex___].
+	((v @env0:< 0) or: [v @env0:> 255]) ifTrue: [
+		ValueError ___signal___: 'byte must be in range(0, 256)'].
+	^ v
+
+]
+
 { #category : 'Grail-Introspection' }
 bytearray class >> __doc__ [
 	"``bytearray.__doc__'' -- CPython's constructor docstring (bytes supplies
@@ -561,7 +574,7 @@ bytearray >> __setitem__: index _: value [
 
 	"Coerce + range-check the value via __index__ (CPython order: after the
 	index bounds check)."
-	val := bytes ___coerceByteValue___: value.
+	val := bytearray ___coerceByteValue___: value.
 
 	"Re-check bounds: coercing the value may have run __index__ that shrank
 	self (gh-91153).  idx is already non-negative here, so only the upper
@@ -592,7 +605,7 @@ bytearray >> append: item [
 	goes through __index__ (so Indexable(65) appends 'A') and is range-checked,
 	so a str/bytes argument is a TypeError and 256 is a ValueError."
 
-	self @env0:add: (bytes ___coerceByteValue___: item).
+	self @env0:add: (bytearray ___coerceByteValue___: item).
 	^ None
 
 ]
@@ -678,7 +691,7 @@ bytearray >> extend: iterable [
 	vals := list __new__: iterable.
 	coerced := OrderedCollection @env0:new.
 	1 @env0:to: vals @env0:size do: [:i |
-		coerced @env0:add: (bytes ___coerceByteValue___: (vals @env0:at: i))].
+		coerced @env0:add: (bytearray ___coerceByteValue___: (vals @env0:at: i))].
 	coerced @env0:do: [:b | self append: b].
 	^ None
 
@@ -716,7 +729,7 @@ bytearray >> insert: index _: item [
 	| idx size val |
 	size := self @env0:size.
 	idx := bytes ___coerceIndex___: index.
-	val := bytes ___coerceByteValue___: item.
+	val := bytearray ___coerceByteValue___: item.
 
 	"Negative counts from the end; then clamp into [0, size]."
 	(idx @env0:< 0) ifTrue: [idx := size @env0:+ idx].
@@ -782,7 +795,7 @@ bytearray >> remove: value [
 	as in CPython."
 
 	| val size |
-	val := bytes ___coerceByteValue___: value.
+	val := bytearray ___coerceByteValue___: value.
 	size := self @env0:size.
 
 	1 @env0:to: size do: [:i |
