@@ -184,6 +184,11 @@ test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionE
 # Landing __reduce__ does NOT unskip this test: the first bullet still holds.
 test.test_iter|TestCase.test_reduce_mutating_builtins_iter|CPython C-internal (gh-101765): needs a builtins.__dict__ lookup INSIDE __reduce__ to fire a planted non-string key's __eq__; Grail resolves builtins by dispatch (measured: iter is not builtins.iter) and cannot key a namespace dict by a non-string
 
+# --- test_re -----------------------------------------------------------------
+# A match iterator holds its subject's buffer, so CPython refuses to resize a
+# bytearray that one is reading.  Grail's bytearray counts no exports.
+test.test_re|ReTests.test_keep_buffer|needs a bytearray to refuse a resize while its buffer is in use (#3733); Grail's can be resized
+
 # --- test_enum: _simple_enum / _test_simple_enum (CPython-internal helpers) ---
 # This test exercises two UNDERSCORE-prefixed, CPython-internal enum helpers:
 # _simple_enum(etype) -- a metaclass-free fast-path decorator that builds an

@@ -7163,6 +7163,27 @@ extern "C" int PyObject_GetBuffer(PyObject *obj, Py_buffer *view, int flags) {
         Py_TYPE(obj)->tp_as_buffer->bf_getbuffer != NULL) {
         return Py_TYPE(obj)->tp_as_buffer->bf_getbuffer(obj, view, flags);
     }
+    /* Any other Grail object with a buffer -- a memoryview, an array.array, an
+       instance with __buffer__ -- answers a read-only COPY of its bytes, held by
+       view->obj.  Only for a caller that asks for plain bytes: one that asks for
+       the format would take the items for bytes, since the copy does not say what
+       they are. */
+    if (obj != NULL && !is_foreign(obj) && !PyErr_Occurred() &&
+        (flags & PyBUF_FORMAT) == 0) {
+        OopType arg = pyobj_oop(obj);
+        OopType addr = GciPerform(server, "PyObject_BufferBytes:", &arg, 1);
+        if (check_gci_error()) return -1;
+        if (addr != OOP_NIL) {
+            PyObject *bytes = addr_to_pyobj(addr);
+            Py_ssize_t len = 0;
+            char *buf = grail_wrapper_buffer("PyBytes_Buffer:", pyobj_oop(bytes),
+                                             &len, NULL);
+            int rc = buf == NULL ? -1
+                : PyBuffer_FillInfo(view, bytes, buf, len, 1, flags);
+            Py_DECREF(bytes);
+            return rc;
+        }
+    }
     PyErr_Format(PyExc_TypeError, "a bytes-like object is required, not '%.200s'",
                  obj ? Py_TYPE(obj)->tp_name : "NULL");
     return -1;
