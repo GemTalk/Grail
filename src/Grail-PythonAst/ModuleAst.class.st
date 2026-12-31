@@ -2976,14 +2976,20 @@ ModuleAst >> body: newValue [
 
 { #category : 'Grail-evaluation' }
 ModuleAst >> ensureModuleScope: aSymbolDictionary [
-	"Ensure module scope has entries for declared variables."
+	"Ensure module scope has entries for declared variables.
 
+	The scope is hashed, so the order in which the source binds them is kept
+	beside it, for the mapping they are copied to afterwards (#3789)."
+
+	| names |
 	self setParent: nil.
 	"Under the doit-scope spelling: a body variable named like a Smalltalk
 	pseudo-variable is emitted mangled by NameAst codegen, so the slot the
 	compiler has to find must carry the same name."
-	body variables do: [:each |
-		aSymbolDictionary at: (NameAst doitScopeNameFor: each) ifAbsentPut: [nil] ].
+	names := (CompileOrderBindings bindingsOf: self) collect: [:each |
+		NameAst doitScopeNameFor: each].
+	names do: [:each | aSymbolDictionary at: each ifAbsentPut: [nil]].
+	aSymbolDictionary dynamicInstVarAt: #'___grailBindingOrder___' put: names.
 	"A handle on the scope itself, for the one case a bare identifier cannot
 	reach it: a name declared ``global'' and read or written from inside a
 	nested def whose ENCLOSING def has a same-named local.  The local is a

@@ -990,8 +990,11 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	given @env0:isNil ifTrue: [^ { view. view }].
-	"A dict the source ran in is a live view of its scope at any time."
-	((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
+	"A dict the source ran in is a live view of its scope at any time, and so is
+	the ``__dict__'' of a module made by hand."
+	(((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
+		@env0:or: [(given @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
+			@env0:and: [given @env0:source @env0:isKindOf: (Python @env0:at: #'PyExecModule')]])
 		@env0:and: [(scope @env0:includesKey: #'___pyGlobalsView___') @env0:not])
 			ifTrue: [^ { given. given }].
 	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
@@ -7941,6 +7944,54 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException >> ___buildTracebackToTry___: distance [
+	"___tracebackToFinally___'s work.  distance is how many frames there are
+	outward of the finally's (___saveUnwound___:in:capture:).  The function is
+	the first Python one out from there: its method's frame, a nested def's
+	two-argument block, or for a generator the last of its body's blocks.
+
+	The walk has no catching function to stop at, so the frames beyond are made
+	ones it passes over.  They stay in place because the variables are looked
+	for by position."
+
+	| walkable st end from stop home masked other before |
+	walkable := self ___walkableStack___.
+	st := walkable at: 1.
+	st isNil ifTrue: [^ self].
+	end := BaseException ___endOfCapture___: st.
+	from := 2.
+	before := tracebackObj.
+	before isNil ifFalse: [ | mark |
+		mark := self ___walkEndMark___.
+		mark isNil ifTrue: [^ self].
+		from := self ___walkEnd___: mark in: walkable.
+		from isNil ifTrue: [^ self]].
+	stop := nil.
+	home := nil.
+	end - (distance * 3) to: end - 1 by: 3 do: [:i | | m |
+		m := st at: i.
+		(stop isNil and: [m environmentId = 1
+			and: [BaseException ___isGeneratedPythonMethod___: m homeMethod]]) ifTrue: [
+				home isNil ifTrue: [home := m homeMethod].
+				m homeMethod == home
+					ifFalse: [stop := i]
+					ifTrue: [(m == home or: [m numArgs = 2]) ifTrue: [stop := i + 3]]]].
+	home isNil ifTrue: [^ self].
+	stop isNil ifTrue: [stop := end].
+	"Its frame is there already: it caught the exception itself."
+	stop <= from ifTrue: [^ self].
+	masked := st copy.
+	other := Object compiledMethodAt: #yourself.
+	stop to: end - 1 by: 3 do: [:i | masked at: i put: other].
+	(self ___buildFramesFrom___: ((walkable copy) at: 1 put: masked; yourself)
+		at: from catchIdx: nil code: nil pos: nil freshRaise: before isNil)
+			ifFalse: [^ self].
+	before isNil ifFalse: [self ___linkTracebackTo___: before].
+	self ___noteWalkEnd___: stop caughtAt: nil in: walkable
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException >> ___catchIndexIn___: walkable outside: aCount [
 	"___catchingHandlerIndexIn___:for:outside: on a capture that may be put together from
 	generator sections (___walkableStack___).  The handler is running on the
@@ -8200,7 +8251,7 @@ BaseException >> ___growTraceback___: aCode pos: posArray [
 	one that had already caught the exception, and a chain of recursive
 	generators lost frames and repeated others (#3657)."
 
-	| walkable from idx mark crossed head node next |
+	| walkable from idx mark crossed head |
 	mark := self ___walkEndMark___.
 	mark isNil ifTrue: [^ false].
 	walkable := self ___walkableStackWithout___: (mark at: 2).
@@ -8222,15 +8273,7 @@ BaseException >> ___growTraceback___: aCode pos: posArray [
 	head := tracebackObj.
 	(self ___buildFramesFrom___: walkable at: from catchIdx: idx
 		code: aCode pos: posArray freshRaise: true) ifFalse: [^ false].
-	"The function that caught it before has let it go, so its frame's caller is
-	on this traceback now."
-	node := tracebackObj.
-	[node isNil or: [node == None or: [node == head]]] whileFalse: [
-		next := node dynamicInstVarAt: #'tb_next'.
-		next == head ifTrue: [
-			(head dynamicInstVarAt: #'tb_frame') dynamicInstVarAt: #'f_back'
-				put: (node dynamicInstVarAt: #'tb_frame')].
-		node := next].
+	self ___linkTracebackTo___: head.
 	^ true
 
 ]
@@ -8274,6 +8317,23 @@ BaseException >> ___linkTracebackFramesDownTo___: aNode [
 			put: (tb @env0:dynamicInstVarAt: #'tb_frame').
 		tb := next].
 	^ self
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___linkTracebackTo___: head [
+	"Frames have been prepended to the traceback that began at head.  The
+	function that caught the exception there has let it go, so its frame's
+	caller is on this traceback now."
+
+	| node next |
+	node := tracebackObj.
+	[node isNil or: [node == None or: [node == head]]] whileFalse: [
+		next := node dynamicInstVarAt: #'tb_next'.
+		next == head ifTrue: [
+			(head dynamicInstVarAt: #'tb_frame') dynamicInstVarAt: #'f_back'
+				put: (node dynamicInstVarAt: #'tb_frame')].
+		node := next]
 
 ]
 
@@ -8819,7 +8879,6 @@ BaseException >> ___saveUnwound___: aBlock in: aGenerator capture: st [
 		((fc atOrNil: 1) == (st at: ord * 3 - 1)
 			and: [BaseException ___isGeneratedPythonMethod___: (fc at: 1) homeMethod])
 				ifTrue: [live at: count - ord put: fc]].
-	(live isEmpty and: [aGenerator isNil]) ifTrue: [^ self].
 	saved := self dynamicInstVarAt: #'___unwoundFrames___'.
 	saved isNil ifTrue: [
 		saved := IdentityKeyValueDictionary new.
@@ -8827,7 +8886,9 @@ BaseException >> ___saveUnwound___: aBlock in: aGenerator capture: st [
 	aGenerator isNil ifFalse: [
 		saved at: #body put: (self ___bodyLocalsOf___: aGenerator live: live kept: saved
 			capture: st count: count)].
-	live keysAndValuesDo: [:distance :fc | saved at: distance put: fc]
+	live keysAndValuesDo: [:distance :fc | saved at: distance put: fc].
+	"Where the try is, for ___tracebackToFinally___."
+	aBlock isNil ifFalse: [saved at: #try put: count - (stop - offset)]
 
 ]
 
@@ -8855,6 +8916,33 @@ BaseException >> ___tbUserAttached___ [
 
 	^ ([self @env0:dynamicInstVarAt: #'___tbUserAttached___']
 		@env0:on: AbstractException do: [:e | e @env0:return: false]) == true
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___tracebackToFinally___ [
+	"When a finally clause is running for this exception, give it the traceback
+	it has in CPython by now: out to the function the clause is in (#3698).
+
+	An except clause builds a traceback on entry.  A finally does not, because
+	most let the exception go on to one that will.  But a clause can look at the
+	exception, or raise another, which then has this one as its __context__ and
+	stops it here.  So this is asked for when __traceback__ is read and when a
+	context is set, and costs a finally that does neither nothing.
+
+	Never raises, as ensurePythonTraceback."
+
+	| unwound try |
+	unwound := self dynamicInstVarAt: #'___unwoundFrames___'.
+	unwound isNil ifTrue: [^ self].
+	try := unwound at: #try otherwise: nil.
+	try isNil ifTrue: [^ self].
+	unwound removeKey: #try.
+	[self ___buildTracebackToTry___: try]
+		on: Error, BaseException do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil].
+	^ self
 
 ]
 

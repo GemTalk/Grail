@@ -117,6 +117,73 @@ SelfSendOverrideTestCase >> testASelfSendHonoursAnOverriddenMethod [
 ]
 
 { #category : 'Grail-Tests - Object Model' }
+SelfSendOverrideTestCase >> testTheRecordedDispatchersOfAChainOfClasses [
+	"A new session installs the dispatchers of every class recorded, listing each
+	class's selectors once (___grailInstallRecordedSelfSendOverrides___, #2454).
+	It has to come out as when every install lists them afresh, although an
+	install adds selectors to its class: a subclass done later still finds the
+	def, not the superclass's dispatcher.
+
+	The same three classes are done both ways, superclass first and last."
+
+	| mod temps install answers |
+	importlib @env1:modules removeKey: #'recorded_override_classes' ifAbsent: [].
+	temps := SessionTemps current.
+	[mod := importlib
+		loadModuleFromPath: (importlib grailDir , '/tests/python/recorded_override_classes.py')
+		name: 'recorded_override_classes'.
+	 install := [:classes :order |
+		order do: [:i | | cls |
+			cls := classes @env1:__getitem__: i - 1.
+			cls ___grailInstallSelfSendDispatchers___: #'spam'.
+			cls ___grailInstallSelfSendDispatchers___: #'build'].
+		(((1 to: 3) collect: [:i | | cls |
+			cls := classes @env1:__getitem__: i - 1.
+			{(cls ___grailCompiledSelectorsForPythonName___: #'spam').
+			 (cls ___grailClassSideSelectorsForPythonName___: #'build')} collect: [:pairs |
+				(pairs collect: [:pair |
+					(pair at: 1) asString , ' of ' , (pair at: 2) name asString]) asSortedCollection asArray]])
+			-> (mod @env1:outcome: classes))].
+	 #( #(1 2 3) #(3 2 1) #(2 1 3) ) do: [:order |
+		answers := #(false true) collect: [:kept |
+			kept ifTrue: [temps at: #'GrailSelectorsByPythonName' put: IdentityKeyValueDictionary new].
+			[install value: (mod @env1:make) value: order]
+				ensure: [temps removeKey: #'GrailSelectorsByPythonName' ifAbsent: []]].
+		self assert: (answers at: 2) key equals: (answers at: 1) key.
+		self assert: ((answers at: 1) key at: 3)
+			equals: #( #('_spam:kw: of Base') #('_build:kw: of Base class' 'build: of Base class') ).
+		answers do: [:each |
+			self assert: ((each value) @env1:__eq__: (mod @env1:___pyAttrLoad___: #'EXPECTED')) == true
+				description: 'order ' , order printString]]]
+		ensure: [importlib @env1:modules removeKey: #'recorded_override_classes' ifAbsent: []]
+
+]
+
+{ #category : 'Grail-Tests - Object Model' }
+SelfSendOverrideTestCase >> testTheSelectorIndexAgreesWithTheMatcher [
+	"___grailSelectorsByPythonNameOf___: is ___grailSelectorMatchesPythonName___:name:
+	turned round: it files a selector under a name exactly when the matcher
+	accepts the two.  Checked over the selectors of a few built-in classes, each
+	against its own name, the name without a leading underscore and the name
+	with one more."
+
+	| seen |
+	seen := 0.
+	{Object. PyDict. (Python at: #'builtins'). Object class. (Python at: #'Enum') class} do: [:cls |
+		| index |
+		index := Object ___grailSelectorsByPythonNameOf___: cls.
+		(cls selectorsForEnvironment: 1) do: [:sel | | first |
+			first := (sel asString subStrings: $:) first.
+			{first. first copyFrom: (2 min: first size) to: first size. '_' , first} do: [:pyName |
+				seen := seen + 1.
+				self assert: ((index at: pyName otherwise: #()) includes: sel)
+						== (Object ___grailSelectorMatchesPythonName___: sel name: pyName)
+					description: cls printString , ' ' , sel printString , ' as ' , pyName]]].
+	self assert: seen > 1000
+
+]
+
+{ #category : 'Grail-Tests - Object Model' }
 SelfSendOverrideTestCase >> testTheSelectorMatcherAcceptsASymbolName [
 	"object class >> ___grailSelectorMatchesPythonName___:name: answers the same
 	for a Symbol name as for a String one.  The dispatcher's guard against the

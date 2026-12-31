@@ -143,6 +143,8 @@ OsWalkTestCase >> testOnErrorSeesTheErrorAndMayAbortTheWalk [
 
 	self assertMatchesCPythonAt: 'onerror_is_called'.
 	self assertMatchesCPythonAt: 'onerror_may_reraise'.
+	self assertMatchesCPythonAt: 'onerror_may_raise_bare'.
+	self assertMatchesCPythonAt: 'onerror_raising_another_is_chained'.
 
 ]
 

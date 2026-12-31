@@ -85,9 +85,8 @@ NestedDefModuleTargetTestCase >> tearDown [
 { #category : 'Grail-Tests - a nested def binding a global' }
 NestedDefModuleTargetTestCase >> testADecoratedModuleScopeDefIsBuiltThroughIR [
 	"The shape this test used to pin as LEFT OUT, and said it would fail when it
-	was cut: the text re-stores the module binding for each decorator step and
-	reads it back between them, and the IR tail now spells that too (P1.2,
-	FunctionDefAst >> ___emitIRNestedDecoratorsOn___:read:store:).  So the row
+	was cut (P1.2).  The decorators are applied to the closure before it is
+	stored (FunctionDefAst >> ___emitIRDecoratedFunctionValueOn___:).  The row
 	is asserted gone; the value check above covers what it answers."
 
 	| counts |
