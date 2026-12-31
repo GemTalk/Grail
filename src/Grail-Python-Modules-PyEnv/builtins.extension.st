@@ -4657,7 +4657,7 @@ builtins >> ___doitGlobalsView___: aScope [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	"A dict exec() runs in is a live view of the scope, so it is the answer at
 	any time, as in CPython (#2767)."
-	(given @env0:isKindOf: PyExecGlobals) ifTrue: [^ given].
+	(self ___isViewOf___: aScope mapping: given) ifTrue: [^ given].
 	(self ___execRunsIn___: aScope) ifTrue: [^ aScope].
 	given @env0:isNil ifTrue: [^ aScope].
 	^ self ___doitGlobalsCurrent___: given
@@ -4808,10 +4808,13 @@ builtins >> ___doitScopeViewedBy___: aMapping [
 	view's own store (___storeReflected___:at:into:).
 
 	A dict exec() has run in is a view of its scope as well, whoever has it
-	(PyExecGlobals)."
+	(PyExecGlobals), and so is the ``__dict__'' of a module made by hand
+	(PyExecModule)."
 
 	(aMapping @env0:isKindOf: PyExecGlobals) ifTrue: [
 		^ aMapping @env0:___namespace___ @env0:scope].
+	(self ___execModuleOf___: aMapping) @env0:ifNotNil: [:m |
+		^ m @env0:___execNamespace___ @env0:scope].
 	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
 	aMapping @env0:___isDoitScope___ ifFalse: [^ nil].
 	^ aMapping @env0:source
@@ -4894,6 +4897,18 @@ builtins >> ___evalGlobalsFor___: moduleOrNil [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___evalRunsInScopeOf___: aMapping [
+	"Does an eval() with aMapping for both namespaces run in a scope that
+	aMapping is a live view of (PyExecGlobals, PyExecModule), as an exec() does?"
+
+	(aMapping @env0:isKindOf: PyExecGlobals) ifTrue: [^ true].
+	(aMapping @env0:class @env0:== dict) ifTrue: [^ aMapping @env0:isCommitted @env0:not].
+	^ (aMapping @env0:isKindOf: PyModuleDict)
+		@env0:and: [PyExecModule @env0:___canAdopt___: aMapping @env0:source]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___evalScopeFor___: moduleOrNil locals: localsDict [
 	"One namespace holding the module's globals with the locals laid OVER
 	them: locals() in a comprehension at module scope, and what an eval()
@@ -4931,6 +4946,18 @@ builtins >> ___evalScopeFor___: moduleOrNil locals: localsDict [
 		localsDict @env0:keysAndValuesDo: [:k :v |
 			merged __setitem__: (k @env0:asString @env0:asUnicodeString) _: v]].
 	^ merged
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___execModuleOf___: aMapping [
+	"The module aMapping is the ``__dict__'' of, when it is one made by hand that
+	exec() has run in (PyExecModule), or nil."
+
+	((aMapping @env0:isKindOf: PyModuleDict)
+		@env0:and: [aMapping @env0:source @env0:isKindOf: PyExecModule]) ifFalse: [^ nil].
+	aMapping @env0:source @env0:___execNamespace___ @env0:== nil ifTrue: [^ nil].
+	^ aMapping @env0:source
 
 ]
 
@@ -4988,12 +5015,16 @@ builtins >> ___execScopeFor___: aDict [
 	scope keeps the globals mapping the outer exec hung on it.
 
 	A DICT BECOMES SUCH A VIEW, the first time source runs in it (PyExecGlobals),
-	so nothing below is about dicts: it is for the other mappings, a module's
-	``__dict__'' above all, and for a dict that may not be written or that a
-	database holds with a scope from before there was a PyExecGlobals."
+	and so does the ``__dict__'' of a module made by hand (PyExecModule).  So
+	what is below is for the other mappings, an imported module's ``__dict__''
+	above all, and for a dict that may not be written or that a database holds
+	with a scope from before there was a PyExecGlobals."
 
 	| link scope stale |
 	(aDict @env0:isKindOf: PyExecGlobals) ifTrue: [^ aDict @env0:___execScope___].
+	((aDict @env0:isKindOf: PyModuleDict)
+		@env0:and: [PyExecModule @env0:___adoptForExec___: aDict @env0:source])
+			ifTrue: [^ aDict @env0:source @env0:___execScope___].
 	(self ___doitScopeViewedBy___: aDict) @env0:ifNotNil: [:viewed | ^ viewed].
 	link := [aDict @env0:dynamicInstVarAt: #'___grailExecScope___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -7044,10 +7075,13 @@ builtins >> ___isSubclassSingle___: sub of: target [
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___isViewOf___: aScope mapping: aMapping [
 	"Is aMapping a dict that shows what aScope holds, and the other way round
-	(PyExecGlobals)?"
+	(PyExecGlobals), or the ``__dict__'' of a module that does (PyExecModule)?"
 
-	^ (aMapping @env0:isKindOf: PyExecGlobals)
-		@env0:and: [aMapping @env0:___namespace___ @env0:scope @env0:== aScope]
+	(aMapping @env0:isKindOf: PyExecGlobals)
+		ifTrue: [^ aMapping @env0:___namespace___ @env0:scope @env0:== aScope].
+	(self ___execModuleOf___: aMapping) @env0:ifNotNil: [:m |
+		^ m @env0:___execNamespace___ @env0:scope @env0:== aScope].
+	^ false
 
 ]
 
@@ -7073,6 +7107,8 @@ builtins >> ___lendModuleDict___: aMapping to: aScope [
 	bindings.
 
 	Not lent:
+	  * the dict of a module made by hand, which is a live view of the scope
+	    already (PyExecModule);
 	  * a view of a doit scope -- ``exec(src, globals())'' inside an exec, or
 	    a nested exec into a dict that is lent already, which runs in that
 	    same scope;
@@ -7083,6 +7119,7 @@ builtins >> ___lendModuleDict___: aMapping to: aScope [
 	| viewed |
 	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
 	aMapping @env0:___isDoitScope___ ifTrue: [^ nil].
+	(self ___isViewOf___: aScope mapping: aMapping) ifTrue: [^ nil].
 	aMapping @env0:isCommitted ifTrue: [^ nil].
 	viewed := aMapping @env0:source.
 	aMapping @env0:_setSource: aScope.
@@ -10101,9 +10138,7 @@ builtins >> _eval: positional kw: kwargs [
 	left as it is: evaluating an expression over stored data should not write
 	the data."
 	scope := ((liveGlobals @env0:isNil) @env0:and: [(localsDict @env0:== globalsDict)
-			@env0:and: [(globalsDict @env0:isKindOf: PyExecGlobals)
-			@env0:or: [(globalsDict @env0:class @env0:== dict)
-				@env0:and: [globalsDict @env0:isCommitted @env0:not]]]])
+			@env0:and: [self ___evalRunsInScopeOf___: globalsDict]])
 		ifTrue: [self ___execScopeFor___: globalsDict]
 		ifFalse: [SymbolDictionary @env0:new].
 	"A lambda the expression makes reads its free names through the globals
