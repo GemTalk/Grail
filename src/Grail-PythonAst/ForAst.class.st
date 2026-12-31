@@ -338,8 +338,11 @@ ForAst >> ___emitIRTargetBindFrom___: stepNode on: aBuilder [
 		form uses.  A leaf would exist for the name anyway (the parser
 		records the loop target as a write), so the plain assign compiles
 		and runs; it just writes the wrong object."
-		(self ___nameStoreRoutesToModule___: target id asSymbol) ifTrue: [
-			"``add:'' IS THE STATEMENT.  The helper BUILDS a node and answers
+		((self ___nameStoreRoutesToModule___: target id asSymbol)
+			or: [self ___nameStoreRoutesToDoitGlobals___: target id asSymbol]) ifTrue: [
+			"A DOIT's ``global'' name goes to the exec's globals the same way
+			(plan P5.4).
+			``add:'' IS THE STATEMENT.  The helper BUILDS a node and answers
 			it -- every arm of it is a send:/assign: constructor, because a
 			match capture needs it as an expression -- so a call site that
 			does not append it drops the store.  Here that also dropped

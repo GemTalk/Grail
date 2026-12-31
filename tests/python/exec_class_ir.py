@@ -440,6 +440,20 @@ r = (FL.val, FL.gone)
 ''')
 
 
+RESULTS['a method reads the local of its def that shadows a global'] = run('''
+x = 1
+def outer():
+    x = 'local'
+    class C:
+        seen = x
+        def m(self):
+            return x
+    return C
+C = outer()
+r = (C.seen, C().m(), x)
+''')
+
+
 EXPECTED = {
     'a method reads a global bound after the class': 42,
     'a method reads the global as it is when called': (1, 2),
@@ -478,6 +492,7 @@ EXPECTED = {
     'a global store past an enclosing local, read by a type alias': ('global from class', 'global from class'),
     'a class in a method of a class': 7,
     'a comprehension in a class body sees its frame locals': (0, False),
+    'a method reads the local of its def that shadows a global': ('local', 'local', 1),
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}

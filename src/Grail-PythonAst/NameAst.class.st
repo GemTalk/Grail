@@ -1467,7 +1467,19 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 	(aBuilder classBuildEmitter notNil and: [self ___readsAsClassBodyValue___]) ifTrue: [
 		^ aBuilder classBuildEmitter valueOf: [
 			self ___emitClassBodyValueWith___: aBuilder classBuildEmitter]].
-	"...and in the body of a class a DOIT defines (plan P5.4).  A body that can
+	"...and in the body of a class a DOIT defines (plan P5.4).  A name the body
+	declares ``global'' is the exec's, even where an enclosing def binds it."
+	(aBuilder classBuildEmitter notNil
+		and: [ModuleAst compilingDoitScope notNil
+		and: [CallAst moduleClassBeingCompiled isNil
+		and: [(ctx isKindOf: LoadAst)
+		and: [CallAst inClassBodyValueEmit == true
+		and: [self ___inNestedScopeWithinClassBody___ not
+		and: [self ___classBodyScope___ notNil
+		and: [(self ___classBodyScope___ body globalNames ifNil: [#()])
+			includes: id asSymbol]]]]]]]) ifTrue: [
+				^ self ___emitIRDoitGlobalReadOn___: aBuilder].
+	"A body that can
 	bind names behind codegen's back -- locals(), vars(), a bare exec, or a
 	namespace from a metaclass's __prepare__ -- asks the namespace first, as
 	the text's CLASS-BODY LOAD_NAME branch does, then reads as it otherwise
@@ -1582,7 +1594,8 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 	leaf would otherwise win and read nil."
 	(((aBuilder leafFor: id asSymbol) notNil)
 		and: [(id asSymbol == #'__class__'
-			and: [self ___nearestEnclosingFunctionDeclaresNonlocal___: #'__class__']) not])
+			and: [self ___nearestEnclosingFunctionDeclaresNonlocal___: #'__class__']) not
+		and: [(self ___readsEnclosingDefPastDoitLeaf___: aBuilder) not]])
 		ifTrue: [
 		| read |
 		"A carried capture's seeded copy in a method-local class helper is read
@@ -4317,6 +4330,21 @@ NameAst >> ___readsDoitLiveMapping___ [
 	(self isModuleVariableName: id) ifTrue: [^ false].
 	(self ___boundAtTopLevel___: id asSymbol) ifTrue: [^ false].
 	^ true
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+NameAst >> ___readsEnclosingDefPastDoitLeaf___: aBuilder [
+	"Does this read name a local of an enclosing def that the builder only
+	answers with its lazy DOIT leaf (PyMethodIRBuilder >> leafFor:, plan P5.4)?
+	A method of a class in a def of a doit reads the def's ``x'' through the
+	class's cell, as a method of a method-local class in a module does, even
+	when the doit binds an ``x'' of its own: that one is a global the def's
+	local shadows.  The lazy leaf would have read the doit's."
+
+	^ ModuleAst compilingDoitScope notNil
+		and: [(aBuilder isLocalNamed: id asSymbol) not
+		and: [self ___declaredInEnclosingFunction___: id asSymbol]]
 
 ]
 

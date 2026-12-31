@@ -1948,6 +1948,16 @@ PyMethodIRBuilder >> isDoitScopeLeaf: aLeaf [
 
 ]
 
+{ #category : 'doit' }
+PyMethodIRBuilder >> isLocalNamed: aSymbol [
+	"Is aSymbol registered on this builder as a parameter or local -- a doit's
+	own scope leaf included -- rather than answered by leafFor:'s lazy doit
+	leaf (plan P5.4)?"
+
+	^ locals includesKey: aSymbol
+
+]
+
 { #category : 'building' }
 PyMethodIRBuilder >> leafFor: aSymbol [
 	"The VarLeaf for a registered parameter or local, or nil.
