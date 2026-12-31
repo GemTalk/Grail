@@ -64,6 +64,22 @@ check('equal hashes in one set', hash(frozenset([Collides(), Collides()])), 3992
 check('an operator result', hash(frozenset([1, 2, 3]) & {1, 2}), -1826646154956904602)
 
 
+class Fixed(frozenset):
+    def __hash__(self):
+        return 11
+
+
+check('an element with a hash of its own', hash(frozenset([Fixed([1]), 2])) == hash(frozenset([11, 2])), True)
+
+# Each frozenset here holds all those before it, so hashing every element
+# again at each level would take 2**40 steps.
+levels = [frozenset()]
+for _ in range(40):
+    levels.append(frozenset(levels))
+check('nested 40 deep', hash(levels[-1]), 420010168918644461)
+check('a copy of a nested one', hash(frozenset(set(levels[-1]))) == hash(levels[-1]), True)
+
+
 def mismatches():
     return ['%s: got %r, want %r' % r for r in RESULTS if r[1] != r[2]]
 

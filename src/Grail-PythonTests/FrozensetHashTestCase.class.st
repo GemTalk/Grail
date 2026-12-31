@@ -11,7 +11,7 @@ Class {
 { #category : 'Grail-Fixture' }
 FrozensetHashTestCase >> fixtureCheckCount [
 
-	^ 23
+	^ 26
 
 ]
 
