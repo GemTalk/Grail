@@ -2034,11 +2034,13 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 	Stood down when an enclosing function declares ``super'' itself, and when
 	the MODULE binds the name -- a module is free to define ``class super:''
 	or have the attribute patched, and then the binding wins over the builtin,
-	exactly as for any other shadowed builtin."
+	exactly as for any other shadowed builtin.  And when exec()'s globals bring
+	a ``__builtins__'' of their own, which is then where ``super'' is (#3677)."
 	((ctx isKindOf: LoadAst)
 		and: [id asSymbol == #'super'
 		and: [(self ___declaredInEnclosingFunction___: #'super') not
-		and: [(self isModuleVariableName: #'super') not]]])
+		and: [(self isModuleVariableName: #'super') not
+		and: [self ___builtinsAreOverridden___ not]]]])
 		ifTrue: [
 			"The bare name still counts: CPython creates the __class__ cell for
 			any method that references ``super'', however it goes on to use it."
@@ -3453,7 +3455,8 @@ NameAst >> ___irSpecialNameFallsThrough___ [
 	  __class__'' in a method keep refusing (P3).
 	* ``type'' whenever the fast-path branch does not claim it -- a module (or
 	  class-cell) binding shadows the builtin.
-	* ``super'' when the MODULE binds it (``class super: ...''); an enclosing
+	* ``super'' when the MODULE binds it (``class super: ...''), or the globals
+	  of an exec bring their own ``__builtins__''; an enclosing
 	  function's own ``super'' that is not read through the class cell keeps
 	  refusing (the transport rename).
 	* a reserved identifier (``nil = 3'' at module level) when it is a module
@@ -3470,7 +3473,8 @@ NameAst >> ___irSpecialNameFallsThrough___ [
 	sym == #'type' ifTrue: [^ true].
 	sym == #'super' ifTrue: [
 		^ (self ___declaredInEnclosingFunction___: #'super') not
-			and: [self isModuleVariableName: #'super']].
+			and: [(self isModuleVariableName: #'super')
+				or: [self ___builtinsAreOverridden___]]].
 	^ (self isModuleVariableName: id)
 		and: [(self ___declaredInEnclosingFunction___: sym) not]
 
@@ -3520,6 +3524,7 @@ NameAst >> ___irSuperLoadKind___ [
 		which is a different emit, so that keeps refusing."
 		^ self ___readsThroughClassCell___ ifTrue: [#classCell] ifFalse: [nil]].
 	(self isModuleVariableName: #'super') ifTrue: [^ nil].
+	self ___builtinsAreOverridden___ ifTrue: [^ nil].
 	"No module class means nothing could have been patched, so the text emits
 	Super directly rather than probing for a shadow."
 	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #superClass].
