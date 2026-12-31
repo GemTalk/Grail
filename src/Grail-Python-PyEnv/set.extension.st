@@ -1,5 +1,21 @@
 Extension { #name : 'set' }
 
+{ #category : 'Grail-Mutation Methods' }
+set >> ___elementProbe___: item [
+	"What remove() and discard() look for: item, or for an unhashable set the
+	equal frozenset.  A set subclass with its own __hash__ is an element like
+	any other, as in Set >> __contains__:.  Anything else unhashable raises
+	CPython's TypeError."
+
+	(item isKindOf: set) ifTrue: [
+		[item @env1:__hash__] @env0:on: TypeError do: [:ex |
+			^ frozenset @env1:__new__: item].
+		^ item].
+	item ___requireHashableAsSetElement___.
+	^ item
+
+]
+
 { #category : 'Grail-Initialization' }
 set >> ___init__: positional kw: keywords [
 	"Varargs set.__init__(*args, **kw).  VALIDATES ONLY -- never populates.
@@ -260,8 +276,7 @@ set >> discard: item [
 	list/dict/bytearray argument raises TypeError."
 
 	| probe |
-	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
-	probe ___requireHashableAsSetElement___.
+	probe := self ___elementProbe___: item.
 	self @env0:___removeEqual___: probe.
 	^ None
 
@@ -307,8 +322,7 @@ set >> remove: item [
 	set-membership rule); a list/dict/bytearray argument raises TypeError."
 
 	| probe |
-	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
-	probe ___requireHashableAsSetElement___.
+	probe := self ___elementProbe___: item.
 	(self @env0:___removeEqual___: probe) ifTrue: [^ None].
 	^ KeyError ___signal___: item
 

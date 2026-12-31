@@ -73,6 +73,29 @@ r['one dict key'] = (len({a.m: 1, M(A.m, a): 2, M(function, a): 3}),
 r['they still run'] = (M(A.m, a)(), M(function, a)())
 
 
+class HashableSet(set):
+    """An element like any other: not looked for as a frozenset."""
+
+    def __hash__(self):
+        return 7
+
+
+def removals(element, probe):
+    results = []
+    for remove in (set.remove, set.discard):
+        s = {element, 'other'}
+        results.append((outcome(lambda: remove(s, probe)), len(s)))
+    return results
+
+
+hashable, nan = HashableSet([1]), float('nan')
+r['remove a hashable set'] = removals(hashable, hashable)
+r['remove what a set equals'] = removals(frozenset([1]), {1})
+r['remove a hashable set, not there'] = [n for _, n in removals(1, hashable)]
+r['remove None and nan'] = removals(None, None) + removals(nan, nan)
+r['pop None'] = ({None}.pop(), len({None} - {None}))
+
+
 class NoIterator:
     def __iter__(self):
         return NotImplemented
@@ -163,6 +186,16 @@ EXPECTED = {
         (2, 1, 1),
     'they still run':
         ('m', 'function'),
+    'remove a hashable set':
+        [(None, 1), (None, 1)],
+    'remove what a set equals':
+        [(None, 1), (None, 1)],
+    'remove a hashable set, not there':
+        [2, 2],
+    'remove None and nan':
+        [(None, 1), (None, 1), (None, 1), (None, 1)],
+    'pop None':
+        (None, 0),
     'NoIterator':
         ["TypeError: argument of type 'NoIterator' is not a container or iterable", "TypeError: argument of type 'NoIterator' is not a container or iterable", "TypeError: iter() returned non-iterator of type 'NotImplementedType'"],
     'NoIterator, every loop':
