@@ -4986,46 +4986,37 @@ Enum class >> ___grailStrEnumValueFor: rawValue [
 
 { #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailSuperNewGuard: cls [
-	"CPython forbids a member ``def __new__'' from delegating to
-	``super().__new__'' while the enum is being built (test_bad_new_super) --
-	it must call the appropriate data-type __new__ DIRECTLY.  A class whose
-	members are mid-construction is in ___grailBuildingSet.  Called from
-	SuperBoundMethod>>value:value: (the super().__new__ dispatch point) BEFORE
-	the parent-method walk, so it fires uniformly no matter which storage
-	__new__ the walk would land on -- Enum's for a pure enum, Integer/
-	AbstractPyInt/AbstractPyFloat/str's for a mixed one.  Raise CPython's error
-	when cls is building; no-op otherwise, so a legitimate super().__new__ on a
-	non-enum subclass, and a direct member_type.__new__, proceed untouched.
+	"``super().__new__(...)'' in the __new__ of an enum being built.  CPython's
+	refusal comes out of Enum.__new__, so what decides is which class after cls in
+	the MRO has a __new__ first.  EnumType stores Enum's on every enum class it
+	makes, so an enum class refuses: ``class E(Enum)'', ``class E(IntEnum)''
+	(test_bad_new_super).  A data type, or a mixin with a __new__ of its own, that
+	comes before one is called: ``class E(int, Enum)'' (#3913).
 
-	Restricted to a __new__ defined in the ENUM CLASS'S OWN body, which is what
-	CPython actually rejects: the error comes out of Enum.__new__, so it needs
-	the super() walk to reach Enum in the first place.  A DATA MIXIN's __new__
-	delegating upward is the legitimate shape --
+	Called from SuperBoundMethod >> value:value: before the parent-method walk,
+	which lands on whichever storage __new__ the enum's base has (Integer's,
+	AbstractPyInt's, AbstractPyFloat's, str's) and cannot tell.  The MRO can.
 
-	    class MyInt(int):
-	        def __new__(cls, value):
-	            return super().__new__(cls, value)
-	    class MyIntEnum(HexMixin, MyInt, enum.Enum): ...
-	    class Foo(MyIntEnum): TEST = 1
+	Only for a __new__ in cls's OWN body: one that a mixin defines has its own
+	place in the MRO, and its super() starts after it (MyInt in
+	test_multiple_mixin_inherited)."
 
-	-- where super() reaches int.__new__, never Enum's.  Once
-	___grailFindMemberNew: began running the mixin's __new__ to build members
-	(CPython _find_new_ clause 2), the unrestricted guard fired on Foo and took
-	out test_multiple_mixin_inherited.
-
-	The owner test is deliberately ``defined ON cls'' rather than the resolved
-	walk target: guarding the individual storage constructors was tried and is
-	incomplete, because IntEnum/StrEnum/Flag each expose a different one and
-	the walk from a BadSuper(IntEnum) lands on AbstractPyInt's, not Enum's."
-
-	| owner |
+	| owner family mro |
 	((cls @env0:isKindOf: Behavior)
 		and: [Enum ___grailBuildingSet @env0:includes: cls]) ifFalse: [^ nil].
 	owner := cls @env0:whichClassIncludesSelector: #'___new__:kw:'
 		environmentId: 1.
-	owner == cls ifTrue: [
-		^ TypeError ___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
+	owner == cls ifFalse: [^ nil].
+	family := importlib @env0:___pythonNameFamilyOf___: #'__new__'.
+	mro := importlib @env0:___visibleMroOf___: cls.
+	2 @env0:to: mro @env0:size do: [:i | | each |
+		each := mro @env0:at: i.
+		(self ___grailIsEnumBase: each) ifTrue: [
+			^ TypeError ___signal___:
+				'do not use `super().__new__; call the appropriate __new__ directly'].
+		((each @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil
+			or: [each ___grailOwnsPythonDef___: #'__new__' family: family forwarders: true])
+				ifTrue: [^ nil]].
 	^ nil
 
 ]
