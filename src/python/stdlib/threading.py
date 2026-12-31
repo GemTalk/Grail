@@ -372,7 +372,7 @@ class _MainThreadClass:
 # CPython guards these two dicts with a lock because its threads are
 # pre-emptive.  Grail's are cooperative GsProcess green threads sharing one OS
 # thread, and neither a dict store nor a dict delete yields, so a lock here
-# would protect nothing -- the same reasoning ``local'' below is built on.
+# would protect nothing.
 #
 # Each session has its own, as each CPython process does.  A deployed module's
 # dict is database state, so a plain dict here was one registry for every
@@ -444,14 +444,42 @@ def enumerate():
     return [_MainThread] + list(_active.values()) + list(_limbo.values())
 
 
-class local:
-    """Thread-local storage.  Grail threads are cooperative GsProcess
-    green threads sharing one OS thread, so plain per-instance storage
-    (each Thread runs to completion or yields explicitly) is the
-    honest equivalent — the same choice CPython makes for a
-    single-threaded program."""
+# GRAIL ADAPTATION: CPython's threading.local is ``_thread._local``, a C type.
+# Here the class statement is this one and ``_thread._local`` answers it: a
+# database holds instances of threading.local (asgiref's, once it is deployed),
+# and a class the source stops defining is refused at import while they remain.
+# The work is _thread's.  Each method below runs for EVERY attribute read,
+# store or delete, a subclass's own ``self.x`` included, so each is one call.
+_local_new = _thread._local_new
+_local_getattribute = _thread._local_getattribute
+_local_setattr = _thread._local_setattr
+_local_delattr = _thread._local_delattr
 
-    pass
+
+class local:
+    """Thread-local data: what one thread stores here, no other thread sees.
+
+    A subclass's __init__ runs in each thread that uses the object, on its
+    first use there, with the arguments the object was made with."""
+
+    def __new__(cls, /, *args, **kw):
+        if cls.__init__ is object.__init__:
+            if args or kw:
+                raise TypeError("Initialization arguments are not supported")
+            return _local_new(object.__new__(cls), None, None)
+        return _local_new(object.__new__(cls), args, kw)
+
+    def __getattribute__(self, name):
+        return _local_getattribute(self, name)
+
+    def __setattr__(self, name, value):
+        _local_setattr(self, name, value)
+
+    def __delattr__(self, name):
+        _local_delattr(self, name)
+
+    def __dir__(self):
+        return [*{*object.__dir__(self), *self.__dict__}]
 
 
 # Semaphore, BoundedSemaphore and Condition are CPython's (3.14), over the

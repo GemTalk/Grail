@@ -202,6 +202,12 @@ test.test_itertools|TestBasicOps.test_product_tuple_reuse|CPython detail (suppor
 # Landing __reduce__ does NOT unskip this test: the first bullet still holds.
 test.test_iter|TestCase.test_reduce_mutating_builtins_iter|CPython C-internal (gh-101765): needs a builtins.__dict__ lookup INSIDE __reduce__ to fire a planted non-string key's __eq__; Grail resolves builtins by dispatch (measured: iter is not builtins.iter) and cannot key a namespace dict by a non-string
 
+# --- test_re -----------------------------------------------------------------
+# A match iterator holds its subject's buffer, so CPython refuses to resize a
+# bytearray that one is reading.  Grail refuses it only during a join, inside a
+# ``with memoryview(b)'', and for a view that a __release_buffer__ has kept.
+test.test_re|ReTests.test_keep_buffer|needs a bytearray to refuse a resize while a match iterator reads it (#3733)
+
 # --- test_raise --------------------------------------------------------------
 # test_attrs: `tb.tb_frame is sys._getframe()'.  CPython has one frame object for
 # each running call.  Grail builds a frame from the VM's stack each time one is
