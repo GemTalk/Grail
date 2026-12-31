@@ -1157,7 +1157,7 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 				(self ___isControlFlowSignal___: ex)
 					ifTrue: [finallyBlock value]
 					ifFalse: [
-						self ___saveFramesUnwoundTo___: [ranFinally] by: ex.
+						self ___saveFramesUnwoundTo___: [ranFinally] in: nil by: ex.
 						self ___runFinally___: finallyBlock during: ex].
 				propExc := ex.
 				"RETURN from the handler rather than ``pass'', then re-signal
@@ -5853,11 +5853,12 @@ BaseException class >> ___runFinally___: finallyBlock during: anException [
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException class >> ___saveFramesUnwoundTo___: aBlock by: anException [
-	"A finally is about to unwind the frames anException left, from the raise to
-	the try aBlock was made in (___ensureFinally___:finally:).  Keep what their
-	variables are read from, for the traceback the next except clause builds
-	(#3685).
+BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anException [
+	"The frames anException left are about to unwind: from the raise to the try
+	aBlock was made in, for a finally (___ensureFinally___:finally:), or for
+	aGenerator all of its body's process (_forkBody).  Keep what their variables
+	are read from, for the traceback the next except clause builds (#3685,
+	#3686).
 
 	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
 	reasons.  Not for a committed exception, which this would dirty."
@@ -5868,7 +5869,7 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock by: anException [
 	(payload isKindOf: BaseException) ifFalse: [^ self].
 	st := payload _gsStack.
 	(st isNil or: [payload isCommitted]) ifTrue: [^ self].
-	[payload ___saveUnwound___: aBlock capture: st]
+	[payload ___saveUnwound___: aBlock in: aGenerator capture: st]
 		on: Exception do: [:ex |
 			(ex isKindOf: AlmostOutOfStack)
 				ifTrue: [ex pass]
@@ -6241,18 +6242,21 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	then try to store frames into: its generator frames are left out of the
 	traceback instead.  The consumer's half is still captured."
 
-	| st levels |
+	| st levels level unwound |
 	st := anException _gsStack.
 	st isNil ifTrue: [^ self].
 	levels := self ___generatorStackFor___: anException.
 	levels isNil ifTrue: [levels := OrderedCollection new].
-	levels add: (self ___trimCapturedStack___: st).
+	level := self ___trimCapturedStack___: st.
+	"With the variables of its frames (___saveUnwound___:in:capture:), which are
+	kept by their place in this section."
+	unwound := anException dynamicInstVarAt: #'___unwoundFrames___'.
+	unwound isNil ifFalse: [
+		level isEmpty ifFalse: [level dynamicInstVarAt: #'___unwoundFrames___' put: unwound].
+		anException dynamicInstVarAt: #'___unwoundFrames___' put: nil].
+	levels add: level.
 	self ___setGeneratorStack___: levels on: anException.
 	anException _gsStack: nil.
-	"Kept by their place in the body's process, which means nothing in the
-	consumer's."
-	(anException dynamicInstVarAt: #'___unwoundFrames___') isNil ifFalse: [
-		anException dynamicInstVarAt: #'___unwoundFrames___' put: nil].
 	^ self
 
 ]
@@ -7030,7 +7034,7 @@ BaseException class >> pythonSendSitesIn: aMethod selector: aSelectorOrNil [
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException >> ___attachFrameLocalsFrom___: pushedFrames capture: st [
+BaseException >> ___attachFrameLocalsFrom___: pushedFrames capture: walkable [
 	"___attachFrameLocalsWork___, behind the two guards every deep-stack walk in
 	this file needs.
 
@@ -7053,7 +7057,7 @@ BaseException >> ___attachFrameLocalsFrom___: pushedFrames capture: st [
 	next overflow in the Red Zone."
 
 	System @env0:stackDepth @env0:> 512 ifTrue: [^ self].
-	[self ___attachFrameLocalsWork___: pushedFrames capture: st.
+	[self ___attachFrameLocalsWork___: pushedFrames capture: walkable.
 	"The head is the frame this walk pushed last, the outermost: the catcher."
 	BaseException ___refreshLiveFramesUnwoundBy___: pushedFrames
 		catcher: (tracebackObj isNil
@@ -7068,7 +7072,7 @@ BaseException >> ___attachFrameLocalsFrom___: pushedFrames capture: st [
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
+BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: walkable [
 	"Hang each traceback frame's f_locals on it, reading the temporaries out of
 	the LIVE stack that is still underneath us.
 
@@ -7111,8 +7115,9 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	The innermost frame already carries f_locals, from the raise-time snapshot.
 	That is added to, not replaced."
 
-	| maxOrd outermost levels offset budget anchor1 anchor2 count outer unwound |
+	| st maxOrd outermost levels offset budget anchor1 anchor2 count outer unwound sections boundary section |
 	(pushedFrames isNil or: [pushedFrames @env0:isEmpty]) ifTrue: [^ self].
+	st := walkable @env0:at: 1.
 	(st isNil or: [st @env0:size @env0:< 2]) ifTrue: [^ self].
 	anchor1 := st @env0:at: 2.
 	anchor2 := st @env0:size @env0:>= 5 ifTrue: [st @env0:at: 5] ifFalse: [nil].
@@ -7156,12 +7161,20 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 						fc2 := levels @env0:atOrNil: 2 @env0:+ o.
 						(fc2 notNil and: [(fc2 @env0:atOrNil: 1) == anchor2])
 							ifTrue: [offset := o]]]]].
-	offset isNil ifTrue: [^ self].
-	"What a finally has unwound (___saveUnwound___:capture:).  Only until here:
-	the frames hold the variables from now on, and frame.clear() lets them go."
+	"What a finally or a generator has unwound (___saveUnwound___:in:capture:).
+	Only until here: the frames hold the variables from now on, and
+	frame.clear() lets them go."
 	unwound := self @env0:dynamicInstVarAt: #'___unwoundFrames___'.
 	unwound isNil ifFalse: [
 		self @env0:dynamicInstVarAt: #'___unwoundFrames___' put: nil].
+	boundary := walkable at: 2.
+	boundary isNil ifFalse: [
+		sections := (walkable at: 5) collect: [:level | | kept |
+			kept := level dynamicInstVarAt: #'___unwoundFrames___'.
+			kept isNil ifFalse: [level dynamicInstVarAt: #'___unwoundFrames___' put: nil].
+			kept]].
+	section := 1.
+	(offset isNil and: [unwound isNil and: [sections isNil]]) ifTrue: [^ self].
 	pushedFrames @env0:do: [:each | | frame contents kept locals snapshot |
 		frame := each @env0:at: 1.
 		"NIL *OR EMPTY*.  The raise-time snapshot reads only the ONE innermost
@@ -7190,8 +7203,21 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 			(each @env0:at: 2) @env0:do: [:part | | fc |
 				fc := BaseException ___liveFrameContentsFor___: (part @env0:at: 2)
 					at: (part @env0:at: 1) in: levels offset: offset.
-				(fc isNil and: [unwound notNil and: [(part @env0:at: 1) notNil]]) ifTrue: [
-					fc := unwound @env0:at: count @env0:- (part @env0:at: 1) otherwise: nil.
+				(fc isNil and: [(unwound notNil or: [sections notNil])
+					and: [(part @env0:at: 1) notNil]]) ifTrue: [
+					| idx |
+					"The frames come innermost first, so the sections only go up."
+					idx := (part at: 1) * 3 - 1.
+					[sections notNil and: [section <= sections size
+						and: [idx >= (boundary at: section)]]]
+							whileTrue: [section := section + 1].
+					fc := (sections notNil and: [section <= sections size])
+						ifTrue: [ | kept0 |
+							kept0 := sections at: section.
+							kept0 isNil ifFalse: [
+								kept0 at: ((boundary at: section) - idx) // 3 - 1 otherwise: nil]]
+						ifFalse: [unwound isNil ifFalse: [
+							unwound at: count - (part at: 1) otherwise: nil]].
 					(fc notNil and: [(fc @env0:at: 1) @env0:~~ (part @env0:at: 2)])
 						ifTrue: [fc := nil].
 					fc notNil ifTrue: [kept @env0:add: fc].
@@ -7201,12 +7227,60 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 			contents @env0:isEmpty ifFalse: [
 				locals := PyFrame @env0:___pyLocalsFromFrameContentsList___:
 					contents @env0:asArray.
+				"A generator's own frame, caught in its body: what the body closes
+				 over too (#3632)."
+				locals isNil ifFalse: [
+					PyFrame ___addGeneratorLocalsTo___: locals
+						method: ((each at: 2) last at: 2) process: nil].
 				locals isNil ifFalse: [
 					snapshot isNil
 						ifTrue: [frame @env0:dynamicInstVarAt: #'f_locals' put: locals]
 						ifFalse: [
 							locals @env0:keysAndValuesDo: [:name :value |
 								snapshot @env0:at: name put: value]]]]]]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___bodyLocalsOf___: aGenerator live: live kept: kept capture: st count: count [
+	"The variables of aGenerator's own frame, as its body lets the receiver go:
+	from the body block's level and those of the blocks inside it, then the ones
+	the body closes over (___addCapturedLocalsTo___:), then what a finally in the
+	body had unwound (kept), which can be out of date by now.
+
+	The frames are the outermost Python ones here, up to a call of another
+	function: a nested def's block has the same home but two arguments."
+
+	| body home ord inBody more liveParts keptParts locals older |
+	body := aGenerator @env1:___bodyMethod___.
+	home := body homeMethod.
+	liveParts := OrderedCollection new.
+	keptParts := OrderedCollection new.
+	inBody := false.
+	more := true.
+	ord := count.
+	[more and: [ord >= 1]] whileTrue: [ | m |
+		m := st at: ord * 3 - 1.
+		inBody ifFalse: [inBody := m == body].
+		(inBody and: [BaseException ___isGeneratedPythonMethod___: m homeMethod]) ifTrue: [
+			(m homeMethod == home and: [m numArgs ~= 2])
+				ifFalse: [more := false]
+				ifTrue: [ | fc |
+					fc := live at: count - ord otherwise: nil.
+					fc isNil
+						ifFalse: [liveParts addFirst: fc]
+						ifTrue: [
+							fc := kept at: count - ord otherwise: nil.
+							(fc notNil and: [(fc at: 1) == m]) ifTrue: [keptParts addFirst: fc]]]].
+		ord := ord - 1].
+	locals := (PyFrame ___pyLocalsFromFrameContentsList___: liveParts asArray)
+		ifNil: [PyFrame ___pyDictFrom___: Dictionary new].
+	aGenerator @env1:___addCapturedLocalsTo___: locals.
+	older := PyFrame ___pyLocalsFromFrameContentsList___: keptParts asArray.
+	older isNil ifFalse: [
+		older keysAndValuesDo: [:name :value |
+			(locals includesKey: name) ifFalse: [locals at: name put: value]]].
+	^ locals
 
 ]
 
@@ -7225,8 +7299,7 @@ BaseException >> ___buildFramesFrom___: walkable at: startIdx catchIdx: catchIdx
 	next := self ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh
 		walkable: walkable from: startIdx catchIdx: idx into: pushedFrames.
 	next isNil ifTrue: [^ false].
-	self ___attachFrameLocalsFrom___: pushedFrames
-		capture: (walkable @env0:at: 1).
+	self ___attachFrameLocalsFrom___: pushedFrames capture: walkable.
 	self ___dropHiddenTracebackFramesDownTo___: before.
 	self ___linkTracebackFramesDownTo___: before.
 	self ___noteCatcherPosition___: pushedFrames
@@ -7319,7 +7392,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	Such a raise yields only the frames inside the generator, and the single-frame
 	fallback still applies when that leaves nothing."
 
-	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx skipTo execMeth outerMeth |
+	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen flushLevel boundaryIdx skipTo execMeth outerMeth |
 	st := walkable @env0:at: 1.
 	"Record the frame just pushed, against the capture triple it came from.
 	Read back off ``tracebackObj'' rather than returned by the push, because
@@ -7376,7 +7449,12 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 							aCode: aCode])
 					lineno: pendingLine
 					colno: nil endLineno: nil endColno: nil line: nil.
-				noteFrame @env0:value: nil value: pendingHome.
+				noteFrame @env0:value: pendingParts value: pendingHome.
+				flushLevel isNil ifFalse: [ | unwound |
+					unwound := flushLevel dynamicInstVarAt: #'___unwoundFrames___'.
+					unwound isNil ifFalse: [
+						(tracebackObj dynamicInstVarAt: #'tb_frame') dynamicInstVarAt: #'f_locals'
+							put: (unwound at: #body)]].
 				pushed := pushed @env0:+ 1].
 			pendingHome := nil.
 			pendingLine := nil.
@@ -7427,7 +7505,9 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 			flushGen := gens isNil
 				ifTrue: [nil]
 				ifFalse: [gens @env0:atOrNil: boundaryIdx].
+			flushLevel := (walkable at: 5) at: boundaryIdx.
 			flushPending @env0:value.
+			flushLevel := nil.
 			flushGen := nil].
 		meth := st @env0:at: i.
 		"Trailing nils pad the array -- the real frames end here."
@@ -8700,41 +8780,54 @@ BaseException >> ___safeStrForTraceback___ [
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException >> ___saveUnwound___: aBlock capture: st [
+BaseException >> ___saveUnwound___: aBlock in: aGenerator capture: st [
 	"Keep the frame contents of every Python frame inward of the activation
 	aBlock was made in, by its distance from the outer end of the stack.  That
 	is where ___attachFrameLocalsWork___:capture: looks for a frame that is no
-	longer live.
+	longer live.  With no block, of every one on the stack, which is
+	aGenerator's body's.
 
 	The activation is known by its variable context, the block's static link:
 	an inner finally of the same method that is letting the exception go on has
 	a frame here too.  Its blocks' frames, the handler's among them, share the
-	context, so the method's own is looked for.  Only the frames the capture names in the same place are
-	kept, so not those of the handler or of anything run since the raise."
+	context, so the method's own is looked for.  Only the frames the capture
+	names in the same place are kept, so not those of the handler or of anything
+	run since the raise."
 
-	| link count offset levels stop saved |
-	link := aBlock instVarAt: (ExecBlock allInstVarNames indexOf: #staticLink).
-	link isNil ifTrue: [^ self].
+	| link count offset levels stop saved live |
 	count := ((BaseException ___endOfCapture___: st) - 2) // 3.
 	offset := System stackDepth + 3 - count.
-	levels := PyFrame ___liveFrameContentsByLevel___: 32.
-	stop := levels findFirst: [:fc |
-		(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
-	stop = 0 ifTrue: [
-		levels := PyFrame ___liveFrameContentsByLevel___: 512.
-		stop := levels findFirst: [:fc |
-		(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
-		stop = 0 ifTrue: [^ self]].
-	saved := self dynamicInstVarAt: #'___unwoundFrames___'.
+	aBlock isNil
+		ifTrue: [
+			levels := PyFrame ___liveFrameContentsByLevel___: 512.
+			stop := levels size + 1]
+		ifFalse: [
+			link := aBlock instVarAt: (ExecBlock allInstVarNames indexOf: #staticLink).
+			link isNil ifTrue: [^ self].
+			levels := PyFrame ___liveFrameContentsByLevel___: 32.
+			stop := levels findFirst: [:fc |
+				(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
+			stop = 0 ifTrue: [
+				levels := PyFrame ___liveFrameContentsByLevel___: 512.
+				stop := levels findFirst: [:fc |
+					(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
+				stop = 0 ifTrue: [^ self]]].
+	live := IdentityKeyValueDictionary new.
 	(1 max: offset + 1) to: (stop - 1 min: offset + count) do: [:lvl | | fc ord |
 		fc := levels at: lvl.
 		ord := lvl - offset.
 		((fc atOrNil: 1) == (st at: ord * 3 - 1)
-			and: [BaseException ___isGeneratedPythonMethod___: (fc at: 1) homeMethod]) ifTrue: [
-				saved isNil ifTrue: [
-					saved := IdentityKeyValueDictionary new.
-					self dynamicInstVarAt: #'___unwoundFrames___' put: saved].
-				saved at: count - ord put: fc]]
+			and: [BaseException ___isGeneratedPythonMethod___: (fc at: 1) homeMethod])
+				ifTrue: [live at: count - ord put: fc]].
+	(live isEmpty and: [aGenerator isNil]) ifTrue: [^ self].
+	saved := self dynamicInstVarAt: #'___unwoundFrames___'.
+	saved isNil ifTrue: [
+		saved := IdentityKeyValueDictionary new.
+		self dynamicInstVarAt: #'___unwoundFrames___' put: saved].
+	aGenerator isNil ifFalse: [
+		saved at: #body put: (self ___bodyLocalsOf___: aGenerator live: live kept: saved
+			capture: st count: count)].
+	live keysAndValuesDo: [:distance :fc | saved at: distance put: fc]
 
 ]
 
@@ -8811,8 +8904,9 @@ BaseException >> ___walkableStackWithout___: skipped [
 	made an exception re-raised by each of a nest of generators take time that
 	grew with the square of its depth (#3659).
 
-	Answer { stackToWalk. boundaryIndicesOrNil. gensOrNil. sectionsLeftOut }, where
-	the third is the generator each stashed level ran, or nil, one per boundary.
+	Answer { stackToWalk. boundaryIndicesOrNil. gensOrNil. sectionsLeftOut.
+	levelsOrNil }, where the third is the generator each stashed level ran, or
+	nil, and the fifth that level, one per boundary.
 
 	Normally just _gsStack with no boundaries.  For an exception that escaped one
 	or more generator bodies, every stashed level is concatenated ahead of the
@@ -8828,7 +8922,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	levels := BaseException ___generatorStackFor___: self.
 	(levels isNil or: [levels size <= skipped]) ifTrue: [
 		^ { BaseException ___toPortableIps___: self _gsStack. nil. nil.
-			levels isNil ifTrue: [0] ifFalse: [levels size] }].
+			levels isNil ifTrue: [0] ifFalse: [levels size]. nil }].
 	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
 	levels do: [:each | sections add: each].
@@ -8847,7 +8941,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	boundaries isEmpty ifFalse: [boundaries removeFirst].
 	"Every section here came from a _gsStack capture too, so one conversion of
 	the assembled array covers the stashed generator levels as well."
-	^ { BaseException ___toPortableIps___: combined asArray. boundaries asArray. gens asArray. skipped }
+	^ { BaseException ___toPortableIps___: combined asArray. boundaries asArray. gens asArray. skipped. levels asArray }
 
 ]
 

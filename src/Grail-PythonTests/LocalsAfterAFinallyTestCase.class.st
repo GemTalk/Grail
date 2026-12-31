@@ -1,6 +1,6 @@
 "
 The frames of an exception that passed a finally keep their variables on its
-traceback (#3685; BaseException >> ___saveUnwound___:capture: and
+traceback (#3685; BaseException >> ___saveUnwound___:in:capture: and
 ___attachFrameLocalsWork___:capture:).
 
 The test loads tests/python/locals_after_a_finally.py and compares every check
