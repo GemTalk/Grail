@@ -1152,7 +1152,9 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 				into the __context__ of anything the finally raised."
 				(self ___isControlFlowSignal___: ex)
 					ifTrue: [finallyBlock value]
-					ifFalse: [self ___runFinally___: finallyBlock during: ex].
+					ifFalse: [
+						self ___saveFramesUnwoundTo___: [ranFinally] by: ex.
+						self ___runFinally___: finallyBlock during: ex].
 				propExc := ex.
 				"RETURN from the handler rather than ``pass'', then re-signal
 				below.  Both keep the exception propagating, but an exception
@@ -5846,6 +5848,31 @@ BaseException class >> ___runFinally___: finallyBlock during: anException [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___saveFramesUnwoundTo___: aBlock by: anException [
+	"A finally is about to unwind the frames anException left, from the raise to
+	the try aBlock was made in (___ensureFinally___:finally:).  Keep what their
+	variables are read from, for the traceback the next except clause builds
+	(#3685).
+
+	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
+	reasons.  Not for a committed exception, which this would dirty."
+
+	| payload st |
+	System stackDepth > 512 ifTrue: [^ self].
+	payload := self ___payloadOf___: anException.
+	(payload isKindOf: BaseException) ifFalse: [^ self].
+	st := payload _gsStack.
+	(st isNil or: [payload isCommitted]) ifTrue: [^ self].
+	[payload ___saveUnwound___: aBlock capture: st]
+		on: Exception do: [:ex |
+			(ex isKindOf: AlmostOutOfStack)
+				ifTrue: [ex pass]
+				ifFalse: [ex return: nil]].
+	^ self
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___setCurrentException___: anExceptionOrNil [
 	"Set (nil clears) the session's currently-handled exception.  Clearing
@@ -6218,6 +6245,10 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	levels add: (self ___trimCapturedStack___: st).
 	self ___setGeneratorStack___: levels on: anException.
 	anException _gsStack: nil.
+	"Kept by their place in the body's process, which means nothing in the
+	consumer's."
+	(anException dynamicInstVarAt: #'___unwoundFrames___') isNil ifFalse: [
+		anException dynamicInstVarAt: #'___unwoundFrames___' put: nil].
 	^ self
 
 ]
@@ -7073,11 +7104,10 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	level with the one the triple named, so a bad offset costs missing locals
 	rather than another frame''s variables reported under this frame''s name.
 
-	Frames already carrying f_locals -- the innermost, from the raise-time
-	snapshot -- are left alone: that one was taken at the raise and is the more
-	faithful of the two."
+	The innermost frame already carries f_locals, from the raise-time snapshot.
+	That is added to, not replaced."
 
-	| maxOrd levels offset budget anchor1 anchor2 outer |
+	| maxOrd outermost levels offset budget anchor1 anchor2 count outer unwound |
 	(pushedFrames isNil or: [pushedFrames @env0:isEmpty]) ifTrue: [^ self].
 	(st isNil or: [st @env0:size @env0:< 2]) ifTrue: [^ self].
 	anchor1 := st @env0:at: 2.
@@ -7087,15 +7117,17 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	pushedFrames @env0:do: [:each |
 		(each @env0:at: 2) @env0:do: [:part | | ord |
 			ord := part @env0:at: 1.
-			(ord notNil and: [ord @env0:> maxOrd]) ifTrue: [maxOrd := ord]]].
+			(ord notNil and: [ord @env0:> maxOrd]) ifTrue: [
+				maxOrd := ord.
+				outermost := part @env0:at: 2]]].
 	maxOrd @env0:= 0 ifTrue: [^ self].
 	"The offset by the outer ends of the capture and the stack, which stays right
 	when a handler has raised again: each ``raise'' puts the two innermost methods
 	on the stack once more, and the search below takes the nearest pair, so a
 	frame of a recursive function could show another call's variables (#3657).
 	The sweep's own frames are three more than stackDepth counts here."
-	outer := System @env0:stackDepth @env0:+ 3 @env0:-
-		(((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3).
+	count := ((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3.
+	outer := System @env0:stackDepth @env0:+ 3 @env0:- count.
 	"Enough levels for the deepest frame we kept, plus room for the handler
 	machinery the offset has to cross, which grows when a handler has raised
 	again.  512 is the ceiling the sweep has always had."
@@ -7104,13 +7136,12 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	levels := PyFrame @env0:___liveFrameContentsByLevel___: budget.
 	(levels isNil or: [levels @env0:isEmpty]) ifTrue: [^ self].
 	offset := nil.
-	(outer @env0:>= 0 and: [ | fc1 fc2 |
-		fc1 := levels @env0:atOrNil: 1 @env0:+ outer.
-		fc2 := levels @env0:atOrNil: 2 @env0:+ outer.
-		(fc1 notNil and: [(fc1 @env0:atOrNil: 1) == anchor1])
-			and: [anchor2 isNil
-				or: [fc2 notNil and: [(fc2 @env0:atOrNil: 1) == anchor2]]]])
-					ifTrue: [offset := outer].
+	"Right when the outermost frame on this traceback is where it says.  The two
+	innermost methods cannot tell: a finally the exception passed has unwound
+	them, and in a recursive function the search then found another call's
+	(#3685)."
+	(BaseException ___liveFrameContentsFor___: outermost
+		at: maxOrd in: levels offset: outer) notNil ifTrue: [offset := outer].
 	0 to: (levels @env0:size @env0:- 1) do: [:o | | fc1 fc2 |
 		offset isNil ifTrue: [
 			fc1 := levels @env0:atOrNil: 1 @env0:+ o.
@@ -7122,7 +7153,12 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 						(fc2 notNil and: [(fc2 @env0:atOrNil: 1) == anchor2])
 							ifTrue: [offset := o]]]]].
 	offset isNil ifTrue: [^ self].
-	pushedFrames @env0:do: [:each | | frame contents locals |
+	"What a finally has unwound (___saveUnwound___:capture:).  Only until here:
+	the frames hold the variables from now on, and frame.clear() lets them go."
+	unwound := self @env0:dynamicInstVarAt: #'___unwoundFrames___'.
+	unwound isNil ifFalse: [
+		self @env0:dynamicInstVarAt: #'___unwoundFrames___' put: nil].
+	pushedFrames @env0:do: [:each | | frame contents kept locals snapshot |
 		frame := each @env0:at: 1.
 		"NIL *OR EMPTY*.  The raise-time snapshot reads only the ONE innermost
 		 marked frame, and when the raise is inside a ``try:'' body that frame is
@@ -7134,17 +7170,39 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 		 answer is not an answer -- refilling it can only find names the snapshot
 		 did not, and when there really are none ___pyLocalsFromFrameContentsList___
 		 answers nil and the empty dict is left exactly as it was."
-		(self ___frameLocalsWorthReplacing___: frame) ifTrue: [
+		"Nor is a part of one.  A raise inside a nested block, a ``with'' body say,
+		 leaves the variables of that block's frame and not the function's others
+		 (the text arm; #3685).  What is read here is the later of the two, as
+		 CPython's is, so it wins; the snapshot adds what this cannot read."
+		snapshot := frame @env0:dynamicInstVarAt: #'f_locals'.
+		(offset @env0:== outer and: [snapshot notNil and: [
+			snapshot @env0:== (self @env0:dynamicInstVarAt: #'___frameLocals___')]])
+				ifFalse: [snapshot := nil].
+		(snapshot notNil or: [self ___frameLocalsWorthReplacing___: frame]) ifTrue: [
+			"The live parts first, for their values win: the finally may have
+			 assigned to a variable since the try body's part was kept."
 			contents := OrderedCollection @env0:new.
+			kept := OrderedCollection @env0:new.
 			(each @env0:at: 2) @env0:do: [:part | | fc |
 				fc := BaseException ___liveFrameContentsFor___: (part @env0:at: 2)
 					at: (part @env0:at: 1) in: levels offset: offset.
+				(fc isNil and: [unwound notNil and: [(part @env0:at: 1) notNil]]) ifTrue: [
+					fc := unwound @env0:at: count @env0:- (part @env0:at: 1) otherwise: nil.
+					(fc notNil and: [(fc @env0:at: 1) @env0:~~ (part @env0:at: 2)])
+						ifTrue: [fc := nil].
+					fc notNil ifTrue: [kept @env0:add: fc].
+					fc := nil].
 				fc notNil ifTrue: [contents @env0:add: fc]].
+			contents @env0:addAll: kept.
 			contents @env0:isEmpty ifFalse: [
 				locals := PyFrame @env0:___pyLocalsFromFrameContentsList___:
 					contents @env0:asArray.
 				locals isNil ifFalse: [
-					frame @env0:dynamicInstVarAt: #'f_locals' put: locals]]]]
+					snapshot isNil
+						ifTrue: [frame @env0:dynamicInstVarAt: #'f_locals' put: locals]
+						ifFalse: [
+							locals @env0:keysAndValuesDo: [:name :value |
+								snapshot @env0:at: name put: value]]]]]]
 
 ]
 
@@ -8634,6 +8692,45 @@ BaseException >> ___safeStrForTraceback___ [
 			on: Error, BaseException do: [:ex |
 				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 				ex return: '<exception str() failed>']
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___saveUnwound___: aBlock capture: st [
+	"Keep the frame contents of every Python frame inward of the activation
+	aBlock was made in, by its distance from the outer end of the stack.  That
+	is where ___attachFrameLocalsWork___:capture: looks for a frame that is no
+	longer live.
+
+	The activation is known by its variable context, the block's static link:
+	an inner finally of the same method that is letting the exception go on has
+	a frame here too.  Its blocks' frames, the handler's among them, share the
+	context, so the method's own is looked for.  Only the frames the capture names in the same place are
+	kept, so not those of the handler or of anything run since the raise."
+
+	| link count offset levels stop saved |
+	link := aBlock instVarAt: (ExecBlock allInstVarNames indexOf: #staticLink).
+	link isNil ifTrue: [^ self].
+	count := ((BaseException ___endOfCapture___: st) - 2) // 3.
+	offset := System stackDepth + 3 - count.
+	levels := PyFrame ___liveFrameContentsByLevel___: 32.
+	stop := levels findFirst: [:fc |
+		(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
+	stop = 0 ifTrue: [
+		levels := PyFrame ___liveFrameContentsByLevel___: 512.
+		stop := levels findFirst: [:fc |
+		(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
+		stop = 0 ifTrue: [^ self]].
+	saved := self dynamicInstVarAt: #'___unwoundFrames___'.
+	(1 max: offset + 1) to: (stop - 1 min: offset + count) do: [:lvl | | fc ord |
+		fc := levels at: lvl.
+		ord := lvl - offset.
+		((fc atOrNil: 1) == (st at: ord * 3 - 1)
+			and: [BaseException ___isGeneratedPythonMethod___: (fc at: 1) homeMethod]) ifTrue: [
+				saved isNil ifTrue: [
+					saved := IdentityKeyValueDictionary new.
+					self dynamicInstVarAt: #'___unwoundFrames___' put: saved].
+				saved at: count - ord put: fc]]
 
 ]
 
