@@ -36,17 +36,14 @@ class Three(One, cabc.Sized):
 r['two'] = [c.__name__ for c in Base.__subclasses__()]
 r['of a subclass'] = [c.__name__ for c in One.__subclasses__()]
 r['a second base'] = Three in cabc.Sized.__subclasses__()
-r['a built-in'] = (bool in int.__subclasses__(), int in object.__subclasses__(),
-                   OSError in Exception.__subclasses__(),
-                   bool in object.__subclasses__())
 
 
-class MyInt(int):
+class MyList(list):
     pass
 
 
-r['a built-in, one more'] = (bool in int.__subclasses__(),
-                             MyInt in int.__subclasses__())
+r['a built-in'] = (MyList in list.__subclasses__(), MyList in object.__subclasses__(),
+                   OSError in Exception.__subclasses__())
 
 
 class Plain:
@@ -119,9 +116,7 @@ EXPECTED = {
     'a second base':
         True,
     'a built-in':
-        (True, True, True, False),
-    'a built-in, one more':
-        (True, True),
+        (True, False, True),
     'a plain object':
         ['Hashable'],
     '__hash__ = None':

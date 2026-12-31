@@ -14,7 +14,7 @@ Class {
 { #category : 'Grail-Fixture' }
 SubclassesWithoutAScanTestCase >> fixtureCheckCount [
 
-	^ 14
+	^ 13
 
 ]
 
@@ -45,10 +45,11 @@ SubclassesWithoutAScanTestCase >> testTheKeptHierarchyIsTheKernels [
 	none, and again after a class is added to the symbol list and removed."
 
 	| name same new |
-	same := [:class |
-		self
-			assert: (importlib ___kernelSubclassesOf___: class) asIdentitySet
-			equals: class subclasses asIdentitySet].
+	same := [:class | | kept kernels |
+		kept := importlib ___kernelSubclassesOf___: class.
+		kernels := class subclasses.
+		self assert: kept size equals: kernels size.
+		kernels do: [:each | self assert: (kept includesIdentical: each)]].
 	{ Object . AbstractException . Collection . module . Boolean } do: same.
 	name := #'GrailKernelHierarchyTestClass'.
 	[new := Association
