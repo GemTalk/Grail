@@ -98,16 +98,18 @@ EXPECTED['package'] = REFUSED
 EXPECTED['empty'] = 'nullbyte_empty'
 EXPECTED['repaired'] = 1
 
-DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
-SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
-    len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS, sorted(r) == sorted(EXPECTED))
+RESULTS = r
+
+
+def mismatches():
+    return ['%s: got %r, want %r' % (k, r.get(k, '<missing>'), EXPECTED.get(k))
+            for k in sorted(set(r) | set(EXPECTED))
+            if r.get(k, '<missing>') != EXPECTED.get(k)]
 
 
 if __name__ == '__main__':
     for key in EXPECTED:
-        ok = r[key] == EXPECTED[key]
-        print('%-18s %s' % (key, 'OK' if ok else 'FAIL'))
-        if not ok:
-            print('    got  %r' % (r[key],))
-            print('    want %r' % (EXPECTED[key],))
-    print(SUMMARY)
+        print('%-18s %s' % (key, 'OK' if r[key] == EXPECTED[key] else 'FAIL'))
+    for line in mismatches():
+        print(line)
+    print('%d checks, %d disagreeing' % (len(r), len(mismatches())))
