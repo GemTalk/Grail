@@ -1,6 +1,15 @@
 Extension { #name : 'reversed_iterator' }
 
 { #category : 'Grail-Instance Creation' }
+reversed_iterator class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ reversed_iterator
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 reversed_iterator class >> ___construct___: positional kw: kwargs [
 	"reversed(x) from a call's arguments: exactly one, no keywords
 	(Objects/enumobject.c:424-436, reversed_vectorcall)."

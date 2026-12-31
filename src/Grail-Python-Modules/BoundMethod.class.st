@@ -599,12 +599,18 @@ BoundMethod >> _setStaticExceptionNewOn: aClass [
 BoundMethod >> _setStaticNew [
 	"``X.__new__'' read off a built-in value type.  A call with only the class
 	-- ``str.__new__(cls)'' -- would otherwise send the same ``__new__:'' as
-	``str(cls)'', which converts its argument.  Every other argument count is
-	unambiguous and keeps its selector, so ``tuple.__new__(cls, it)'' costs
-	what it did."
+	``str(cls)'', which converts its argument.  With more, the fixed-arity
+	``__new__:'' methods take a leading class for cls and anything else for a
+	constructor argument, so ``int.__new__('ff', 16)'' was 255: the check that
+	cls is a class comes first (#3893).  An arity the type has no method for
+	keeps its selector and goes on to ___new__:kw:."
 
 	sel0 := #'___staticNewWithoutClass___'.
-	sel1 := #'___staticNewOf___:'
+	sel1 := #'___staticNewOf___:'.
+	(receiver class whichClassIncludesSelector: sel2 environmentId: 1) notNil
+		ifTrue: [sel2 := #'___staticNewOf___:_:'].
+	(receiver class whichClassIncludesSelector: sel3 environmentId: 1) notNil
+		ifTrue: [sel3 := #'___staticNewOf___:_:_:']
 
 ]
 
