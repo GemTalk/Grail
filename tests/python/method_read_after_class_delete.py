@@ -65,19 +65,24 @@ del o.f
 r['instance_delete'] = [S.f is Base.f, o.f(), o.f.__func__ is base_f]
 
 
-class Own(Base):
-    def f(self):
-        return 'own'
+# made in a function: ``del Own.f`` leaves the def of an IMPORTED class, which
+# other sessions share, where it is
+def own():
+    class Own(Base):
+        def f(self):
+            return 'own'
 
-    def g(self, x):
-        return ('own', x)
+        def g(self, x):
+            return ('own', x)
+    return Own
 
 
+Own = own()
 own_g = Own.g
 i = Own()
 i.g = lambda x: 'i'
 r['own_def'] = [Own.g is Base.g, Own.g(i, 1), own_g(i, 1), i.g(1), Own().g(1),
-                Own.g.__qualname__]
+                Own.g.__qualname__.split('.')[-1]]
 own_f = Own.f
 Own.f = lambda self: 'patched'
 r['own_patched'] = [Own().f(), own_f(Own()), Own.f is Base.f, Base.f is base_f]
@@ -222,7 +227,7 @@ EXPECTED = {
     'instance_delete':
         [True, 'b', True],
     'own_def':
-        [False, ('own', 1), ('own', 1), 'i', ('own', 1), 'Own.g'],
+        [False, ('own', 1), ('own', 1), 'i', ('own', 1), 'g'],
     'own_patched':
         ['patched', 'own', False, True],
     'own_deleted':
