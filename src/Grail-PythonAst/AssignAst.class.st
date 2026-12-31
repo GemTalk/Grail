@@ -1035,7 +1035,7 @@ AssignAst >> printSmalltalkOn: aStream [
 				 run after the exec is over."
 				aStream
 					nextPutAll: '(NameError @env0:___storeDoitGlobal___: ''';
-					nextPutAll: tgt id asString;
+					nextPutAll: (NameAst ___bindingKeyFor___: tgt id) asString;
 					nextPutAll: ''' value: '.
 				value printSmalltalkWithParenthesisOn: aStream.
 				aStream nextPutAll: ' scope: ___pyGlobals___).'.

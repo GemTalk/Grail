@@ -19,15 +19,8 @@ NameError class >> ___deleteDoitGlobal___: aName scope: aScope [
 	name it had just reported holding (#2378).  For any other dict the order
 	makes no difference."
 
-	| slot globals inGlobals |
-	slot := NameAst doitScopeNameFor: aName asSymbol.
-	globals := [aScope dynamicInstVarAt: #'___grailExecGlobals___']
-		on: AbstractException do: [:ex | ex return: nil].
-	inGlobals := globals notNil and: [(globals @env1:__contains__: aName asString) == true].
-	((aScope at: slot ifAbsent: [nil]) isNil and: [inGlobals not])
-		ifTrue: [^ self ___signalUndefined___: aName].
-	inGlobals ifTrue: [globals @env1:__delitem__: aName asString].
-	aScope at: slot put: nil
+	(self ___unbindDoitGlobal___: aName scope: aScope)
+		ifFalse: [^ self ___signalUndefined___: aName]
 
 ]
 
@@ -367,5 +360,22 @@ NameError class >> ___storeDoitGlobal___: aName value: aValue scope: aScope [
 		on: AbstractException do: [:ex | ex return: nil].
 	globals == nil ifFalse: [globals @env1:__setitem__: aName asString _: aValue].
 	^ aValue
+
+]
+
+{ #category : 'Grail-Name Errors' }
+NameError class >> ___unbindDoitGlobal___: aName scope: aScope [
+	"Unbind the global aName as ___deleteDoitGlobal___:scope: says, and answer
+	whether it was bound."
+
+	| slot globals inGlobals |
+	slot := NameAst doitScopeNameFor: aName asSymbol.
+	globals := [aScope dynamicInstVarAt: #'___grailExecGlobals___']
+		on: AbstractException do: [:ex | ex return: nil].
+	inGlobals := globals notNil and: [(globals @env1:__contains__: aName asString) == true].
+	((aScope at: slot ifAbsent: [nil]) isNil and: [inGlobals not]) ifTrue: [^ false].
+	inGlobals ifTrue: [globals @env1:__delitem__: aName asString].
+	aScope at: slot put: nil.
+	^ true
 
 ]

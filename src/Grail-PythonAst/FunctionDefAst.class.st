@@ -2527,8 +2527,7 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 	-- and the receiver is the shared one, so a def and an assignment to the
 	same global cannot reach different objects.  A decorated one reads the slot
 	back between steps, as emitOrderedLocalDecoratorsOn: does for this shape.
-	The read goes to the same module receiver as the store -- the text reads
-	``self'', which is the module only for a module-level enclosing def."
+	The read goes to the same module receiver as the store."
 	moduleStore := [:v |
 		aBuilder
 			send: #dynamicInstVarAt:put:
@@ -7815,7 +7814,8 @@ FunctionDefAst >> emitOrderedLocalDecoratorBaseOn: aStream [
 	(self isModuleScopeNestedDefTarget)
 		ifTrue: [
 			aStream
-				nextPutAll: '(self @env0:dynamicInstVarAt: #''';
+				nextPut: $(; nextPutAll: self ___moduleStoreReceiverExpr___;
+				nextPutAll: ' @env0:dynamicInstVarAt: #''';
 				nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 				nextPutAll: ''' ifAbsent: [nil])']
 		ifFalse: [aStream nextPutAll: self ___mangledName___]
@@ -9368,10 +9368,14 @@ FunctionDefAst >> isModuleScopeNestedDefTarget [
 	variables, no enclosing function shadows it, and we're inside a
 	module-body compile (not a user class body).  Drives whether the
 	bare ``<name> := ...'' emit gets rewritten to a
-	dynamicInstVarAt:put: store."
+	dynamicInstVarAt:put: store.
+
+	In code an exec() compiled, a name declared ``global'' is stored in the
+	exec's globals the same way (#3798)."
 
 	| node |
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
+	CallAst moduleClassBeingCompiled ifNil: [
+		^ self ___nameStoreRoutesToDoitGlobals___: self ___mangledName___ asSymbol].
 	"``global f'' in the nearest enclosing scope forces the module route,
 	ahead of BOTH guards below: it holds inside a class METHOD (where the
 	receiver becomes the module singleton, not self), and it holds for a
@@ -11407,7 +11411,9 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 				``{ name }'' form."
 				(self isModuleScopeNestedDefTarget) ifTrue: [
 					aStream
-						nextPutAll: ' value: { (self @env0:dynamicInstVarAt: #''';
+						nextPutAll: ' value: { (';
+						nextPutAll: self ___moduleStoreReceiverExpr___;
+						nextPutAll: ' @env0:dynamicInstVarAt: #''';
 						nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 						nextPutAll: ''' ifAbsent: [nil]) } value: nil).'
 				] ifFalse: [

@@ -1598,7 +1598,8 @@ AbstractNode >> ___emitIRDoitGlobalStoreOf___: aNameSymbol from: aValueNode on: 
 	^ aBuilder
 		send: #'___storeDoitGlobal___:value:scope:'
 		to: (aBuilder globalNamed: #NameError)
-		with: { aBuilder obj: aNameSymbol asString. aValueNode. aBuilder doitGlobalsVar }
+		with: { aBuilder obj: (NameAst ___bindingKeyFor___: aNameSymbol) asString.
+			aValueNode. aBuilder doitGlobalsVar }
 		env: 0
 
 ]
@@ -1766,6 +1767,9 @@ AbstractNode >> ___emitIRModuleReceiverOn___: aBuilder [
 	the DELETE have to name the same object, and a second spelling of that rule
 	is how they would come to disagree."
 
+	self ___storesInDoitGlobals___ ifTrue: [
+		^ aBuilder send: #on: to: (aBuilder globalNamed: #PyDoitGlobals)
+			with: { aBuilder doitGlobalsVar } env: 0].
 	^ CallAst classBeingCompiled notNil
 		ifTrue: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
 		ifFalse: [aBuilder selfNode]
@@ -2150,8 +2154,14 @@ AbstractNode >> ___emitModuleStoreReceiverOn___: e [
 	when a method declares ``global x'' (previously a CompileError: the guard
 	bailed on classBeingCompiled and the bare temp had been stripped).
 	CallAst >> ___emitIRModuleStoreReceiverOn___: is the IR builder's copy of
-	this decision."
+	this decision.
 
+	In code an exec() compiled there is no module: the exec's globals stand in
+	for it (PyDoitGlobals)."
+
+	self ___storesInDoitGlobals___ ifTrue: [
+		^ e paren: [e send: #on: env: 0 to: [e var: 'PyDoitGlobals']
+			with: {[e var: '___pyGlobals___']}]].
 	^ CallAst classBeingCompiled notNil
 		ifTrue: [CallAst ___emitModuleInstanceOn___: e]
 		ifFalse: [e var: 'self']
@@ -3941,9 +3951,9 @@ AbstractNode >> ___nameStoreRoutesToDoitGlobals___: aNameSymbol [
 	"Does a store of aNameSymbol here go to a DOIT's globals -- ``global x'' in
 	the nearest enclosing scope of code an exec() compiles, which has a
 	``___pyGlobals___'' handle -- rather than to a leaf?  The doit's half of
-	___nameStoreRoutesToModule___:, which answers false in a doit (there is no
-	module class); the text's AssignAst and DeleteAst doit branches ask the
-	same question."
+	___nameStoreRoutesToModule___:, which asks this one when there is no module
+	class; the text's AssignAst and DeleteAst doit branches ask the same
+	question."
 
 	^ ModuleAst compilingDoitScope notNil
 		and: [ModuleAst compilingDoitGlobalsAssociation notNil
@@ -3988,11 +3998,16 @@ AbstractNode >> ___nameStoreRoutesToModule___: aNameSymbol [
 	A CLASS BODY's store that its body does not declare ``global'' binds the
 	class (or, declared ``nonlocal'', the enclosing function), never the
 	module, whatever the module or an enclosing function declares; so the
-	module-variable clause is not asked for one."
+	module-variable clause is not asked for one.
+
+	IN CODE AN exec() COMPILED there is no module, and the exec's globals take
+	its place for a name the code declares ``global'' (#3798): the store helpers
+	name them as the receiver (___emitModuleStoreReceiverOn___:)."
 
 	| sym names |
 	sym := aNameSymbol asSymbol.
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ false].
+	CallAst moduleClassBeingCompiled isNil ifTrue: [
+		^ self ___nameStoreRoutesToDoitGlobals___: sym].
 	(self ___nearestEnclosingScopeDeclaresGlobal___: sym) ifTrue: [^ true].
 	self ___classBodyScope___ notNil ifTrue: [^ false].
 	names := CallAst moduleVariableNames.
@@ -4580,6 +4595,17 @@ AbstractNode >> ___signalExceptStarFlowControl___ [
 
 	^ SyntaxError signal:
 		'''break'', ''continue'' and ''return'' cannot appear in an except* block'
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___storesInDoitGlobals___ [
+	"Is this code an exec() compiles, whose ``global'' names are the exec's
+	(___nameStoreRoutesToDoitGlobals___:)?"
+
+	^ CallAst moduleClassBeingCompiled isNil
+		and: [ModuleAst compilingDoitScope notNil
+		and: [ModuleAst compilingDoitGlobalsAssociation notNil]]
 
 ]
 
@@ -5189,26 +5215,14 @@ AbstractNode >> emitNameStoreOn: aStream target: aNameAst rhs: rhsSource [
 				nextPutAll: rhsSource;
 				nextPutAll: ')'.
 			^ self].
-	"A walrus in a class body whose name the body declared ``global'' or
-	``nonlocal'' is not a class attribute either (#2345).  ``global'' in a DOIT
-	is not a module store above, so it goes where AssignAst's doit branch
-	sends ``global w; w = v'', the exec's scope and globals.  ``nonlocal'' is the
-	enclosing function's temp, which the class body is printed inside, so the
-	bare store at the end is the binding.  Only while the class build itself is
-	emitted: a method's default miss arm is the value-only branch below."
+	"A walrus in a class body whose name the body declared ``nonlocal'' is not a
+	class attribute either (#2345).  It is the enclosing function's temp, which
+	the class body is printed inside, so the bare store is the binding.  Only
+	while the class build itself is emitted: a method's default miss arm is the
+	value-only branch below."
 	((self isKindOf: NamedExprAst)
 		and: [(CallAst inClassBodyValueEmit == true or: [CallAst classBodyRuntimeClass notNil])
 		and: [self ___classBodyScope___ notNil]]) ifTrue: [
-		(ModuleAst compilingDoitScope notNil
-			and: [aNameAst ___nearestEnclosingScopeDeclaresGlobal___: aNameAst id])
-				ifTrue: [
-					aStream
-						nextPutAll: '(NameError @env0:___storeDoitGlobal___: ''';
-						nextPutAll: aNameAst id asString;
-						nextPutAll: ''' value: (';
-						nextPutAll: rhsSource;
-						nextPutAll: ') scope: ___pyGlobals___)'.
-					^ self].
 		(self ___classBodyScope___ ___classBodyDeclaresNonlocal___: aNameAst id asSymbol)
 			ifTrue: [
 				aNameAst printSmalltalkOn: aStream.
