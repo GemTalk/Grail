@@ -16839,6 +16839,16 @@ Object >> ___grailResetClassMethods___ [
 	    body bound to a data descriptor (___grailDataDescriptorNamed___:).  A
 	    body that binds none compiles no new one.
 
+	  - ``Grail-Attr Method Shadows'' and ``Grail-Attr Property Shadows'' --
+	    the forwarders the end of the class statement compiles for a value the
+	    body binds over an inherited method or property
+	    (___grailInstallAttrMethodShadows___:,
+	    ___grailInstallPropertyCallForwarders___).  Each is derived from the
+	    body, and the new body's own statement compiles again every one it
+	    needs.  Left behind, one stood in front of the base's attribute after
+	    the body stopped binding the name: a base that turned its @property
+	    into a plain value was read as a bound method on the subclass (#3471).
+
 	NOT cleared, and deliberately: the tables the rebuild re-emits
 	UNCONDITIONALLY (``Grail-Slots'', ``Grail-Signatures'', ``Grail-Tracebacks''),
 	because an unconditional re-emit cannot go stale; the ``Grail-Class Attrs''
@@ -16865,7 +16875,9 @@ Object >> ___grailResetClassMethods___ [
 				or: [(cat @env0:= #'Grail-Class Side Forwarders')
 				or: [(cat @env0:= #'Grail-Dynamic Rebinding Originals')
 				or: [(cat @env0:= #'Grail-Property-Setter')
-				or: [cat @env0:= #'Grail-Property-ReadOnly']]]]]])
+				or: [(cat @env0:= #'Grail-Property-ReadOnly')
+				or: [(cat @env0:= #'Grail-Attr Method Shadows')
+				or: [cat @env0:= #'Grail-Attr Property Shadows']]]]]]]])
 					ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	(meta @env0:methodDictForEnv: 1) @env0:keys @env0:asArray @env0:do: [:sel | | cat |
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
