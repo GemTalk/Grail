@@ -16,6 +16,14 @@ WeakReference class >> ___grailReadonlyAttributes___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+WeakReference class >> ___pythonValueAttrs___ [
+	"__callback__ is read, not called."
+
+	^ #(#'__callback__')
+
+]
+
 { #category : 'Grail-Weak-private' }
 WeakReference class >> _flushProcessStackAreas [
 	"Push every switched-out GsProcess's stack out to object memory, so that a
