@@ -4648,6 +4648,7 @@ BaseException class >> ___noteStackOverflow___: anException [
 		st at: #'GrailStackTrace' put: trace].
 	n := (st at: #'GrailStackOverflowCount' otherwise: 0) + 1.
 	st at: #'GrailStackOverflowCount' put: n.
+	CPythonShim ___noteStackOverflow___.
 	st at: #'GrailStackOverflowDeepest'
 		put: ((st at: #'GrailStackOverflowDeepest' otherwise: 0)
 			max: System stackDepth).

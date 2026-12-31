@@ -1871,9 +1871,7 @@ test.test_pkgutil
 # its _json accelerator, so each test's C half runs against them and its
 # Python half against json.decoder and json.encoder's own code, as in
 # CPython.  Skipped: test_tool's 34 tests (no subprocess support), two
-# cpu-resource tests, the 715M-character test_overflow, and TestPyRecursion's
-# test_highly_nested_objects_decoding, which breaks the session where CPython
-# raises RecursionError (#3645).
+# cpu-resource tests and the 715M-character test_overflow.
 # Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
 #
 #   225t 0F 0E 38 skip [225t 1 skip], 61 s

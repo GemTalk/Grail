@@ -32,7 +32,9 @@ Class {
 		'wrapsSinceSweep',
 		'callDepth',
 		'shimEntryProcess',
-		'shimEntryDepth'
+		'shimEntryDepth',
+		'overflowDepth',
+		'overflowProcess'
 	],
 	#classInstVars : [
 		'libraryPath'
@@ -155,6 +157,16 @@ CPythonShim class >> ___buildDynamicModule: moduleName fromPath: pathString meth
 		moduleInstance dynamicInstVarAt: k put: v.
 	].
 	^ moduleInstance
+
+]
+
+{ #category : 'Grail-Calling' }
+CPythonShim class >> ___noteStackOverflow___ [
+	"A Python handler has taken a stack overflow: see ___checkStackReserve___."
+
+	| shim |
+	shim := SessionTemps current at: #CPythonShim otherwise: nil.
+	shim isNil ifFalse: [shim ___noteStackOverflow___]
 
 ]
 
@@ -652,6 +664,33 @@ CPythonShim >> ___cBufferHolding: aByteObject [
 
 ]
 
+{ #category : 'Grail-Calling' }
+CPythonShim >> ___checkStackReserve___ [
+	"A C call is about to be made and the stack has overflowed before.  Raise
+	RecursionError if it is still as deep as it was then, which it is while an
+	except clause or a finally runs for the overflow, on top of the frames that
+	made it.
+
+	There the VM reports the overflow again at every callback from C.  The next
+	handler out takes that and cannot leave across the C call, which ends the
+	session (#3645).  Before the call there is nothing to cross.
+
+	Otherwise the overflow is over: forget it, so that a later and deeper stack
+	of smaller frames is not refused.  The depth is counted in frames, where the
+	limit is in bytes, hence the 60, for a call so close to the limit would
+	overflow in ___reserveStack___: anyway."
+
+	(overflowProcess == Processor activeProcess
+		and: [BaseException ___handlerDepth___ > 0
+		and: [System stackDepth > (overflowDepth - 60)]])
+			ifFalse: [
+				overflowDepth := nil.
+				overflowProcess := nil.
+				^ self].
+	RecursionError @env1:___signal___: 'maximum recursion depth exceeded'
+
+]
+
 { #category : 'Grail-Wrapping' }
 CPythonShim >> ___classBinds: aClass [
 	"Does aClass define __get__, so that its instances are descriptors?  Both
@@ -714,8 +753,9 @@ CPythonShim >> ___duringCallDo: aBlock [
 	decrement and ___betweenShimCalls repairs the counter instead."
 
 	| r |
+	overflowDepth isNil ifFalse: [self ___checkStackReserve___].
+	self ___reserveStack___: 2; ___noteShimEntry.
 	callDepth := (callDepth ifNil: [0]) + 1.
-	self ___noteShimEntry.
 	r := aBlock value.
 	callDepth := callDepth - 1.
 	^ r
@@ -1166,6 +1206,15 @@ CPythonShim >> ___noteShimEntry [
 
 ]
 
+{ #category : 'Grail-Calling' }
+CPythonShim >> ___noteStackOverflow___ [
+	"See ___checkStackReserve___."
+
+	overflowDepth := System stackDepth.
+	overflowProcess := Processor activeProcess
+
+]
+
 { #category : 'Grail-Wrapping' }
 CPythonShim >> ___noteStaticException: aClass args: anArray [
 	"C is raising an exception it made of aClass, one of Python's own, with
@@ -1392,6 +1441,66 @@ CPythonShim >> ___removeModule: modules named: aName [
 
 ]
 
+{ #category : 'Grail-Calling' }
+CPythonShim >> ___reserveStack___: count [
+	"Be count calls deep for a moment, so that a stack about to overflow does it
+	here and not inside the C call that comes next.
+
+	An overflow in a callback from C is taken by a Python except clause outside
+	the call, which runs with the C frames still in place.  Leaving it cannot
+	unwind past them, and the session ends (#3645).  A callback that runs the
+	program's code is safe, in ___guardCallback:.  The many small ones that make
+	a tuple or a slice of a string are not, and need about 60 plain frames.
+
+	Each call has 200 temporaries, and so takes as much stack as 41 plain ones in
+	a fraction of the time: with count 2 there is room for 120, in 0.2 us.  A temporary no code
+	refers to takes no room, hence the assignment, which never runs.
+
+	The VM reports an overflow at the next send, which for the last call here is
+	one that the sender makes.  It has to send something before it enters C."
+
+	|
+		t1 t2 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 t19 t20
+		t21 t22 t23 t24 t25 t26 t27 t28 t29 t30 t31 t32 t33 t34 t35 t36 t37
+		t38 t39 t40 t41 t42 t43 t44 t45 t46 t47 t48 t49 t50 t51 t52 t53 t54
+		t55 t56 t57 t58 t59 t60 t61 t62 t63 t64 t65 t66 t67 t68 t69 t70 t71
+		t72 t73 t74 t75 t76 t77 t78 t79 t80 t81 t82 t83 t84 t85 t86 t87 t88
+		t89 t90 t91 t92 t93 t94 t95 t96 t97 t98 t99 t100 t101 t102 t103 t104
+		t105 t106 t107 t108 t109 t110 t111 t112 t113 t114 t115 t116 t117 t118
+		t119 t120 t121 t122 t123 t124 t125 t126 t127 t128 t129 t130 t131 t132
+		t133 t134 t135 t136 t137 t138 t139 t140 t141 t142 t143 t144 t145 t146
+		t147 t148 t149 t150 t151 t152 t153 t154 t155 t156 t157 t158 t159 t160
+		t161 t162 t163 t164 t165 t166 t167 t168 t169 t170 t171 t172 t173 t174
+		t175 t176 t177 t178 t179 t180 t181 t182 t183 t184 t185 t186 t187 t188
+		t189 t190 t191 t192 t193 t194 t195 t196 t197 t198 t199 t200 |
+	count < 0 ifTrue: [
+		t1 := t2 := t3 := t4 := t5 := t6 := t7 := t8 := t9 := t10 := t11
+		:= t12 := t13 := t14 := t15 := t16 := t17 := t18 := t19 := t20 :=
+		t21 := t22 := t23 := t24 := t25 := t26 := t27 := t28 := t29 := t30
+		:= t31 := t32 := t33 := t34 := t35 := t36 := t37 := t38 := t39 :=
+		t40 := t41 := t42 := t43 := t44 := t45 := t46 := t47 := t48 := t49
+		:= t50 := t51 := t52 := t53 := t54 := t55 := t56 := t57 := t58 :=
+		t59 := t60 := t61 := t62 := t63 := t64 := t65 := t66 := t67 := t68
+		:= t69 := t70 := t71 := t72 := t73 := t74 := t75 := t76 := t77 :=
+		t78 := t79 := t80 := t81 := t82 := t83 := t84 := t85 := t86 := t87
+		:= t88 := t89 := t90 := t91 := t92 := t93 := t94 := t95 := t96 :=
+		t97 := t98 := t99 := t100 := t101 := t102 := t103 := t104 := t105
+		:= t106 := t107 := t108 := t109 := t110 := t111 := t112 := t113 :=
+		t114 := t115 := t116 := t117 := t118 := t119 := t120 := t121 :=
+		t122 := t123 := t124 := t125 := t126 := t127 := t128 := t129 :=
+		t130 := t131 := t132 := t133 := t134 := t135 := t136 := t137 :=
+		t138 := t139 := t140 := t141 := t142 := t143 := t144 := t145 :=
+		t146 := t147 := t148 := t149 := t150 := t151 := t152 := t153 :=
+		t154 := t155 := t156 := t157 := t158 := t159 := t160 := t161 :=
+		t162 := t163 := t164 := t165 := t166 := t167 := t168 := t169 :=
+		t170 := t171 := t172 := t173 := t174 := t175 := t176 := t177 :=
+		t178 := t179 := t180 := t181 := t182 := t183 := t184 := t185 :=
+		t186 := t187 := t188 := t189 := t190 := t191 := t192 := t193 :=
+		t194 := t195 := t196 := t197 := t198 := t199 := t200 := count].
+	^ count = 0 ifTrue: [self] ifFalse: [self ___reserveStack___: count - 1]
+
+]
+
 { #category : 'Grail-Wrapping' }
 CPythonShim >> ___retainForeignPointer: ptrInt [
 	"Add one to the reference count of the C object at ptrInt, as C's
@@ -1487,8 +1596,9 @@ CPythonShim >> ___shimUserAction: selector withArgs: argsArray [
 	2758 report rather than another 6011."
 
 	| r |
+	overflowDepth isNil ifFalse: [self ___checkStackReserve___].
+	self ___reserveStack___: 2; ___noteShimEntry.
 	callDepth := (callDepth ifNil: [0]) + 1.
-	self ___noteShimEntry.
 	r := [ System userAction: selector withArgs: argsArray ]
 		on: GrailShimError
 		do: [:ex | self ___translateShimError: ex].
@@ -2851,8 +2961,9 @@ CPythonShim >> loadModule: moduleName [
 	Returns true if the module loaded successfully, or signals an error."
 
 	| r |
+	overflowDepth isNil ifFalse: [self ___checkStackReserve___].
+	self ___reserveStack___: 2; ___noteShimEntry.
 	callDepth := (callDepth ifNil: [0]) + 1.
-	self ___noteShimEntry.
 	r := System userAction: #shimLoadModule with: moduleName.
 	callDepth := callDepth - 1.
 	^ r
