@@ -141,7 +141,6 @@ test.test_dict|DictTest.test_split_table_insert_with_str_subclass|CPython split-
 test.test_dict|DictTest.test_overwrite_managed_dict|CPython managed-__dict__ C internal
 # exact hash algorithm / distribution / interning are CPython-specific
 test.test_tuple|TupleTest.test_hash_exact|asserts CPython's exact tuple-hash constants (impl-specific algorithm)
-test.test_set|TestFrozenSet.test_hash_effectiveness|CPython-specific hash distribution
 test.test_set|TestFrozenSet.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
 test.test_set|TestFrozenSet.test_constructor_identity|CPython frozenset identity interning (impl detail)
 # set/frozenset: gc-cycle collection, weakref-after-gc, and self-referential
@@ -166,7 +165,6 @@ test.test_set|TestFrozenSet.test_cyclical_repr|self-referential repr relies on C
 test.test_set|TestSet.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
 test.test_set|TestSetSubclass.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
 test.test_set|TestFrozenSetSubclass.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
-test.test_set|TestFrozenSetSubclass.test_hash_effectiveness|CPython-specific hash distribution
 # iterator pickling: Grail iterators don't implement __reduce__ (pickle of a
 # live iterator). An unimplemented feature, not a correctness gap.  (tuple's
 # forward iterator AND dict's forward key/value/item iterators now pickle via
