@@ -14558,8 +14558,11 @@ Object >> ___grailMetaclassCallHandler___ [
 	(self ___grailMetaclass___) @env0:ifNotNil: [:meta | | v |
 		"Raw, as the class dict holds it: the binding below is CPython's, and
 		the chain lookup's own would have unwrapped a staticmethod first."
-		v := (meta ___grailMetaclassClassAttr___: #'__call__')
-			@env0:ifNil: [meta ___classChainRawLookup___: #'__call__'].
+		"The session overlay first, as every class-attribute read does: a store
+		on an imported module's class goes there."
+		v := (meta ___classAttrOverlayLookup___: meta name: #'__call__')
+			@env0:ifNil: [(meta ___grailMetaclassClassAttr___: #'__call__')
+			@env0:ifNil: [meta ___classChainRawLookup___: #'__call__']].
 		"A @classmethod or @staticmethod def is neither: it compiles onto the
 		metaclass's own class side, with an instance-side forwarder that the
 		method probe below would find and run against the wrong class."
