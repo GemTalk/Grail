@@ -106,7 +106,8 @@ def both():
 r = {}
 for cls in (object, int, bool, float, complex, str, bytes, bytearray, list, tuple,
             dict, set, frozenset, range, memoryview, slice, type, type(None),
-            types.MappingProxyType, types.FunctionType, types.MethodType, property, BaseException,
+            types.MappingProxyType, types.FunctionType, types.MethodType,
+            types.BuiltinFunctionType, types.GetSetDescriptorType, property, BaseException,
             ValueError, Plain, Slotted, IntSub, ListSub, DictSub, Error, Meta,
             Colour, Abstract, Concrete, Seq, Registered):
     r[cls.__name__] = bits(cls)
@@ -143,6 +144,8 @@ EXPECTED = {
     'mappingproxy': 'mapping immutable ready',
     'function': 'immutable ready',
     'method': 'immutable ready',
+    'builtin_function_or_method': 'immutable ready',
+    'getset_descriptor': 'immutable ready',
     'property': 'immutable base ready',
     'BaseException': 'immutable base ready exception',
     'ValueError': 'immutable base ready exception',

@@ -1575,8 +1575,12 @@ Behavior >> ___grailTypeFlags___ [
 
 	| flags abcModule |
 	flags := 4096.
+	"function, method and the descriptor types are classes of _types.py here,
+	and immutable built-ins to a program."
 	flags := flags @env0:bitOr:
-		(self ___grailIsPythonClass___ ifTrue: [512] ifFalse: [256]).
+		((self ___grailIsPythonClass___
+			and: [((self ___pyAttrLoad___: #'__module__') @env0:= 'builtins') @env0:not])
+				ifTrue: [512] ifFalse: [256]).
 	"bool and typing.Union refuse a subclass on their own."
 	((importlib @env0:___isFinalType___: self) or: [self == Boolean or: [self == PyUnionType]])
 		ifFalse: [flags := flags @env0:bitOr: 1024].
