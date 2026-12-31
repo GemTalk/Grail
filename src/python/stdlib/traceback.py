@@ -1778,6 +1778,16 @@ def _traceback_theme(colorize):
     return _colorize.get_theme(force_no_color=True).traceback
 
 
+_RECURSIVE_CUTOFF = 3
+
+
+def _repeated_line(count):
+    """The line that stands for the frames past the cutoff."""
+    count -= _RECURSIVE_CUTOFF
+    return '  [Previous line repeated %d more time%s]\n' % (
+        count, 's' if count > 1 else '')
+
+
 class StackSummary(list):
     """A list of FrameSummary, as returned by ``extract_tb``."""
 
@@ -1800,6 +1810,12 @@ class StackSummary(list):
 
         result = cls()
         count = 0
+        checked = set()
+        limit = _resolve_limit(limit)
+        if limit is not None and limit < 0:
+            # The last abs(limit) frames, so all of them have to be read.
+            frame_gen = list(frame_gen or ())[limit:]
+            limit = None
         for frame, lineno in frame_gen or ():
             if limit is not None and count >= limit:
                 break
@@ -1807,6 +1823,7 @@ class StackSummary(list):
             filename = getattr(code, 'co_filename', None) if code else None
             name = getattr(code, 'co_name', None) if code else None
             _lazycache(frame, filename)
+            _refresh_cached_file(filename, checked)
             f_locals = getattr(frame, 'f_locals', None) if capture_locals else None
             result.append(FrameSummary(filename, lineno, name,
                                        lookup_line=lookup_lines,
@@ -1820,7 +1837,7 @@ class StackSummary(list):
         plain ``(filename, lineno, name, line)`` 4-tuples -- the legacy
         ``extract_tb`` return shape CPython still accepts here."""
 
-        result = cls()
+        result = StackSummary()
         for entry in a_list or ():
             if isinstance(entry, FrameSummary):
                 result.append(entry)
@@ -2074,7 +2091,13 @@ class StackSummary(list):
         # reach that case until nested functions grew frames of their own -- the
         # test's ``f`` and ``g`` are nested defs, so the loop had nothing to hand
         # the override, and the None went straight into a string concatenation.
+        #
+        # A frame at the same file, line and function as the one before it is
+        # shown _RECURSIVE_CUTOFF times and then counted, as CPython does, so a
+        # runaway recursion prints a few lines and not a thousand frames.
         formatted = []
+        last = None
+        count = 0
         for fs in self:
             # ``colorize`` passed EXPLICITLY, as CPython passes it, rather than
             # forwarded as **kwargs: format_frame_summary is a documented
@@ -2083,7 +2106,18 @@ class StackSummary(list):
             piece = self.format_frame_summary(fs, colorize=colorize)
             if piece is None:
                 continue
+            here = (fs.filename, fs.lineno, fs.name)
+            if last is None or None in last or last != here:
+                if count > _RECURSIVE_CUTOFF:
+                    formatted.append(_repeated_line(count))
+                last = here
+                count = 0
+            count += 1
+            if count > _RECURSIVE_CUTOFF:
+                continue
             formatted.append(piece)
+        if count > _RECURSIVE_CUTOFF:
+            formatted.append(_repeated_line(count))
         return formatted
 
 
@@ -2179,6 +2213,22 @@ def _lazycache(frame, filename):
         pass
 
 
+def _refresh_cached_file(filename, checked):
+    """Drop filename's lines from linecache if the file has changed, once per
+    summary: checked is the set of names already asked about.
+
+    CPython calls linecache.checkcache() for every file a StackSummary names
+    before it reads a line.  Without it, a file edited while the process ran
+    kept showing the lines first read."""
+    if not filename or filename in checked:
+        return
+    checked.add(filename)
+    try:
+        linecache.checkcache(filename)
+    except Exception:
+        pass
+
+
 def _apply_limit(frames, limit):
     """Slice a StackSummary to ``limit'' per _resolve_limit's rule."""
     if limit is None:
@@ -2229,6 +2279,7 @@ def extract_tb(tb, limit=None, lookup_lines=True, capture_locals=False):
     result = StackSummary()
     cur = tb
     count = 0
+    checked = set()
     limit = _resolve_limit(limit)
     # Build every frame, then slice: a NEGATIVE limit keeps the last abs(N), so
     # the walk cannot stop early.  limit == 0 short-circuits, since it keeps
@@ -2239,6 +2290,7 @@ def extract_tb(tb, limit=None, lookup_lines=True, capture_locals=False):
         frame = cur.tb_frame
         code = frame.f_code
         _lazycache(frame, code.co_filename)
+        _refresh_cached_file(code.co_filename, checked)
         line = getattr(cur, 'tb_line', None)
         # THE FILE WINS OVER THE EMBEDDED TEXT.  CPython never carries source in
         # a traceback: a FrameSummary reads every line from linecache, which is
@@ -2331,7 +2383,10 @@ def extract_stack(f=None, limit=None):
     if not frames:
         return StackSummary()
     try:
-        summary = StackSummary.extract(iter(reversed(frames)))
+        # Already cut: a limit given here wins over sys.tracebacklimit, which
+        # extract() applies when it is given none.
+        summary = StackSummary.extract(iter(reversed(frames)),
+                                       limit=len(frames))
     except Exception:
         return StackSummary()
     return summary
@@ -2829,6 +2884,14 @@ class TracebackException:
             else:
                 lines.extend(self._format_group(link, chain, _ctx, **kwargs))
         return lines
+
+    def print(self, *, file=None, chain=True, **kwargs):
+        """Print the result of self.format(chain=chain) to 'file'."""
+        if file is None:
+            file = sys.stderr
+        for line in self.format(chain=chain,
+                                colorize=kwargs.get('colorize', False)):
+            file.write(line)
 
     def _format_group(self, link, chain, _ctx, **kwargs):
         """One exception GROUP as a tree: its own traceback, then a numbered
