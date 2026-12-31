@@ -10,8 +10,8 @@ global the doit binds AFTER the class statement, zero-argument super() and
 __class__, a class in an exec inside a function, a class in an ``if'' or
 ``for'' of the doit and in a def of it, class decorators, a metaclass with
 keywords, __init_subclass__, __set_name__, a dataclass and an enum defined in
-exec'd code, a method's frame globals (#3505), and a copy of an exec'd
-method onto a class with two bases.
+exec'd code, a method's frame globals (#3505), a copy of an exec'd method onto a
+class with two bases, and a class under a ``__builtins__'' override.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -454,6 +454,40 @@ r = (C.seen, C().m(), x)
 ''')
 
 
+
+# Under a __builtins__ override: the class statement asks the override for
+# __build_class__ after the decorators and before the bases, as
+# LOAD_BUILD_CLASS does, and the class body and its methods read the
+# override's builtins.
+def under_builtins():
+    import builtins
+    seen = []
+
+    def deco(c):
+        seen.append('deco')
+        return c
+
+    def bases():
+        seen.append('bases')
+        return object
+
+    missing = run('@deco\nclass A(bases()): pass\nr = 1',
+                  {'__builtins__': {}, 'deco': deco, 'bases': bases})
+    b = {'__build_class__': builtins.__build_class__, 'len': lambda s: 'mylen'}
+    shadowed = run('''
+class A:
+    x = len('ab')
+    class N:
+        y = len('a')
+    def m(self):
+        return len('abc')
+r = (A.x, A.N.y, A().m())
+''', {'__builtins__': b, '__name__': 'm'})
+    return missing, seen, shadowed
+
+
+RESULTS['a class under a __builtins__ override'] = under_builtins()
+
 EXPECTED = {
     'a method reads a global bound after the class': 42,
     'a method reads the global as it is when called': (1, 2),
@@ -493,6 +527,7 @@ EXPECTED = {
     'a class in a method of a class': 7,
     'a comprehension in a class body sees its frame locals': (0, False),
     'a method reads the local of its def that shadows a global': ('local', 'local', 1),
+    'a class under a __builtins__ override': ('raised NameError: __build_class__ not found', [], ('mylen', 'mylen', 'mylen')),
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}

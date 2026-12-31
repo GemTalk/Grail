@@ -1158,21 +1158,16 @@ NameAst >> ___emitDoitClassBodyValueWith___: e [
 		^ e paren: [
 			e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
 				with: {[e symbol: self ___classBodyKey___]}]].
+	"A conditionally-bound name: what the class itself holds, which an
+	unconditional binding of it is too, then the doit's scope -- as the
+	module class body reads one (___emitClassBodyValueWith___:, #3639)."
 	kind == #conditional ifTrue: [
-		| alsoStatic |
-		alsoStatic := self ___classBodyNameHasAccessor___.
 		^ e paren: [
 			e send: #'ifNil:' env: 0
 				to: [e paren: [
-					e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
+					e send: #'___classBodyDynamicRead___:' env: 1 to: [e var: clsVar]
 						with: {[e symbol: self ___classBodyKey___]}]]
-				with: {[e block: [
-					alsoStatic
-						ifTrue: [
-							e send: #'ifNil:' env: 0
-								to: [e paren: [e send: mangled env: nil to: [e var: clsVar]]]
-								with: {[e block: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]}]
-						ifFalse: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]]}]].
+				with: {[e block: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]}]].
 	kind == #attr ifTrue: [
 		^ e paren: [
 			e send: #'ifNil:' env: 0

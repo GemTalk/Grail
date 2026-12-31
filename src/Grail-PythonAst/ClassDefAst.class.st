@@ -2820,7 +2820,7 @@ ClassDefAst >> ___emitIRDoitClassStatementOn___: aBuilder [
 	A NAME the doit binds and a decorator that raises leave the binding as it
 	was: it is made last, as CPython's STORE_NAME after __build_class__."
 
-	| preNodes preValues decoValues sel hb call leaf toGlobals |
+	| preNodes preValues decoValues sel hb call leaf toGlobals needsBuildClass |
 	self isModuleLevelClassDef
 		ifTrue: [aBuilder at: self beginPosition]
 		ifFalse: [aBuilder atNode: self].
@@ -2832,11 +2832,16 @@ ClassDefAst >> ___emitIRDoitClassStatementOn___: aBuilder [
 	preNodes := self ___irHelperPreNodes___.
 	preValues := OrderedCollection new.
 	decoValues := OrderedCollection new.
+	needsBuildClass := self ___builtinsAreOverridden___.
 	self ___irHeaderNodesDo___: [:n | | v |
+		(needsBuildClass and: [(self ___irIsDecoratorNode___: n) not]) ifTrue: [
+			needsBuildClass := false.
+			self ___emitIRRequireBuildClassOn___: aBuilder].
 		v := n ___emitIRValueOn___: aBuilder.
 		(self ___irIsDecoratorNode___: n)
 			ifTrue: [decoValues add: v]
 			ifFalse: [preValues add: v]].
+	needsBuildClass ifTrue: [self ___emitIRRequireBuildClassOn___: aBuilder].
 	sel := self ___irHelperSelector___: #() pre: preNodes notEmpty.
 	hb := self ___irBuildClassHelper___: sel carrying: #() pre: preNodes on: aBuilder.
 	aBuilder ___irNoteClassHelper___: sel source: hb classSide: false.
@@ -3033,7 +3038,7 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 	method runs on, and a copy of the method onto another class generates it
 	there the same way (___irGenerateHelper___:for:, recursively)."
 
-	| builder carriedNames preNodes preValues decoValues sel hb args call |
+	| builder carriedNames preNodes preValues decoValues sel hb args call needsBuildClass |
 	builder := e builder.
 	carriedNames := e carried.
 	"The decorators stay here, where they are applied (#2387,
@@ -3042,11 +3047,16 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 	preNodes := self ___irHelperPreNodes___.
 	preValues := OrderedCollection new.
 	decoValues := OrderedCollection new.
+	needsBuildClass := self ___builtinsAreOverridden___.
 	self ___irHeaderNodesDo___: [:n | | v |
+		(needsBuildClass and: [(self ___irIsDecoratorNode___: n) not]) ifTrue: [
+			needsBuildClass := false.
+			self ___emitRequireBuildClassWith___: e].
 		v := e valueOf: [e expressionNode: n].
 		(self ___irIsDecoratorNode___: n)
 			ifTrue: [decoValues add: v]
 			ifFalse: [preValues add: v]].
+	needsBuildClass ifTrue: [self ___emitRequireBuildClassWith___: e].
 	sel := self ___irHelperSelector___: carriedNames pre: preNodes notEmpty.
 	hb := self ___irBuildClassHelper___: sel carrying: carriedNames pre: preNodes
 		on: builder nested: true.
@@ -3065,6 +3075,22 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 	decoValues isEmpty ifFalse: [
 		^ self ___emitIRNestedCallerDecorationOf___: call values: decoValues with: e].
 	e statement: [e assign: self ___stVarName___ from: [e node: call]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitIRRequireBuildClassOn___: aBuilder [
+	"``NameError ___requireBuildClass___'', as the text's class statement
+	writes it under a ``__builtins__'' override (printSmalltalkOn:): CPython's
+	LOAD_BUILD_CLASS, which looks ``__build_class__'' up in the code's
+	builtins and raises when they lack it.  Asked after the decorators and
+	before the bases, as LOAD_BUILD_CLASS stands in CPython's code."
+
+	aBuilder add: (aBuilder
+		send: #'___requireBuildClass___'
+		to: (aBuilder globalNamed: #NameError)
+		with: #()
+		env: 0)
 
 ]
 
@@ -3089,7 +3115,7 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	(___irMethodLocalClassReason___:), so the def is compiled from text,
 	class and all, as on the text arm."
 
-	| sel src carried args routesToModule routesToCell helperReason preNodes preValues decoValues call |
+	| sel src carried args routesToModule routesToCell helperReason preNodes preValues decoValues call needsBuildClass |
 	"A class a class-body loop, ``try'' or ``with'' binds (plan P3.7): built as
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
@@ -3139,11 +3165,16 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	preNodes := self ___irHelperPreNodes___.
 	preValues := OrderedCollection new.
 	decoValues := OrderedCollection new.
+	needsBuildClass := self ___builtinsAreOverridden___.
 	self ___irHeaderNodesDo___: [:n | | v |
+		(needsBuildClass and: [(self ___irIsDecoratorNode___: n) not]) ifTrue: [
+			needsBuildClass := false.
+			self ___emitIRRequireBuildClassOn___: aBuilder].
 		v := n ___emitIRValueOn___: aBuilder.
 		(self ___irIsDecoratorNode___: n)
 			ifTrue: [decoValues add: v]
 			ifFalse: [preValues add: v]].
+	needsBuildClass ifTrue: [self ___emitIRRequireBuildClassOn___: aBuilder].
 	preValues := preValues asArray.
 	sel := self ___irHelperSelector___: carried pre: preNodes notEmpty.
 	src := self ___irBuildClassHelper___: sel carrying: carried pre: preNodes on: aBuilder.
@@ -3364,6 +3395,15 @@ ClassDefAst >> ___emitQualnameStoreOn___: e [
 			e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___]
 				with: {[e symbol: '___qualname___'].
 					[e string: (prefix isNil ifTrue: [written] ifFalse: [qualname])]}]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitRequireBuildClassWith___: e [
+	"___emitIRRequireBuildClassOn___: through a class build emitter, for a
+	class nested in a class body whose helper is being built."
+
+	e statement: [e send: #'___requireBuildClass___' env: 0 to: [e var: 'NameError']]
 
 ]
 
@@ -4787,13 +4827,14 @@ ClassDefAst >> ___irClassHelperReason___: localNames [
 	invariant failure, not a row: it raises, and the enclosing method falls
 	back to text as for any IR emit error."
 
-	"Built under a class body's runtime statements, or in a doit under
-	replaced builtins: printSmalltalkOn: writes those differently, and neither
-	reaches a method-local helper (measured for P3.7c: a class in a def in a
-	class-body loop, ``try'' or ``if'' is built with no runtime class set, and
-	a doit's defs are not IR)."
+	"Built under a class body's runtime statements: printSmalltalkOn: writes
+	those differently, and they do not reach a method-local helper (measured
+	for P3.7c: a class in a def in a class-body loop, ``try'' or ``if'' is
+	built with no runtime class set).  A class in a doit under replaced
+	builtins is built: its statement asks for ``__build_class__'' as the
+	text's does (___emitIRRequireBuildClassOn___:), and every builtin read in
+	it and its methods takes the slow path the doit's own reads take."
 	CallAst classBodyRuntimeClass notNil ifTrue: [^ #'irHelper:classBodyRuntime'].
-	self ___builtinsAreOverridden___ ifTrue: [^ #'irHelper:builtinsOverridden'].
 	self ___irClassHelperBodyReason___ ifNotNil: [:r | ^ r].
 	self ___irHeaderNodesDo___: [:n |
 		(n ___irEligibleValueLocals___: localNames) ifFalse: [^ #'irHelper:header']].
