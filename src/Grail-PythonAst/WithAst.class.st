@@ -227,6 +227,9 @@ WithAst >> ___emitIRItem___: anIndex on: aBuilder [
 								aBuilder globalNamed: #None }
 							builder: aBuilder at: item context_expr).
 						aBuilder add: (aBuilder send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)].
+				aBuilder add: (aBuilder
+					send: #'___atItsTry___:' to: (aBuilder globalNamed: #BaseException)
+					with: { aBuilder var: exLeaf } env: 0).
 				whileHandling := aBuilder
 					send: #'___whileHandling___:do:'
 					to: (aBuilder globalNamed: #BaseException)
@@ -243,7 +246,9 @@ WithAst >> ___emitIRItem___: anIndex on: aBuilder [
 					env: 0.
 				aBuilder
 					unless: (aBuilder send: #'___isTruthy___' to: whileHandling with: { } env: 1)
-					then: [aBuilder add: (aBuilder send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)]].
+					then: [aBuilder add: (aBuilder
+						send: #'___passFromWith___:' to: (aBuilder globalNamed: #BaseException)
+						with: { aBuilder var: exLeaf } env: 0)]].
 			"A Smalltalk error is NOT a BaseException, so the handler above never
 			 sees one -- but the ensure: block below runs on every unwind, and
 			 would then call __exit__(None, None, None): telling the manager the
@@ -640,6 +645,7 @@ WithAst >> printItem: anIndex onStream: aStream [
 	aStream nextPut: $.; lf.
 	aStream nextPutAll: '    ___ex___ @env0:pass'; lf.
 	aStream nextPutAll: '].'; lf.
+	aStream nextPutAll: 'BaseException @env0:___atItsTry___: ___ex___.'; lf.
 	"__exit__ receives PYTHON's exception, so it must be handed the PAYLOAD:
 	``___ex___'' may be a carrier, a throwaway raised to deliver the real one
 	without re-signalling it (BaseException ___signalCarrying___:).  Passing the
@@ -656,7 +662,7 @@ WithAst >> printItem: anIndex onStream: aStream [
 	report (test_raise test_context_manager)."
 	aStream nextPutAll: '(BaseException @env0:___whileHandling___: (BaseException @env0:___payloadOf___: ___ex___) do: ['.
 	self ___emitExitCallOn___: aStream payload: true.
-	aStream nextPutAll: ']) @env1:___isTruthy___ ifFalse: [___ex___ @env0:pass]'.
+	aStream nextPutAll: ']) @env1:___isTruthy___ ifFalse: [BaseException @env0:___passFromWith___: ___ex___]'.
 	aStream decreaseIndent; lf.
 	aStream nextPut: $].
 	"THE CLEAN EXIT, outside the protection.  Reached only when the body ran to
