@@ -430,6 +430,19 @@ os class >> ___idCallouts [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os class >> ___inheritableFds___ [
+	"The descriptors os.set_inheritable has made inheritable in this session.
+	A file or a socket is not in ___openFds, and a child is to have it only when
+	it is here (PyProcessSpawner class >> ___keepFromChildren___).  One of these
+	may have been closed since."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_os_inheritable_fds'
+		ifAbsentPut: [IdentitySet @env0:new]
+
+]
+
 { #category : 'Grail-Error Messages' }
 os class >> ___isDarwin [
 	"Which platform's errno numbering and libc naming applies.  The errnos a
@@ -2471,6 +2484,32 @@ os >> ___pathOfType___: aPath for: aFunctionName arg: anArgName accepting: anAcc
 			accepting: anAcceptedKinds
 			given: aPath)].
 	^ self fspath: aPath
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___posixSpawn___: aName positional: positional kw: kwargs [
+	"The arguments of posix_spawn and posix_spawnp.  A nil value is one that was
+	not given: an empty setsigmask is not the same as none."
+
+	| names values |
+	names := #('file_actions' 'setpgroup' 'resetids' 'setsid' 'setsigmask' 'setsigdef' 'scheduler').
+	positional @env0:size @env0:= 3 ifFalse: [
+		^ TypeError ___signal___: ((aName @env0:, '() takes exactly 3 positional arguments (')
+			@env0:, positional @env0:size @env0:printString) @env0:, ' given)'].
+	values := Array @env0:new: 7.
+	values @env0:at: 2 put: None; @env0:at: 3 put: false; @env0:at: 4 put: false; @env0:at: 7 put: None.
+	kwargs == nil ifFalse: [
+		kwargs @env0:keysAndValuesDo: [:key :value | | index |
+			index := names @env0:indexOf: key @env0:asString.
+			index @env0:= 0 ifTrue: [
+				^ TypeError ___signal___: ((aName @env0:, '() got an unexpected keyword argument ''')
+					@env0:, key @env0:asString) @env0:, ''''].
+			values @env0:at: index put: value]].
+	^ PyProcessSpawner ___spawn___: aName path: (positional @env0:at: 1)
+		argv: (positional @env0:at: 2) env: (positional @env0:at: 3)
+		actions: (values @env0:at: 1) options: (values @env0:copyFrom: 2 to: 6)
+		scheduler: (values @env0:at: 7)
 
 ]
 
@@ -4535,6 +4574,24 @@ os >> _pidfd_open: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _posix_spawn: positional kw: kwargs [
+	"os.posix_spawn(path, argv, env, /, *, file_actions=(), setpgroup=None,
+	resetids=False, setsid=False, setsigmask=(), setsigdef=(), scheduler=None)
+	-- start the program path and answer its process id."
+
+	^ self ___posixSpawn___: 'posix_spawn' positional: positional kw: kwargs
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _posix_spawnp: positional kw: kwargs [
+	"os.posix_spawnp: posix_spawn, looking for path along $PATH."
+
+	^ self ___posixSpawn___: 'posix_spawnp' positional: positional kw: kwargs
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> _readlink: positional kw: kwargs [
 	"os.readlink(path, *, dir_fd=None)."
@@ -6504,6 +6561,9 @@ os >> set_inheritable: fd _: inheritable [
 		ifFalse: [flags @env0:bitAnd: 1 @env0:bitInvert].
 	wanted @env0:= flags ifTrue: [^ None].
 	self ___libc: #fcntl with: { n. 2. #'int32'. wanted }.
+	flag @env0:= 0
+		ifTrue: [self @env0:class ___inheritableFds___ @env0:remove: n ifAbsent: []]
+		ifFalse: [self @env0:class ___inheritableFds___ @env0:add: n].
 	^ None
 
 ]
