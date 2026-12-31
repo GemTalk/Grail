@@ -1556,6 +1556,38 @@ Behavior >> ___grailTextSignature___ [
 ]
 
 { #category : 'Grail-Reflection' }
+Behavior >> ___grailTypeFlags___ [
+	"``cls.__flags__'': the Py_TPFLAGS_* bits of CPython's type object that say
+	something about a Grail class (Include/object.h).
+
+	  Py_TPFLAGS_IMMUTABLETYPE  a built-in, whose attributes cannot be set
+	  Py_TPFLAGS_HEAPTYPE       any other class
+	  Py_TPFLAGS_BASETYPE       a class another can derive from
+	  Py_TPFLAGS_READY          every class
+	  and what abc._grail_type_flags adds: the sequence and mapping bits a
+	  pattern tests, IS_ABSTRACT, MATCH_SELF and the *_SUBCLASS bits.
+
+	The bits that describe CPython's memory layout and call machinery
+	(HAVE_GC, MANAGED_DICT, INLINE_VALUES, HAVE_VECTORCALL, ...) are never set.
+
+	A private name, read before the class's own namespace, for the reason
+	___grailTextSignature___ gives."
+
+	| flags abcModule |
+	flags := 4096.
+	flags := flags @env0:bitOr:
+		((self ___respondsTo___: #___dynInstVars___) ifTrue: [512] ifFalse: [256]).
+	"bool and typing.Union refuse a subclass on their own."
+	((importlib @env0:___isFinalType___: self) or: [self == Boolean or: [self == PyUnionType]])
+		ifFalse: [flags := flags @env0:bitOr: 1024].
+	abcModule := (importlib @env0:___instance___) @env1:import_module: 'abc'.
+	^ flags @env0:bitOr:
+		((abcModule @env1:___pyAttrLoad___: #'_grail_type_flags')
+			@env1:value: { self } value: nil)
+
+]
+
+{ #category : 'Grail-Reflection' }
 Behavior >> ___grailVisibleSuperclass___: il [
 	"The nearest Smalltalk superclass Python can see as a base -- the
 	receiver's superclass, walked past every class __mro__ leaves out

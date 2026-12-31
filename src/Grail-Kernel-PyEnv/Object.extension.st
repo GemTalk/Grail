@@ -19795,6 +19795,9 @@ Object >> ___pyAttrDelete___: aName [
 		(sym @env0:== #'__text_signature__' and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
+		((aName @env0:asString @env0:= '__flags__')
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+				^ AttributeError ___signal___: 'readonly attribute'].
 		"``del Cls.x'' through a metaclass @property's deleter, as ``Cls.x = v''
 		goes through its setter (___pyAttrStore___:put:).  Grail had no such
 		branch, so the delete fell to the class's own dict and missed."
@@ -20682,6 +20685,10 @@ Object >> ___pyAttrLoad___: aSym [
 		(aSym == #'__text_signature__'
 			or: [s @env0:size == 18 and: [s @env0:= '__text_signature__']])
 				ifTrue: [^ self ___grailTextSignature___].
+		"``__flags__'' is type's member descriptor, a data descriptor too."
+		(aSym == #'__flags__'
+			or: [s @env0:size == 9 and: [s @env0:= '__flags__']])
+				ifTrue: [^ self ___grailTypeFlags___].
 		"A METACLASS reaches neither accessor: __name__ and __qualname__ are
 		written on ``object class'', and a metaclass's own class chain runs to
 		Metaclass3 rather than through it -- the same asymmetry the __module__
@@ -21876,6 +21883,9 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
+		((aName @env0:asString @env0:= '__flags__')
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+				^ AttributeError ___signal___: 'readonly attribute'].
 		"Installing __hash__ on a class at runtime has to become visible to
 		hash(), which reaches Object >> __hash__ by an ordinary message send and
 		so cannot see a dynamic class attribute.  Record that one exists; that
@@ -24813,12 +24823,12 @@ Object >> __dir__ [
 	__mro__ -- so they were missing exactly where CPython lists them, and
 	rlcompleter, which adds dir(type(cls)) to a class's completions, offered no
 	``CompleteMe.__name__'' (test_rlcompleter test_attr_matches).  Only the
-	names Grail answers: CPython's __basicsize__, __flags__ and their kin have
-	no Grail value, and a listed name every read of refuses would be worse."
+	names Grail answers: CPython's __basicsize__, __dictoffset__ and their kin
+	have no Grail value, and a listed name every read of refuses would be worse."
 	(self @env0:isBehavior and: [(self == type) or: [self @env0:inheritsFrom: type]]) ifTrue: [
 		| names |
 		names := result @env0:asSet.
-		#('__base__' '__bases__' '__call__' '__module__' '__mro__' '__name__' '__or__'
+		#('__base__' '__bases__' '__call__' '__flags__' '__module__' '__mro__' '__name__' '__or__'
 			'__prepare__' '__qualname__' '__ror__' '__type_params__') @env0:do: [:name |
 				(names @env0:includes: name) ifFalse: [result := result @env0:copyWith: name]]].
 	"``new'' is a raw Smalltalk class-side selector (Object class>>new)

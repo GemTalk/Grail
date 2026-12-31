@@ -164,6 +164,11 @@ except ImportError:
 
         def __new__(mcls, name, bases, namespace, /, **kwargs):
             cls = super().__new__(mcls, name, bases, namespace, **kwargs)
+            # GRAIL: _abc_init's check (Modules/_abc.c:536), which _py_abc lacks.
+            if (namespace.get('__abc_tpflags__', 0) & _GRAIL_COLLECTION_FLAGS
+                    == _GRAIL_COLLECTION_FLAGS):
+                raise TypeError("__abc_tpflags__ cannot be both "
+                                "Py_TPFLAGS_SEQUENCE and Py_TPFLAGS_MAPPING")
             # Compute set of abstract method names
             abstracts = {name
                          for name, value in namespace.items()
@@ -369,6 +374,7 @@ else:
 # never did.  Registrations are kept here, beside the registries themselves.
 _GRAIL_SEQUENCE_FLAG = 1 << 5
 _GRAIL_MAPPING_FLAG = 1 << 6
+_GRAIL_COLLECTION_FLAGS = _GRAIL_SEQUENCE_FLAG | _GRAIL_MAPPING_FLAG
 _grail_registered_collection_flags = {}
 
 
@@ -392,11 +398,32 @@ def _grail_collection_flag(cls):
             continue
         flag = _grail_registered_collection_flags.get(base)
         if flag is None:
-            flag = base.__dict__.get('__abc_tpflags__', 0) & (
-                _GRAIL_SEQUENCE_FLAG | _GRAIL_MAPPING_FLAG)
+            flag = base.__dict__.get('__abc_tpflags__', 0) & _GRAIL_COLLECTION_FLAGS
         if flag:
             return flag
     return 0
+
+
+# The bits of __flags__ a class takes from a built-in on its MRO: the
+# Py_TPFLAGS_*_SUBCLASS bits (Include/object.h:594-601), and
+# _Py_TPFLAGS_MATCH_SELF for the types whose class pattern takes the subject
+# itself as its one positional sub-pattern.
+_grail_builtin_type_flags = {
+    int: 1 << 24 | 1 << 22, list: 1 << 25 | 1 << 22, tuple: 1 << 26 | 1 << 22,
+    bytes: 1 << 27 | 1 << 22, str: 1 << 28 | 1 << 22, dict: 1 << 29 | 1 << 22,
+    BaseException: 1 << 30, type: 1 << 31,
+    float: 1 << 22, bytearray: 1 << 22, set: 1 << 22, frozenset: 1 << 22}
+
+
+def _grail_type_flags(cls):
+    """The part of ``cls.__flags__`` that its MRO and its abstract methods
+    decide; Behavior >> ___grailTypeFlags___ adds the rest (#3755)."""
+    flags = _grail_collection_flag(cls)
+    for base in cls.__mro__:
+        flags |= _grail_builtin_type_flags.get(base, 0)
+    if cls.__dict__.get('__abstractmethods__'):
+        flags |= 1 << 20        # Py_TPFLAGS_IS_ABSTRACT
+    return flags
 
 
 def _grail_is_builtin(cls):

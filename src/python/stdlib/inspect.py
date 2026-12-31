@@ -4180,7 +4180,7 @@ TPFLAGS_IS_ABSTRACT = 1 << 20
 def isabstract(object):
     """Return true if the object is an abstract base class (ABC).
 
-    CPython's, with one respelling: Grail has no ``__flags__``, so the
+    CPython's, with one respelling: the
     TPFLAGS_IS_ABSTRACT bit -- which CPython's type sets exactly when
     ``__abstractmethods__`` is assigned a non-empty set -- is read as that set
     being non-empty.  It was a stub answering False for every class, which no
