@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 EqualMethodsAndRefusalsTestCase >> fixtureCheckCount [
 
-	^ 16
+	^ 17
 
 ]
 

@@ -83,10 +83,31 @@ class IntIterator:
         return 5
 
 
-for cls in (NoIterator, IntIterator):
-    r[cls.__name__] = [outcome(f) for f in (
-        lambda: 1 in cls(), lambda: 1 not in cls(), lambda: iter(cls()),
-        lambda: list(cls()), lambda: [x for x in cls()])]
+class PlainIterator:
+    def __iter__(self):
+        return A()
+
+
+def unpack(x):
+    p, q = x
+
+
+def loop(x):
+    for _ in x:
+        return 'an item'
+
+
+def delegate(x):
+    yield from x
+
+
+for cls in (NoIterator, IntIterator, PlainIterator):
+    r[cls.__name__] = [outcome(lambda: f(cls())) for f in (
+        lambda x: 1 in x, lambda x: 1 not in x, iter, list, tuple, set, sorted,
+        sum, max, enumerate, dict, ''.join, unpack, loop, lambda x: [*x],
+        lambda x: [y for y in x], lambda x: list(y for y in x),
+        lambda x: list(map(str, x)), lambda x: list(zip(x)),
+        lambda x: [].extend(x), lambda x: list(delegate(x)), lambda x: print(*x))]
 
 
 class Holds:
@@ -131,9 +152,11 @@ EXPECTED = {
     'they still run':
         ('m', 'function'),
     'NoIterator':
-        ["TypeError: argument of type 'NoIterator' is not a container or iterable", "TypeError: argument of type 'NoIterator' is not a container or iterable", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'"],
+        ["TypeError: argument of type 'NoIterator' is not a container or iterable", "TypeError: argument of type 'NoIterator' is not a container or iterable", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", 'TypeError: can only join an iterable', "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'", "TypeError: iter() returned non-iterator of type 'NotImplementedType'"],
     'IntIterator':
-        ["TypeError: argument of type 'IntIterator' is not a container or iterable", "TypeError: argument of type 'IntIterator' is not a container or iterable", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'"],
+        ["TypeError: argument of type 'IntIterator' is not a container or iterable", "TypeError: argument of type 'IntIterator' is not a container or iterable", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", 'TypeError: can only join an iterable', "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'", "TypeError: iter() returned non-iterator of type 'int'"],
+    'PlainIterator':
+        ["TypeError: argument of type 'PlainIterator' is not a container or iterable", "TypeError: argument of type 'PlainIterator' is not a container or iterable", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", 'TypeError: can only join an iterable', "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'", "TypeError: iter() returned non-iterator of type 'A'"],
     'unhashable, by what is used':
         ["TypeError: cannot use 'mod.Holds' as a set element (unhashable type: 'list')", "TypeError: cannot use 'mod.Holds' as a dict key (unhashable type: 'list')", "TypeError: cannot use 'tuple' as a set element (unhashable type: 'list')", "TypeError: cannot use 'tuple' as a dict key (unhashable type: 'list')", "TypeError: cannot use 'tuple' as a dict key (unhashable type: 'list')", "TypeError: cannot use 'tuple' as a dict key (unhashable type: 'list')", "TypeError: cannot use 'tuple' as a set element (unhashable type: 'list')", "TypeError: cannot use 'mod.Holds' as a set element (unhashable type: 'list')", "TypeError: cannot use 'mod.Holds' as a set element (unhashable type: 'list')", "TypeError: cannot use 'list' as a set element (unhashable type: 'list')", "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"],
 }
