@@ -268,7 +268,7 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	module, under its own module name, not a loaded .py module's class
 	(PythonModules), and not shadowed by a .py file.  Two more rules keep out what is not a module of its
 	own: a class whose instance answers another __name__ (___importlib___ is
-	importlib), and a base class of other module classes (NativeModule).  _grail_posixpath, which sys class >>
+	importlib), and a class that serves no one module (___standsForAModule___).  _grail_posixpath, which sys class >>
 	initializeBuiltinModules seeds with the os_path class's module, is not
 	one: that module answers __name__ posixpath, so the functions
 	posixpath.py takes from it report posixpath, as CPython's do.  A new
@@ -284,7 +284,7 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	mod := py at: #module.
 	cands := OrderedCollection new.
 	py keysAndValuesDo: [:k :v |
-		((v isKindOf: Behavior) and: [v isMeta not and: [v ~~ mod and: [v inheritsFrom: mod]]])
+		((v isKindOf: Behavior) and: [v isMeta not and: [(v inheritsFrom: mod) and: [v ___standsForAModule___]]])
 			ifTrue: [
 				(pm notNil and: [(pm at: k otherwise: nil) == v])
 					ifFalse: [cands add: k -> v]]].

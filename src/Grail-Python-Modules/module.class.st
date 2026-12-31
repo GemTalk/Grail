@@ -13,7 +13,8 @@ Storage:
   * Module-level Python globals are GemStone dynamic instVars, which cap
     at 255 per object.  The 256th and later go to an unbounded holder in
     one of them, and that module's class gets readers that look there
-    (see ___storeNewGlobal___:put:).
+    (see ___storeNewGlobal___:put:).  A module made by hand, which is an
+    instance of this class itself, changes to PyManyNamesModule instead.
   * In contrast, builtins (abs, len, type, ...) are dispatched via
     real env-1 methods on the `builtins` class — see
     docs/Rewrite_Dispatch_Model.md. The dictionary-style storage here
@@ -492,6 +493,16 @@ module class >> ___sessionInstances___ [
 
 ]
 
+{ #category : 'Grail-Singleton' }
+module class >> ___standsForAModule___ [
+	"Is this the class of one Python module, which an import may find by the
+	class's name (importlib class >> lookupModule:)?  A class that serves many
+	modules, or is only a base for others, answers false."
+
+	^ self ~~ module
+
+]
+
 { #category : 'Grail-Signatures' }
 module class >> ___storeClassDefaultOwnedBy: aReceiver at: aSymbol put: aValue [
 	"Replace the stored class-body default for aSymbol, found by the walk
@@ -916,6 +927,14 @@ module >> ___grailSelfSendOverrideFor___: aSymbol [
 	(found == nil and: [self @env1:___isDeletedGlobal___: aSymbol asSymbol])
 		ifTrue: [^ { false. GrailUnboundDef named: aSymbol asSymbol }].
 	^ found
+
+]
+
+{ #category : 'Grail-Spilled Globals' }
+module >> ___isBareModule___ [
+	"Is this a module made by hand, which has no class of its own?"
+
+	^ self class == module
 
 ]
 
@@ -1411,6 +1430,9 @@ module >> ___sessionGlobalsFollowClass___ [
 	later session."
 
 	| rec |
+	"The class it has now may lack the readers a module with a spill needs."
+	(super dynamicInstVarAt: #'___grailSpilledGlobals___') == nil
+		ifFalse: [self ___takeSpilledGlobalReaders___].
 	rec := self ___sessionGlobals___.
 	rec == nil ifTrue: [^ self].
 	((self class persistentMethodDictForEnv: 0) ifNil: [true] ifNotNil: [:d |
@@ -1623,7 +1645,7 @@ module >> ___spillGlobal___: aSymbol put: aValue [
 	looks in the holder when the instVar is absent."
 
 	| last lastVal h |
-	self class ___installSpilledGlobalReaders___.
+	self ___takeSpilledGlobalReaders___.
 	last := super dynamicInstanceVariables last.
 	lastVal := super dynamicInstVarAt: last.
 	h := GrailClassAttrHolder new.
@@ -1753,9 +1775,20 @@ module >> ___storeNewGlobal___: aSymbol put: aValue [
 	^ [super dynamicInstVarAt: aSymbol put: aValue]
 		on: ImproperOperation
 		do: [:ex |
-			(ex number == 2484 and: [self class ~~ module])
-				ifFalse: [ex pass].
+			ex number == 2484 ifFalse: [ex pass].
 			ex return: (self ___spillGlobal___: aSymbol put: aValue)]
+
+]
+
+{ #category : 'Grail-Spilled Globals' }
+module >> ___takeSpilledGlobalReaders___ [
+	"Give this module the readers that look in the spill: its class gets them,
+	or, for an instance of ``module'' itself, it changes to the class that has
+	them."
+
+	self class == module
+		ifTrue: [PyManyNamesModule ___adopt___: self]
+		ifFalse: [self class ___installSpilledGlobalReaders___]
 
 ]
 

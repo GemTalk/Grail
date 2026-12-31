@@ -1980,7 +1980,8 @@ importlib class >> lookupModule: aName [
 	(cls @env0:notNil and: [cls == pmCls]) ifTrue: [^ nil].
 	((cls @env0:notNil)
 		and: [(cls isKindOf: Behavior)
-		and: [cls @env0:inheritsFrom: module]]) ifTrue: [
+		and: [(cls @env0:inheritsFrom: module)
+		and: [cls @env0:___standsForAModule___]]]) ifTrue: [
 		inst := cls @env0:___instance___.
 		"THROUGH registerModule:with:, not a bare ``at:put:''.  This is the
 		SECOND way a module reaches sys.modules, and until #1068's follow-up it

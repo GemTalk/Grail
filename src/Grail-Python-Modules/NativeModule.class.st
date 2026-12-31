@@ -155,6 +155,14 @@ NativeModule class >> ___sessionMethodsAvailable___ [
 
 ]
 
+{ #category : 'Grail-Singleton' }
+NativeModule class >> ___standsForAModule___ [
+	"Its subclasses do; it is only their base."
+
+	^ self ~~ NativeModule
+
+]
+
 { #category : 'Grail-Session State' }
 NativeModule >> ___ensureSessionInitialized___ [
 	"This session's state for the module is being created: make sure the
