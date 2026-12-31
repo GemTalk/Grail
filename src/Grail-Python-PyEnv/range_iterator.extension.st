@@ -92,6 +92,23 @@ range_iterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+range_iterator >> __reduce__ [
+	"CPython's rangeiter_reduce: a range of the items still to come, and None
+	for the state."
+
+	| step first |
+	step := collection step.
+	first := collection start @env0:+ (position @env0:* step).
+	^ self
+		___reduceOver___: (range
+			__new__: first
+			_: first @env0:+ (((collection @env0:size @env0:- position) @env0:max: 0) @env0:* step)
+			_: step)
+		state: None
+
+]
+
 { #category : 'Grail-Pickle Protocol' }
 range_iterator >> __setstate__: state [
 	"CPython's rangeiter_setstate: skip ``state'' more items, clipped to what

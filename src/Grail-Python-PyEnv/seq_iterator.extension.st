@@ -148,6 +148,16 @@ seq_iterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+seq_iterator >> __reduce__ [
+	"CPython's iter_reduce: the sequence itself and the next index, so that a
+	sequence that grows later extends the copy too, or an empty one once spent."
+
+	exhausted ifTrue: [^ self ___reduceOver___: tuple @env0:new].
+	^ self ___reduceOver___: source state: index
+
+]
+
 { #category : 'Grail-Pickle Protocol' }
 seq_iterator >> __setstate__: aState [
 	"Set the next index (CPython PySeqIter __setstate__), clamping a
@@ -155,8 +165,10 @@ seq_iterator >> __setstate__: aState [
 	``it.__setstate__(-42)'' then next(it) yields 0, 1, ...  A no-op once
 	exhausted (CPython leaves a spent iterator spent)."
 
+	| newIndex |
+	newIndex := self ___stateIndex___: aState.
 	exhausted @env0:ifTrue: [^ None].
-	index := (aState @env0:< 0) @env0:ifTrue: [0] @env0:ifFalse: [aState].
+	index := newIndex @env0:max: 0.
 	^ None
 
 ]

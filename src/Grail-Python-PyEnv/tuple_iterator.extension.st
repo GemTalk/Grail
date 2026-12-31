@@ -90,6 +90,29 @@ tuple_iterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+tuple_iterator >> __reduce__ [
+	"CPython's tupleiter_reduce: the whole collection and the next index, or an
+	empty one once spent."
+
+	collection @env0:== nil ifTrue: [^ self ___reduceOver___: tuple @env0:new].
+	^ self ___reduceOver___: collection state: position
+
+]
+
+{ #category : 'Grail-Pickle Support' }
+tuple_iterator >> __setstate__: aState [
+	"CPython's tupleiter_setstate: the next index, held within the collection.  A
+	spent iterator stays spent."
+
+	| index |
+	index := self ___stateIndex___: aState.
+	collection @env0:== nil ifTrue: [^ None].
+	position := (index @env0:max: 0) @env0:min: collection @env0:size.
+	^ None
+
+]
+
 { #category : 'Grail-Private' }
 tuple_iterator >> _getstate [
 	"Answer this iterator's state as a tuple (collection, position) for
