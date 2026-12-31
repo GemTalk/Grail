@@ -1,5 +1,14 @@
 Extension { #name : 'PyClassMethod' }
 
+{ #category : 'Grail-Instance Creation' }
+PyClassMethod class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyClassMethod
+
+]
+
 { #category : 'Grail-Instantiation' }
 PyClassMethod class >> ___pyCallValue___: positional kw: kwargs [
 	"Constructing through the indirect protocol -- see PyStaticMethod."

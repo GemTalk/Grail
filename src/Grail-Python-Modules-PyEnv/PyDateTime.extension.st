@@ -24,6 +24,15 @@ PyDateTime class >> ___applyFoldProbe___: result at: secs micros: micros [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+PyDateTime class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyDateTime
+
+]
+
 { #category : 'Grail-Private' }
 PyDateTime class >> ___datetimeCombine___: aDate _: aTime _: tz [
 	"datetime.combine(date, time, tzinfo) — the explicit-tzinfo form
@@ -622,6 +631,7 @@ PyDateTime class >> _datetime: positional kw: kwargs [
 	newDay:monthNumber:year: and died with an uncatchable ArgumentTypeError
 	(test_check_arg_types), and a byte string died on `#< not understood'
 	(test_backdoor_resistance)."
+	PyDate ___requireYear___: year month: month day: day.
 	year := PyDate ___integerFieldOf___: year.
 	month := PyDate ___integerFieldOf___: month.
 	day := PyDate ___integerFieldOf___: day.
@@ -1395,9 +1405,6 @@ PyDateTime >> ___new__: positional kw: kwargs [
 	used by value:value: allocates via `self ___fromFields___:' and keeps
 	the subclass.  See PyDate>>___new__:kw: for the Enum-mixin rationale."
 
-	(Enum ___grailBuildingSet @env0:includes: self) ifTrue: [
-		^ TypeError @env1:___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ self _datetime: positional kw: kwargs
 
 ]
