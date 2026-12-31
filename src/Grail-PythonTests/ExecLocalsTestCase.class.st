@@ -30,10 +30,9 @@ ExecLocalsTestCase >> testCodeAnExecDefinesReadsTheGlobalsDictAsItRuns [
 	reading that copy: a name a later exec bound was NameError and one it
 	rebound kept its old value, so every doctest whose function reads a name a
 	later example binds failed (test_generators fun and pep, test_setcomps).
-	Each exec into one dict now reuses the scope, and a free name is read from
-	the dict at run time.  tests/python/exec_shared_globals.py holds the
-	checks, each agreeing with CPython 3.14 but for two pinned gaps of the
-	copy-back."
+	Each exec into one dict now reuses the scope, and the dict is a live view
+	of it.  tests/python/exec_shared_globals.py holds the checks, each agreeing
+	with CPython 3.14."
 
 	| fixture |
 	importlib @env1:modules removeKey: #'exec_shared_globals' ifAbsent: [].
@@ -42,7 +41,7 @@ ExecLocalsTestCase >> testCodeAnExecDefinesReadsTheGlobalsDictAsItRuns [
 		name: 'exec_shared_globals'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '13 checks, 0 disagreeing [], keys match: True'
+		equals: '15 checks, 0 disagreeing [], keys match: True'
 
 ]
 

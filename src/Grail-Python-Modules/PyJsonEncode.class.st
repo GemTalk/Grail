@@ -208,13 +208,22 @@ PyJsonEncode >> isDict: obj [
 ]
 
 { #category : 'Grail-Encoding' }
+PyJsonEncode >> isExactDict: anObject [
+	"Is anObject a dict itself, and no instance of a subclass?  A dict exec()
+	has run in has a class of its own, which Python does not see."
+
+	^ anObject class == PyDict or: [anObject class == PyExecGlobals]
+
+]
+
+{ #category : 'Grail-Encoding' }
 PyJsonEncode >> itemsOf: aDict [
 	"PyMapping_Items: aDict.items() as a list, or the list itself when it
 	answers one, as CPython does; with sort_keys, sorted by list.sort."
 
 	| items |
 	self checkStack.
-	aDict class == PyDict
+	(self isExactDict: aDict)
 		ifTrue: [
 			items := list new.
 			aDict keysAndValuesDo: [:k :v | items add: (tuple with: k with: v)]]
@@ -295,7 +304,7 @@ PyJsonEncode >> putDict: aDict level: level [
 		separator := self separatorAt: inner].
 	self enter: aDict kind: nil.
 	first := true.
-	(encoder sortKeys not and: [aDict class == PyDict])
+	(encoder sortKeys not and: [(self isExactDict: aDict)])
 		ifTrue: [
 			"PyDict >> keysAndValuesDo:'s walk, inlined: its blocks cost frames at
 			every level of a nested document, so the depth it could encode was a
@@ -531,7 +540,7 @@ PyJsonEncode >> sortedKeysOf: aDict [
 	that do not compare."
 
 	| names order key |
-	(encoder sortKeys and: [aDict class == PyDict]) ifFalse: [^ nil].
+	(encoder sortKeys and: [(self isExactDict: aDict)]) ifFalse: [^ nil].
 	names := OrderedCollection new.
 	order := aDict ___order___.
 	1 to: order size do: [:i |

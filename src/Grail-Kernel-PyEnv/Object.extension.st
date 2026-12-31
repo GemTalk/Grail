@@ -7450,7 +7450,7 @@ Object class >> ___pythonBuiltinTypeNameTable___ [
 		as it did, reading ``SymbolDictionary'', for as long as the registry
 		was one."
 		answers @env0:value: #( #PyDict #KeyValueDictionary #PyInstanceDict #PyModuleDict
-				 #PySysModules ) @env0:value: 'dict'.
+				 #PySysModules #PyExecGlobals ) @env0:value: 'dict'.
 		answers @env0:value: #( #Interval ) @env0:value: 'range'.
 		"``property'' is PropertyDescriptor -- class-named for the Smalltalk side,
 		since AbstractPropertyDescriptor's other subclass (enum.property) must not
@@ -18878,7 +18878,7 @@ Object >> ___matchNativeCollectionFlag___ [
 	class := self @env0:class.
 	(class == list or: [class == tuple]) ifTrue: [^ 32].
 	((self isKindOf: range) or: [self isKindOf: memoryview]) ifTrue: [^ 32].
-	(class == dict or: [self isKindOf: mappingproxy]) ifTrue: [^ 64].
+	(class == dict or: [(self isKindOf: PyExecGlobals) or: [self isKindOf: mappingproxy]]) ifTrue: [^ 64].
 	((self isKindOf: PythonInstance)
 		or: [(self isKindOf: list) or: [(self isKindOf: tuple) or: [self isKindOf: dict]]])
 			ifTrue: [^ nil].
@@ -22715,7 +22715,7 @@ Object >> ___pyKwargsSplatFor___: aCallee [
 	"Grail's own dictionaries -- a dict, any Smalltalk dictionary Grail's
 	runtime builds keywords in (datetime's replace() hands a Dictionary), and
 	the globals() view -- are what callees already read keywords from."
-	self @env0:class == dict ifTrue: [^ self].
+	(self @env0:class == dict or: [self @env0:isKindOf: PyExecGlobals]) ifTrue: [^ self].
 	"An instance of a PYTHON subclass of dict becomes a plain dict, as CPython
 	always hands the callee.  Passed through, the callee's binding copied it
 	with its class and instVars, so an OrderedDict's kwargs SHARED the
@@ -24392,7 +24392,7 @@ Object >> ___unpackByIteration___: nBefore star: hasStar after: nAfter [
 	done := false.
 	[it @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true. ex @env0:return: nil].
 	done @env0:ifFalse: [
-		(self @env0:class == PyDict) @env0:ifTrue: [
+		(self @env0:class == PyDict @env0:or: [self @env0:isKindOf: PyExecGlobals]) @env0:ifTrue: [
 			ValueError ___signal___: ('too many values to unpack (expected '
 				@env0:, nBefore @env0:printString @env0:, ', got '
 				@env0:, self @env0:size @env0:printString @env0:, ')')].

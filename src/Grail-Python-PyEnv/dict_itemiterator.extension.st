@@ -58,7 +58,14 @@ dict_itemiterator >> ___next___: anEndClass [
 
 	| size nextItem |
 	dict @env0:== nil ifTrue: [anEndClass @env0:___signalEnd___].
-	((dict @env0:size) @env0:= (items @env0:size)) ifFalse: [
+	"The size of a dict exec() ran in is worth asking only now and then: it
+	first looks at every global the running code may have bound (PyExecGlobals >>
+	size).  So it is asked after 0, 1, 3, 7, ... steps and at the end.  A change
+	made through the dict itself shows in the version at once."
+	((startVersion @env0:== nil
+		@env0:or: [(position @env0:bitAnd: position @env0:+ 1) @env0:== 0
+		@env0:or: [position @env0:== (items @env0:size)]])
+		@env0:and: [((dict @env0:size) @env0:= (items @env0:size)) @env0:not]) ifTrue: [
 		RuntimeError ___signal___: 'dictionary changed size during iteration'].
 	(startVersion @env0:notNil @env0:and: [((dict @env0:___version___) @env0:= startVersion) @env0:not]) ifTrue: [
 		RuntimeError ___signal___: 'dictionary changed size during iteration'].

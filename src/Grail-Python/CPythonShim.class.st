@@ -2786,6 +2786,7 @@ CPythonShim >> initTypeAddresses [
 	"Map collection types"
 	typeAddresses at: OrderedCollection put: (typeAddresses at: #list).
 	typeAddresses at: KeyValueDictionary put: (typeAddresses at: #dict).
+	typeAddresses at: PyExecGlobals put: (typeAddresses at: #dict).
 	typeAddresses at: IdentityKeyValueDictionary put: (typeAddresses at: #dict).
 	"Map Array and all subclasses (including the tuple class) to the tuple type."
 	addr := typeAddresses at: #tuple.
