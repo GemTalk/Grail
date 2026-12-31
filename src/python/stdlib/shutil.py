@@ -22,13 +22,12 @@
 #     the CONTENT); copystat/copymode do honour it, see copystat below;
 #   * copytree() takes no symlinks/ignore/copy_function arguments -- it always
 #     behaves as CPython's default, copy2 per file plus copystat per directory;
-#   * disk_usage / chown are not provided;
-#   * get_terminal_size answers a collections.namedtuple rather than an
-#     os.terminal_size -- see get_terminal_size below.
+#   * disk_usage / chown are not provided.
 
 import collections as _collections
 import os
 import stat as _stat
+import sys
 
 __all__ = ["Error", "SameFileError", "copyfile", "copy", "copy2",
            "copymode", "copystat", "copytree", "move", "rmtree",
@@ -276,43 +275,50 @@ def rmtree(path, ignore_errors=False, onerror=None, *, onexc=None, dir_fd=None):
     _rmtree(path, onexc)
 
 
-# CPython's os.terminal_size is a struct sequence built by the posix module.
-# Grail's os has no file-descriptor layer and no ioctl, so it exposes neither
-# os.get_terminal_size nor os.terminal_size, and a Smalltalk peer class for a
-# two-field tuple would be out of proportion to what it is.  A namedtuple of
-# the same name carries the same two fields and the same indexing, which is
-# every use in the corpus; the only thing it cannot answer is
-# ``isinstance(size, os.terminal_size)''.
-terminal_size = _collections.namedtuple('terminal_size', ['columns', 'lines'])
-
-
 def get_terminal_size(fallback=(80, 24)):
-    """The terminal size, as CPython computes it on a platform with no query.
+    """Get the size of the terminal window.
 
-    CPython reads $COLUMNS / $LINES first and only then asks the OS via
-    ``os.get_terminal_size(sys.__stdout__.fileno())``, catching AttributeError
-    for exactly the case Grail is in -- an os with no such function -- and
-    falling back to the ``fallback`` pair.  So this IS CPython's code with the
-    unreachable branch removed, not a stub standing in for it: a CPython built
-    without the query answers the same thing.
+    For each of the two dimensions, the environment variable, COLUMNS
+    and LINES respectively, is checked. If the variable is defined and
+    the value is a positive integer, it is used.
 
-    A gem has no controlling terminal anyway, so the honest answer for the
-    unset case is the fallback; setting COLUMNS in the environment is what a
-    caller who wants a different width has.
+    When COLUMNS or LINES is not defined, which is the common case,
+    the terminal connected to sys.__stdout__ is queried
+    by invoking os.get_terminal_size.
+
+    If the terminal size cannot be successfully queried, either because
+    the system doesn't support querying, or because we are not
+    connected to a terminal, the value given in fallback parameter
+    is used. Fallback defaults to (80, 24) which is the default
+    size used by many terminal emulators.
+
+    The value returned is a named tuple of type os.terminal_size.
     """
+    # columns, lines are the working values
     try:
         columns = int(os.environ['COLUMNS'])
     except (KeyError, ValueError):
         columns = 0
+
     try:
         lines = int(os.environ['LINES'])
     except (KeyError, ValueError):
         lines = 0
-    if columns <= 0:
-        columns = fallback[0]
-    if lines <= 0:
-        lines = fallback[1]
-    return terminal_size(columns, lines)
+
+    # only query if necessary
+    if columns <= 0 or lines <= 0:
+        try:
+            size = os.get_terminal_size(sys.__stdout__.fileno())
+        except (AttributeError, ValueError, OSError):
+            # stdout is None, closed, detached, or not a terminal, or
+            # os.get_terminal_size() is unsupported
+            size = os.terminal_size(fallback)
+        if columns <= 0:
+            columns = size.columns or fallback[0]
+        if lines <= 0:
+            lines = size.lines or fallback[1]
+
+    return os.terminal_size((columns, lines))
 
 
 # which() is CPython 3.14's, with the Windows-only branches (PATHEXT, the
