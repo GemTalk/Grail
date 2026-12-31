@@ -1917,6 +1917,22 @@ PythonParser >> ___endOfParseBy___: aSelector from: anIndex withErrorRules: aBoo
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfStatementBeforeIfFrom___: anIndex [
+	"The index of the token where the rule for a pass, break or continue at
+	anIndex stops, when it does not apply (___signalStatementBeforeIfAt___:):
+	the first that is not the ``if'', the condition, the ``else'' or a
+	statement that it looks for."
+
+	| next stop |
+	next := anIndex + 1.
+	((tokens at: next) isKeyword: 'if') ifFalse: [^ next].
+	stop := self ___endOfParseBy___: #parseDisjunction from: next + 1 withErrorRules: true.
+	stop isNil ifTrue: [^ next + 1].
+	^ ((tokens at: stop) isKeyword: 'else') ifTrue: [stop + 1] ifFalse: [stop]
+
+]
+
 { #category : 'Grail-type comments' }
 PythonParser >> ___endParameter___: anArg before: endOp [
 	"___endParameterBefore___:, claiming the type comment of the def parameter
@@ -3032,8 +3048,8 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	that does, so in ``f(*b +)'' it has matched ``*b'', and the error is the
 	enclosing rule's: plain invalid syntax at the ``)'', which is aBlock's
 	own (#3511).  After a ``pass'', ``break'' or ``continue'' it is at the
-	next token, which invalid_expression read looking for an ``if''.  The
-	second read happens only on the way to an error, so a valid operand is
+	token where invalid_expression stopped looking for an ``if'' and an
+	``else'' (___endOfStatementBeforeIfFrom___:).  The second read happens only on the way to an error, so a valid operand is
 	parsed once."
 
 	| start stop |
@@ -3049,7 +3065,8 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 			(self ___expressionPrefixFrom___: start before: stop + 1) ifFalse: [
 				(stop < tokens size and: [#('pass' 'break' 'continue') anySatisfy: [:each |
 					(tokens at: stop) isKeyword: each]]) ifTrue: [
-						^ self ___syntaxError___: 'Invalid star expression' at: (tokens at: stop + 1)].
+						^ self ___syntaxError___: 'Invalid star expression'
+							at: (tokens at: (self ___endOfStatementBeforeIfFrom___: stop))].
 				^ self ___resignalInvalidSyntax___: probe as: 'Invalid star expression']].
 		ex pass]
 
@@ -3204,30 +3221,6 @@ PythonParser >> ___isCompileErrorRaisedWhileParsing___: aSyntaxError [
 		or: [#('import * only allowed at module level'
 			'''break'', ''continue'' and ''return'' cannot appear in an except* block'
 			'can''t use starred expression here') includes: message]]]
-
-]
-
-{ #category : 'Grail-parsing' }
-PythonParser >> ___isConditionalAfter___: anIndex [
-	"Is the token at anIndex an ``if'' that an ``else'' follows on the same
-	logical line, at the same bracket depth -- the rest of a conditional
-	expression?"
-
-	| depth k t |
-	(anIndex <= tokens size and: [(tokens at: anIndex) isKeyword: 'if']) ifFalse: [^ false].
-	depth := 0.
-	k := anIndex + 1.
-	[k <= tokens size] whileTrue: [
-		t := tokens at: k.
-		(t isEndMarker or: [t type == #NEWLINE and: [depth = 0]]) ifTrue: [^ false].
-		t type == #OP ifTrue: [
-			(#('(' '[' '{') includes: t value) ifTrue: [depth := depth + 1].
-			(#(')' ']' '}') includes: t value) ifTrue: [
-				depth = 0 ifTrue: [^ false].
-				depth := depth - 1]].
-		(depth = 0 and: [t isKeyword: 'else']) ifTrue: [^ true].
-		k := k + 1].
-	^ false
 
 ]
 
@@ -5061,6 +5054,9 @@ PythonParser >> ___parseTernary___ [
 				from: bodyStart to: test].
 		self advance.
 		(self ___canStartExpression___: self peek) ifFalse: [
+			"CPython tries an expression here all the same, and keeps that it
+			failed (___startsReadFrom___:sideBySide:)."
+			expressionStarts isNil ifFalse: [expressionStarts add: position].
 			(self ___stringRuleHides___: startIndex)
 				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 			^ self ___refuseElseArmAt___: position].
@@ -5594,6 +5590,30 @@ PythonParser >> ___readsPastField___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readsPrefixOfStatementFrom___: start [
+	"Whether a simple statement, or a prefix that is one, starts at the token
+	at start.  An error of its own that the statement has is raised.
+
+	A del_stmt is one only before a ``;'' or the end of the line, so ``(pass
+	if a else del b)'' is plain invalid syntax.  The token after the
+	statement is not read for its own sake: ``import (b)'' ends at its
+	parenthesis."
+
+	^ [self parseSimpleStatement.
+		position <= tokens size ifTrue: [
+			self ___signalRuleErrorBefore___: (tokens at: position)].
+		((tokens at: start) isKeyword: 'del') not
+			or: [self peek isNil or: [(self atOp: ';')
+			or: [self peek isNewline or: [self peek isEndMarker]]]]]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				ex return: (self ___endOfLongestRunFrom___: start
+					before: (self ___tokenIndexOfError___: ex) + 1
+					parsing: [self parseSimpleStatement]) notNil]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readStarredExpressionFrom___: start [
 	"Read the operand of the ``*'' before the token at start as CPython's
 	starred_expression does, as an expression with the error rules on, and
@@ -5888,8 +5908,12 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 { #category : 'Grail-parsing - expressions' }
 PythonParser >> ___refuseElseArmAt___: anIndex [
 	"CPython's invalid_expression, for a conditional whose else no expression
-	follows: the error is at the token after the ``else''."
+	follows: the error is at the token after the ``else''.  A pass, break or
+	continue there is where an expression was due, so its own error is first:
+	``a if b else pass if c else d''."
 
+	(self ___isBareStatementKeyword___: (tokens at: anIndex))
+		ifTrue: [self ___signalStatementBeforeIfAt___: anIndex].
 	position := anIndex.
 	^ self ___syntaxErrorAtLastToken___:
 		'expected expression after ''else'', but statement is given'
@@ -6744,8 +6768,9 @@ PythonParser >> ___ruleReadsToTheEndFrom___: anIndex message: aString [
 		start := start + 1.
 		(start < tokens size and: [(tokens at: start) isOp: '*']) ifTrue: [start := start + 1].
 		^ start < tokens size and: [self ___readsToTheEndFrom___: start withErrorRules: true]].
-	aString = 'positional patterns follow keyword patterns' ifTrue: [
-		^ furthestRead >= tokens size].
+	(#('positional patterns follow keyword patterns'
+		'expected expression before ''if'', but statement is given') includes: aString)
+			ifTrue: [^ furthestRead >= tokens size].
 	^ false
 
 ]
@@ -7385,6 +7410,41 @@ PythonParser >> ___signalStarredTrailerErrorFrom___: start [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalStatementBeforeIfAt___: anIndex [
+	"CPython's invalid_expression, for a pass, break or continue at anIndex
+	where an expression was due: ``a=(pass_stmt|break_stmt|continue_stmt)
+	'if' b=disjunction 'else' c=simple_stmt'' is ``expected expression before
+	'if', but statement is given''.
+
+	The rule parses the condition and the statement with the error rules on,
+	so an error of theirs is the one raised: ``pass if a else f(b c)'' is the
+	missing comma.  With no statement there, ``pass if a else +'', nothing is
+	raised here, and the caller's plain invalid syntax stands (#3735).  Of the
+	statement a prefix is enough, as for any rule (``b = c d'')."
+
+	| named applies start |
+	((self ___stringRuleHides___: anIndex) or: [self ___errorRulesAreOff___]) ifTrue: [^ self].
+	(self ___readsToTheEndAt___: anIndex + 1) ifTrue: [^ self].
+	((tokens at: anIndex + 1) isKeyword: 'if') ifFalse: [^ self].
+	applies := self ___lookAheadAt___: anIndex + 2 do: [
+		[self parseDisjunction.
+		(self matchKeyword: 'else') and: [
+			start := position.
+			(self ___isBareStatementKeyword___: self peek)
+				ifTrue: [self ___signalStatementBeforeIfAt___: position].
+			self ___readsPrefixOfStatementFrom___: start]]
+				on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+					ex return: false]].
+	named isNil ifFalse: [
+		^ self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)].
+	applies ifTrue: [
+		^ self ___syntaxError___: 'expected expression before ''if'', but statement is given'
+			at: (tokens at: anIndex)]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalStringInterruptionAfter___: anIndex [
 	"The rule of ___signalStringInterruptionBefore___:, for the token at
 	anIndex, which starts an expression.  Answer self, with the parse where it
@@ -7776,7 +7836,7 @@ PythonParser >> ___statementBeforeIfReadsToTheEndFrom___: anIndex [
 	(self ___readsToTheEndAt___: next) ifTrue: [^ true].
 	((tokens at: next) isKeyword: 'if') ifFalse: [^ false].
 	(self ___readsToTheEndAt___: next + 1) ifTrue: [^ true].
-	stop := self ___endOfExpressionFrom___: next + 1.
+	stop := self ___endOfParseBy___: #parseDisjunction from: next + 1 withErrorRules: true.
 	furthestRead >= tokens size ifTrue: [^ true].
 	(stop notNil and: [(tokens at: stop) isKeyword: 'else']) ifFalse: [^ false].
 	(self ___readsToTheEndAt___: stop + 1) ifTrue: [^ true].
@@ -8951,10 +9011,9 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 				on: SyntaxError do: [:ex | ex return: false])
 					ifTrue: [^ self ___syntaxErrorAtLastToken___: 'expected '':''' at: self peek].
 			position := saved].
-	((tok isKeyword: 'if') and: [(lastStmt isKindOf: PassAst)
-		or: [(lastStmt isKindOf: BreakAst) or: [lastStmt isKindOf: ContinueAst]]]) ifTrue: [
-			^ self ___syntaxError___: 'expected expression before ''if'', but statement is given'
-				node: lastStmt].
+	((lastStmt isKindOf: PassAst)
+		or: [(lastStmt isKindOf: BreakAst) or: [lastStmt isKindOf: ContinueAst]])
+			ifTrue: [self ___signalStatementBeforeIfAt___: position - 1].
 	^ self ___invalidSyntaxAt___: tok
 
 ]
@@ -9392,13 +9451,12 @@ PythonParser >> parseAtom [
 	"A STATEMENT keyword where an expression should be, as the body of a
 	conditional expression: ``x = pass if 1 else 1''.  CPython's
 	invalid_expression names it when an ``if ... else'' follows; the same
-	shape as a statement is checkSimpleStatementTerminator:'s."
-	((tok isKeyword: 'pass') or: [(tok isKeyword: 'break') or: [tok isKeyword: 'continue']])
-		ifTrue: [
-			((self ___isConditionalAfter___: position + 1)
-				and: [(self ___stringRuleHides___: position) not]) ifTrue: [
-					^ self ___syntaxError___: 'expected expression before ''if'', but statement is given'
-						at: tok]].
+	shape as a statement is checkSimpleStatementTerminator:'s.  Only where an
+	expression starts, not an operand: ``a + pass if b else c'' is invalid
+	syntax, and so is ``(b = pass'', whose value is a bitwise_or."
+	((self ___isBareStatementKeyword___: tok)
+		and: [openExpressions notEmpty and: [openExpressions last = position]])
+			ifTrue: [self ___signalStatementBeforeIfAt___: position].
 
 	"An INDENT where an expression was expected is CPython's ``unexpected
 	 indent'' -- an IndentationError, reported at COLUMN 1 with end_offset -1.

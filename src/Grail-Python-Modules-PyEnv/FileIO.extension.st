@@ -371,7 +371,11 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	fsPath := fileArg.
 	fd := nil.
 	(file isKindOf: CharacterCollection) ifFalse: [
-		(file isKindOf: Integer)
+		"A bool is a descriptor too, with a warning."
+		(file isKindOf: Boolean) ifTrue: [
+			file := (os instance) ___fileDescriptorArgument___: file].
+		"One that no C int holds is not a descriptor, nor a path."
+		((file isKindOf: Integer) @env0:and: [file @env0:between: -2147483648 and: 2147483647])
 			ifTrue: [fd := file]
 			ifFalse: [
 				"The path converter CPython's open() uses (PEP 519): a str, a
@@ -497,7 +501,7 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	errName := (fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file].
 	"One stat for both questions.  A NAMED PIPE goes by os.open as well: GsFile
 	would wait for its other end inside the C library, and stop the Python
-	thread about to open that end (os >> ___openNamedPipe___:flags:mode:)."
+	thread about to open that end (os >> ___openNamedPipe___:in:flags:mode:)."
 	fileStat := GsFile @env0:stat: ((os instance) ___primPath___: file) isLstat: false.
 	(fileStat @env0:isKindOf: GsFileStat) ifTrue: [
 		fileStat @env0:isDirectory ifTrue: [
