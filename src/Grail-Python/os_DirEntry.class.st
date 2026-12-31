@@ -32,6 +32,22 @@ os_DirEntry class >> ___pythonValueAttrs___ [
 ]
 
 { #category : 'Instance Creation' }
+os_DirEntry class >> name: aName in: aDescriptor inode: aNumber type: aType [
+	"An entry of the directory open as aDescriptor, from os.scandir(fd).  Its
+	path is its name alone, as in CPython, so it asks about itself through the
+	descriptor, which the caller must keep open.  aType is d_type, what the
+	listing said it is: 4 a directory, 8 a file, 10 a link, and 0 unknown."
+
+	| inst |
+	inst := self name: aName path: aName.
+	inst dynamicInstVarAt: #'___dirFd___' put: aDescriptor.
+	inst dynamicInstVarAt: #'___inode___' put: aNumber.
+	inst dynamicInstVarAt: #'___type___' put: aType.
+	^ inst
+
+]
+
+{ #category : 'Instance Creation' }
 os_DirEntry class >> name: aName path: aPath [
 	"Fields are dynamic instVars named exactly as the Python attributes, so
 	``entry.name'' reads the VALUE rather than a BoundMethod wrapping an
