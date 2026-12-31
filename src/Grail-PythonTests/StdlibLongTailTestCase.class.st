@@ -26,8 +26,8 @@ which is self-running and therefore measured against real CPython by
 scripts/check_python_fixtures.sh.
 
 Three of them are deliberately LESS than CPython, and the tests say so rather
-than papering over it: atexit keeps the registry but never fires it by itself
-(a gem has no observable shutdown); http.client.IncompleteRead is a name and a
+than papering over it: atexit's callbacks run by themselves only when a
+./grail program ends, not in a session like this one; http.client.IncompleteRead is a name and a
 shape that Grail's HTTPResponse does not yet raise; and
 getproxies_environment cannot honour an EMPTY proxy variable, because GemStone
 has no representation for one -- setting a variable to the empty string is
@@ -117,7 +117,8 @@ atexit.unregister(_cb)
 { #category : 'Grail-Tests - atexit' }
 StdlibLongTailTestCase >> testAtexitRunsCallbacksMostRecentFirst [
 	"The registry is faithful -- registration order, LIFO firing, and the
-	handlers are consumed -- even though Grail never fires it on its own.
+	handlers are consumed.  A ./grail program's callbacks run when it ends
+	(tests/scripts/test_grail_launcher.sh); a test's session runs them only here.
 	certifi, tqdm and colorama each register a cleanup at import time and never
 	look at it again, so a registry that ACCEPTS the registration is the whole
 	of what they need; before this module existed, ``import certifi'' failed on

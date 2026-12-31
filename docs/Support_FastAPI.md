@@ -85,7 +85,7 @@ Probing `__import__` for each of them inside Grail: **67 succeed, 5 fail**
 
 | Missing | Wanted by | Why it is cheap |
 |---------|-----------|-----------------|
-| `atexit` | anyio | Process-exit hooks; a no-op registry is honest in a gem. |
+| `atexit` | anyio | Process-exit hooks. They run when a `./grail` program ends; any other session has no such end. |
 | `colorsys` | pydantic | Pure arithmetic, ~100 lines, only for pydantic's colour type. |
 | `runpy` | anyio | Only anyio's `__main__` path. |
 | `_interpreters` | anyio | Subinterpreters — an optional anyio backend. |

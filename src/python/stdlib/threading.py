@@ -390,9 +390,8 @@ _MainThread = _MainThreadClass()
 
 # threading's own exit hooks, which CPython runs from _shutdown() BEFORE the
 # atexit module's -- concurrent.futures.thread registers its worker-draining
-# _python_exit here at import.  Like atexit (see its docstring), Grail keeps the
-# registry but has no shutdown event to fire it from; _shutdown() fires it for a
-# caller who wants that deliberately.
+# _python_exit here at import.  Nothing calls _shutdown() in Grail yet, not even
+# the end of a ./grail program, which runs atexit's (#3851).
 _threading_atexits = []
 _SHUTTING_DOWN = False
 

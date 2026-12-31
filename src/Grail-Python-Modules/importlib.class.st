@@ -894,6 +894,29 @@ importlib class >> ___bodyRecordsIn___: ns key: aRegistryKey do: aBlock [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___buildAgain___: pathString name: moduleName file: aFile [
+	"Build the deployed module moduleName from its source for THIS SESSION, and
+	answer the new module.  The deployed one is left as it is, and nothing is
+	recorded: it is the build import_fresh_module gets
+	(___isSessionLocalModule___:), except that the new module stays in
+	sys.modules, as a module an import statement built does."
+
+	| fresh classes mod |
+	fresh := SessionTemps current at: #'GrailFreshImports' ifAbsentPut: [Set new].
+	fresh add: moduleName.
+	^ [mod := self ___loadModuleFromPath___: pathString name: moduleName file: aFile]
+		ensure: [
+			fresh remove: moduleName ifAbsent: [].
+			"Not left where generated code looks a module's class up by name,
+			ahead of PythonModules (grail >> _end_fresh_import:)."
+			mod == nil ifFalse: [
+				classes := self ___sessionModuleClasses___.
+				(classes keys select: [:k | (classes at: k) == mod class])
+					do: [:k | classes removeKey: k]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___buildModuleClass: moduleAst name: moduleName [
 	"Announce the module's source path to codegen for the duration of the
 	compile, then do the work.
@@ -11201,6 +11224,21 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___isBuiltAgainWhenDeleted___: aModuleName [
+	"Does an import of this deployed module, after ``del sys.modules[name]'',
+	run its source again, where other modules' raises (D6 in
+	docs/Persistent_Modules_and_Classes.md)?
+
+	D6 is about state: an import that answered the deployed module would hand
+	back what the program just tried to discard.  atexit has none to discard.
+	CPython keeps its callbacks in the interpreter, and Grail in the session, so
+	a second instance shares them with the first (bpo-42639)."
+
+	^ aModuleName asString = 'atexit'
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___isBuiltinRooted___: b [
 	"Is b a built-in class, or a Python class that descends from one other than
 	object?  In CPython such a class has a C type's instance layout, so it is
@@ -11934,6 +11972,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			through and re-bind the same committed instance."
 			((stateMap at: moduleName asSymbol otherwise: nil) notNil
 				and: [(self @env1:lookupModule: moduleName) isNil]) ifTrue: [
+				(self ___isBuiltAgainWhenDeleted___: moduleName) ifTrue: [
+					^ self ___buildAgain___: pathString name: moduleName file: aFile].
 				"The advice has to be followable from where the caller is STANDING.
 				The message used to offer importlib.reload() and nothing else, and
 				the pattern that trips this guard is the one that throws away the
@@ -16674,6 +16714,28 @@ importlib class >> ___rootForBases___: bases of: aClass [
 					, ''' object layout differs from '''
 					, (old @env1:___grailPyNameForError___) asString , ''''].
 	^ root
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___runExitFunctions___ [
+	"Run what the program gave to atexit.register(), the last one first, as
+	CPython's Py_FinalizeEx does when a program ends.  For whoever RAN a
+	program as ``__main__'': scripts/grail.tpz calls it once the program and
+	the report of its uncaught exception are done.  Not part of runPath:, which
+	a test or an embedder calls many times in one session.
+
+	Costs a dictionary lookup when nothing was registered.  The function comes
+	from atexit's session state and not from the module, because the program may
+	have dropped the module (``del sys.modules['atexit']'').  It reports a failing
+	callback itself, through sys.unraisablehook."
+
+	| state run |
+	state := SessionTemps current at: #'___GrailSessionDict___atexit' otherwise: nil.
+	state == nil ifTrue: [^ self].
+	run := state @env1:get: 'run'.
+	(run == nil or: [run == None]) ifTrue: [^ self].
+	run @env1:___pyCallValue___: #() kw: nil
+
 ]
 
 { #category : 'Grail-Module Loading' }
