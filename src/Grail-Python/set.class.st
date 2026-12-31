@@ -67,6 +67,18 @@ set class >> withAll: aCollection [
 ]
 
 { #category : 'Grail-Facade Storage' }
+set >> ___popFirst___ [
+	"Remove the first element and answer it, or nil when there is none."
+
+	table isNil ifFalse: [^ table ___popFirstKey___].
+	self do: [:each |
+		self remove: each.
+		^ each].
+	^ nil
+
+]
+
+{ #category : 'Grail-Facade Storage' }
 set >> ___pyInitTable___ [
 	"Install a fresh PyDict as the element table (keys = elements)."
 

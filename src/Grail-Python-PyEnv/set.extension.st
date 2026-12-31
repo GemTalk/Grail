@@ -294,9 +294,8 @@ set >> pop [
 	"Remove and return an arbitrary element from the set.
 	Raises KeyError if the set is empty."
 
-	self @env0:do: [:each |
-		self @env0:remove: each.
-		^ each].
+	| item |
+	(item := self @env0:___popFirst___) @env0:== nil ifFalse: [^ item].
 	^ KeyError ___signal___: 'pop from an empty set'
 
 ]

@@ -95,6 +95,26 @@ PyDict >> ___order___ [
 ]
 
 { #category : 'Grail-Mutation' }
+PyDict >> ___popFirstKey___ [
+	"Remove the first entry and answer its key, or nil when there is none: a
+	set's pop().  Deleted entries stay in the order list as nil, so once they
+	outnumber the live ones they are dropped, as ___appendToOrder___: does.
+	Without that, emptying a set from the front walks past all of them for
+	each element."
+
+	| o i k |
+	o := self ___order___.
+	i := 1.
+	[i <= o size and: [(o at: i) == nil]] whileTrue: [i := i + 1].
+	i > o size ifTrue: [^ nil].
+	k := o at: i.
+	(i > 16 and: [i > self size]) ifTrue: [o removeFrom: 1 to: i - 1].
+	self ___removeStored___: k.
+	^ k
+
+]
+
+{ #category : 'Grail-Mutation' }
 PyDict >> ___popLast___ [
 	"Remove the last entry and answer it as an Association, or nil when the
 	dict is empty.  CPython's popitem: the entries list is cut back to the
