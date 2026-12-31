@@ -57,7 +57,9 @@ UnboundMethod class >> ___isFixedArityForwarder___: aSelector on: aClass [
 
 	| category method |
 	category := [(aClass categoryOfSelector: aSelector environmentId: 1) asString]
-		on: AbstractException do: [:ex | ex return: ''].
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: ''].
 	(#('Grail-Fixed Arity Forwarders' 'Grail-Attr Method Shadows') includes: category) ifTrue: [^ true].
 	category = 'Grail-MI-Inherited' ifFalse: [^ false].
 	method := aClass compiledMethodAt: aSelector environmentId: 1 otherwise: nil.

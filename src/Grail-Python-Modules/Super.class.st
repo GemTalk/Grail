@@ -111,12 +111,18 @@ Super >> ___linearizationListingCls___ [
 	il := Python at: #importlib otherwise: nil.
 	il == nil ifTrue: [^ nil].
 	receiverCls := (obj isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj class].
-	mro := [il ___mroOf___: receiverCls] on: Error do: [:e | e return: nil].
+	mro := [il ___mroOf___: receiverCls] on: Error do: [:e |
+		BaseException ___passStackOverflow___: e.
+		e return: nil].
 	(mro ~~ nil and: [(mro indexOf: cls) > 0]) ifTrue: [^ mro].
 	(obj isKindOf: Behavior) ifFalse: [^ nil].
-	meta := [obj @env1:___pyMetaclass___] on: Error do: [:e | e return: nil].
+	meta := [obj @env1:___pyMetaclass___] on: Error do: [:e |
+		BaseException ___passStackOverflow___: e.
+		e return: nil].
 	(meta ~~ nil and: [meta ~~ obj and: [meta isKindOf: Behavior]]) ifFalse: [^ nil].
-	mro := [il ___mroOf___: meta] on: Error do: [:e | e return: nil].
+	mro := [il ___mroOf___: meta] on: Error do: [:e |
+		BaseException ___passStackOverflow___: e.
+		e return: nil].
 	mro == nil ifTrue: [^ nil].
 	idx := mro indexOf: cls.
 	idx = 0 ifTrue: [^ nil].

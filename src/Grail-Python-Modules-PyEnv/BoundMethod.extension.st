@@ -2706,11 +2706,15 @@ BoundMethod >> __repr__ [
 
 	| q addr |
 	q := [(self __qualname__) @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: (self __name__) @env0:asString].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: (self __name__) @env0:asString].
 	addr := (self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase.
 	(receiver @env0:isKindOf: module) ifTrue: [ | mn |
 		mn := [(receiver @env1:__name__) @env0:asString]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			@env0:on: AbstractException do: [:ex |
+				BaseException @env0:___passStackOverflow___: ex.
+				ex @env0:return: nil].
 		((mn @env0:= 'builtins') or: [self ___receiverIsBuiltinModule___]) ifTrue: [
 			^ ('<built-in function ' @env0:, (self __name__) @env0:asString
 				@env0:, '>') @env0:asUnicodeString].

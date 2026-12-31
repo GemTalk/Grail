@@ -135,6 +135,25 @@ for _stem, _old, _new in (
     m, _ = rebuilt('kept', _old, _new)
     r[_stem] = _call(lambda: m.K().store())
 
+# A value a class body binds over a method or property it inherits gets a
+# forwarder compiled on the class, so the base's own ``self.meth()'' finds the
+# value.  An edit that stops binding the value takes the forwarder with it:
+# left behind, it stood in front of the base's new plain ``size'' and the
+# instance read a bound method (#3471).  An edit that keeps binding it keeps
+# one, over the new value.
+_SHADOW_BASE = ('class Base:\n    @property\n    def size(self): return 1\n'
+                '    def meth(self): return "base"\n    def run(self): return self.meth()\n')
+_SHADOW_PLAIN = _SHADOW_BASE.replace('    @property\n    def size(self): return 1\n', '    size = 2048\n')
+m, _ = rebuilt('shadow_gone',
+               _SHADOW_BASE + 'class K(Base):\n    size = 2048\n    meth = lambda self: "sub"\n',
+               _SHADOW_PLAIN + 'class K(Base):\n    pass\n')
+r['value_over_a_base_property_dropped'] = (_call(lambda: m.K().size), 'size' in m.K.__dict__)
+r['value_over_a_base_method_dropped'] = (_call(lambda: m.K().meth()), _call(lambda: m.K().run()))
+m, _ = rebuilt('shadow_kept',
+               _SHADOW_BASE + 'class K(Base):\n    meth = lambda self: "sub"\n',
+               _SHADOW_BASE + 'class K(Base):\n    meth = lambda self: "sub2"\n')
+r['value_over_a_base_method_kept'] = (_call(lambda: m.K().meth()), _call(lambda: m.K().run()))
+
 # A caller compiled against the OLD shape, in another module.
 _callee = _fresh_name('callee')
 _caller = _fresh_name('caller')
@@ -180,6 +199,9 @@ EXPECTED = {
     'store_and_property_arrive_together': "(('old', 1), {'_x': 1})",
     'property_arrives_between': "(('old', 1), {'_x': 1})",
     'property_becomes_a_stored_name': "(1, {'x': 1})",
+    'value_over_a_base_property_dropped': ('2048', False),
+    'value_over_a_base_method_dropped': ("'base'", "'base'"),
+    'value_over_a_base_method_kept': ("'sub2'", "'sub2'"),
 }
 
 KNOWN_DIVERGENCES = {

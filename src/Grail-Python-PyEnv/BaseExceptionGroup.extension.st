@@ -224,8 +224,8 @@ BaseExceptionGroup class >> ___exceptStarFinish___: aRemainderOrNil original: an
 	aRemainderOrNil == nil ifTrue: [^ nil].
 	original := BaseException @env0:___payloadOf___: anOriginal.
 	(original @env0:isKindOf: BaseExceptionGroup)
-		ifTrue: [^ BaseException @env0:___signalCarrying___: aRemainderOrNil].
-	^ BaseException @env0:___signalCarrying___: original
+		ifTrue: [^ BaseException @env0:___signalFromHandler___: aRemainderOrNil].
+	^ BaseException @env0:___signalFromHandler___: original
 
 ]
 
@@ -278,7 +278,7 @@ BaseExceptionGroup class >> ___exceptStarFinishReraised___: aRemainderOrNil orig
 	raised @env0:size @env0:= 1 ifTrue: [
 		result := raised @env0:first.
 		result == regrouped ifFalse: [
-			^ BaseException @env0:___signalCarrying___: result]].
+			^ BaseException @env0:___signalFromHandler___: result]].
 	raised @env0:size @env0:> 1 ifTrue: [
 		"BaseExceptionGroup('', raised), so it narrows like the constructor:
 		an ExceptionGroup unless a KeyboardInterrupt-like part is among them."
@@ -298,7 +298,7 @@ BaseExceptionGroup class >> ___exceptStarFinishReraised___: aRemainderOrNil orig
 	skip the frame left a catcher in another FUNCTION with no traceback at all.
 	The fixture pins the extra frame (exception_star_raise.py)."
 	(result @env0:dynamicInstVarAt: #'___exceptStarWrapper___') == true
-		ifFalse: [^ BaseException @env0:___signalCarrying___: result].
+		ifFalse: [^ BaseException @env0:___signalFromHandler___: result].
 	"The wrapper does get a frame, at the except* clause: CPython's
 	CHECK_EG_MATCH gives the wrapper it builds a traceback of the current
 	frame.  So DROP THE STALE CAPTURE.  The clause's bare raise re-signalled

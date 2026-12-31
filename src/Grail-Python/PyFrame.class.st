@@ -956,9 +956,18 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 	shows in f_locals -- and which test_generators' test_modify_f_locals
 	replaces through it.  N is the expression's nesting depth, which keeps the
 	wrapper blocks' parameters apart; each expression is its own frame, so
-	every one of them is that frame's ``.0''."
+	every one of them is that frame's ``.0''.
 
-	| s sz |
+	Two more kinds of variable are spelled like Grail's own ``___x___'' temps
+	(#3143), and are answered under the name the program wrote: ``_'', which
+	the parser renames ``___unused___'' (or ``___unusedN___'' for a later
+	``def _'', NameAst class >> ___isUnderscoreBinding___:), and the six
+	Smalltalk pseudo-variable names, which travel as ``___self___'',
+	``___super___'' and so on (NameAst class >> ___transportIdentifierFor___:).
+	A method's receiver is no temp, so it is not among them: the frame readers
+	add it under the name its def gave it (___withReceiverFrom___:into:class:)."
+
+	| s sz fourth inner |
 	aName isNil ifTrue: [^ nil].
 	s := aName asString.
 	sz := s size.
@@ -967,8 +976,21 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 		and: [(s copyFrom: sz - 2 to: sz) = '___'
 		and: [(s copyFrom: 9 to: sz - 3) allSatisfy: [:c | c isDigit]]]])
 			ifTrue: [^ '.0'].
-	(self ___isInternalTempName___: s) ifTrue: [^ nil].
-	^ s
+	(self ___isInternalTempName___: s) ifFalse: [^ s].
+	"Every frame read asks this of each of Grail's own temps (``___curPos___'',
+	``___f___'', ...), so the fourth character decides before any copy is
+	made.  ``___nil___'' is the shortest of these spellings, and
+	``___thisContext___'' the longest reserved one."
+	sz < 9 ifTrue: [^ nil].
+	fourth := s at: 4.
+	fourth == $u ifTrue: [
+		^ (NameAst ___isUnderscoreBinding___: s) ifTrue: ['_'] ifFalse: [nil]].
+	(sz <= 17 and: [fourth == $s or: [fourth == $t or: [fourth == $n or: [fourth == $f]]]])
+		ifFalse: [^ nil].
+	inner := s copyFrom: 4 to: sz - 3.
+	^ (#('self' 'super' 'thisContext' 'nil' 'true' 'false') includes: inner)
+		ifTrue: [inner]
+		ifFalse: [nil]
 
 ]
 

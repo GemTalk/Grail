@@ -56,6 +56,67 @@ BaseException class >> ___adoptFrameState___: aFresh into: aFrame [
 
 ]
 
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___atItsTry___: anException [
+	"Called as a handler of Python code takes anException, before it does
+	anything: unwind to its try first, when the stack holds too many handlers
+	that are done for.  Then this does not return.  The same exception is
+	signalled again from the try, and the same handler takes it again.
+
+	A handler runs on top of the frames that signalled, and a raise from inside
+	one leaves it there until some handler returns.  So a recursion with a
+	re-raise on every level piled a handler of its own on the stack for each,
+	and ended the session (#3642).
+
+	Four, because each costs some fifty frames, and after an overflow there are
+	only a few hundred to work in.  Unwinding costs about as much as a catch.
+
+	#GrailUnwoundDepth is the handler depth at the last try the stack was
+	unwound to, or a lower one seen since: the handlers below it are running for
+	good reason.
+
+	A with statement lets an exception go on from its own try the same way
+	(___passFromWith___:), and must not take that one again."
+
+	| st depth base |
+	(anException dynamicInstVarAt: #'___pastItsTry___') == true ifTrue: [
+		anException dynamicInstVarAt: #'___pastItsTry___' put: nil.
+		^ anException pass].
+	st := self ___threadExceptionState___.
+	depth := st at: #'GrailHandlerDepth' otherwise: 0.
+	base := st at: #'GrailUnwoundDepth' otherwise: 0.
+	depth < base ifTrue: [st at: #'GrailUnwoundDepth' put: depth. ^ self].
+	depth - base < 4 ifTrue: [^ self].
+	(self ___isPythonPropagation___: anException) ifFalse: [^ self].
+	^ self ___unwindToTry___: anException past: false
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___beginHandler___: payload token: aTokenOrNil [
+	"Code that runs for the exception payload is about to start: an except
+	clause's, a finally's or an __exit__.  Make it the current exception, count
+	the handler (___enterHandler___:), and answer the exception that was current,
+	for ___endHandler___: in the caller's ensure:.
+
+	All or nothing.  A runaway recursion can overflow the stack anywhere, and one
+	that did so here, or before the ensure: was in place, left its exception as
+	sys.exception() for good (#3642).  So it is made to overflow, if it is going
+	to, before anything is stored."
+
+	| st saved |
+	self ___probeStack___: 40.
+	st := self ___threadExceptionState___.
+	saved := st at: #'GrailCurrentException' otherwise: nil.
+	st at: #'GrailHandlerDepth'
+		put: (st at: #'GrailHandlerDepth' otherwise: 0) + 1.
+	(st at: #'GrailHandlerTokens' ifAbsentPut: [OrderedCollection new])
+		addLast: aTokenOrNil.
+	self ___storeSlot___: #'GrailCurrentException' in: st value: payload.
+	^ saved
+
+]
+
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___canonicalFrameChain___: anInnermost of: aProcess [
 	"The chain from anInnermost, freshly built, with each frame replaced by
@@ -393,7 +454,9 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException outside
 												ifTrue: [
 													i := (self ___endOfCapture___: st) - ((base - lvl + 1) * 3).
 													(i >= 2 and: [(st at: i) == (fc at: 1)
-														and: [(st at: i + 2) == (fc atOrNil: 10)]])
+														and: [((st at: i + 2) == (fc atOrNil: 10)
+															or: [self ___isRetryBlock___: (fc atOrNil: 10)])
+											or: [self ___isRetryBlock___: (fc atOrNil: 10)]]])
 															ifTrue: [outerIdx := i].
 													lvl := stop].
 										lvl := lvl + 1].
@@ -467,7 +530,8 @@ BaseException class >> ___catchingOnDoIn___: triples from: start matching: aBloc
 
 	| j |
 	j := start.
-	[j @env0:<= triples @env0:size] whileTrue: [
+	"A full capture has one slot after its last triple."
+	[j @env0:+ 2 @env0:<= triples @env0:size] whileTrue: [
 		| m r |
 		m := triples @env0:at: j.
 		r := triples @env0:at: j @env0:+ 2.
@@ -982,7 +1046,9 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 
 	| scope view given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	scope @env0:isNil ifTrue: [^ self ___doitNamespacesForMethodOfClass___: aMethod].
 	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -1070,6 +1136,20 @@ BaseException class >> ___dropGeneratorStack___: anException [
 
 ]
 
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___endHandler___: savedOrNil [
+	"What ___beginHandler___:token: began has ended, however it ended."
+
+	| st depth tokens |
+	st := self ___threadExceptionState___.
+	depth := st at: #'GrailHandlerDepth' otherwise: 0.
+	depth > 0 ifTrue: [st at: #'GrailHandlerDepth' put: depth - 1].
+	tokens := st at: #'GrailHandlerTokens' ifAbsentPut: [OrderedCollection new].
+	tokens isEmpty ifFalse: [tokens removeLast].
+	self ___storeSlot___: #'GrailCurrentException' in: st value: savedOrNil
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___endOfCapture___: st [
 	"The index just past the last frame of the capture st, a header and then
@@ -1145,6 +1225,7 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	result := [ [protectedBlock value. nil]
 			on: self ___catchAll___
 			do: [:ex |
+				self ___atItsTry___: ex.
 				ranFinally := true.
 				"A ``return'' / ``break'' / ``continue'' passing through the
 				try is NOT an exception being handled, so it must not become
@@ -1275,6 +1356,20 @@ BaseException class >> ___enterHandler___: aTokenOrNil [
 	(st @env0:at: #'GrailHandlerTokens' ifAbsentPut: [OrderedCollection @env0:new])
 		@env0:addLast: aTokenOrNil.
 	^ self
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___enteringTry___: aToken [
+	"A clause of the try activation aToken stands for has taken an exception and
+	its handler is about to start.  ___enterHandler___: comes only after the
+	traceback has been built, and the stack can overflow before that: the later
+	clauses of the same try must not take that one (___isEnteringTry___:).
+
+	Never cleared.  A token stands for one entry of one try, and once a clause
+	of it has started, its other clauses are done for."
+
+	self ___threadExceptionState___ at: #'GrailEnteringToken' put: aToken
 
 ]
 
@@ -1966,7 +2061,16 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 	Parsed in one pass without collecting the map, because the ip-keyed caller
 	runs while a traceback is being built and asks about one offset.  A caller
 	asking about many offsets of one method (pythonSendSitesIn:selector:) pays
-	this per offset; maps are short next to the sources they describe."
+	this per offset; maps are short next to the sources they describe.
+
+	A POSITION OTHER THAN THE TWO OFFSETS MAY BE ``nil'', which both writers
+	print for a position the node does not have: the columns of a node whose
+	tree compile() renumbered (AbstractLocationNode >> ___remapLines___:), whose
+	columns are the unparse's and not the tree's.  It reads as nil, as the
+	text's ___curPos___ literal for the same node reads, so the entry still
+	gives the node's LINE.  This used to end the parse, which lost the map of
+	a renumbered tree's IR doit, whose lines come from nowhere else (plan
+	P5.3)."
 
 	| k n best bestWidth |
 	"Six numbers per entry, whitespace separated, to the closing quote."
@@ -1986,6 +2090,13 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 				any := true.
 				digits := digits * 10 + (src at: k) digitValue.
 				k := k + 1].
+			(any not and: [j > 2
+				and: [k + 2 <= src size
+				and: [(src at: k) == $n and: [(src at: k + 1) == $i and: [(src at: k + 2) == $l]]]]])
+					ifTrue: [
+						any := true.
+						digits := nil.
+						k := k + 3].
 			any
 				ifTrue: [n at: j put: digits]
 				ifFalse: [good := false]].
@@ -2315,7 +2426,11 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 	Element 5 is the RAW source line, indentation included, because the columns
 	are absolute and traceback.FrameSummary does its own stripping.  An IR
 	method's attached source is the UNPADDED def slice, so the absolute line is
-	rebased by the slice's first module line (___irSliceFirstLineIn___:)."
+	rebased by the slice's first module line (___irSliceFirstLineIn___:).
+	There is none when the entry has no columns: its node's line was renumbered
+	(a tree compile() was handed, plan P5.3), so it does not number a line of
+	the attached text, the unparse, and no line is better than the wrong one,
+	as AbstractLocationNode >> sourceLineNumbered: has it for the text."
 
 	| line map src |
 	line := self ___irPythonLineForMethod___: aMethod ip: anIp.
@@ -2332,7 +2447,9 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 		map @env0:at: 2.
 		map @env0:at: 3.
 		map @env0:at: 4.
-		self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src }
+		(map @env0:at: 2) isNil
+			ifTrue: [nil]
+			ifFalse: [self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src] }
 
 ]
 
@@ -2589,6 +2706,14 @@ BaseException class >> ___isControlFlowSignal___: anException [
 	^ (anException @env0:isKindOf: PythonReturn)
 		or: [(anException @env0:isKindOf: PythonBreak)
 		or: [anException @env0:isKindOf: PythonContinue]]
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___isEnteringTry___: aToken [
+	"See ___enteringTry___:."
+
+	^ (self ___threadExceptionState___ at: #'GrailEnteringToken' otherwise: nil) == aToken
 
 ]
 
@@ -2865,6 +2990,15 @@ BaseException class >> ___isPythonPropagation___: anException [
 	(cls == AlmostOutOfStackError or: [cls == AlmostOutOfStack]) ifTrue: [^ true].
 	^ (anException isKindOf: BaseException)
 		and: [(self ___isControlFlowSignal___: anException) not]
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___isRetryBlock___: anObject [
+	"Is this the block ___unwindToTry___:past: left in place of the try's own?"
+
+	^ (anObject isKindOf: ExecBlock) and: [
+		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:')]
 
 ]
 
@@ -4825,6 +4959,17 @@ BaseException class >> ___parsePositionLiteral___: aString from: anIndex [
 
 ]
 
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___passFromWith___: anException [
+	"The with statement whose handler is running lets anException go on."
+
+	(anException _basicSize < 100
+		or: [(self ___isPythonPropagation___: anException) not])
+			ifTrue: [^ anException pass].
+	^ self ___unwindToTry___: anException past: true
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___passStackOverflow___: anException [
 	"For a handler that answers a default for whatever its block raises: pass
@@ -4879,7 +5024,8 @@ BaseException class >> ___payloadOf___: anException [
 	read.  A payload that still has its capture keeps it -- that one describes
 	its first raise, which the bare-re-raise splice depends on."
 	((payload @env0:isKindOf: AbstractException)
-		@env0:and: [payload @env0:_gsStack @env0:isNil]) @env0:ifTrue: [
+		@env0:and: [payload @env0:_gsStack @env0:isNil
+		@env0:and: [anException @env0:_gsStack @env0:size @env0:> 0]]) @env0:ifTrue: [
 			payload @env0:_gsStack: anException @env0:_gsStack].
 	^ payload
 
@@ -4942,20 +5088,30 @@ BaseException class >> ___positionMapMarkerIn___: src [
 	So walk back over what the map is MADE of instead -- trailing whitespace, the
 	closing quote, then a run of digits and spaces -- and require the marker
 	immediately before it.  A method with no map fails on its last character and
-	pays nothing."
+	pays nothing.  The letters of ``nil'' are part of what it is made of: a
+	position a node does not have is written so (___innermostMapEntryIn___:...)."
 
-	| k marker |
+	| k marker c |
 	src isNil ifTrue: [^ nil].
 	k := src size.
 	[k >= 1 and: [(src at: k) isSeparator]] whileTrue: [k := k - 1].
 	(k >= 1 and: [(src at: k) == $"]) ifFalse: [^ nil].
 	k := k - 1.
-	[k >= 1 and: [(src at: k) isDigit or: [(src at: k) == $ ]]]
-		whileTrue: [k := k - 1].
+	[k >= 1 and: [(c := src at: k) isDigit
+		or: [c == $  or: [c == $n or: [c == $i or: [c == $l]]]]]]
+			whileTrue: [k := k - 1].
 	marker := k - 14.
 	(marker >= 1 and: [(src copyFrom: marker to: k) = '"___GRAILPOS___'])
 		ifFalse: [^ nil].
 	^ marker
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___probeStack___: count [
+	"Be count calls deep for a moment."
+
+	^ count = 0 ifTrue: [self] ifFalse: [self ___probeStack___: count - 1]
 
 ]
 
@@ -5864,10 +6020,8 @@ BaseException class >> ___runFinally___: finallyBlock during: anException [
 	``with'' statement already unwrap; this was the one install that did not."
 
 	| saved |
-	saved := self ___currentException___.
-	self ___setCurrentException___: (self ___payloadOf___: anException).
-	^ [finallyBlock value]
-		ensure: [self ___setCurrentException___: saved]
+	saved := self ___beginHandler___: (self ___payloadOf___: anException) token: nil.
+	^ [finallyBlock value] ensure: [self ___endHandler___: saved]
 
 ]
 
@@ -5880,10 +6034,12 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anEx
 	#3686).
 
 	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
-	reasons.  Not for a committed exception, which this would dirty."
+	reasons, except that where a finally's try is gets noted on a deep stack too
+	(___saveUnwound___:in:capture:).  Not for a committed exception, which this
+	would dirty."
 
 	| payload st |
-	System stackDepth > 512 ifTrue: [^ self].
+	(aBlock isNil and: [System stackDepth > 512]) ifTrue: [^ self].
 	payload := self ___payloadOf___: anException.
 	(payload isKindOf: BaseException) ifFalse: [^ self].
 	st := payload _gsStack.
@@ -6003,15 +6159,25 @@ BaseException class >> ___signalCarrying___: payload [
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
 	carrier := self ___newCarrierFor___: payload.
+	self ___spareCaptureOf___: carrier for: payload.
 	^ carrier @env0:signal
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___signalFromHandler___: payload [
+	"___signalCarrying___: from a handler that is not an except clause's."
+
+	self ___enterHandler___.
+	^ [self ___signalCarrying___: payload] ensure: [self ___exitHandler___]
 
 ]
 
 { #category : 'Grail-Carrier' }
 BaseException class >> ___signalOnward___: payload [
 	"Signal payload again from a try the stack has just been unwound to, on its
-	way out: ___signalCarrying___:, except that a carrier takes the payload's
-	stack capture when it has one, and so makes none of its own.
+	way out: ___signalCarrying___:, except that a carrier makes no stack capture
+	of its own when the payload has one.
 
 	This is no raise of the program's, so there is nothing new to record, and
 	a capture is as long as the stack is deep.  A recursion that unwinds
@@ -6023,7 +6189,7 @@ BaseException class >> ___signalOnward___: payload [
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
 	carrier := self ___newCarrierFor___: payload.
-	carrier @env0:_gsStack: payload @env0:_gsStack.
+	self ___spareCaptureOf___: carrier for: payload.
 	^ carrier @env0:signal
 
 ]
@@ -6143,6 +6309,18 @@ BaseException class >> ___sourceMarksGeneratedPython___: src [
 	trimmed := src trimSeparators.
 	^ ((trimmed size >= 4) and: [(trimmed copyFrom: 1 to: 4) = 'def '])
 		or: [(trimmed size >= 10) and: [(trimmed copyFrom: 1 to: 10) = 'async def ']]
+
+]
+
+{ #category : 'Grail-Carrier' }
+BaseException class >> ___spareCaptureOf___: carrier for: payload [
+	"carrier is about to be signalled for payload, which has a stack capture: an
+	empty one keeps the VM from making another.  Not payload's own, which the
+	carrier would hold for as long as its handler runs, after payload has let it
+	go (___releaseCapturedStack___): in a recursion through handlers that is one
+	for each level."
+
+	payload _gsStack isNil ifFalse: [carrier _gsStack: #()]
 
 ]
 
@@ -6721,6 +6899,32 @@ BaseException class >> ___unreadableFrame___: anIndex of: aDepth in: aProcess wh
 
 ]
 
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___unwindToTry___: anException past: aBoolean [
+	"Unwind the stack to the try whose handler is taking anException, and signal
+	the same exception from there.  The handler stays in force, so it takes it
+	again, unless aBoolean says that it is done with it.
+
+	The frames unwound are no longer there for the traceback to read variables
+	from, so those are kept."
+
+	| payload |
+	self ___saveFramesUnwoundTo___: nil in: nil by: anException.
+	payload := self ___payloadOf___: anException.
+	self ___probeStack___: 40.
+	^ anException retryUsing: [
+		self ___threadExceptionState___
+			at: #'GrailUnwoundDepth' put: self ___handlerDepth___.
+		aBoolean
+			ifFalse: [self ___signalOnward___: payload]
+			ifTrue: [ | carrier |
+				carrier := self ___newCarrierFor___: payload.
+				carrier dynamicInstVarAt: #'___pastItsTry___' put: true.
+				self ___spareCaptureOf___: carrier for: payload.
+				carrier signal]]
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___whileHandling___: anException do: aBlock [
 	"Evaluate aBlock with anException installed as the session's current
@@ -6739,9 +6943,8 @@ BaseException class >> ___whileHandling___: anException do: aBlock [
 	installed for everything that follows."
 
 	| saved |
-	saved := self ___currentException___.
-	self ___setCurrentException___: anException.
-	^ [aBlock value] ensure: [self ___setCurrentException___: saved]
+	saved := self ___beginHandler___: anException token: nil.
+	^ [aBlock value] ensure: [self ___endHandler___: saved]
 
 ]
 
@@ -8868,7 +9071,12 @@ BaseException >> ___saveUnwound___: aBlock in: aGenerator capture: st [
 	a frame here too.  Its blocks' frames, the handler's among them, share the
 	context, so the method's own is looked for.  Only the frames the capture
 	names in the same place are kept, so not those of the handler or of anything
-	run since the raise."
+	run since the raise.
+
+	On a deep stack nothing is kept but where the try is.  The traceback a raise
+	in the finally gives this exception needs that, and with no traceback its
+	capture was never let go: one for each level of a recursion that raises in a
+	finally (#3642)."
 
 	| link count offset levels stop saved live |
 	count := ((BaseException ___endOfCapture___: st) - 2) // 3.
@@ -8889,12 +9097,13 @@ BaseException >> ___saveUnwound___: aBlock in: aGenerator capture: st [
 					(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
 				stop = 0 ifTrue: [^ self]]].
 	live := IdentityKeyValueDictionary new.
+	System stackDepth > 512 ifFalse: [
 	(1 max: offset + 1) to: (stop - 1 min: offset + count) do: [:lvl | | fc ord |
 		fc := levels at: lvl.
 		ord := lvl - offset.
 		((fc atOrNil: 1) == (st at: ord * 3 - 1)
 			and: [BaseException ___isGeneratedPythonMethod___: (fc at: 1) homeMethod])
-				ifTrue: [live at: count - ord put: fc]].
+				ifTrue: [live at: count - ord put: fc]]].
 	saved := self dynamicInstVarAt: #'___unwoundFrames___'.
 	saved isNil ifTrue: [
 		saved := IdentityKeyValueDictionary new.

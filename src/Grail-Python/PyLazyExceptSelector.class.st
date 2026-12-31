@@ -12,7 +12,8 @@ Class {
 		'selector',
 		'evaluated',
 		'shieldAbove',
-		'shieldToken'
+		'shieldToken',
+		'tryToken'
 	],
 	#category : 'Grail-Runtime'
 }
@@ -23,6 +24,16 @@ PyLazyExceptSelector class >> on: aBlock [
 	already passed through BaseException class >> ___pyExceptType___:."
 
 	^ self new _setBlock: aBlock
+
+]
+
+{ #category : 'Grail-Private' }
+PyLazyExceptSelector class >> on: aBlock firstFor: aToken [
+	"As on:, for the first of several clauses of the try activation aToken
+	stands for.  Nothing shields it, but it says when it has taken an exception
+	(BaseException class >> ___enteringTry___:)."
+
+	^ self new _setBlock: aBlock firstFor: aToken
 
 ]
 
@@ -91,8 +102,7 @@ PyLazyExceptSelector >> ___passOn___: anException [
 
 	anException _basicSize < 100 ifTrue: [^ false].
 	(BaseException ___isPythonPropagation___: anException) ifFalse: [^ false].
-	^ anException retryUsing: [
-		BaseException ___signalOnward___: (BaseException ___payloadOf___: anException)]
+	^ BaseException ___unwindToTry___: anException past: false
 
 ]
 
@@ -116,6 +126,15 @@ PyLazyExceptSelector >> _setBlock: aBlock [
 ]
 
 { #category : 'Grail-Private' }
+PyLazyExceptSelector >> _setBlock: aBlock firstFor: aToken [
+	block := aBlock.
+	evaluated := false.
+	tryToken := aToken.
+	^ self
+
+]
+
+{ #category : 'Grail-Private' }
 PyLazyExceptSelector >> _setBlock: aBlock shieldAbove: aDepth [
 	block := aBlock.
 	evaluated := false.
@@ -129,6 +148,7 @@ PyLazyExceptSelector >> _setBlock: aBlock shieldFor: aToken [
 	block := aBlock.
 	evaluated := false.
 	shieldToken := aToken.
+	tryToken := aToken.
 	^ self
 
 ]
@@ -149,13 +169,17 @@ PyLazyExceptSelector >> handles: anException [
 	escaped uncaught, where CPython catches it.  ___handlerTokenActive___: asks
 	the question the shield actually means."
 	(shieldToken notNil
-		and: [BaseException ___handlerTokenActive___: shieldToken])
+		and: [(BaseException ___handlerTokenActive___: shieldToken)
+			or: [BaseException ___isEnteringTry___: shieldToken]])
 			ifTrue: [^ self ___passOn___: anException].
 	"The depth form is kept for any selector still built the old way."
 	(shieldAbove notNil
 		and: [BaseException ___handlerDepth___ > shieldAbove])
 			ifTrue: [^ self ___passOn___: anException].
-	(self _selector handles: anException) ifTrue: [^ true].
+	(self _selector handles: anException) ifTrue: [
+		BaseException ___atItsTry___: anException.
+		tryToken isNil ifFalse: [BaseException ___enteringTry___: tryToken].
+		^ true].
 	^ self ___passOn___: anException
 
 ]
