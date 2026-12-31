@@ -979,7 +979,8 @@ class WeakMethod:
 def _method_died(self_ref, callback):
     def _cb(arg):
         self = self_ref[0]()
-        if self._alive:
+        # GRAIL: self can be collected together with its object.
+        if self is not None and self._alive:
             self._alive = False
             if callback is not None:
                 callback(self)
