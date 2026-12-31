@@ -113,7 +113,6 @@ BareNameManglingTestCase 6760 3449
 BaseExceptionGroupTestCase 1642 433
 BaseExceptionTestCase 11808 1518
 BasesAssignmentKeepsTheLayoutTestCase 614 62
-BigmemtestIRTestCase 556 261
 BisectTestCase 44 8
 BlockingIOErrorTestCase 96 0
 BodyClassAttrReplayTestCase 13 6

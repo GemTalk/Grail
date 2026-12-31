@@ -8887,11 +8887,6 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	decoratedFuncNames := IdentitySet new.
 	propertyFuncNames := IdentitySet new.
 	methodDefs do: [:def |
-		"Normalise ``@bigmemtest''-family test methods up front (inject a
-		dry-run ``size'' default) so the compilesAsVarargs classification
-		just below — and the later source generation — both see the def in
-		its adjusted, varargs form.  No-op for every other method."
-		def applyBigmemtestDefaultIfNeeded.
 		funcNames add: def ___mangledName___ asSymbol.
 		"A def that compiles to the varargs ``_name:kw:`` form (complex
 		signature, or __init__ which is forced to varargs so it can bind
@@ -9168,8 +9163,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the last-source rule compares with a registration (P4.6 D2,
 	___emitClassBodySource___:key:at:last:classSide:emitter:).  The selector:
 	___methodSourceSelector___ / ___moduleMethodSourceSelector___
-	for a def's own method, the plain name for the skip bodies and the
-	@bigmemtest companion, ``_<mangled>:kw:'' for a varargs companion, the
+	for a def's own method, the plain name for the skip bodies,
+	``_<mangled>:kw:'' for a varargs companion, the
 	redirected head for a deleter or redirected setter.  The emission loops
 	key the IR install by it (``class>>'' + it on the class side), so it must
 	be EXACTLY the selector the source compiles under: a registration whose
@@ -9240,13 +9235,6 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				enabledTestResources) emit a self.skipTest(...) body in place
 				of the real one -- the method stays discoverable under its
 				plain selector but is counted as skipped, matching CPython."
-				def isBigmemtestWithoutDryRun
-					ifTrue: [
-						"``@bigmemtest(..., dry_run=False)'' skips in a default
-						run -- see isBigmemtestWithoutDryRun."
-						methodSources add: { def name asString.
-							def generateBigmemSkipSource. nil }]
-					ifFalse: [
 				def isSkippedForItsResource
 					ifTrue: [
 						methodSources add: { def name asString.
@@ -9334,14 +9322,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						"The plain getter of a property whose own compiles packed."
 						(self ___isPackedPropertyGetter___: def) ifTrue: [
 							methodSources add: { def ___mangledName___ asString.
-								self ___packedPropertyGetterSourceFor___: def. nil }].
-						"A ``@bigmemtest''-family method was normalised to the
-						varargs form (a dry-run ``size'' default injected above),
-						which hides it from dir()-based test discovery.  Emit a
-						plain unary forwarder so getTestCaseNames finds it."
-						def isBigmemtestDecorated ifTrue: [
-							methodSources add: { def name asString.
-								def generateBigmemtestUnaryForwarderSource. nil }]]]].
+								self ___packedPropertyGetterSourceFor___: def. nil }]]].
 			] ensure: [CallAst selfParameterName: savedSelfForIM].
 		].
 		"@classmethod bodies use the same per-method source generator
