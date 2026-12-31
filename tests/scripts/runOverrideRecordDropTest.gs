@@ -176,9 +176,9 @@ recorded := [:cls |
 state := UserGlobals at: #'Grail_ovdrop_state' otherwise: { #('session 1 did not finish'). nil. nil }.
 failures addAll: (state at: 1).
 "The class itself, not an import of its module, which would build the
-forgotten base again.  Some Python first, as in any session: the dispatchers
-are installed at the first."
-evalPython value: '1'.
+forgotten base again.  Some Python that uses a builtin first: that is where a
+session installs the dispatchers, before Python can reach a committed object."
+evalPython value: 'len("")'.
 r := [((state at: 3) @env1:___pyCallValue___: #() kw: nil) @env1:call]
   on: Error, BaseException do: [:ex |
     ex return: 'raised ' , ex class name , ' ' , ex messageText asString].
