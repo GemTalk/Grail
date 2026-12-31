@@ -234,7 +234,9 @@ sys class >> initializeBuiltinModules [
 		"random deliberately NOT seeded, as fractions and ipaddress are not:
 		``import random'' resolves to the vendored CPython random.py, over the
 		native _random (MT19937) -- see _random_module.gs."
-		@env0:at: #os 			put: os 		instance;
+		"os is CPython's os.py (src/python/stdlib/os.py), over this module, which
+		it knows as posix.  The Smalltalk class keeps the name os."
+		@env0:at: #posix 		put: os 		instance;
 		"Grail's Smalltalk ports of posixpath's functions, which posixpath.py
 		puts in place of its own (its GRAIL ADAPTATION).  os.path is that
 		posixpath module, as in CPython (#2749), not this one."
@@ -1992,7 +1994,7 @@ sys >> initialize_runtime_info [
 		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_random'.
 		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_subprocess'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
 		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
-		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
+		'numbers'. 'posix'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
 	the interpreter, not a runtime scan of the stdlib directory, so vendoring the

@@ -2193,12 +2193,21 @@ CallAst class >> resolveModuleClassForName: aReceiverName [
 	"Return the `module` subclass registered under `aReceiverName` in the
 	Python dictionary, or nil if no such class exists. Used by codegen
 	to determine whether an attribute-call receiver is a statically
-	known module."
+	known module.
+
+	Nil too when the module of that name is a .py file, as os is, over the
+	module this class implements (posix).  ``os.getcwd()'' would compile to a
+	send of the Smalltalk method, which the .py module has not got: with no
+	arguments the send read the name and answered the function uncalled.
+	sys.builtin_module_names lists the modules that are Smalltalk's."
 
 	| candidate |
 	candidate := Python at: aReceiverName ifAbsent: [^nil].
 	(candidate isKindOf: Behavior) ifFalse: [^nil].
 	(candidate inheritsFrom: module) ifFalse: [^nil].
+	((sys @env1:instance) @env1:builtin_module_names)
+		detect: [:each | each asString = aReceiverName asString]
+		ifNone: [^ nil].
 	^ candidate
 
 ]

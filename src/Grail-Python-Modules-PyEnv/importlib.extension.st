@@ -916,7 +916,6 @@ importlib class >> ___loadedModuleFor___: args [
 	(found == nil or: [found == None]) ifTrue: [^ nil].
 	attr == nil ifFalse: [
 		(found @env0:isKindOf: module) ifFalse: [^ nil].
-		found @env0:class == os ifTrue: [found ___registerPathModule___].
 		(self ___isPackageForFromlist___: found) ifTrue: [
 			(attr @env0:size @env0:= 0 or: [attr @env0:size @env0:> 1024])
 				ifTrue: [^ nil].
@@ -928,7 +927,6 @@ importlib class >> ___loadedModuleFor___: args [
 						ifTrue: [^ nil]].
 		self @env0:___noteImport___: modName fromlist: fromlist.
 		^ found].
-	found @env0:class == os ifTrue: [found ___registerPathModule___].
 	dot := modName @env0:indexOf: $. .
 	top := found.
 	"``import a.b'' answers a."
@@ -1955,7 +1953,10 @@ importlib class >> lookupModule: aName [
 	deliberately not containing them (see install.gs's SHIM_LIB_PATH
 	comment)."
 	(CPythonShim @env0:builtinModuleNames @env0:includes: sym) ifTrue: [^ nil].
-	classKey := sym.
+	"posix is the one module whose class has another name: os (os >>
+	initialize).  sys seeds it, so this is for a program that took it out of
+	sys.modules."
+	classKey := sym == #posix ifTrue: [#os] ifFalse: [sym].
 	cls := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: classKey.
 	((cls @env0:isNil) and: [aName @env0:includes: $.]) ifTrue: [
 		classKey := (aName @env0:copyReplaceAll: '.' with: '_') @env0:asSymbol.
@@ -2213,12 +2214,6 @@ importlib >> ___import__: positional kw: kwargs [
 	parents, as in CPython."
 	moduleInstance := self @env0:class ___registeredModule___: absoluteName ifAbsent: [nil].
 	alreadyLoaded := moduleInstance @env0:notNil.
-	"``import os'' puts os.path in sys.modules, as os.py's body does in CPython
-	(#3388).  Grail's os is native and seeded, so its import finds it here and
-	no body runs: os >> ___registerPathModule___ does the registering, once a
-	session.  An identity test on the class, so no other import pays more."
-	(alreadyLoaded and: [moduleInstance @env0:class == os])
-		ifTrue: [moduleInstance ___registerPathModule___].
 
 	"A name of more than 1024 characters that sys.modules does not hold: the
 	searches below would each make it a Symbol, which GemStone refuses with an

@@ -1929,10 +1929,9 @@ os >> ___refuseShellExpandedPath___: aPath for: anOperation [
 os >> ___registerPathModule___ [
 	"Put os.path in sys.modules, and posixpath and genericpath with it, as
 	``import os'' does in CPython, where os.py's body imports posixpath and
-	stores sys.modules['os.path'] (#3388).  Grail's os is native and seeded,
-	so no body runs and nothing registered them until os.path was first read
-	(os >> path).  importlib's ___import__:kw: sends this on each import of
-	os; only the first in a session has anything to do.
+	stores sys.modules['os.path'] (#3388).  A deployed os.py is bound without
+	running its body, so importlib class >> ___moduleAfterWarmBindOf___:instance:
+	sends this then.
 
 	NOT WHILE GENERICPATH IS BEING BUILT.  posixpath reads genericpath's names
 	at its top (``from genericpath import *'', ``genericpath._splitext''), so
@@ -3672,7 +3671,11 @@ os >> getuid [
 
 { #category : 'Grail-Initialization' }
 os >> initialize [
+	"This module is CPython's posix, and os is os.py over it.  The class keeps
+	the name os: databases hold its instance."
+	self @env0:at: #'__name__' put: 'posix'.
 	self @env0:at: #name put: 'posix'.
+	self @env0:at: #error put: OSError.
 	#(#WNOHANG #WUNTRACED #WCONTINUED #WNOWAIT #WEXITED #WSTOPPED) @env0:do: [:each |
 		self @env0:at: each put: (self ___waitOption___: each)].
 	self @env0:at: #sep put: '/'.
@@ -3736,8 +3739,12 @@ os >> initialize [
 	for its own follow_symlinks=False, and it asks for a third behaviour that
 	neither Boolean gives: a symlink to a directory is reported as a FILE and
 	never descended into.  Private by name, and still part of the contract --
-	pathlib is the caller."
-	self @env0:at: #'_walk_symlinks_as_files' put: (object ___new___).
+	pathlib is the caller.
+
+	Here it is this class, because it has to be one object in every session.
+	os.py is deployed, so it keeps the sentinel of the session that installed
+	it, and an object made here would be another in each later one."
+	self @env0:at: #'_walk_symlinks_as_files' put: self @env0:class.
 	"No ``path'' entry: os.path is the posixpath module, which a session has to
 	import, so the os >> path accessor answers it (#2749)."
 	self @env0:at: #PathLike put: os_PathLike.
