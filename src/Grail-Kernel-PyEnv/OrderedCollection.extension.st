@@ -1,5 +1,14 @@
 Extension { #name : 'OrderedCollection' }
 
+{ #category : 'Grail-Instance Creation' }
+OrderedCollection class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: a Python class may have several built-in ancestors."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Generics' }
 OrderedCollection class >> __class_getitem__: item [
 	"``list.__class_getitem__'' -- the hook CPython gives the type, answering the

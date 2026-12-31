@@ -1,5 +1,21 @@
 Extension { #name : 'PyStruct' }
 
+{ #category : 'Grail-Instance Creation' }
+PyStruct class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ PyStruct
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyStruct class >> ___newOf___: cls args: args kw: kwargs [
+	"A Struct with no format yet: __init__ stores it."
+
+	^ cls @env0:new
+
+]
+
 { #category : 'Grail-Initialization' }
 PyStruct class >> __new__: fmt [
 	"Struct(format) - precompile a struct format string.  Phase B+1:
@@ -29,6 +45,28 @@ PyStruct >> ___formatOrNil___ [
 
 	^ [self @env0:dynamicInstVarAt: #_format]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Initialization' }
+PyStruct >> ___init__: positional kw: kwargs [
+	"Struct.__init__ as a subclass inherits it: building the instance sends only
+	this spelling, so ``class S(struct.Struct): pass'' never got its format and
+	S('i').size was -1.  The format is stored here and not by a send of __init__:,
+	which would run a subclass's own."
+
+	| given fmt |
+	given := positional @env0:size @env0:+ (kwargs == nil ifTrue: [0] ifFalse: [kwargs @env0:size]).
+	given @env0:> 1 ifTrue: [
+		^ TypeError ___signal___: 'Struct() takes at most 1 argument ('
+			@env0:, given @env0:printString @env0:, ' given)'].
+	fmt := positional @env0:isEmpty
+		ifFalse: [positional @env0:at: 1]
+		ifTrue: [kwargs == nil ifTrue: [nil] ifFalse: [kwargs @env0:at: 'format' otherwise: nil]].
+	fmt == nil ifTrue: [
+		^ TypeError ___signal___: 'Struct() missing required argument ''format'' (pos 1)'].
+	self @env0:dynamicInstVarAt: #_format put: (struct instance _validatedFormat: fmt).
+	^ None
 
 ]
 

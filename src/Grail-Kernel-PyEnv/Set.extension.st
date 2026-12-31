@@ -1,5 +1,15 @@
 Extension { #name : 'Set' }
 
+{ #category : 'Grail-Instance Creation' }
+Set class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: set and frozenset both inherit their constructor from
+	here, and frozenset reads its argument in __new__."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Initialization' }
 Set class >> __new__ [
 	"set() / frozenset() — return an empty instance. `self` is the actual
