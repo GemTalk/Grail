@@ -118,7 +118,9 @@ _thread class >> _spawnProcess: function args: args [
 								, (self ___reprForReport___: function)]
 								on: AbstractException do: [:e2 | e2 return: nil]].
 					e return: nil]]
-				ensure: [_thread ___liveThreads___ remove: GsProcess current ifAbsent: []]
+				ensure: [
+					_thread ___liveThreads___ remove: GsProcess current ifAbsent: [].
+					PyThreadLocalValues forgetThread: GsProcess current]
 	] fork.
 	^ proc asOop
 
