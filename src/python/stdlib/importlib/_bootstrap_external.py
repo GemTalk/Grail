@@ -39,64 +39,7 @@ itself and never calls them.
 
 # CPython reaches the built-in module; Grail's warnings IS the implementation.
 import warnings as _warnings
-# CPython's is the posix module.  Grail has none, so this stands in for it:
-# every name but environ is os's, and environ is posix.environ's view of the
-# process environment (#3375).
-import os as _os_module
-
-
-class _PosixEnviron:
-    """``posix.environ``, which CPython's ``_os.environ`` is: bytes keys and
-    bytes values, and the entries os.environ holds, since os.environ stores
-    into it.  Grail's os.environ keeps no bytes dict, so this reads through
-    to it, encoding as os.fsencode does.  A key that is not bytes is not in
-    it, as with CPython's dict (test_case_sensitivity asks for both
-    b'PYTHONCASEOK' and 'PYTHONCASEOK')."""
-
-    def __contains__(self, key):
-        return (isinstance(key, bytes)
-                and _os_module.fsdecode(key) in _os_module.environ)
-
-    def __getitem__(self, key):
-        if not isinstance(key, bytes):
-            raise KeyError(key)
-        return _os_module.fsencode(_os_module.environ[_os_module.fsdecode(key)])
-
-    def get(self, key, default=None):
-        try:
-            return self[key]
-        except KeyError:
-            return default
-
-    def __iter__(self):
-        return iter([_os_module.fsencode(k) for k in _os_module.environ])
-
-    def __len__(self):
-        return len(_os_module.environ)
-
-    def keys(self):
-        return list(self)
-
-    def values(self):
-        return [self[k] for k in self]
-
-    def items(self):
-        return [(k, self[k]) for k in self]
-
-    def __repr__(self):
-        return repr(dict(self.items()))
-
-
-class _Posix:
-    """What this module reaches as ``_os``: os's names, and posix's environ."""
-
-    environ = _PosixEnviron()
-
-    def __getattr__(self, name):
-        return getattr(_os_module, name)
-
-
-_os = _Posix()
+import posix as _os
 
 # CPython's is the built-in module.  _write_atomic opens its file through it,
 # and test_util swaps in _pyio to see the writes.

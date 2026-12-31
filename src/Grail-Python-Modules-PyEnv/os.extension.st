@@ -1322,29 +1322,10 @@ os >> ___entriesOfDirectory___: aDescriptor [
 
 { #category : 'Grail-Private' }
 os >> ___environView___ [
-	"The live read-through view of this gem's environment that os.environ
-	answers (see environ), and that C-getenv readers use directly.
+	"posix.environ.  Nothing calls this: it stays because an upgrade cannot remove
+	an env-1 method (rowan/needs-newer-rowan.txt)."
 
-	This used to answer a bare KeyValueDictionary that was created empty
-	at module-init and NEVER populated: the docstring promised a
-	read-through that no code implemented, so ``os.environ.get('HOME')''
-	answered None while ``os.getenv('HOME')'' answered the real value.
-	Anything reading configuration the documented way (Flask's
-	``FLASK_DEBUG'' / ``FLASK_SKIP_DOTENV'', Django's ``DJANGO_SETTINGS_MODULE'')
-	silently saw an unset variable.
-
-	Session-local, per Concurrency.md: the environment belongs to this gem
-	process, so the view must not live anywhere a commit could carry it."
-
-	| temps env |
-	temps := SessionTemps @env0:current.
-	env := temps @env0:at: #'___GrailOsEnviron___' ifAbsent: [nil].
-	env == nil ifTrue: [
-		env := os_Environ @env0:new.
-		env ___seedKnownNames___.
-		temps @env0:at: #'___GrailOsEnviron___' put: env.
-	].
-	^ env
+	^ PyProcessEnvironment @env0:___posixEnviron___
 
 ]
 
@@ -3818,6 +3799,15 @@ os >> _copy_file_range: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> _create_environ [
+	"posix._create_environ(): the environment as it is now, as a new dict of
+	bytes to bytes.  os.reload_environ() fills os.environ from it."
+
+	^ PyProcessEnvironment @env0:___readBlock___
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> _device_encoding: positional kw: kwargs [
 	"os.device_encoding(fd) -- the locale's encoding when fd is a terminal,
@@ -5048,14 +5038,12 @@ os >> dup2: fd _: fd2 _: inheritable [
 
 { #category : 'Grail-Constants' }
 os >> environ [
-	"os.environ — a live read-through view of this gem's environment (see
-	___environView___), unless Python has assigned the name: the assigned
-	object is then what this answers, as for every reader of a module
-	attribute in CPython (issue #1973).  Readers that stand for C getenv --
-	time's TZ, sys.breakpointhook's PYTHONBREAKPOINT -- read the view itself,
-	since CPython's do not consult the attribute."
+	"posix.environ: this session's copy of the environment, a dict of bytes to
+	bytes (PyProcessEnvironment class >> ___posixEnviron___), unless Python has
+	assigned the name."
 
-	^ self ___assignedGlobalAt___: #environ otherwise: [self ___environView___]
+	^ self ___assignedGlobalAt___: #environ
+		otherwise: [PyProcessEnvironment @env0:___posixEnviron___]
 
 ]
 
@@ -5286,7 +5274,7 @@ os >> getenv: name _: default [
 	"os.getenv(name, default) — get environment variable with default."
 
 	| result |
-	result := os_Environ @env0:___envRawGet___: name.
+	result := PyProcessEnvironment @env0:___envRawGet___: name.
 	result == nil ifTrue: [^ default].
 	^ result
 
@@ -5561,12 +5549,6 @@ os >> initialize [
 	"No ``path'' entry: os.path is the posixpath module, which a session has to
 	import, so the os >> path accessor answers it (#2749)."
 	self @env0:at: #PathLike put: os_PathLike.
-	"``os._Environ'' is the TYPE of os.environ.  Private by name, and still
-	used as a type: rich's pretty printer lists it among the mapping
-	containers it knows (``_MAPPING_CONTAINERS = (dict, os._Environ, ...)''),
-	and without it every rich module failed at import -- 17 of pip's
-	submodules in the package census."
-	self @env0:at: #'_Environ' put: os_Environ.
 	"``os.DirEntry'' is a real module attribute in CPython -- code type-tests
 	scandir results against it -- even though nothing can construct one."
 	self @env0:at: #DirEntry put: os_DirEntry.
@@ -5585,10 +5567,9 @@ os >> initialize [
 	self @env0:dynamicInstVarAt: #fsencode put: (BoundMethod receiver: self selector: #fsencode).
 	self @env0:dynamicInstVarAt: #fspath put: (BoundMethod receiver: self selector: #fspath)
 
-	"``os.environ'' is deliberately NOT initialised here.  It is a live
-	read-through view (os_Environ) held per session in SessionTemps: the
-	environment is per-gem-process runtime state, so it must not sit in a
-	slot that could be committed.  See the `environ' accessor."
+	"``environ'' is deliberately NOT initialised here.  It belongs to this
+	process, so it is kept in SessionTemps and not in a slot that could be
+	committed.  See the `environ' accessor."
 
 ]
 
@@ -6068,9 +6049,11 @@ os >> process_cpu_count [
 
 { #category : 'Grail-Environment Variables' }
 os >> putenv: name _: value [
-	"os.putenv(name, value) — set environment variable."
+	"os.putenv(name, value) -- setenv(3).  os.environ does not show it: its copy is
+	made before the first change."
 
-	os_Environ @env0:___envRawPut___: name value: value.
+	PyProcessEnvironment @env0:___posixEnviron___.
+	PyProcessEnvironment @env0:___envRawPut___: name value: value.
 	^ None
 
 ]
@@ -6563,7 +6546,8 @@ os >> unsetenv: name [
 	(falling back to an empty string if the platform rejects nil).  numpy's
 	_core init relies on this to undo a transient OPENBLAS_MAIN_FREE putenv."
 
-	os_Environ @env0:___envRawRemove___: name.
+	PyProcessEnvironment @env0:___posixEnviron___.
+	PyProcessEnvironment @env0:___envRawRemove___: name.
 	^ None
 
 ]
