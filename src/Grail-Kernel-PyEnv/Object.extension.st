@@ -12532,9 +12532,15 @@ Object >> ___grailBuiltinNewOwner___ [
 	because their __new__ was MEASURED to behave the same called either way:
 	``int.__new__(S, x)'' and ``S.__new__(S, x)'' give the same answer for
 	each of them.  ``object'' already reads as object's own handle
-	(UnboundMethod class >> ___forClassRead___:)."
+	(UnboundMethod class >> ___forClassRead___:).
+
+	A function STORED as a class's __new__ -- ``C.__new__ = f'', or the one
+	CPython's namedtuple gives type() -- is defined there too, though no method
+	is compiled: it read as the built-in's."
 
 	| c name canon |
+	((self ___classAttrOverlayLookup___: self name: #'__new__') ~~ nil
+		or: [(self ___classChainAttrLookup___: #'__new__') ~~ nil]) ifTrue: [^ nil].
 	c := self.
 	[c ~~ nil and: [(c @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 			environmentId: 1) ~~ nil]] whileTrue: [
