@@ -1,5 +1,13 @@
 Extension { #name : 'os_ScandirIterator' }
 
+{ #category : 'Grail-Callable' }
+os_ScandirIterator class >> value: positional value: kwargs [
+	"Only os.scandir makes one."
+
+	^ TypeError ___signal___: 'cannot create ''posix.ScandirIterator'' instances'
+
+]
+
 { #category : 'Grail-Filesystem' }
 os_ScandirIterator >> __enter__ [
 	"``with os.scandir(p) as it:'' -- the spelling CPython's own library uses,
@@ -38,6 +46,12 @@ os_ScandirIterator >> __next__ [
 		ifTrue: [StopIteration @env0:signal].
 	self @env0:dynamicInstVarAt: #'___index___' put: index @env0:+ 1.
 	^ entries @env0:at: index
+
+]
+
+{ #category : 'Grail-Copy Protocol' }
+os_ScandirIterator >> __reduce_ex__: aProtocol [
+	^ TypeError ___signal___: 'cannot pickle ''posix.ScandirIterator'' object'
 
 ]
 
