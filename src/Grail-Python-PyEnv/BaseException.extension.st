@@ -373,6 +373,9 @@ BaseException class >> ___pyRaise___: excValue cause: aCause [
 	false for an exception that was merely stashed and raised after its handler
 	unwound -- which must still take the ordinary #signal path."
 
+	"Every other raise turns the capture on where it builds the exception.  This
+	one may signal an exception that exists already (issue #3901)."
+	self @env0:___ensureStackCapture___.
 	(excValue @env0:isKindOf: Behavior) ifTrue: [
 		((excValue == BaseException) or: [excValue @env0:inheritsFrom: BaseException])
 			ifFalse: [^ TypeError ___signal___: 'exceptions must derive from BaseException'].
