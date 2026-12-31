@@ -116,8 +116,8 @@ class List(list):
     __new__ = lambda cls, *args: list.__new__(cls)
 
 
-class Super(tuple):
-    __new__ = lambda cls, *args: super(Super, cls).__new__(cls, args)
+class CallsSuper(tuple):
+    __new__ = lambda cls, *args: super(CallsSuper, cls).__new__(cls, args)
 
 
 class Restored(tuple):
@@ -167,7 +167,7 @@ check('read off the class', lambda: (BodyTuple.__new__ is make_tuple, '__new__' 
 check('called through the class', lambda: BodyTuple.__new__(BodyTupleChild, 1, 2))
 check('int, in the body', lambda: (Int(3) + 0, type(Int(3)) is Int))
 check('list, in the body', lambda: list(List('ab')))
-check('super', lambda: Super(1, 2))
+check('super', lambda: CallsSuper(1, 2))
 check('not an instance', lambda: NotAnInstance(1))
 check('the built-in one assigned back', lambda: Restored('ab'))
 check('deleted again', lambda: Deleted('ab'))
