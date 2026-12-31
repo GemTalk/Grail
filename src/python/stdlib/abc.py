@@ -230,6 +230,7 @@ except ImportError:
             """Clear the caches (for debugging or testing)."""
             cls._abc_cache.clear()
             cls._abc_negative_cache.clear()
+            ___forgetAbcAnswers___(cls)  # GRAIL: isinstance()'s own copy
 
         def __instancecheck__(cls, instance):
             """Override for isinstance(instance, cls)."""

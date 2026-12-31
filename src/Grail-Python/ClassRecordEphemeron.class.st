@@ -168,7 +168,8 @@ ClassRecordEphemeron class >> _registryNames [
 	(#GrailShimWrapperMap and the rest), which stand for pointers C still
 	holds."
 
-	^ #( #'GrailAbcMetaclassGate' #'GrailBoundMethodCache' #'GrailClassBuilding'
+	^ #( #'GrailAbcAnswers' #'GrailAbcMetaclassGate' #'GrailBoundMethodCache'
+		#'GrailClassBuilding'
 		#'GrailClassCompileScopes' #'GrailClassDictDescriptors'
 		#'GrailClassMetaclass' #'GrailClassMetaclassCallable'
 		#'GrailClassReadProperties' #'GrailEnumRegistry'
