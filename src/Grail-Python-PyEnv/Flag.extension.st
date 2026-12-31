@@ -209,20 +209,14 @@ Flag >> __contains__: other [
 
 { #category : 'Grail-Flag Member' }
 Flag >> __invert__ [
-	"~A: the mask-complement within the class's SINGLE-BIT named flags (CPython
-	3.11+ STRICT/CONFORM semantics -- a plain Flag's default boundary).  Uses
-	the single-bit mask, not the full one: for ``OpenAB(A=1, B=2, MASK=255)''
-	``~A'' is B, not OpenAB(254).  (IntFlag, boundary KEEP, keeps its own
-	___grailFlagMask:-based invert below.)  A None-valued member (``E = None'')
-	cannot be inverted."
+	"``~A''.  See Enum class >> ___grailFlagInverse:.  A None-valued member
+	(``E = None'') cannot be inverted."
 
-	| mask v |
+	| v |
 	v := self @env0:dynamicInstVarAt: #value.
 	(v @env0:isNil or: [v == None]) ifTrue: [
 		^ TypeError ___signal___: '''' @env0:, (Enum ___grailMemberStr: self) @env0:, ''' cannot be inverted'].
-	mask := Enum ___grailFlagSingleBitMask: self @env0:class.
-	^ Enum ___grailLookupValue: self @env0:class
-		value: (mask @env0:bitXor: (mask @env0:bitAnd: v))
+	^ Enum ___grailFlagInverse: self
 
 ]
 
@@ -241,7 +235,7 @@ Flag >> __iter__ [
 
 { #category : 'Grail-Flag Member' }
 Flag >> __len__ [
-	"``len(member)'' -- the number of single-bit flags set (CPython 3.11+), so
+	"``len(member)'' -- the number of bits set, unnamed ones included, so
 	len(Color.BLACK) is 0 and len(Color.WHITE) is 3.
 
 	Also what ``Color.__len__(member)'' reaches: the class's own __len__ shadows
@@ -250,7 +244,7 @@ Flag >> __len__ [
 	found the unary metaclass method and reported ``__len__() takes a different
 	number of arguments (1 given)''."
 
-	^ (Enum ___grailFlagComponents: self) @env0:size
+	^ (self @env0:dynamicInstVarAt: #value) bit_count
 
 ]
 
@@ -268,17 +262,16 @@ Flag >> __or__: other [
 
 { #category : 'Grail-Flag Member' }
 Flag >> __repr__ [
-	"<Perm.R|X: 5> for named/composite members; the EMPTY flag (value 0,
-	no covering members) is <Perm: 0> (CPython 3.11+)."
+	"<Perm.R|X: 5> for named/composite members; a value no member is part of,
+	0 included, has no name: <Perm: 0>, <Perm: 8>."
 
 	| v nm0 |
 	(Enum ___grailIsGlobalEnum: self @env0:class) ifTrue: [^ Enum ___grailGlobalMemberRepr: self].
 	v := self @env0:dynamicInstVarAt: #value.
 	nm0 := self @env0:dynamicInstVarAt: #name.
-	((nm0 @env0:isNil or: [nm0 == None])
-		and: [(v isKindOf: Integer) and: [v @env0:= 0]]) ifTrue: [
+	(nm0 @env0:isNil or: [nm0 == None]) ifTrue: [
 		^ '<' @env0:, self @env0:class @env0:name @env0:asString
-			@env0:, ': 0>'].
+			@env0:, ': ' @env0:, v @env0:printString @env0:, '>'].
 	^ '<' @env0:, self @env0:class @env0:name @env0:asString @env0:, '.'
 		@env0:, self ___compositeName___ @env0:, ': '
 		@env0:, v @env0:printString @env0:, '>'
@@ -287,14 +280,14 @@ Flag >> __repr__ [
 
 { #category : 'Grail-Flag Member' }
 Flag >> __str__ [
-	"Perm.R|X; the EMPTY flag is Perm(0) (CPython 3.11+)."
+	"Perm.R|X; a value no member is part of is Perm(0) or Perm(8)."
 
 	| v nm0 |
 	v := self @env0:dynamicInstVarAt: #value.
 	nm0 := self @env0:dynamicInstVarAt: #name.
-	((nm0 @env0:isNil or: [nm0 == None])
-		and: [(v isKindOf: Integer) and: [v @env0:= 0]]) ifTrue: [
-		^ self @env0:class @env0:name @env0:asString @env0:, '(0)'].
+	(nm0 @env0:isNil or: [nm0 == None]) ifTrue: [
+		^ self @env0:class @env0:name @env0:asString
+			@env0:, '(' @env0:, v @env0:printString @env0:, ')'].
 	^ self @env0:class @env0:name @env0:asString @env0:, '.' @env0:, self ___compositeName___
 
 ]
