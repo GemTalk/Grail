@@ -19,6 +19,6 @@ MapFilterZipAreClassesTestCase >> testMapFilterAndZipAreTheClassesOfWhatTheyBuil
 		name: 'map_filter_zip_are_classes'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '12 checks, 0 disagreeing [], keys match: True'
+		equals: '13 checks, 0 disagreeing [], keys match: True'
 
 ]
