@@ -650,7 +650,9 @@ memoryview class >> __new__: anObject [
 		((tc isKindOf: CharacterCollection) and: [tc @env0:size @env0:= 1])
 			ifTrue: [tc @env0:asString]
 			ifFalse: ['B']]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: 'B'].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: 'B'].
 	view := self ___over___: anObject format: fmt.
 	"An exporter whose only Python hook is __release_buffer__ is still told
 	when the view is released -- see release."

@@ -1046,7 +1046,9 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 
 	| scope view given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	scope @env0:isNil ifTrue: [^ self ___doitNamespacesForMethodOfClass___: aMethod].
 	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].

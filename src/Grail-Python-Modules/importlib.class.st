@@ -2784,10 +2784,14 @@ importlib class >> ___carriesSlots___: b [
 	| decl |
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	decl := [b @env1:___pyAttrLoad___: #'__slots__']
-		on: AbstractException do: [:ex | ex return: nil].
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: nil].
 	decl == nil ifTrue: [^ false].
 	^ [(decl @env1:__len__) > 0]
-		on: AbstractException do: [:ex | ex return: false]
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: false]
 
 ]
 
