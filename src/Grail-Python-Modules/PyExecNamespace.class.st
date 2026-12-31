@@ -75,10 +75,18 @@ PyExecNamespace >> clear [
 { #category : 'Grail-Slots' }
 PyExecNamespace >> collect [
 	"Note the slots the scope has gained: compiling source makes one for each
-	name it binds."
+	name it binds.  The ones the source binds come in its order (ModuleAst >>
+	ensureModuleScope:), which is the order the owner gets them in."
 
 	| known |
 	known := IdentitySet withAll: slots.
+	(scope dynamicInstVarAt: #'___grailBindingOrder___') ifNotNil: [:order |
+		order do: [:key | | assoc |
+			assoc := scope associationAt: key otherwise: nil.
+			(assoc == nil or: [known includes: assoc]) ifFalse: [
+				known add: assoc.
+				self note: assoc value: nil]].
+		scope dynamicInstVarAt: #'___grailBindingOrder___' put: nil].
 	scope associationsDo: [:assoc |
 		(known includes: assoc) ifFalse: [
 			"The handles the compiler parks in the scope are no bindings."
