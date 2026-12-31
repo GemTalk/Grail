@@ -1936,6 +1936,37 @@ AbstractNode >> ___emitIRSequenceElementsOf___: aTarget source: aSourceBlock on:
 
 ]
 
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___emitIRShadowsFlagOn___: aBuilder [
+	"___shadowsFlagSource___ as an IR node."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ self ___emitIRShadowsOn___: aBuilder].
+	^ aBuilder
+		send: #'___pyShadows___'
+		to: (self ___shadowsFlagIsAskedOfTheClass___
+			ifTrue: [aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol]
+			ifFalse: [self ___emitIRShadowsOn___: aBuilder])
+		with: { } env: 0
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___emitIRShadowsOn___: aBuilder [
+	"___shadowsSource___ as an IR node."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [
+		^ aBuilder var: (GsComVarLeaf new
+			literalVariable: ModuleAst compilingDoitShadowsAssociation)].
+	self ___readsShadowsWithoutSelf___ ifTrue: [
+		^ aBuilder send: #'___instance___'
+			to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
+			with: { } env: 0].
+	^ CallAst classBeingCompiled isNil
+		ifTrue: [aBuilder selfNode]
+		ifFalse: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRStatementOn___: aBuilder [
 	"Default: this node type is not an emittable statement.  Reached only on an
@@ -4445,6 +4476,19 @@ AbstractNode >> ___pythonLocalInEnclosingFunctions___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___readsShadowsWithoutSelf___ [
+	"Is this in a def's annotation, where ``self'' is the module?  The module is
+	named through its class there.  A block that mentions no variable of the
+	method around it is one object for every run of the def, and so is the def's
+	__annotate__.  With ``self'' in it, ``def f(x: int)'' would make one each time
+	(NestedDefIdentityTestCase)."
+
+	^ CallAst annotationOwnerDefNode notNil
+		and: [CallAst classBeingCompiled isNil or: [CallAst moduleReceiver == #self]]
+
+]
+
 { #category : 'Grail-traceback' }
 AbstractNode >> ___rebaseFragmentPositionsBy: dPos line: dLine [
 	"Move this node and everything under it from an f-string replacement FIELD's
@@ -4645,6 +4689,45 @@ AbstractNode >> ___scopeNodeDeclaresGlobal___: aScopeNode named: aSymbol [
 	(bodyNode isKindOf: BlockAst) ifFalse: [^ false].
 	gset := bodyNode globalNames.
 	^ gset notNil and: [gset includes: aSymbol asSymbol]
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___shadowsFlagIsAskedOfTheClass___ [
+	"Where the code has the module at hand it asks the module.  In a class's code
+	that would take a lookup (module class >> ___instance___), and the module's
+	class has the same answer."
+
+	self ___readsShadowsWithoutSelf___ ifTrue: [^ true].
+	^ CallAst classBeingCompiled notNil and: [CallAst moduleReceiver isNil]
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___shadowsFlagSource___ [
+	"An expression that is nil as long as no global of the code's module, or of
+	its exec(), hides a builtin the compiler took a name for.  The code tests it at
+	each use of a builtin's name, so it has to be cheap: one send in a module
+	(module >> ___pyShadows___), and one variable in an exec."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ '___pyShadows___'].
+	^ '(' , (self ___shadowsFlagIsAskedOfTheClass___
+			ifTrue: [CallAst moduleClassBeingCompiled name asString]
+			ifFalse: [self ___shadowsSource___]) , ' @env0:___pyShadows___)'
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___shadowsSource___ [
+	"An expression for what knows the globals that hide builtins, when
+	___shadowsFlagSource___ is not nil.  It answers ___globalNamed___: and
+	___calleeNamed___:else:.  A module does (module >> ___globalNamed___:), and in
+	an exec its ___pyShadows___."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ '___pyShadows___'].
+	self ___readsShadowsWithoutSelf___ ifTrue: [
+		^ '(' , CallAst moduleClassBeingCompiled name asString , ' @env0:___instance___)'].
+	^ self ___moduleStoreReceiverExpr___
 
 ]
 
