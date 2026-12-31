@@ -80,6 +80,11 @@ def _tuple(x):
     return tuple(_iter(x))
 
 
+# What next(it, _END) answers when it has ended.  Raising and catching a
+# StopIteration costs about 100 times as much as this test.
+_END = object()
+
+
 class chain:
     """Iterator chaining.  A class (as in CPython) so the
     ``chain.from_iterable`` classmethod exists."""
@@ -94,11 +99,9 @@ class chain:
         return self
 
     def __next__(self):
-        while True:
-            try:
-                return next(self._current)
-            except StopIteration:
-                self._current = iter(next(self._outer))
+        while (value := next(self._current, _END)) is _END:
+            self._current = iter(next(self._outer))
+        return value
 
     @classmethod
     def from_iterable(cls, iterables):
@@ -152,12 +155,11 @@ class cycle:
 
     def __next__(self):
         if not self._exhausted:
-            try:
-                value = next(self._it)
+            value = next(self._it, _END)
+            if value is not _END:
                 self._saved.append(value)
                 return value
-            except StopIteration:
-                self._exhausted = True
+            self._exhausted = True
         if not self._saved:
             raise StopIteration
         value = self._saved[self._i]
@@ -239,10 +241,10 @@ class groupby:
     def _grouper(self, tgtkey, id):
         while self.id is id and self.currkey == tgtkey:
             yield self.currvalue
-            try:
-                self.currvalue = next(self.it)
-            except StopIteration:
+            value = next(self.it, _END)
+            if value is _END:
                 return
+            self.currvalue = value
             self.currkey = self.keyfunc(self.currvalue)
 
 
@@ -273,28 +275,18 @@ class zip_longest:
         if self._active == 0:
             raise StopIteration
         values = []
-        exhausted_now = False
         for i, it in enumerate(self._iterators):
             if self._exhausted[i]:
                 values.append(self._fillvalue)
                 continue
-            try:
-                v = next(it)
-            except StopIteration:
+            v = next(it, _END)
+            if v is _END:
                 self._exhausted[i] = True
                 self._active -= 1
                 if self._active == 0:
-                    exhausted_now = True
+                    raise StopIteration
                 v = self._fillvalue
             values.append(v)
-        # Raise OUTSIDE the except block, not from within it -- a bare
-        # ``raise StopIteration`` inside ``except StopIteration:`` didn't
-        # actually abort __next__ under Grail (it fell through to the
-        # ``return`` below instead), producing one spurious extra result
-        # with the just-exhausted slots missing entirely
-        # (test_itertools.TestBasicOps.test_ziplongest).
-        if exhausted_now:
-            raise StopIteration
         return tuple(values)
 
 
