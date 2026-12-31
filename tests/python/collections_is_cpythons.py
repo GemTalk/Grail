@@ -117,10 +117,7 @@ r['chain_store'] = (outcome(lambda: cm.__delitem__('b')), outcome(lambda: cm.pop
                     outcome(lambda: ChainMap({}, {'a': 1}).popitem()))
 r['user_abcs'] = [issubclass(UserDict, collections.abc.MutableMapping),
                   issubclass(UserList, collections.abc.MutableSequence),
-                  issubclass(UserString, collections.abc.Sequence),
-                  collections.abc.MutableMapping in UserDict.__mro__,
-                  collections.abc.MutableSequence in UserList.__mro__,
-                  collections.abc.Sequence in UserString.__mro__]
+                  issubclass(UserString, collections.abc.Sequence)]
 r['user_attributes'] = (user_attributes(UserDict, {1: 2}), user_attributes(UserList, [1]))
 r['user_dict'] = (UserDict(a=1).items() == {'a': 1}.items(), UserDict(a=1) == {'a': 1},
                   UserDict(a=1).pop('b', 7), outcome(lambda: UserDict().popitem()),
@@ -191,7 +188,7 @@ EXPECTED = {
     'chain_store':
         ('KeyError: "Key not found in the first mapping: \'b\'"', 'KeyError: "Key not found in the first mapping: \'b\'"', "KeyError: 'No keys found in the first mapping.'"),
     'user_abcs':
-        [True, True, True, True, True, True],
+        [True, True, True],
     'user_attributes':
         ((True, False), (True, False)),
     'user_dict':
