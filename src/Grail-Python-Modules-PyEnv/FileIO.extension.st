@@ -521,6 +521,10 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 				errno := (os instance) ___errnoOfOpening: file mode: gsMode.
 				errno @env0:= 0 ifTrue: [errno := 2]].
 			^ (os instance) ___signalErrno: errno filename: errName].
+		"The file is there and could not be opened: open(2) says why, EACCES for
+		one whose permissions refuse this mode (#3749)."
+		errno := (os instance) ___errnoOfOpening: file mode: gsMode.
+		errno @env0:= 0 ifFalse: [^ (os instance) ___signalErrno: errno filename: errName].
 		OSError ___signal___: ('could not open file: ' @env0:, ((builtins @env0:___instance___) repr: errName) @env0:asString)].
 	"CPython's open() makes the file, then refuses text without a buffer, or
 	its TextIOWrapper refuses the newline, and the file is closed: the file
