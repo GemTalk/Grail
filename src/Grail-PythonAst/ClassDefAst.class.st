@@ -425,7 +425,12 @@ ClassDefAst >> ___buildsIntoBlockTemp___ [
 	bound to the enclosing def's local too, not to the class (#2430), so it
 	is the first shape again."
 
+	"A DOIT's class built through IR (plan P5.4) always: its helper answers
+	the class from that temp (___stBindName___), and the statement binds it,
+	in the doit's scope or, for a name declared ``global'', its globals."
+
 	| node |
+	(ModuleAst ___irBuildingDoit___ and: [self ___isDoitScopeClassDef___]) ifTrue: [^ true].
 	self ___bindsClassNameToModule___ ifTrue: [^ false].
 	node := parent.
 	[node notNil] whileTrue: [
@@ -2256,6 +2261,28 @@ ClassDefAst >> ___emitClassBodyDeclaredClass___: aClassDef on: e [
 
 ]
 
+{ #category : 'Grail-Class Body' }
+ClassDefAst >> ___emitClassBodyDeclaredDef___: aDef on: e [
+	"A def of a name this body declared ``global'' or ``nonlocal'' (#2430), at
+	the top of the body (___emitClassBodyValueBinding___:on:) or in a branch
+	of a class-body ``if'' (emitClassBodyIfDef:on:): it goes out through its
+	own emitter, outside the class-body runtime class, as a def nested in a
+	function does, and binds the module (or a doit's globals) or the enclosing
+	function's local -- never the class.  A def in a branch was built as a
+	value and stored on the class instead, on IR, so ``global h; if 1: def
+	h(): ...'' left h unbound (exec_global_bindings.py's class body)."
+
+	| saved |
+	saved := CallAst classBodyValueDefNode.
+	CallAst classBodyValueDefNode: aDef.
+	[e statementNode: aDef]
+		ensure: [CallAst classBodyValueDefNode: saved].
+	(self ___classBodyDeclaresNonlocal___: aDef name asSymbol) ifTrue: [
+		self ___emitCarriedNonlocalWriteBackOf___: aDef ___boundTargetNames___ first
+			from: aDef on: e]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last: lastByKey classSide: classSideBool emitter: e [
 	"Emit one class-body method source, aSource = { selector. source.
@@ -2373,13 +2400,8 @@ ClassDefAst >> ___emitClassBodyValueBinding___: stmt on: e [
 	(self ___isClassBodyDeclaredBinding___: stmt) ifFalse: [
 		^ self emitClassBodyIfDef: stmt on: e].
 	nm := stmt name asSymbol.
-	(stmt isKindOf: ClassDefAst)
-		ifTrue: [self ___emitClassBodyDeclaredClass___: stmt on: e]
-		ifFalse: [
-			saved := CallAst classBodyValueDefNode.
-			CallAst classBodyValueDefNode: stmt.
-			[e statementNode: stmt]
-				ensure: [CallAst classBodyValueDefNode: saved]].
+	(stmt isKindOf: ClassDefAst) ifFalse: [^ self ___emitClassBodyDeclaredDef___: stmt on: e].
+	self ___emitClassBodyDeclaredClass___: stmt on: e.
 	(self ___classBodyDeclaresNonlocal___: nm) ifTrue: [
 		self ___emitCarriedNonlocalWriteBackOf___: stmt ___boundTargetNames___ first
 			from: stmt on: e]
@@ -2796,10 +2818,15 @@ ClassDefAst >> ___emitIRDoitClassStatementOn___: aBuilder [
 	A NAME the doit binds and a decorator that raises leave the binding as it
 	was: it is made last, as CPython's STORE_NAME after __build_class__."
 
-	| preNodes preValues decoValues sel hb call leaf |
+	| preNodes preValues decoValues sel hb call leaf toGlobals |
 	self isModuleLevelClassDef
 		ifTrue: [aBuilder at: self beginPosition]
 		ifFalse: [aBuilder atNode: self].
+	"A name the doit declares ``global'' binds the exec's globals, past any
+	separate locals, as an assignment to it does (#3793).  Asked before the
+	helper's build walks into the class's own scope, as the method-local
+	class statement asks its routing question."
+	toGlobals := self ___nameStoreRoutesToDoitGlobals___: name asSymbol.
 	preNodes := self ___irHelperPreNodes___.
 	preValues := OrderedCollection new.
 	decoValues := OrderedCollection new.
@@ -2823,6 +2850,9 @@ ClassDefAst >> ___emitIRDoitClassStatementOn___: aBuilder [
 		selector: sel.
 	call := self ___irApplyDecorators___: decoValues to: call on: aBuilder.
 	aBuilder at: self beginPosition.
+	toGlobals ifTrue: [
+		aBuilder add: (self ___emitIRDoitGlobalStoreOf___: name asSymbol from: call on: aBuilder).
+		^ self].
 	leaf := aBuilder leafFor: name asSymbol.
 	leaf isNil ifTrue: [
 		^ Error signal: 'IR doit class ' , name asString , ': its name is no name of the doit'].
@@ -4963,6 +4993,38 @@ ClassDefAst >> ___irCollectNonlocalNames___: aNode into: aSet [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irDoitClassFrameCallReason___ [
+	"A call of ``globals'', ``locals'', ``vars'', ``dir'', ``eval'' or
+	``exec'' in the body of a DOIT's class, outside its defs, as the tail of a
+	census row (``class:frameSensitive-<name>''), or nil.  A module class's
+	helper admits them (___irClassBodyValueReason___:bound:), but in a doit
+	the call is the text's (CallAst >> ___irCallShape___ refuses it there), so
+	the helper's build refused it after eligibility had admitted the class,
+	and the doit went to the text as a build that raised.  A def of the body
+	is a method, built on its own."
+
+	| found |
+	body isNil ifTrue: [^ nil].
+	found := nil.
+	body ___descendantsDo___: [:n |
+		(found isNil
+			and: [(n isKindOf: CallAst)
+			and: [(n function isKindOf: NameAst)
+			and: [#(#globals #locals #vars #dir #eval #exec) includes: n function id asSymbol]]])
+				ifTrue: [ | p inDef |
+					inDef := false.
+					p := n parent.
+					[p notNil and: [p ~~ self and: [inDef not]]] whileTrue: [
+						(p isKindOf: FunctionDefAst) ifTrue: [inDef := true].
+						p := p parent].
+					inDef ifFalse: [found := n function id asString]]].
+	^ found isNil
+		ifTrue: [nil]
+		ifFalse: [('class:frameSensitive-' , found) asSymbol]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irDoitClassReason___ [
 	"Why this class statement of a DOIT -- at the top of exec'd or eval'd
 	code, or in a compound statement there -- cannot be built through IR, as
@@ -4975,7 +5037,7 @@ ClassDefAst >> ___irDoitClassReason___ [
 
 	(type_params isNil or: [type_params isEmpty]) ifFalse: [^ #'class:typeParams'].
 	(self ___irClassHelperReason___: Set new) ifNotNil: [:r | ^ ('class:' , r) asSymbol].
-	^ nil
+	^ self ___irDoitClassFrameCallReason___
 
 ]
 
@@ -7549,6 +7611,11 @@ ClassDefAst >> emitClassBodyIfDef: aDef on: e [
 	___classBodyValueStoreWrapper___."
 
 	| fname wrapper savedValueDefNode |
+	"A def of a name the body declared ``global'' or ``nonlocal'' binds that
+	name where the declaration sends it, in a branch as at the top of the body
+	(___emitClassBodyDeclaredDef___:on:): not the class."
+	(aDef name notNil and: [self ___classBodyDeclaresElsewhere___: aDef name asSymbol])
+		ifTrue: [^ self ___emitClassBodyDeclaredDef___: aDef on: e].
 	"The name the def BINDS: a private ``def __helper'' binds _K__helper, and
 	its own emit assigns that -- so a temp and a store under the written name
 	left _K__helper undeclared (CompileError 1001, sortedcontainers'
@@ -9087,8 +9154,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	(ClassDefAst >> ___emitIRModuleClassStatementOn___:).  False on the text
 	arm, whose emit is unchanged by it."
 	callerGuards := e leavesModuleStatementToCaller.
+	"Built as the IR helper of a DOIT's class statement (P5.4,
+	___emitIRDoitClassStatementOn___:): the statement binds the name, in the
+	doit's scope or, declared ``global'', its globals, from what the helper
+	answers -- which must then be the class."
 	bindsModuleHere := self ___bindsClassNameToModule___
-		and: [callerDecorates not and: [callerGuards not]].
+		and: [callerDecorates not and: [callerGuards not
+		and: [(ModuleAst ___irBuildingDoit___ and: [self ___isDoitScopeClassDef___]) not]]].
 	"``nonlocal C; class C: ...'' in a method of a function-local class, or in
 	a def nested in one: the function's C, through the class's setter cell
 	(#2332) -- a bare ``C := ...'' named an undeclared temp.  Asked before this

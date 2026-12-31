@@ -268,6 +268,14 @@ ClassBuildIREmitter >> ___setBuilder___: aBuilder [
 	``for'' registers its iterator temp -- and a SECOND loop judged against it
 	would find its temp taken and refuse."
 	helperLocals := aBuilder localNameSet copy.
+	"In a DOIT's class (plan P5.4), the doit's names too, which the helper
+	reads through leaves of the doit's scope (PyMethodIRBuilder >> leafFor:),
+	as the class statement's eligibility judged them
+	(PyMethodIRBuilder >> localNameSetPastDoitScope).  Without them a value
+	def decorated with a name the exec defined, or a ``try'' calling one,
+	refused here after eligibility admitted it, and the doit went to text."
+	ModuleAst ___irDoitLeafAssociations___ ifNotNil: [:byName |
+		byName keysDo: [:k | helperLocals add: k asString]].
 	values := OrderedCollection new.
 	opens := OrderedCollection new.
 	scopes := OrderedCollection new.
@@ -315,7 +323,8 @@ ClassBuildIREmitter >> ___valueDef___: aDef [
 	through the frame's setter."
 	cls := aDef parent.
 	[cls notNil and: [(cls isKindOf: ClassDefAst) not]] whileTrue: [cls := cls parent].
-	(cls notNil and: [cls ___isClassBodyDeclaredBinding___: aDef]) ifTrue: [
+	(cls notNil and: [aDef name notNil
+		and: [cls ___classBodyDeclaresElsewhere___: aDef name asSymbol]]) ifTrue: [
 		locals := helperLocals copy add: fname; add: aDef name asString; yourself.
 		(aDef ___irNestedDefReason___: locals) ifNotNil: [:r |
 			^ self error: 'ClassBuildIREmitter: a declared def in the class body is not IR-eligible: '

@@ -1479,7 +1479,13 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		and: [self ___classBodyScope___ notNil
 		and: [(self ___classBodyScope___ body globalNames ifNil: [#()])
 			includes: id asSymbol]]]]]]]) ifTrue: [
-				^ self ___emitIRDoitGlobalReadOn___: aBuilder].
+				"...past the exec's separate locals, as a declared global is read
+				at the top level (___readsDeclaredGlobalPastDoitLocals___)."
+				aBuilder doitGlobalsVar isNil ifTrue: [^ self ___emitIRDoitGlobalReadOn___: aBuilder].
+				aBuilder atNode: self.
+				^ aBuilder
+					send: #'___resolveDoitGlobalPastLocals___:scope:' to: (aBuilder globalNamed: #NameError)
+					with: { aBuilder obj: (NameAst ___bindingKeyFor___: id). aBuilder doitGlobalsVar } env: 0].
 	"A body that can
 	bind names behind codegen's back -- locals(), vars(), a bare exec, or a
 	namespace from a metaclass's __prepare__ -- asks the namespace first, as
