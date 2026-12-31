@@ -12614,6 +12614,13 @@ Object >> ___grailBuiltinStorage___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailBuiltinTypeRead___: aSym [
+	"Nothing: the receiver is not a class.  See Behavior's."
+
+	^ nil
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailCellFromReceiverFrames___: aSym [
 	"The closure cell aSym as stored on the class of a method RUNNING ON THIS
@@ -20310,6 +20317,11 @@ Object >> ___pyAttrLoad___: aSym [
 		(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
 		dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
 		dynValue == nil ifFalse: [^ dynValue]].
+	"A method of a built-in type, read off the type (``dict.__setitem__''), is
+	one object for the session: Behavior >> ___grailBuiltinTypeRead___:.  One
+	send, which answers nil for every receiver that is not a class."
+	dynValue := self ___grailBuiltinTypeRead___: aSym.
+	dynValue == nil ifFalse: [^ dynValue].
 	"``__class_getitem__'' is read as the subscript would find it
 	(___grailClassGetitemRead___).  Tested by SIZE first, as __weakref__ is, so
 	the common read pays one comparison."
