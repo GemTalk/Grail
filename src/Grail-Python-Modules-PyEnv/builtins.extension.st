@@ -4595,7 +4595,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	snapshot := (link @env0:size @env0:>= 3) ifTrue: [link @env0:at: 3] ifFalse: [nil].
 	scope @env0:keysAndValuesDo: [:key :value |
 		((value @env0:~~ nil)
-			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+			@env0:and: [(NameAst @env0:___isDoitHandle___: key) @env0:not])
 				@env0:ifTrue: [
 					((snapshot @env0:notNil) @env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:== value])
 						@env0:ifFalse: [ | pyName |
@@ -5098,7 +5098,7 @@ builtins >> ___execScopeFor___: aDict [
 					((value @env0:~~ nil)
 						@env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:~~ value])
 							@env0:ifTrue: [
-								((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___'])
+								(NameAst @env0:___isDoitHandle___: key)
 									@env0:ifFalse: [
 										self ___storeReflected___: value
 											at: (NameAst @env0:doitScopeNameToPythonName: key)
@@ -5109,7 +5109,7 @@ builtins >> ___execScopeFor___: aDict [
 			stale := OrderedCollection @env0:new.
 			scope @env0:keysAndValuesDo: [:key :value |
 				((value @env0:~~ nil)
-					@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+					@env0:and: [(NameAst @env0:___isDoitHandle___: key) @env0:not])
 						@env0:ifTrue: [
 							([aDict @env1:__contains__: (NameAst @env0:doitScopeNameToPythonName: key) @env0:asString]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: true]) ___isTruthy___
@@ -8191,8 +8191,7 @@ builtins >> ___reflectDoitLocalsNow___: aScope record: aRecord [
 	self ___reflectDoitScope___: aScope seeded: seeded into: (aRecord @env0:at: 1)
 		globalNames: (aRecord @env0:at: 3) globals: (aRecord @env0:at: 4).
 	aScope @env0:keysAndValuesDo: [:key :value |
-		((key @env0:== #'___pyGlobals___')
-			@env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:ifFalse: [
+		(NameAst @env0:___isDoitHandle___: key) @env0:ifFalse: [
 				value @env0:== nil
 					ifTrue: [seeded @env0:removeKey: key ifAbsent: [nil]]
 					ifFalse: [seeded @env0:at: key put: value]]].
@@ -8249,8 +8248,7 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 		identifier would be captured by an enclosing block temp.  It is
 		machinery, not a binding the source produced, and must not surface in
 		the caller's namespace."
-		((key @env0:== #'___pyGlobals___')
-			@env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:ifFalse: [
+		(NameAst @env0:___isDoitHandle___: key) @env0:ifFalse: [
 		"A slot the source never BOUND is not a binding either: nil, and not
 		in the caller's mapping to begin with.  A doit's star import declares
 		every name the module might export, so that a later read in the same
