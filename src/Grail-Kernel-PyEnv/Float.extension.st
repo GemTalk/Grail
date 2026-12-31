@@ -265,6 +265,35 @@ Float class >> ___intToFloatChecked___: anInteger [
 ]
 
 { #category : 'Grail-Initialization' }
+Float class >> ___new__: positional kw: kwargs [
+	"``float.__new__(cls, *args, **kwargs)'' -- the target class first, then
+	float()'s own arguments: the twin of Integer class >> ___new__:kw:.  A
+	call with keywords or a second argument reached object's, which made an
+	instance with no value or read the class as the value."
+
+	| cls v inst nm |
+	positional @env0:isEmpty ifTrue: [
+		TypeError ___signal___: 'float.__new__(): not enough arguments'].
+	cls := positional @env0:at: 1.
+	(cls isKindOf: Behavior) ifFalse: [
+		TypeError ___signal___: 'float.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	"An enum over float is on Enum's chain, so only the MRO shows it is one."
+	(cls == Float or: [(cls @env0:inheritsFrom: AbstractPyFloat)
+		or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: Float]]) ifFalse: [
+			nm := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
+			TypeError ___signal___: 'float.__new__(' @env0:, nm @env0:, '): '
+				@env0:, nm @env0:, ' is not a subtype of float'].
+	v := self _new: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs.
+	"float itself holds its value in the object, with no slot to store in."
+	cls == Float ifTrue: [^ v].
+	inst := cls @env0:new.
+	inst @env0:dynamicInstVarAt: #value put: v.
+	^ inst
+
+]
+
+{ #category : 'Grail-Initialization' }
 Float class >> ___newFromBytes___: byteObj original: original [
 	"float(b) for a bytes-like object.  Bytes are parsed byte-wise, NOT
 	as Unicode text, so only ASCII whitespace is stripped here -- e.g.
@@ -648,13 +677,7 @@ Float class >> __new__: obj _: value [
 	unambiguously the allocation form: build a cls instance carrying
 	float(value).  Mirrors int.__new__: obj _: base."
 
-	"float itself holds its value in the object, with no slot to store in."
-	obj == Float ifTrue: [^ self __new__: value].
-	(obj isKindOf: Behavior) ifTrue: [
-		| inst |
-		inst := obj @env0:new.
-		inst @env0:dynamicInstVarAt: #value put: (self __new__: value).
-		^ inst].
+	(obj isKindOf: Behavior) ifTrue: [^ self ___new__: { obj. value } kw: nil].
 	^ TypeError ___signal___: 'float expected at most 1 argument, got 2'
 
 ]

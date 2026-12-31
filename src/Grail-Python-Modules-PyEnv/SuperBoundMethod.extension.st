@@ -203,7 +203,7 @@ SuperBoundMethod >> value: positional value: kwargs [
 	through ``obj``'s class (which would re-fire the override).
 	The 0..4-arg variants cover the same range Super >> DNU does."
 
-	| nargs kwOk method resolvedSel recv pair args |
+	| nargs kwOk method resolvedSel recv pair args builtinType |
 	"CPython forbids a member ``def __new__'' from delegating to
 	``super().__new__'' while the enum is being built (test_bad_new_super): it
 	must call the data type's __new__ directly.  Catch it here, BEFORE the
@@ -306,10 +306,12 @@ SuperBoundMethod >> value: positional value: kwargs [
 		"...and ``super().__new__(cls)'' reaching a built-in VALUE type, whose
 		``__new__:'' would convert the class (Object class >>
 		___staticNewOf___:)."
-		(nargs == 1 and: [kwOk]) ifTrue: [ | type |
-			type := BoundMethod ___staticNewTypeOf___: (positional @env0:at: 1) under: owner.
-			type == nil ifFalse: [
-				^ type ___staticNewOf___: (positional @env0:at: 1)]]].
+		(nargs @env0:> 0 and: [(nargs == 1 and: [kwOk])
+			or: [((positional @env0:at: 1) @env0:isKindOf: Behavior)
+				and: [((positional @env0:at: 1) @env0:inheritsFrom: owner) @env0:not]]]) ifTrue: [
+			builtinType := BoundMethod ___staticNewTypeOf___: (positional @env0:at: 1) under: owner.
+			(builtinType ~~ nil and: [nargs == 1 and: [kwOk]]) ifTrue: [
+				^ builtinType ___staticNewOf___: (positional @env0:at: 1)]]].
 	"A CLASS-SIDE parent method takes the CLASS as its receiver.  Grail compiles
 	a Python @classmethod onto the metaclass, so when super() from an instance
 	method reaches one -- ``def cm(cls): return super().cm()'' whose MRO
@@ -329,6 +331,14 @@ SuperBoundMethod >> value: positional value: kwargs [
 	recv := ((pair @env0:at: 2) and: [(obj @env0:isKindOf: Behavior) @env0:not])
 		ifTrue: [obj @env0:class]
 		ifFalse: [obj].
+	"int's and float's subclasses are built on AbstractPyInt and
+	AbstractPyFloat, so the class is no heir of the type whose __new__ the MRO
+	reached: ``class P(N, int)'', N's __new__ calling ``super().__new__(cls, v)''.
+	Run on P, Integer's constructor sent ``self ___new__:kw:'' to a class that
+	is no Integer, and made a P with no value (#3661).  __new__ is a
+	staticmethod: it runs on its own type, with the class as an argument."
+	(builtinType ~~ nil and: [(recv @env0:inheritsFrom: builtinType) @env0:not])
+		ifTrue: [recv := builtinType].
 	args := positional.
 	"``__new__'' IS AN IMPLICIT STATICMETHOD, so ``super().__new__(cls, a, b)''
 	writes the target class as an ordinary first positional -- and a class-body
