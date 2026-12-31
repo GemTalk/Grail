@@ -17508,7 +17508,7 @@ Object >> ___grailTryDivertCallsToGetattribute___ [
 	into an error, and costs only that calls skip the hook."
 
 	[self @env0:___grailDivertCallsToGetattribute___]
-		@env0:on: Error, TypeError do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ self
 
 ]
