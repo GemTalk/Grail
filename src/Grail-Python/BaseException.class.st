@@ -276,7 +276,7 @@ BaseException class >> ___catchAll___ [
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
+BaseException class >> ___catchingHandlerIndexIn___: st for: anException outside: aCount [
 	"The index in the capture ``st'' of the on:do: (or onException:do:) frame
 	whose handler is running now, catching anException -- or nil when that
 	cannot be established, which leaves the caller on its name test (#1401).
@@ -304,6 +304,20 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 	every frame above it: the module or function that called the outer exec
 	(#3044).  A single exec got away with it only because no ``<module>'' frame
 	lies between it and the real catcher.
+
+	THE OUTER ENDS LINE UP, whatever has happened further in: the frames outside
+	the catcher are the same ones in the capture and on the live stack.  So the
+	catching frame is found on the live stack by its handler block, and it is as
+	many frames from the capture's outer end as from the stack's; its method and
+	receiver have to agree.  ``aCount'', when not nil, is that distance for the
+	frame that caught this exception last time, and the search starts just
+	outside it: an exception re-raised at each level of a recursion would
+	otherwise search past every handler still on the stack, each time (#3659).
+
+	WHEN THAT FINDS NOTHING, the older way follows, by the inner ends.  It cannot
+	be the only way: each ``raise'' in a handler puts the same two methods on the
+	stack again, and a capture made by an earlier one was lined up with the last,
+	so the catcher was not found (#3657).
 
 	The capture names frames by triple and the live stack by level, and the two
 	differ by one constant, derived here by identity on the capture's two
@@ -358,7 +372,37 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 					ifFalse: [rcv dynamicInstVarAt: #'___grailPayload___'].
 				(payload ~~ anException or: [aBlock isNil])
 					ifTrue: [nil]
-					ifFalse: [
+					ifFalse: [ | outerIdx base start stop |
+						"1a. By the outer ends.  stackDepth counts two more than there are
+						levels to read from here; checked, not trusted."
+						outerIdx := nil.
+						base := System stackDepth - 2.
+						((GsProcess _frameContentsAt: base) notNil
+							and: [(GsProcess _frameContentsAt: base + 1) isNil]) ifTrue: [
+								start := aCount isNil
+									ifTrue: [execLvl]
+									ifFalse: [execLvl max: base - aCount + 2].
+								stop := base.
+								[start notNil] whileTrue: [
+									lvl := start.
+									[lvl <= stop] whileTrue: [
+										fc := GsProcess _frameContentsAt: lvl.
+										(fc notNil
+											and: [((fc at: 1) == onDoMeth or: [(fc at: 1) == onExcMeth])
+											and: [(fc atOrNil: 12) == aBlock]])
+												ifTrue: [
+													i := (self ___endOfCapture___: st) - ((base - lvl + 1) * 3).
+													(i >= 2 and: [(st at: i) == (fc at: 1)
+														and: [(st at: i + 2) == (fc atOrNil: 10)]])
+															ifTrue: [outerIdx := i].
+													lvl := stop].
+										lvl := lvl + 1].
+									"Not outside it, so it is inside: another try of the function
+									that caught it last time, or a raise further in."
+									(outerIdx isNil and: [start > execLvl])
+										ifTrue: [stop := start - 1. start := execLvl]
+										ifFalse: [start := nil]]].
+						outerIdx notNil ifTrue: [outerIdx] ifFalse: [
 						"2. The alignment: capture triple k is live level k + offset.
 						The capture is entirely below the handler, so the search
 						starts there."
@@ -407,7 +451,7 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 											and: [(fc atOrNil: 12) == aBlock]])
 												ifTrue: [found := i]].
 									i := i + 3].
-								found]]]]
+								found]]]]]
 		on: Error do: [:e |
 			(e isKindOf: AlmostOutOfStackError) ifTrue: [e pass].
 			e return: nil]
@@ -1016,6 +1060,23 @@ BaseException class >> ___dropGeneratorStack___: anException [
 	(self ___generatorStackFor___: anException) isNil ifTrue: [^ self].
 	anException removeDynamicInstVar: #'___generatorStacks___'.
 	^ self
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___endOfCapture___: st [
+	"The index just past the last frame of the capture st, a header and then
+	(method, ip, receiver) triples, over-allocated with nils."
+
+	| low high mid |
+	low := 0.
+	high := (st size - 1) // 3.
+	[low < high] whileTrue: [
+		mid := (low + high + 1) // 2.
+		(st at: mid * 3 - 1) isNil
+			ifTrue: [high := mid - 1]
+			ifFalse: [low := mid]].
+	^ low * 3 + 2
 
 ]
 
@@ -6995,7 +7056,7 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	snapshot -- are left alone: that one was taken at the raise and is the more
 	faithful of the two."
 
-	| maxOrd levels offset budget anchor1 anchor2 |
+	| maxOrd levels offset budget anchor1 anchor2 outer |
 	(pushedFrames isNil or: [pushedFrames @env0:isEmpty]) ifTrue: [^ self].
 	(st isNil or: [st @env0:size @env0:< 2]) ifTrue: [^ self].
 	anchor1 := st @env0:at: 2.
@@ -7007,14 +7068,28 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 			ord := part @env0:at: 1.
 			(ord notNil and: [ord @env0:> maxOrd]) ifTrue: [maxOrd := ord]]].
 	maxOrd @env0:= 0 ifTrue: [^ self].
+	"The offset by the outer ends of the capture and the stack, which stays right
+	when a handler has raised again: each ``raise'' puts the two innermost methods
+	on the stack once more, and the search below takes the nearest pair, so a
+	frame of a recursive function could show another call's variables (#3657).
+	The sweep's own frames are three more than stackDepth counts here."
+	outer := System @env0:stackDepth @env0:+ 3 @env0:-
+		(((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3).
 	"Enough levels for the deepest frame we kept, plus room for the handler
-	machinery the offset has to cross.  512 is the ceiling the sweep has always
-	had; 64 is far more slack than the measured 11-14 needs."
-	budget := maxOrd @env0:+ 64.
+	machinery the offset has to cross, which grows when a handler has raised
+	again.  512 is the ceiling the sweep has always had."
+	budget := maxOrd @env0:+ (64 @env0:max: outer @env0:+ 1).
 	budget @env0:> 512 ifTrue: [budget := 512].
 	levels := PyFrame @env0:___liveFrameContentsByLevel___: budget.
 	(levels isNil or: [levels @env0:isEmpty]) ifTrue: [^ self].
 	offset := nil.
+	(outer @env0:>= 0 and: [ | fc1 fc2 |
+		fc1 := levels @env0:atOrNil: 1 @env0:+ outer.
+		fc2 := levels @env0:atOrNil: 2 @env0:+ outer.
+		(fc1 notNil and: [(fc1 @env0:atOrNil: 1) == anchor1])
+			and: [anchor2 isNil
+				or: [fc2 notNil and: [(fc2 @env0:atOrNil: 1) == anchor2]]]])
+					ifTrue: [offset := outer].
 	0 to: (levels @env0:size @env0:- 1) do: [:o | | fc1 fc2 |
 		offset isNil ifTrue: [
 			fc1 := levels @env0:atOrNil: 1 @env0:+ o.
@@ -7053,6 +7128,33 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException >> ___buildFramesFrom___: walkable at: startIdx catchIdx: catchIdx code: aCode pos: posArray freshRaise: isFresh [
+	"___buildFramesFromCapturedStack___:pos:freshRaise:'s work, on the capture
+	``walkable'' from startIdx on.  Prepends to the traceback there is, and notes
+	on the new head where the next except clause's walk takes over."
+
+	| pushedFrames before next idx |
+	idx := catchIdx.
+	(idx isNil and: [aCode notNil])
+		ifTrue: [idx := self ___catchIndexIn___: walkable outside: nil].
+	before := tracebackObj.
+	pushedFrames := OrderedCollection @env0:new.
+	next := self ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh
+		walkable: walkable from: startIdx catchIdx: idx into: pushedFrames.
+	next isNil ifTrue: [^ false].
+	self ___attachFrameLocalsFrom___: pushedFrames
+		capture: (walkable @env0:at: 1).
+	self ___dropHiddenTracebackFramesDownTo___: before.
+	self ___linkTracebackFramesDownTo___: before.
+	self ___noteCatcherPosition___: pushedFrames
+		capture: (walkable @env0:at: 1) code: aCode.
+	(aCode notNil and: [next @env0:> 0]) ifTrue: [
+		self ___noteWalkEnd___: next caughtAt: idx in: walkable].
+	^ true
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException >> ___buildFramesFromCapturedStack___: aCode pos: posArray freshRaise: isFresh [
 	"Build the propagation path from the VM's captured stack and attach each
 	frame's LOCALS, answering true when at least one frame was produced.
@@ -7066,27 +7168,21 @@ BaseException >> ___buildFramesFromCapturedStack___: aCode pos: posArray freshRa
 	caught exception, measured at ~+22%, and nearly all of it is levels no frame
 	of the traceback will ever name."
 
-	| pushedFrames answered walkable before |
-	before := tracebackObj.
-	walkable := self ___walkableStack___.
-	pushedFrames := OrderedCollection @env0:new.
-	answered := self ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh
-		walkable: walkable into: pushedFrames.
-	answered ifTrue: [
-		self ___attachFrameLocalsFrom___: pushedFrames
-			capture: (walkable @env0:at: 1).
-		self ___dropHiddenTracebackFramesDownTo___: before.
-		self ___linkTracebackFramesDownTo___: before.
-		self ___noteCatcherPosition___: pushedFrames
-			capture: (walkable @env0:at: 1) code: aCode].
-	^ answered
+	^ self ___buildFramesFrom___: self ___walkableStack___ at: 2 catchIdx: nil
+		code: aCode pos: posArray freshRaise: isFresh
 
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh walkable: walkable into: pushedFrames [
+BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh walkable: walkable from: startIdx catchIdx: givenIdx into: pushedFrames [
 	"Build the WHOLE propagation path from the VM's captured stack, newest frame
-	innermost, and answer true when it produced at least one frame.
+	innermost.  Answer nil when it produced no frame.  Otherwise answer where a
+	later walk of the same capture takes over: the index just past the catching
+	function's frame, or 0 when the walk did not end at the catcher.
+
+	``startIdx'' is where to begin: 2, or that answer (___growTraceback___:pos:),
+	and the frames are then prepended to the traceback the earlier walk made.
+	``givenIdx'' is ___catchIndexIn___:outside:'s answer when the caller has it.
 
 	``pushedFrames'' collects { PyFrame. parts } for every frame pushed, in push
 	order, for ___attachFrameLocalsFrom___ to hang locals on.  ``parts'' is what
@@ -7140,7 +7236,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	Such a raise yields only the frames inside the generator, and the single-frame
 	fallback still applies when that leaves nothing."
 
-	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen |
+	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx |
 	st := walkable @env0:at: 1.
 	"Record the frame just pushed, against the capture triple it came from.
 	Read back off ``tracebackObj'' rather than returned by the push, because
@@ -7203,7 +7299,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 			pendingLine := nil.
 			pendingSpan := nil.
 			pendingParts := nil]].
-	st isNil ifTrue: [^ false].
+	st isNil ifTrue: [^ nil].
 	"PyCode keeps its fields in DYNAMIC INSTVARS with no accessor methods (a
 	Python read resolves them through ___pyAttrLoad___'s dynamic probe), so this
 	has to read the slot -- ``aCode co_name'' is a MessageNotUnderstood, and
@@ -7222,9 +7318,10 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	determined, and the name test then decides alone, as before."
 	catchIdx := catchName isNil
 		ifTrue: [nil]
-		ifFalse: [BaseException ___catchingHandlerIndexIn___: st for: self].
+		ifFalse: [givenIdx ifNil: [self ___catchIndexIn___: walkable outside: nil]].
 	pushed := 0.
-	2 to: st @env0:size by: 3 do: [:i |
+	boundaryIdx := 1.
+	startIdx to: st @env0:size by: 3 do: [:i |
 		| meth ip name home isDoitFrame |
 		"The generator/consumer boundary: everything before it ran in the
 		generator's forked process.  Flush its pending block as a frame -- the
@@ -7232,11 +7329,18 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		this is the only place its own frame can come from -- and start the
 		consumer's half with nothing pending, or the first consumer frame would
 		read as an already-unwound one (§9.11)."
-		(boundary notNil and: [boundary @env0:includes: i]) ifTrue: [
+		"The boundaries rise, as i does, so only the next one can be here: a search
+		of them all for every frame made a deep nest of generators take time that
+		grew with the cube of its depth (#3452).  An empty section repeats one."
+		[boundary notNil and: [boundaryIdx @env0:<= boundary @env0:size
+			and: [(boundary @env0:at: boundaryIdx) @env0:< i]]]
+				whileTrue: [boundaryIdx := boundaryIdx @env0:+ 1].
+		(boundary notNil and: [boundaryIdx @env0:<= boundary @env0:size
+			and: [(boundary @env0:at: boundaryIdx) @env0:= i]]) ifTrue: [
 			"The section ending here is stashed level k, for boundary k."
 			flushGen := gens isNil
 				ifTrue: [nil]
-				ifFalse: [gens @env0:atOrNil: (boundary @env0:indexOf: i)].
+				ifFalse: [gens @env0:atOrNil: boundaryIdx].
 			flushPending @env0:value.
 			flushGen := nil].
 		meth := st @env0:at: i.
@@ -7249,7 +7353,10 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 			(flushGen isNil and: [pendingHome notNil]) ifTrue: [
 				flushGen := BaseException ___generatorOwningStack___: st before: i].
 			flushPending @env0:value.
-			^ pushed @env0:> 0].
+			"A body still running caught it, so its frame was the last."
+			^ pushed @env0:= 0
+				ifTrue: [nil]
+				ifFalse: [flushGen isNil ifTrue: [0] ifFalse: [i]]].
 		ip := st @env0:at: i @env0:+ 1.
 		"Which METHOD a frame belongs to: a block answers its home, a method
 		answers itself.  CPython has no frame of its own for a block (a
@@ -7362,7 +7469,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 					pendingLine := nil.
 					pendingSpan := nil.
 					pendingParts := nil.
-					isCatcher ifTrue: [^ true]].
+					isCatcher ifTrue: [^ i @env0:+ 3]].
 				isDoitFrame ifFalse: [
 				((nArgs @env0:= 2)
 					and: [isFresh not
@@ -7472,7 +7579,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 							of the 1 CPython reports.  That is quadratic in the recursion
 							depth across the __context__ chain, and it exhausted the
 							session's temporary object memory."
-							isCatcher ifTrue: [^ true]]]
+							isCatcher ifTrue: [^ i @env0:+ 3]]]
 					ifFalse: [
 						(isFresh
 							ifTrue: [pendingHome isNil]
@@ -7637,9 +7744,35 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 					pushed := pushed @env0:+ 1.
 					"Reached the function holding the except clause: the traceback
 					ends here."
-					isCatcher ifTrue: [^ true]]]].
+					isCatcher ifTrue: [^ i @env0:+ 3]]]].
+	"The end of a capture put together from generator sections, which has no
+	trailing nils: the last section can be a body too, one that caught the
+	exception or that a RuntimeError is about to replace it in, and is named as
+	above.  Without this a nested generator took its enclosing function's name."
+	(flushGen isNil and: [pendingHome notNil]) ifTrue: [
+		flushGen := BaseException ___generatorOwningStack___: st
+			before: st @env0:size @env0:+ 1].
 	flushPending @env0:value.
-	^ pushed @env0:> 0
+	^ pushed @env0:= 0
+		ifTrue: [nil]
+		ifFalse: [flushGen isNil ifTrue: [0] ifFalse: [st @env0:size @env0:+ 1]]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___catchIndexIn___: walkable outside: aCount [
+	"___catchingHandlerIndexIn___:for:outside: on a capture that may be put together from
+	generator sections (___walkableStack___).  The handler is running on the
+	process of the last section, which is _gsStack itself, so it is looked for
+	there: the sections before it ran on other processes, and lining the capture
+	up with the live stack by them never worked."
+
+	| boundary idx |
+	boundary := walkable at: 2.
+	(boundary isNil or: [boundary isEmpty]) ifTrue: [
+		^ BaseException ___catchingHandlerIndexIn___: (walkable at: 1) for: self outside: aCount].
+	idx := BaseException ___catchingHandlerIndexIn___: self _gsStack for: self outside: aCount.
+	^ idx isNil ifTrue: [nil] ifFalse: [idx - 2 + boundary last]
 
 ]
 
@@ -7868,6 +8001,60 @@ BaseException >> ___graftTraceback___: oldChain under: oldHeadName [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException >> ___growTraceback___: aCode pos: posArray [
+	"An exception that an except clause caught and let go again has arrived at
+	another one.  Prepend the frames it has left since, as CPython does, and
+	answer true; or answer false when that cannot be done, and the caller
+	rebuilds the traceback.
+
+	The capture is still the one made at the raise.  A handler runs on top of the
+	frames that signalled, so nothing the exception passed has unwound, and the
+	frames wanted follow the last catcher's, where that walk stopped
+	(___noteWalkEnd___:caughtAt:in:).
+
+	Rebuilding instead made each except clause pay for every frame below it, so
+	an exception re-raised at each level of a recursion took time that grew with
+	the square of its depth (#3659).  And it had to find the old frames again by
+	name: a function that re-raised to another call of itself was taken for the
+	one that had already caught the exception, and a chain of recursive
+	generators lost frames and repeated others (#3657)."
+
+	| walkable from idx mark crossed head node next |
+	mark := self ___walkEndMark___.
+	mark isNil ifTrue: [^ false].
+	walkable := self ___walkableStackWithout___: (mark at: 2).
+	from := self ___walkEnd___: mark in: walkable.
+	from isNil ifTrue: [^ false].
+	"It left a generator's body: whatever catches it now is another function."
+	crossed := (mark at: 2) < ((walkable at: 2) size + (walkable at: 4)).
+	idx := self ___catchIndexIn___: walkable
+		outside: (crossed ifTrue: [nil] ifFalse: [mark at: 4]).
+	crossed ifFalse: [
+		idx isNil ifTrue: [^ false].
+		"Another try of the function that caught it before."
+		idx < from ifTrue: [
+			mark at: 4 put: ((BaseException ___endOfCapture___: (walkable at: 1)) - idx) // 3.
+			^ true]].
+	"Fresh, so far as this part of the stack goes: the exception's own frames
+	are all below it, and any others found under a handler belong to the one
+	that handler is handling."
+	head := tracebackObj.
+	(self ___buildFramesFrom___: walkable at: from catchIdx: idx
+		code: aCode pos: posArray freshRaise: true) ifFalse: [^ false].
+	"The function that caught it before has let it go, so its frame's caller is
+	on this traceback now."
+	node := tracebackObj.
+	[node isNil or: [node == None or: [node == head]]] whileFalse: [
+		next := node dynamicInstVarAt: #'tb_next'.
+		next == head ifTrue: [
+			(head dynamicInstVarAt: #'tb_frame') dynamicInstVarAt: #'f_back'
+				put: (node dynamicInstVarAt: #'tb_frame')].
+		node := next].
+	^ true
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException >> ___headFrameName___ [
 	"co_name of the frame at the head of this exception's traceback, or nil when
 	it has none.  PyTraceback / PyFrame / PyCode all keep their fields in DYNAMIC
@@ -8048,6 +8235,32 @@ BaseException >> ___noteDoitGlobalsOf___: aMethod [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException >> ___noteWalkEnd___: anIndex caughtAt: catchIdx in: walkable [
+	"Note on the head of the traceback, the catching function's node, that the
+	walk of the capture walkable got as far as anIndex: the frames from there on
+	are the catcher's callers.  On the node, so that a traceback anything else
+	has since added to or replaced has no note, or not this one.
+
+	As the number of frames from there to the end of the section, the last one,
+	and which section that is.  Counted from the outer end because a later
+	capture can stand in for this one: handling the exception may release its
+	own (___releaseCapturedStack___), and it then takes the one its re-raise
+	made (___payloadOf___:), on top of the same callers.  With the catcher's
+	method, for ___walkEnd___:in: to check, and the distance of the on:do: that
+	caught, or nil, for ___catchingHandlerIndexIn___:for:outside: to start from."
+
+	| st end |
+	(tracebackObj isNil or: [tracebackObj == None]) ifTrue: [^ self].
+	st := walkable at: 1.
+	tracebackObj dynamicInstVarAt: #'___tbWalkEnd___' put: {
+		(end := BaseException ___endOfCapture___: st) - anIndex.
+		(walkable at: 2) size + (walkable at: 4).
+		st at: anIndex - 3.
+		catchIdx isNil ifTrue: [nil] ifFalse: [(end - catchIdx) // 3] }
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException >> ___pushCatchingFrame___: aCode pos: posArray [
 	"___pushCatchingFrameWork___:pos:, which does the work, with StopIteration let
 	through for the length of it.
@@ -8159,8 +8372,10 @@ BaseException >> ___pushCatchingFrameWork___: aCode pos: posArray [
 	   chain and walk again; prepending the catch-site frame instead would report
 	   only the catcher and drop every pass-through frame.
 
-	Same-name recursion is the one case case 3 cannot see: an exception re-raised
-	in f and caught again in f reads as case 2 and keeps the deeper chain."
+	Neither rebuilds when ___growTraceback___:pos: can tell where the last except
+	clause's walk stopped.  It adds the frames from there on, and it is what
+	tells one call of a recursive function from another: by name alone, an
+	exception re-raised in f and caught again in a caller's f is case 2 (#1506)."
 
 	| headName saved assignedOver |
 	assignedOver := self ___tbAssignedOver___.
@@ -8186,6 +8401,12 @@ BaseException >> ___pushCatchingFrameWork___: aCode pos: posArray [
 		(self ___buildFramesFromCapturedStack___: aCode pos: posArray freshRaise: true)
 			ifTrue: [^ self].
 		^ self ___pushFrameFromPos___: aCode pos: posArray].
+
+	"The part of the stack an earlier except clause has not walked, when that can
+	be told: cases 2 and 3 without a rebuild, and the only way to tell two calls
+	of one function apart."
+	(aCode notNil and: [assignedOver isNil
+		and: [self ___growTraceback___: aCode pos: posArray]]) ifTrue: [^ self].
 
 	headName := self ___headFrameName___.
 	((headName isNil or: [aCode isNil])
@@ -8436,8 +8657,22 @@ BaseException >> ___unbindCatchingTarget___: aTargetName [
 
 { #category : 'Grail-Traceback Building' }
 BaseException >> ___walkableStack___ [
-	"Answer { stackToWalk. boundaryIndicesOrNil }, and with boundaries a third
-	element: the generator each stashed level ran, or nil, one per boundary.
+	"The whole capture to walk: ___walkableStackWithout___:."
+
+	^ self ___walkableStackWithout___: 0
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___walkableStackWithout___: skipped [
+	"The capture to walk, less the ``skipped'' innermost of the generator sections
+	it is put together from.  An earlier walk has done those
+	(___growTraceback___:pos:), and joining them all again at every except clause
+	made an exception re-raised by each of a nest of generators take time that
+	grew with the square of its depth (#3659).
+
+	Answer { stackToWalk. boundaryIndicesOrNil. gensOrNil. sectionsLeftOut }, where
+	the third is the generator each stashed level ran, or nil, one per boundary.
 
 	Normally just _gsStack with no boundaries.  For an exception that escaped one
 	or more generator bodies, every stashed level is concatenated ahead of the
@@ -8451,7 +8686,10 @@ BaseException >> ___walkableStack___ [
 
 	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
-	levels isNil ifTrue: [^ { BaseException ___toPortableIps___: self _gsStack. nil }].
+	(levels isNil or: [levels size <= skipped]) ifTrue: [
+		^ { BaseException ___toPortableIps___: self _gsStack. nil. nil.
+			levels isNil ifTrue: [0] ifFalse: [levels size] }].
+	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
 	levels do: [:each | sections add: each].
 	"Which generator each stashed level ran, read off its own frames: the
@@ -8469,7 +8707,41 @@ BaseException >> ___walkableStack___ [
 	boundaries isEmpty ifFalse: [boundaries removeFirst].
 	"Every section here came from a _gsStack capture too, so one conversion of
 	the assembled array covers the stashed generator levels as well."
-	^ { BaseException ___toPortableIps___: combined asArray. boundaries asArray. gens asArray }
+	^ { BaseException ___toPortableIps___: combined asArray. boundaries asArray. gens asArray. skipped }
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___walkEnd___: mark in: walkable [
+	"The index in the capture walkable where the walk that left ``mark''
+	(___noteWalkEnd___:caughtAt:in:) stopped, or nil when it cannot be found there."
+
+	| st boundary section idx |
+	st := walkable at: 1.
+	st isNil ifTrue: [^ nil].
+	boundary := walkable at: 2.
+	section := (mark at: 2) + 1 - (walkable at: 4).
+	section < 1 ifTrue: [^ nil].
+	idx := (section <= boundary size
+		ifTrue: [boundary at: section]
+		ifFalse: [section = (boundary size + 1)
+			ifTrue: [BaseException ___endOfCapture___: st]
+			ifFalse: [^ nil]]) - (mark at: 1).
+	^ (idx > 4 and: [(st at: idx - 3) == (mark at: 3)])
+		ifTrue: [idx]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___walkEndMark___ [
+	"The note ___noteWalkEnd___:caughtAt:in: left on the head of the traceback, or nil."
+
+	(tracebackObj isNil or: [tracebackObj == None]) ifTrue: [^ nil].
+	^ [tracebackObj dynamicInstVarAt: #'___tbWalkEnd___']
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil]
 
 ]
 

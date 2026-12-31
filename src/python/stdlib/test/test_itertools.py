@@ -283,15 +283,8 @@ class TestBasicOps(unittest.TestCase):
 
     @support.bigaddrspacetest
     def test_combinations_overflow(self):
-        # Grail: method @-decorators are dropped by Grail's codegen (see
-        # test/support/__init__.py's module docstring), so
-        # @support.bigaddrspacetest -- which real CPython uses to SKIP this
-        # unless run with -M/huge-memory support -- doesn't skip it here.
-        # The call itself (materializing on the order of 2**29 elements) is
-        # removed outright rather than left for skipTest to guard -- see
-        # test_permutations_overflow's comment for why that wasn't safe to
-        # rely on for the sibling overflow tests.
-        self.skipTest("Grail: bigaddrspacetest decorator is dropped by codegen")
+        with self.assertRaises((OverflowError, MemoryError)):
+            combinations("AA", 2**29)
 
         # Test implementation detail:  tuple re-use
     @support.impl_detail("tuple reuse is specific to CPython")
@@ -369,8 +362,8 @@ class TestBasicOps(unittest.TestCase):
 
     @support.bigaddrspacetest
     def test_combinations_with_replacement_overflow(self):
-        # Grail: decorator dropped by codegen (see test_combinations_overflow above).
-        self.skipTest("Grail: bigaddrspacetest decorator is dropped by codegen")
+        with self.assertRaises((OverflowError, MemoryError)):
+            combinations_with_replacement("AA", 2**30)
 
     # Test implementation detail:  tuple re-use
     @support.impl_detail("tuple reuse is specific to CPython")
@@ -443,15 +436,8 @@ class TestBasicOps(unittest.TestCase):
 
     @support.bigaddrspacetest
     def test_permutations_overflow(self):
-        # Grail: decorator dropped by codegen (see test_combinations_overflow
-        # above).  Unlike the other overflow tests, a bare self.skipTest()
-        # here was NOT enough to avoid the crash -- permutations("A", 2**30)
-        # still ran and blew the Smalltalk stack (my permutations() builds
-        # ``list(range(n, n - r, -1))`` eagerly in __init__, materializing on
-        # the order of 2**30 elements before skipTest's exception even had a
-        # chance to unwind the call) -- so the offending call is removed
-        # outright, matching test_collections' test_Generator precedent.
-        self.skipTest("Grail: bigaddrspacetest decorator is dropped by codegen")
+        with self.assertRaises((OverflowError, MemoryError)):
+            permutations("A", 2**30)
 
     @support.impl_detail("tuple reuse is specific to CPython")
     def test_permutations_tuple_reuse(self):
@@ -1110,8 +1096,8 @@ class TestBasicOps(unittest.TestCase):
 
     @support.bigaddrspacetest
     def test_product_overflow(self):
-        # Grail: decorator dropped by codegen (see test_combinations_overflow above).
-        self.skipTest("Grail: bigaddrspacetest decorator is dropped by codegen")
+        with self.assertRaises((OverflowError, MemoryError)):
+            product(*(['ab']*2**5), repeat=2**25)
 
     @support.impl_detail("tuple reuse is specific to CPython")
     def test_product_tuple_reuse(self):

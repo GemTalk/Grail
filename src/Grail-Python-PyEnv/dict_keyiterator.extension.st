@@ -50,9 +50,12 @@ dict_keyiterator >> ___keys: keysArray [
 
 { #category : 'Grail-Iterator Protocol' }
 dict_keyiterator >> ___next___: anEndClass [
-	"Return the next key from the dictionary"
+	"Return the next key from the dictionary.  At the end, drop the
+	dictionary as CPython does: a spent iterator does not keep it alive
+	(#3694), and does not mind it changing."
 
 	| size nextKey |
+	dict @env0:== nil ifTrue: [anEndClass @env0:___signalEnd___].
 	"CPython raises RuntimeError if the dict is structurally changed
 	mid-iteration.  Two guards: (1) a live-size divergence from the fixed
 	`keys' snapshot catches net grow/shrink on ANY dict; (2) a version-tag
@@ -66,6 +69,7 @@ dict_keyiterator >> ___next___: anEndClass [
 	position := position @env0:+ 1.
 	
 	(position @env0:> size) ifTrue: [
+		dict := keys := nil.
 		anEndClass @env0:___signalEnd___
 	].
 	
@@ -116,6 +120,7 @@ dict_keyiterator >> __length_hint__ [
 	``del d[k]; d[k] = v'' still raises from __next__ but keeps reporting a
 	count, and matching CPython is the point."
 
+	dict @env0:== nil ifTrue: [^ 0].
 	((dict @env0:size) @env0:= (keys @env0:size)) ifFalse: [^ 0].
 	^ ((keys @env0:size) @env0:- position) @env0:max: 0
 
@@ -134,6 +139,8 @@ dict_keyiterator >> _getstate [
 	"Answer (dict, position) for pickling -- see pickle.py's iterator tags.
 	A single-underscore (Python-visible) name so pickle.py can call it."
 
+	dict @env0:== nil ifTrue: [
+		^ tuple @env0:withAll: { PyDict ___new___. 0 }].
 	^ tuple @env0:withAll: { dict. position }
 
 ]

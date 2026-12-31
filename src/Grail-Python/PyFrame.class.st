@@ -16,6 +16,21 @@ Class {
 	#category : 'Grail-Tracebacks'
 }
 
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___addGeneratorLocalsTo___: aDict method: aMethod process: aProcessOrNil [
+	"When aMethod is the body of the generator that aProcessOrNil, or the
+	running process for nil, belongs to, add the body's variables its stack
+	levels do not show (PyGeneratorBase >> ___addCapturedLocalsTo___:).  Answer
+	aDict."
+
+	| gen |
+	gen := (aProcessOrNil ifNil: [GsProcess _current]) environmentAt: #'GrailPyGenerator' ifAbsent: [nil].
+	(gen notNil and: [aMethod notNil and: [gen @env1:___bodyMethod___ == aMethod]])
+		ifFalse: [^ aDict].
+	^ gen @env1:___addCapturedLocalsTo___: aDict
+
+]
+
 { #category : 'Grail-Tracebacks' }
 PyFrame class >> ___bodyHomeMethodOf___: aMethod [
 	"The METHOD whose body the marked frame is running, or nil when the frame is
@@ -218,7 +233,7 @@ PyFrame class >> ___innermostPythonCallIn___: levels whole: isWhole [
 	false they are only the innermost ones, and the answer is #incomplete if the
 	call began further out."
 
-	| contents home names meth first last i onDo |
+	| contents home names meth first last i onDo locals |
 	first := levels findFirst: [:fc |
 		names := fc isNil ifTrue: [nil] ifFalse: [fc atOrNil: 9].
 		names notNil and: [(self ___namesIncludeCodegenMarker___: names)
@@ -248,8 +263,13 @@ PyFrame class >> ___innermostPythonCallIn___: levels whole: isWhole [
 	last isNil ifTrue: [
 		isWhole ifFalse: [^ #incomplete].
 		last := contents last].
+	locals := self ___pyLocalsFromFrameContentsList___: contents.
+	(last at: 1) == home ifFalse: [
+		locals := self ___addGeneratorLocalsTo___: (locals ifNil: [
+			self ___pyDictFrom___: Dictionary new])
+			method: (last at: 1) process: nil].
 	^ {	last atOrNil: 10.
-		self ___pyLocalsFromFrameContentsList___: contents.
+		locals.
 		home.
 		(last at: 1) == home }
 

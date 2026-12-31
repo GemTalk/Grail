@@ -965,6 +965,22 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___emitDefSiteDefaultFor___: aParamName node: aDefaultNode on: aStream [
+	"One default of a module-level def as its def statement evaluates it
+	(___emitModuleDefaultsBlockOn___:): ``(self @env0:___moduleDefaultAt:
+	#'<key>' compute: [expr])''.  Written in the module body, where none of
+	the def's own names is a temp."
+
+	aStream
+		nextPutAll: '(self @env0:___moduleDefaultAt: #''';
+		nextPutAll: (self ___moduleDefaultKeyFor___: aParamName);
+		nextPutAll: ''' compute: ['.
+	aDefaultNode printSmalltalkOn: aStream.
+	aStream nextPutAll: '])'
+
+]
+
 { #category : 'Grail-Annotations' }
 FunctionDefAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 	"Nothing records a def's own annotations: an annotation on a local
@@ -2860,8 +2876,8 @@ FunctionDefAst >> ___emitModuleDefaultsBlockOn___: aStream [
 	for ``f.__defaults__'' / ``f.__kwdefaults__'' and inspect.signature (module
 	>> ___setFunctionDefaults___:block:).
 
-	Each value is emitDefTimeDefaultFor:node:on:'s, keyed exactly as the
-	method's own binding keys it -- the TRANSPORT name for a positional
+	Each value is ___emitDefSiteDefaultFor___:node:on:'s, keyed exactly as the
+	method's own binding (emitDefTimeDefaultFor:node:on:) keys it -- the TRANSPORT name for a positional
 	parameter, the Python name for a keyword-only one, as the two bindings
 	spell them -- so the block and a call share one memo entry and see one
 	object.  A module function compiles to a method, so it has no def-time
@@ -2892,13 +2908,13 @@ FunctionDefAst >> ___emitModuleDefaultsBlockOn___: aStream [
 	pos doWithIndex: [:pair :i |
 		i > 1 ifTrue: [aStream nextPut: $.].
 		aStream space.
-		self emitDefTimeDefaultFor: (self transportParamName: (pair at: 1))
+		self ___emitDefSiteDefaultFor___: (self transportParamName: (pair at: 1))
 			node: (pair at: 2) on: aStream].
 	aStream nextPutAll: ' } . {'.
 	kw doWithIndex: [:pair :i |
 		i > 1 ifTrue: [aStream nextPut: $.].
 		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: (pair at: 1)); nextPutAll: '''. '.
-		self emitDefTimeDefaultFor: (pair at: 1) node: (pair at: 2) on: aStream].
+		self ___emitDefSiteDefaultFor___: (pair at: 1) node: (pair at: 2) on: aStream].
 	aStream nextPutAll: ' } }].'
 
 ]
@@ -3973,18 +3989,7 @@ FunctionDefAst >> ___irIneligibilityReason___ [
 	redirect) are separate ClassDefAst branches this predicate is never asked
 	about, a @property getter is the plain unary method plus a synthesized
 	text setter, and a self-send to a decorated sibling already takes the
-	attribute path (classSelfSendSelector).  353 stdlib methods + 70 defs.
-
-	``@bigmemtest'' and its family USED TO BE REFUSED here, and the reason was
-	a defect rather than a shape.  applyBigmemtestDefaultIfNeeded rewrites the
-	def before codegen, injecting a synthetic ``size'' default; that node had
-	no source position, and PyMethodIRBuilder>>atNode: computes
-	``beginPosition - sourceBase + 1'', so the IR build raised ``nil does not
-	understand #-'' and fell back to text -- four fallbacks in the test-corpus
-	census, turned into a refusal to keep the census honest.  The synthetic
-	node now carries the def's own extent, which is what CPython would blame
-	for a default evaluated at definition time, so there is nothing left to
-	refuse."
+	attribute path (classSelfSendSelector).  353 stdlib methods + 70 defs."
 	"PEP 695 TYPE PARAMETERS NO LONGER REFUSE HERE (this cut).  For a def that
 	compiles to a METHOD -- a top-level def or a class-body one -- the text
 	emits NOTHING for them: ``___pyTypeParams___:'' is an ExecBlock method, so
@@ -5598,9 +5603,6 @@ FunctionDefAst >> ___methodSourceSelector___ [
 	  * otherwise ``<mangled>'', ``<mangled>:'', ``<mangled>:_:'', ... over the
 	    parameters after self.
 
-	Ask it AFTER generating the source: the generator can change what the def
-	compiles as (a ``@bigmemtest'' default makes it varargs).
-
 	Not ___irSelector___, which is the selector an IR build compiles under.
 	The two agree wherever the IR method is installed, and only there: the
 	install is keyed by THIS selector, so a build under another one is never
@@ -6919,15 +6921,12 @@ FunctionDefAst >> applicableMethodDecorators [
 	    resource it does enable, the method's other decorators apply and
 	    @requires_resource itself is left out: it would answer the method
 	    unchanged (isRequiresResourceDecorator:).
-	  * @bigmemtest and friends -- the def was normalised to a dry-run
-	    varargs form with an injected size default.
 	  * grail's @smalltalk -- the body is rewritten into an env-0 forwarder."
 
 	(self isOverloadStub
-		or: [self isBigmemtestDecorated
 		or: [self isSkippedForItsResource
 		or: [self isCpythonOnlyDecorated
-		or: [self isSmalltalkForwarder]]]]) ifTrue: [^ #()].
+		or: [self isSmalltalkForwarder]]]) ifTrue: [^ #()].
 	decorator_list isNil ifTrue: [^ #()].
 	^ decorator_list reject: [:deco |
 		(self isClassDeclarativeDecorator: deco)
@@ -6960,43 +6959,6 @@ FunctionDefAst >> applicableModuleDecorators [
 
 	decorator_list isNil ifTrue: [^ #()].
 	^ decorator_list
-
-]
-
-{ #category : 'Grail-other' }
-FunctionDefAst >> applyBigmemtestDefaultIfNeeded [
-	"Normalisation pass for ``@bigmemtest''-family test methods (see
-	isBigmemtestDecorated).  Injects a synthetic trailing default equal
-	to CPython's own no-memlimit maxsize (5147) so the required ``size''
-	parameter becomes optional and the method is callable with no args
-	— the dry-run path CPython itself takes when no ``-M'' limit is set.
-
-	Must run BEFORE compilesAsVarargs is consulted (giving a param a
-	default flips the def to the varargs form, whose prologue binds
-	``size'' from the default), so ClassDefRuntime invokes it up front.
-	Idempotent — guarded on a currently-empty defaults list — and scoped
-	to the bigmemtest family plus a real trailing parameter, so no other
-	method's codegen is touched."
-	(self isBigmemtestDecorated
-		and: [(args defaults isNil or: [args defaults isEmpty])
-		and: [(args posonlyargs size + args args size) > 1]]) ifTrue: [
-			args appendDefault: (ConstantAst new
-					value: 5147;
-					kind: nil;
-					"POSITIONED ON THE ``def'' ITSELF, and it has to be positioned at
-					all.  This node is SYNTHETIC -- it stands for no characters of
-					the source -- and a node with no beginPosition is not merely
-					unmapped: PyMethodIRBuilder>>atNode: computes ``beginPosition -
-					sourceBase + 1'' and raised ``nil does not understand #-'', so
-					the IR build of every @bigmemtest method fell back to text.
-					The def's own extent is what CPython would blame for a default
-					evaluated at definition time, and it keeps the node well formed
-					for every consumer rather than only for the one that crashed."
-					beginPosition: self beginPosition;
-					endPosition: self endPosition;
-					beginLine: self beginLine;
-					endLine: self endLine;
-					yourself)].
 
 ]
 
@@ -7618,7 +7580,11 @@ FunctionDefAst >> emitDefTimeDefaultFor: aParamName node: aDefaultNode on: aStre
 	raises NameError.  Both memos below evaluate the expression in a scope that
 	can see the name and hand the method back the one value.
 
-	  * module-level def -- ``___moduleDefaultAt:compute:'', a module-keyed memo;
+	  * module-level def -- ``___moduleDefaultAt:of:compute:'', a module-keyed
+	    memo the def statement filled.  On a miss (a session that binds the
+	    module) it runs the def statement's block, and only without one the
+	    expression written here: this method's temps have the parameters'
+	    names, so ``str=str'' written here reads the empty parameter;
 	  * class-body method -- the class side table ClassDefAst filled while the
 	    class body ran, ``ifNil:'' back to the inline expression so a shape the
 	    store does not cover behaves exactly as it did before;
@@ -7634,6 +7600,8 @@ FunctionDefAst >> emitDefTimeDefaultFor: aParamName node: aDefaultNode on: aStre
 		aStream
 			nextPutAll: '(self @env0:___moduleDefaultAt: #''';
 			nextPutAll: (self ___moduleDefaultKeyFor___: aParamName);
+			nextPutAll: ''' of: ''';
+			nextPutAll: name;
 			nextPutAll: ''' compute: ['.
 		aDefaultNode printSmalltalkOn: aStream.
 		aStream nextPutAll: '])'.
@@ -8118,39 +8086,6 @@ FunctionDefAst >> fixedAritySelectorFor: nArgs [
 ]
 
 { #category : 'Grail-other' }
-FunctionDefAst >> generateBigmemSkipSource [
-	"Body for a ``@bigmemtest(..., dry_run=False)'' test (see
-	isBigmemtestWithoutDryRun): skip it, as CPython's default run does."
-
-	| stream |
-	stream := AppendStream on: Unicode7 new.
-	stream nextPutAll: name; lf.
-	stream nextPutAll: '^ self skipTest: ''not enough memory (bigmemtest without a dry run)'''.
-	^ stream contents
-
-]
-
-{ #category : 'Grail-Module Method Compilation' }
-FunctionDefAst >> generateBigmemtestUnaryForwarderSource [
-	"Fixed-arity 0-arg entry point for a ``@bigmemtest''-decorated test
-	method.  applyBigmemtestDefaultIfNeeded gives the method a synthetic
-	trailing default, which forces it to the varargs ``_name:kw:'' form —
-	right for the CALL path, but invisible to ``dir()'': object>>__dir__
-	reports a varargs selector under its ``_name'' spelling, so unittest's
-	getTestCaseNames — which filters on a ``test'' prefix — never discovers
-	the method.  This companion unary selector restores the plain ``name''
-	entry so discovery finds the test, then forwards into the varargs body
-	with an empty positional so the injected default supplies the dry-run
-	size."
-	| stream |
-	stream := AppendStream on: Unicode7 new.
-	stream nextPutAll: name; lf.
-	stream nextPutAll: '^ self _'; nextPutAll: name; nextPutAll: ': { } kw: nil'.
-	^ stream contents
-
-]
-
-{ #category : 'Grail-other' }
 FunctionDefAst >> generateCpythonOnlySkipSource [
 	"Body for a ``@cpython_only''-decorated test method (see
 	isCpythonOnlyDecorated): skip it, the way an alternative Python
@@ -8170,9 +8105,7 @@ FunctionDefAst >> generateInstanceFixedArityForwarderSource: nArgs [
 	"""A fixed-arity entry point of arity nArgs that forwards into this def's
 	varargs body, so a fixed-arity send reaches it.
 
-	Same shape as generateBigmemtestUnaryForwarderSource, which does this for
-	one special case (arity 0, for dir()-based test discovery); this is the
-	general form.  The positional arguments are packed into the array the
+	The positional arguments are packed into the array the
 	varargs body already unpacks, and ``kw: nil'' means no keywords -- the body
 	then applies its own defaults for whatever was not passed."""
 
@@ -9297,60 +9230,6 @@ FunctionDefAst >> isAsync [
 FunctionDefAst >> isAsync: aBoolean [
 	isAsyncFlag := aBoolean.
 	^ self
-
-]
-
-{ #category : 'Grail-other' }
-FunctionDefAst >> isBigmemtestDecorated [
-	"True if this def carries a CPython ``@support.bigmemtest(size, ...)''
-	decorator (or the ``bigaddrspacetest'' / ``precisionbigmemtest''
-	siblings).  In CPython that decorator wraps the method and, in a
-	dry run (no ``-M'' memory limit), calls it with ``size'' set to a
-	small maxsize (5147).  Grail does not apply this ONE decorator — the def is
-	normalised to a dry-run varargs form instead, so applicableMethodDecorators
-	excludes it — and test.support's
-	bigmemtest is a passthrough — so the wrapped body keeps its
-	``(self, size)'' signature with ``size'' REQUIRED, and unittest,
-	invoking the method with no arguments, errors.  Recognising the
-	decorator lets applyBigmemtestDefaultIfNeeded inject that dry-run
-	default so the method runs.
-
-	Shapes recognised: ``@bigmemtest(...)'' (Call>Name), ``@support.
-	bigmemtest(...)'' (Call>Attribute), and the uncalled bare forms."
-	| names |
-	decorator_list isNil ifTrue: [^ false].
-	names := #('bigmemtest' 'bigaddrspacetest' 'precisionbigmemtest').
-	^ decorator_list anySatisfy: [:deco | | fn |
-		fn := (deco isKindOf: CallAst) ifTrue: [deco function] ifFalse: [deco].
-		((fn isKindOf: NameAst) and: [names includes: fn id asString])
-			or: [(fn isKindOf: AttributeAst)
-				and: [names includes: fn attr asString]]
-	]
-
-]
-
-{ #category : 'Grail-other' }
-FunctionDefAst >> isBigmemtestWithoutDryRun [
-	"True for ``@bigmemtest(..., dry_run=False)'' (or a sibling spelled that
-	way).  CPython's bigmemtest runs a test at the small dry-run size only when
-	the decorator allows a dry run; with dry_run=False and no ``-M'' memory
-	limit -- a default run -- it raises SkipTest('not enough memory') instead,
-	because the body cannot say anything useful about a small input
-	(test_pickle's test_huge_* tests assert that a >4GiB value is REFUSED).
-	The dry-run normalisation below would run those bodies at 5147 anyway, so
-	ClassDefAst emits a skipping body for them instead."
-
-	| names |
-	decorator_list isNil ifTrue: [^ false].
-	names := #('bigmemtest' 'bigaddrspacetest' 'precisionbigmemtest').
-	^ decorator_list anySatisfy: [:deco | | fn |
-		(deco isKindOf: CallAst) and: [
-			fn := deco function.
-			(((fn isKindOf: NameAst) and: [names includes: fn id asString])
-				or: [(fn isKindOf: AttributeAst) and: [names includes: fn attr asString]])
-			and: [deco keywords notNil and: [deco keywords anySatisfy: [:kw |
-				kw arg asString = 'dry_run'
-					and: [(kw value isKindOf: ConstantAst) and: [kw value value == false]]]]]]]
 
 ]
 

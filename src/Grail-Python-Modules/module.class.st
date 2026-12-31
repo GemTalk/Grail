@@ -79,8 +79,10 @@ module class >> ___classDefaultFor: anOwner at: aSymbol compute: aBlock [
 	super() on a child that also defines the same parameter would find the CHILD's
 	default object and mutate the wrong list -- reachable, and silent.
 
-	OFF the class, in the same session-local side table the module defaults use, so
-	it never appears in vars(), dir() or the class's own attribute overlay.  Keyed
+	OFF the class's attributes, in the same session-local side table the module
+	defaults use, so it never appears in vars(), dir() or the class's own attribute
+	overlay.  A record on the class restores it in a session that did not run the
+	class body (___recordClassDefaultOf:at:value:block:).  Keyed
 	by the class OBJECT, so re-importing a module builds a fresh class and
 	therefore fresh defaults -- CPython re-executes the def and gets new objects
 	too."
@@ -109,6 +111,7 @@ module class >> ___classDefaultFor: anOwner at: aSymbol compute: aBlock [
 	it needs the module executed twice in one session."
 	v := aBlock value.
 	inner at: aSymbol put: v.
+	self ___recordClassDefaultOf: anOwner at: aSymbol value: v block: aBlock.
 	^ v
 
 ]
@@ -116,11 +119,15 @@ module class >> ___classDefaultFor: anOwner at: aSymbol compute: aBlock [
 { #category : 'Grail-Module Defaults' }
 module class >> ___classDefaultOf: aClass at: aSymbol [
 	"aClass's own stored default for aSymbol, or nil (Object >>
-	___grailClassDefault___:of:)."
+	___grailClassDefault___:of:).  A session that did not run the class body
+	finds nothing in its table the first time, and takes the value from the
+	class's record (#3701)."
 
 	| inner |
 	inner := module ___moduleDefaultsTable___ at: aClass otherwise: nil.
-	^ inner isNil ifTrue: [nil] ifFalse: [inner at: aSymbol otherwise: nil]
+	inner ifNotNil: [
+		(inner at: aSymbol otherwise: nil) ifNotNil: [:v | ^ v]].
+	^ self ___restoreClassDefaultOf: aClass at: aSymbol
 
 ]
 
@@ -136,25 +143,36 @@ module class >> ___classDefaultOwnedBy: aReceiver at: aSymbol [
 	carries the defining class's name, so one class in the chain answers unless
 	two have that name; a method's own code asks ___classDefaultOf:at: instead."
 
-	| tbl start cls |
+	| start cls |
 	aReceiver isNil ifTrue: [^ nil].
-	tbl := module ___moduleDefaultsTable___.
 	start := (aReceiver isKindOf: Behavior)
 		ifTrue: [aReceiver]
 		ifFalse: [aReceiver class].
 	cls := start.
 	[cls notNil] whileTrue: [
-		| inner |
-		inner := tbl at: cls otherwise: nil.
-		inner isNil ifFalse: [
-			| found |
-			"``otherwise: nil'' rather than a marker: a stored default is never
-			 Smalltalk nil.  Python's None is a distinct object here, so a
-			 parameter whose default IS None still answers a real value."
-			found := inner at: aSymbol otherwise: nil.
-			found isNil ifFalse: [^ found]].
+		| found |
+		"nil rather than a marker: a stored default is never Smalltalk nil.
+		 Python's None is a distinct object here, so a parameter whose default
+		 IS None still answers a real value."
+		found := self ___classDefaultOf: cls at: aSymbol.
+		found isNil ifFalse: [^ found].
 		cls := [cls superclass] on: Error do: [:e | e return: nil]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Module Defaults' }
+module class >> ___classDefaultRecordOf: aClass [
+	"The defaults recorded on aClass (___recordClassDefaultOf:at:value:block:),
+	key -> value or block, or nil when it has none."
+
+	| idx holder |
+	(aClass isKindOf: Behavior) ifFalse: [^ nil].
+	idx := aClass class allInstVarNames indexOf: #'___dynInstVars___'.
+	idx == 0 ifTrue: [^ nil].
+	holder := aClass instVarAt: idx.
+	holder == nil ifTrue: [^ nil].
+	^ holder dynamicInstVarAt: #'___grailMethodDefaults___'
 
 ]
 
@@ -356,6 +374,23 @@ module class >> ___instance___ [
 ]
 
 { #category : 'Grail-Module Defaults' }
+module class >> ___isImmutableDefault: aValue [
+	"May a default be recorded as its VALUE?  Yes for one Python cannot change:
+	None, a bool, a number, a str, bytes, a class, or a tuple of those.  Any
+	other object is made or looked up again by the def's own expression in each
+	session, as it is when the class body runs: a list a call appends to must
+	not become shared, committed state."
+
+	(aValue == None or: [aValue == true or: [aValue == false]]) ifTrue: [^ true].
+	((aValue isKindOf: Number) or: [aValue isKindOf: CharacterCollection]) ifTrue: [^ true].
+	aValue class == bytes ifTrue: [^ true].
+	aValue class == tuple ifTrue: [
+		^ aValue allSatisfy: [:each | self ___isImmutableDefault: each]].
+	^ (aValue isKindOf: Behavior) and: [aValue isMeta not]
+
+]
+
+{ #category : 'Grail-Module Defaults' }
 module class >> ___moduleDefaultsTable___ [
 	"Session-local map  module-instance -> (default-id-symbol -> cached value).
 	Same rationale as ___functionAnnotationsTable___: held in SessionTemps so it
@@ -370,6 +405,67 @@ module class >> ___moduleDefaultsTable___ [
 		tbl := IdentityKeyValueDictionary new.
 		st at: #GrailModuleFunctionDefaults put: tbl].
 	^ tbl
+
+]
+
+{ #category : 'Grail-Module Defaults' }
+module class >> ___recordClassDefaultOf: aClass at: aSymbol value: aValue block: aBlock [
+	"Keep, on aClass, what a session that never runs its class body needs to
+	answer the default aSymbol names.
+
+	The value itself lives in a session table (___classDefaultFor:at:compute:).
+	A session that binds a deployed module does not run the class body, so it
+	found nothing there, and each call evaluated the expression again from
+	inside the method: a class-body name raised NameError, ``bucket=[]'' was a
+	new list per call, and __defaults__ answered None (#3701).
+
+	An immutable value is recorded as it is, so that a name the body binds
+	again later, or deletes, does not change it.  For any other, the def's
+	block is: the first use in a session evaluates it, in the class body's own
+	scope, and every later use gets that one object.
+
+	In the class's holder, under a ``___'' name the attribute machinery hides,
+	beside ___grailDefiningModule___: it commits with the class and goes with
+	it.  Written only when it changes, so a class body that runs again writes
+	nothing (#1862)."
+
+	| idx holder rec new |
+	(aClass isKindOf: Behavior) ifFalse: [^ self].
+	idx := aClass class allInstVarNames indexOf: #'___dynInstVars___'.
+	idx == 0 ifTrue: [^ self].
+	holder := aClass instVarAt: idx.
+	holder == nil ifTrue: [^ self].
+	new := (self ___isImmutableDefault: aValue) ifTrue: [aValue] ifFalse: [aBlock].
+	rec := holder dynamicInstVarAt: #'___grailMethodDefaults___'.
+	rec == nil ifTrue: [
+		rec := IdentityKeyValueDictionary new.
+		holder dynamicInstVarAt: #'___grailMethodDefaults___' put: rec].
+	(importlib ___sameBodyRecord___: (rec at: aSymbol otherwise: nil) as: new)
+		ifFalse: [rec at: aSymbol put: new]
+
+]
+
+{ #category : 'Grail-Module Defaults' }
+module class >> ___restoreClassDefaultOf: aClass at: aSymbol [
+	"The default aSymbol as aClass's record gives it, stored in this session's
+	table for the next use, or nil when there is no record -- or when the
+	expression can no longer be evaluated, which sends the caller to its own
+	copy and so to CPython's NameError."
+
+	| rec v inner |
+	rec := self ___classDefaultRecordOf: aClass.
+	rec == nil ifTrue: [^ nil].
+	v := rec at: aSymbol otherwise: nil.
+	v == nil ifTrue: [^ nil].
+	(v isKindOf: ExecBlock) ifTrue: [
+		v := [v value] on: Exception do: [:ex | ex return: nil].
+		v == nil ifTrue: [^ nil]].
+	inner := module ___moduleDefaultsTable___ at: aClass otherwise: nil.
+	inner == nil ifTrue: [
+		inner := IdentityKeyValueDictionary new.
+		module ___moduleDefaultsTable___ at: aClass put: inner].
+	inner at: aSymbol put: v.
+	^ v
 
 ]
 
@@ -409,10 +505,8 @@ module class >> ___storeClassDefaultOwnedBy: aReceiver at: aSymbol put: aValue [
 		ifTrue: [aReceiver]
 		ifFalse: [aReceiver class].
 	[cls notNil] whileTrue: [
-		| inner |
-		inner := tbl at: cls otherwise: nil.
-		(inner notNil and: [inner includesKey: aSymbol]) ifTrue: [
-			inner at: aSymbol put: aValue.
+		(self ___classDefaultOf: cls at: aSymbol) isNil ifFalse: [
+			(tbl at: cls) at: aSymbol put: aValue.
 			^ true].
 		cls := [cls superclass] on: Error do: [:e | e return: nil]].
 	^ false
@@ -1032,8 +1126,9 @@ module >> ___moduleDefaultAt: aSymbol compute: aBlock [
 	defaults at def-time, but a Grail module function compiles to a method whose
 	body would otherwise re-run the default expression on every call (test_iter's
 	``def spam(state=[0])`` counter idiom).  The def statement fills it
-	(___setFunctionDefaults___:keys:block:, #1451); aBlock computes a value
-	only where no def statement ran, in a session that binds the module.
+	(___setFunctionDefaults___:keys:block:, #1451).  In a session that binds
+	the module no def statement ran: there the recorded value answers, and
+	aBlock computes one where none could be recorded.
 	aSymbol is a compile-time-unique
 	``___default_<fn>__<param>___'' name, so distinct functions/params never
 	collide.  Stored OFF the module (see ___moduleDefaultsTable___) so it never
@@ -1041,17 +1136,50 @@ module >> ___moduleDefaultAt: aSymbol compute: aBlock [
 	dynamic-instVar helpers) and reached from the generated env-1 method body via
 	``@env0:___moduleDefaultAt:compute:''."
 
-	| tbl inner |
+	| tbl inner v |
 	tbl := module ___moduleDefaultsTable___.
 	inner := tbl at: self otherwise: nil.
 	inner isNil ifTrue: [
 		inner := IdentityKeyValueDictionary new.
 		tbl at: self put: inner].
-	^ inner at: aSymbol ifAbsent: [
-		| v |
-		v := aBlock value.
-		inner at: aSymbol put: v.
-		v]
+	v := inner at: aSymbol otherwise: nil.
+	v == nil ifFalse: [^ v].
+	"A key with NO entry is one no def statement has run for in this session;
+	a def statement evaluating its defaults leaves nil there, and must not
+	read what an earlier def recorded."
+	(inner includesKey: aSymbol) ifFalse: [
+		v := self ___recordedFunctionMeta___: #defaultValues name: aSymbol].
+	v == nil ifTrue: [v := aBlock value].
+	inner at: aSymbol put: v.
+	^ v
+
+]
+
+{ #category : 'Grail-Module Defaults' }
+module >> ___moduleDefaultAt: aSymbol of: aName compute: aBlock [
+	"What a call to the module-level function aName binds for an omitted
+	parameter: the value memoised under aSymbol (___moduleDefaultAt:compute:).
+
+	A session that BINDS the module has not run the def statement, so its
+	first call finds nothing.  It runs the def statement's recorded block
+	then, which computes every default of aName at MODULE scope and memoises
+	it.  aBlock, the same expression written inside the function's method, is
+	the last resort: there a default naming a builtin class the def also binds
+	(``def f(x, str=str)'') reads the method's own empty temp and answered nil.
+	json.encoder's _make_iterencode takes ``str=str'', so in a text-compiled
+	deployment its first call raised ``isinstance() arg 2 must be a type''.
+
+	When the block raises -- one default may name a global since deleted -- the
+	other parameters still have their own expression."
+
+	| inner block |
+	inner := module ___moduleDefaultsTable___ at: self otherwise: nil.
+	inner ifNotNil: [
+		(inner at: aSymbol otherwise: nil) ifNotNil: [:v | ^ v]].
+	block := self ___functionDefaultsBlockFor___: aName.
+	block ifNotNil: [
+		[block value] on: Exception do: [:ex | ex return: nil]].
+	^ self ___moduleDefaultAt: aSymbol compute: aBlock
 
 ]
 
@@ -1097,6 +1225,21 @@ module >> ___recordDefaultsAssignment___: aName value: aValue kw: isKw [
 ]
 
 { #category : 'Grail-Signatures' }
+module >> ___recordDefaultValue: aValue at: aSymbol [
+	"Record a module-level def's default (___recordFunctionMeta___:name:value:)
+	under its memo key when it is a value that cannot change; any other default
+	is made again from the def's block in each session that binds the module,
+	and takes away what an earlier def of the same name recorded."
+
+	(module ___isImmutableDefault: aValue) ifTrue: [
+		^ self ___recordFunctionMeta___: #defaultValues name: aSymbol value: aValue].
+	self ___bodyIsRunning___ ifTrue: [
+		(self ___recordedFunctionMetaOfKind___: #defaultValues)
+			removeKey: aSymbol asString ifAbsent: []]
+
+]
+
+{ #category : 'Grail-Signatures' }
 module >> ___recordedFunctionMeta___: aKind name: aName [
 	"The committed record of ___recordFunctionMeta___:name:value:, or nil."
 
@@ -1124,8 +1267,9 @@ module >> ___recordedFunctionMetaOfKind___: aKind [
 module >> ___recordFunctionMeta___: aKind name: aName value: aValue [
 	"Record, COMMITTED, what this module's body declared for its top-level
 	function aName: its signature spec (aKind #signatures), its
-	``__annotate__'' block (#annotations), or its defaults block and the memo
-	keys behind it (#defaults, #defaultKeys).
+	``__annotate__'' block (#annotations), or its defaults block, the memo
+	keys behind it and the values that cannot change (#defaults, #defaultKeys,
+	#defaultValues, the last by memo key).
 
 	The session tables above hold them for the session that ran the body.  A
 	session that BINDS the deployed module does not run it, so it had neither:
@@ -1360,7 +1504,7 @@ module >> ___setFunctionDefaults___: aName keys: anEntry block: aBlock [
 	in GemDB's redeploy (GemTalk/Grail#1884).  ___grailClassDefault___ had the
 	same defect for class-body defaults and overwrites for the same reason."
 
-	| tbl inner memo |
+	| tbl inner memo values |
 	tbl := module ___functionDefaultKeysTable___.
 	inner := tbl at: self otherwise: nil.
 	inner isNil ifTrue: [
@@ -1368,17 +1512,28 @@ module >> ___setFunctionDefaults___: aName keys: anEntry block: aBlock [
 		tbl at: self put: inner].
 	inner at: aName asString put: anEntry.
 	memo := module ___moduleDefaultsTable___ at: self otherwise: nil.
-	memo isNil ifFalse: [
-		(anEntry at: 1) do: [:key | memo removeKey: key ifAbsent: [nil]].
-		2 to: (anEntry at: 2) size by: 2 do: [:i |
-			memo removeKey: ((anEntry at: 2) at: i) ifAbsent: [nil]]].
+	memo isNil ifTrue: [
+		memo := IdentityKeyValueDictionary new.
+		module ___moduleDefaultsTable___ at: self put: memo].
+	"nil, not removed: see ___moduleDefaultAt:compute:."
+	(anEntry at: 1) do: [:key | memo at: key put: nil].
+	2 to: (anEntry at: 2) size by: 2 do: [:i |
+		memo at: ((anEntry at: 2) at: i) put: nil].
 	self ___recordFunctionMeta___: #defaultKeys name: aName value: anEntry.
 	self ___setFunctionDefaults___: aName block: aBlock.
 	"Evaluate them now, at the def statement, as CPython does (#1451): the
 	block builds each value through the memo, so this fills it, and the
 	function's first call finds the values instead of computing them from the
 	globals as they are by then."
-	aBlock value.
+	values := aBlock value.
+	"...and record the immutable ones for the sessions that bind the module.
+	Evaluating the block there reads the globals as the whole body left them:
+	after ``N = 1; def f(x=N): ...; N = 2'' a later session's f() bound 2, and
+	after ``del N'' it raised NameError (#3701)."
+	(anEntry at: 1) doWithIndex: [:key :i |
+		self ___recordDefaultValue: ((values at: 1) at: i) at: key].
+	2 to: (anEntry at: 2) size by: 2 do: [:i |
+		self ___recordDefaultValue: ((values at: 2) at: i) at: ((anEntry at: 2) at: i)].
 	^ self
 
 ]

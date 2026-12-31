@@ -171,6 +171,7 @@ set >> __repr__ [
 
 	| elements |
 	elements := self ___elementsRepr___.
+	elements == nil ifTrue: [^ self ___pyTypeNameForError___ @env0:, '(...)'].
 	elements @env0:isEmpty ifTrue: [^ self ___pyTypeNameForError___ @env0:, '()'].
 	self @env0:class == set ifTrue: [^ '{' @env0:, elements @env0:, '}'].
 	^ self ___pyTypeNameForError___ @env0:, '({' @env0:, elements @env0:, '})'

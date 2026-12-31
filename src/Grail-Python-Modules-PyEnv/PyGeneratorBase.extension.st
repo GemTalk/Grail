@@ -84,6 +84,33 @@ PyGeneratorBase class >> withBlock: aBlock name: aName qualname: aQualname neste
 
 ]
 
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___addCapturedLocalsTo___: aDict [
+	"Add to aDict, a started body's locals as its stack levels show them, the
+	bound ones they do not show (#3632); answer aDict.
+
+	The body's variables belong to the def that made the generator, and the body
+	block closes over them.  A level shows only the variables its own code
+	names.  So one that only an ``except'' clause, a loop or a try inside the
+	body names was missing whenever that code was not running, and the name of
+	an ``except ... as e'' even while it was, because the clause runs in a block
+	with an argument."
+
+	block @env0:isNil ifTrue: [^ aDict].
+	(self ___capturedSlots___: self ___localNameFilter___) @env0:do: [:each | | nm v |
+		nm := each @env0:at: 3.
+		v := (each @env0:at: 1) @env0:at: (each @env0:at: 2).
+		(v @env0:notNil @env0:and: [(aDict @env0:includesKey: nm) @env0:not])
+			ifTrue: [aDict @env0:at: nm put: v]].
+	"The free variables, as for an unstarted body (___unstartedLocals___)."
+	self ___freeVariablesDo___: [:nm :cell | | v |
+		v := cell @env0:___readOrMarker___.
+		(v @env0:== PyCell @env0:___emptyMarker___ @env0:or: [aDict @env0:includesKey: nm])
+			ifFalse: [aDict @env0:at: nm put: v]].
+	^ aDict
+
+]
+
 { #category : 'Grail-Private' }
 PyGeneratorBase >> ___adoptFunction___: aFunction [
 	"Record aFunction, the block whose call made this generator (see
@@ -107,6 +134,14 @@ PyGeneratorBase >> ___adoptFunction___: aFunction [
 	n @env0:isNil ifFalse: [self @env0:dynamicInstVarAt: #'__name__' put: n].
 	q := attrs @env0:slotAt: aFunction attr: '__qualname__'.
 	q @env0:isNil ifFalse: [self @env0:dynamicInstVarAt: #'__qualname__' put: q]
+
+]
+
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___bodyMethod___ [
+	"The compiled method of the body block, or nil once the body has finished."
+
+	^ block @env0:isNil ifTrue: [nil] ifFalse: [block @env0:method]
 
 ]
 
@@ -162,6 +197,31 @@ PyGeneratorBase >> ___capturedArgsOf___: aMethod [
 	^ ((1 @env0:to: aMethod @env0:numArgs)
 		@env0:select: [:k | used @env0:includes: (names @env0:at: k) @env0:asString])
 			@env0:collect: [:k | names @env0:at: k]
+
+]
+
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___capturedSlots___: allowed [
+	"{ context . slot . f_locals name } for each variable the body block closed
+	over, innermost context first, kept to the names in ``allowed'', or all of
+	them when it is nil.  ___unstartedSlots___ says how they are found."
+
+	| vc meth home m out |
+	vc := block @env0:staticLink.
+	meth := block @env0:method.
+	home := meth @env0:homeMethod.
+	out := OrderedCollection @env0:new.
+	m := self ___enclosingMethodOf___: meth in: home.
+	[m @env0:notNil @env0:and: [vc @env0:notNil]] whileTrue: [
+		(self ___ownsContext___: m) ifTrue: [
+			(self ___slotNamesOf___: vc from: m) @env0:doWithIndex: [:nm :i |
+				(nm @env0:notNil @env0:and: [allowed @env0:isNil @env0:or: [allowed @env0:includes: nm]])
+					ifTrue: [out @env0:add: { vc . i . nm }]].
+			vc := vc @env0:parent].
+		(m @env0:isMethodForBlock @env0:not @env0:or: [m @env0:numArgs @env0:> 0])
+			ifTrue: [^ out].
+		m := self ___enclosingMethodOf___: m in: home].
+	^ out
 
 ]
 
@@ -828,6 +888,26 @@ PyGeneratorBase >> ___isRealIterator___: anObject [
 ]
 
 { #category : 'Grail-Private' }
+PyGeneratorBase >> ___localNameFilter___ [
+	"The names of the body's own variables: co_varnames and co_cellvars, or
+	``.0'' for a body with no code object, as in ___unstartedNameFilter___."
+
+	| code out |
+	codeThunk @env0:isNil ifTrue: [^ #('.0')].
+	code := [self ___codeObjectOrSignal___: 'gi_code']
+		@env0:on: Error do: [:ex | ex @env0:return: nil].
+	out := Set @env0:new.
+	code @env0:isNil ifTrue: [^ out].
+	#(#'___varnames___' #'___cellvars___') @env0:do: [:each |
+		([code @env0:dynamicInstVarAt: each]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil])
+				@env0:ifNotNil: [:names |
+					names @env0:do: [:nm | out @env0:add: nm @env0:asString]]].
+	^ out
+
+]
+
+{ #category : 'Grail-Private' }
 PyGeneratorBase >> ___methodCode___ [
 	"The __code__ of the def that made this generator when that def is
 	compiled to a METHOD -- at module level, in a class body, a classmethod or
@@ -1202,6 +1282,28 @@ PyGeneratorBase >> ___refuseReadOnlyAttr___: aName [
 ]
 
 { #category : 'Grail-Private' }
+PyGeneratorBase >> ___replaceEscaped___: ex message: msg [
+	"PEP 479's replacement: raise RuntimeError(msg) from ex, where ex is the
+	StopIteration (or StopAsyncIteration) that left the body.
+
+	ex goes no further, so no except clause will give it a traceback, and as
+	the RuntimeError's __cause__ it had none (#3649).  It gets here what
+	unwinding the body gave it in CPython, the frames from the raise out to the
+	body's own, from the capture _forkBody kept: as if the body caught it."
+
+	| err |
+	[ex @env0:___pushCatchingFrame___: (self ___codeObjectOrSignal___: 'gi_code') pos: nil]
+		@env0:on: AbstractException do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil].
+	err := RuntimeError ___new___.
+	err ___args___: { msg }.
+	err ___setCause___: ex context: ex.
+	^ err ___signal___: msg
+
+]
+
+{ #category : 'Grail-Private' }
 PyGeneratorBase >> ___resignalable___: ex [
 	"``ex'' if it can be signaled again, else a clean copy of it.
 
@@ -1441,6 +1543,13 @@ PyGeneratorBase >> ___setSuspendedLocal___: aName to: aValue [
 											ifTrue: [(detail @env0:at: 3) @env0:_primitiveAt: (detail @env0:at: 4) put: aValue]
 											ifFalse: [(detail @env0:at: 3) @env0:at: (detail @env0:at: 4) put: aValue].
 										^ true]]]]].
+	"A variable none of the parked levels mentions (___addCapturedLocalsTo___:)."
+	(self ___capturedSlots___: self ___localNameFilter___) @env0:do: [:each | | vc |
+		(each @env0:at: 3) @env0:= aName @env0:asString ifTrue: [
+			vc := each @env0:at: 1.
+			vc @env0:_primitiveAt: (each @env0:at: 2) @env0:+ vc @env0:class @env0:instSize
+				put: aValue.
+			^ true]].
 	^ false
 
 ]
@@ -1494,7 +1603,7 @@ PyGeneratorBase >> ___signalEscapedException___ [
 	no exception escaped.  Nor does a StopIteration that the body CATCHES, or the
 	one ``yield from'' consumes to end a delegation -- neither escapes the body."
 
-	| ex err msg |
+	| ex |
 	"UNWRAP FIRST.  What escaped may be a CARRIER -- the throwaway
 	___signalCarrying___: raises when the payload cannot be signalled directly,
 	which is exactly the case here: gen.throw(value) is normally called while
@@ -1516,12 +1625,15 @@ PyGeneratorBase >> ___signalEscapedException___ [
 	implementation detail of how carriers pick their class."
 	ex := BaseException @env0:___payloadOf___: escapedException.
 	escapedException := nil.
+	"The body's capture is in the stash (_forkBody), and the raise below has to
+	make one of THIS process.  Clear it once more: the body unwound after the
+	stash, and any carrier it handled on the way handed its own copy back
+	(___payloadOf___:).  Then the consumer's frames were never captured, and the
+	traceback had the body's twice (#3657)."
+	(ex @env0:isKindOf: BaseException) ifTrue: [ex @env0:_gsStack: nil].
 	(ex @env0:isKindOf: StopIteration) ifFalse: [^ self ___raiseThrown___: ex].
-	msg := self ___pyKindWords___ @env0:, ' raised StopIteration'.
-	err := RuntimeError ___new___.
-	err ___args___: { msg }.
-	err ___setCause___: ex context: ex.
-	^ err ___signal___: msg
+	^ self ___replaceEscaped___: ex
+		message: self ___pyKindWords___ @env0:, ' raised StopIteration'
 
 ]
 
@@ -1866,24 +1978,8 @@ PyGeneratorBase >> ___unstartedSlots___ [
 	copied into one without a name.  ___unstartedLocals___ takes them from the
 	function's cells instead (___freeVariablesDo___:)."
 
-	| vc meth home m allowed out |
 	(started == true @env0:or: [block @env0:isNil]) ifTrue: [^ nil].
-	vc := block @env0:staticLink.
-	meth := block @env0:method.
-	home := meth @env0:homeMethod.
-	allowed := self ___unstartedNameFilter___.
-	out := OrderedCollection @env0:new.
-	m := self ___enclosingMethodOf___: meth in: home.
-	[m @env0:notNil @env0:and: [vc @env0:notNil]] whileTrue: [
-		(self ___ownsContext___: m) ifTrue: [
-			(self ___slotNamesOf___: vc from: m) @env0:doWithIndex: [:nm :i |
-				(nm @env0:notNil @env0:and: [allowed @env0:isNil @env0:or: [allowed @env0:includes: nm]])
-					ifTrue: [out @env0:add: { vc . i . nm }]].
-			vc := vc @env0:parent].
-		(m @env0:isMethodForBlock @env0:not @env0:or: [m @env0:numArgs @env0:> 0])
-			ifTrue: [^ out].
-		m := self ___enclosingMethodOf___: m in: home].
-	^ out
+	^ self ___capturedSlots___: self ___unstartedNameFilter___
 
 ]
 

@@ -10990,45 +10990,61 @@ extern "C" PyObject *PyUnicode_FromObject(PyObject *obj) {
     return NULL;
 }
 
+extern "C" PyObject *PySequence_Fast(PyObject *o, const char *m);
+
+/* The bytes of a join.  Each item is copied in before the next is read,
+   because reading an item can free the buffer the one before it lent.  Lengths
+   are kept, never measured: a str or bytes may hold null characters. */
+typedef struct { char *data; size_t size, cap; } JoinBuffer;
+
+static int join_add(JoinBuffer *b, const char *data, size_t size) {
+    if (b->data == NULL || size > b->cap - b->size) {
+        size_t cap = b->cap ? b->cap : 256;
+        while (size > cap - b->size) cap *= 2;
+        char *grown = (char *)realloc(b->data, cap);
+        if (grown == NULL) { PyErr_NoMemory(); return -1; }
+        b->data = grown;
+        b->cap = cap;
+    }
+    if (size > 0) memcpy(b->data + b->size, data, size);
+    b->size += size;
+    return 0;
+}
+
+/* Add item i's UTF-8.  0, or -1 with TypeError set if it is not a str. */
+static int join_add_str(JoinBuffer *b, PyObject *item, Py_ssize_t i) {
+    if (item == NULL || !PyUnicode_Check(item)) {
+        PyErr_Format(PyExc_TypeError,
+                     "sequence item %zd: expected str instance, %.80s found",
+                     i, item ? Py_TYPE(item)->tp_name : "NULL");
+        return -1;
+    }
+    Py_ssize_t size = 0;
+    const char *data = PyUnicode_AsUTF8AndSize(item, &size);
+    if (data == NULL) return -1;
+    return join_add(b, data, (size_t)size);
+}
+
+/* A borrowed item of the list or tuple PySequence_Fast answers. */
+static PyObject *join_item(PyObject *fast, Py_ssize_t i) {
+    return PyTuple_Check(fast) ? PyTuple_GetItem(fast, i) : PyList_GetItem(fast, i);
+}
+
 PyObject *PyUnicode_Join(PyObject *separator, PyObject *seq) {
     if (!separator || !seq) return NULL;
-    Py_ssize_t len = PyList_Size(seq);
-    if (len == 0) return PyUnicode_FromString("");
-
-    const char *sep = PyUnicode_AsUTF8(separator);
-    if (!sep) return NULL;
-    size_t sep_len = strlen(sep);
-
-    size_t bufsize = 256;
-    char *buf = (char *)malloc(bufsize);
-    if (!buf) { PyErr_NoMemory(); return NULL; }
-    size_t pos = 0;
-
-    for (Py_ssize_t i = 0; i < len; i++) {
-        if (i > 0) {
-            while (pos + sep_len >= bufsize) {
-                bufsize *= 2;
-                buf = (char *)realloc(buf, bufsize);
-                if (!buf) { PyErr_NoMemory(); return NULL; }
-            }
-            memcpy(buf + pos, sep, sep_len);
-            pos += sep_len;
-        }
-        PyObject *item = PyList_GetItem(seq, i);
-        const char *s = PyUnicode_AsUTF8(item);
-        if (!s) { free(buf); return NULL; }
-        size_t slen = strlen(s);
-        while (pos + slen >= bufsize) {
-            bufsize *= 2;
-            buf = (char *)realloc(buf, bufsize);
-            if (!buf) { PyErr_NoMemory(); return NULL; }
-        }
-        memcpy(buf + pos, s, slen);
-        pos += slen;
+    PyObject *fast = PySequence_Fast(seq, "can only join an iterable");
+    if (fast == NULL) return NULL;
+    Py_ssize_t len = PySequence_Size(fast);
+    JoinBuffer b = { NULL, 0, 0 };
+    PyObject *result = NULL;
+    int ok = len >= 0;
+    for (Py_ssize_t i = 0; ok && i < len; i++) {
+        ok = (i == 0 || join_add_str(&b, separator, i) == 0)
+            && join_add_str(&b, join_item(fast, i), i) == 0;
     }
-    buf[pos] = '\0';
-    PyObject *result = PyUnicode_FromString(buf);
-    free(buf);
+    if (ok) result = PyUnicode_FromStringAndSize(b.data ? b.data : "", (Py_ssize_t)b.size);
+    free(b.data);
+    Py_DECREF(fast);
     return result;
 }
 
@@ -11037,39 +11053,15 @@ PyObject *_PyUnicode_JoinArray(PyObject *separator, PyObject *const *items,
     if (seqlen == 0) return PyUnicode_FromString("");
     if (seqlen == 1) return Py_NewRef(items[0]);
 
-    const char *sep = PyUnicode_AsUTF8(separator);
-    if (!sep) return NULL;
-    size_t sep_len = strlen(sep);
-
-    size_t bufsize = 256;
-    char *buf = (char *)malloc(bufsize);
-    if (!buf) { PyErr_NoMemory(); return NULL; }
-    size_t pos = 0;
-
-    for (Py_ssize_t i = 0; i < seqlen; i++) {
-        if (i > 0 && sep_len > 0) {
-            while (pos + sep_len >= bufsize) {
-                bufsize *= 2;
-                buf = (char *)realloc(buf, bufsize);
-                if (!buf) { PyErr_NoMemory(); return NULL; }
-            }
-            memcpy(buf + pos, sep, sep_len);
-            pos += sep_len;
-        }
-        const char *s = PyUnicode_AsUTF8(items[i]);
-        if (!s) { free(buf); return NULL; }
-        size_t slen = strlen(s);
-        while (pos + slen >= bufsize) {
-            bufsize *= 2;
-            buf = (char *)realloc(buf, bufsize);
-            if (!buf) { PyErr_NoMemory(); return NULL; }
-        }
-        memcpy(buf + pos, s, slen);
-        pos += slen;
+    JoinBuffer b = { NULL, 0, 0 };
+    PyObject *result = NULL;
+    int ok = 1;
+    for (Py_ssize_t i = 0; ok && i < seqlen; i++) {
+        ok = (i == 0 || join_add_str(&b, separator, i) == 0)
+            && join_add_str(&b, items[i], i) == 0;
     }
-    buf[pos] = '\0';
-    PyObject *result = PyUnicode_FromString(buf);
-    free(buf);
+    if (ok) result = PyUnicode_FromStringAndSize(b.data ? b.data : "", (Py_ssize_t)b.size);
+    free(b.data);
     return result;
 }
 
@@ -11111,37 +11103,36 @@ PyObject *PyBytes_FromObject(PyObject *obj) {
     return NULL;
 }
 
+/* Add item i's bytes.  0, or -1 with TypeError set if it is not bytes-like. */
+static int join_add_bytes(JoinBuffer *b, PyObject *item, Py_ssize_t i) {
+    Py_buffer view;
+    if (item == NULL || PyObject_GetBuffer(item, &view, PyBUF_SIMPLE) != 0) {
+        PyErr_Clear();
+        PyErr_Format(PyExc_TypeError,
+                     "sequence item %zd: expected a bytes-like object, %.80s found",
+                     i, item ? Py_TYPE(item)->tp_name : "NULL");
+        return -1;
+    }
+    int rc = join_add(b, (const char *)view.buf, (size_t)view.len);
+    PyBuffer_Release(&view);
+    return rc;
+}
+
 PyObject *PyBytes_Join(PyObject *sep, PyObject *iterable) {
-    Py_ssize_t len = PyList_Size(iterable);
-    if (len == 0) return PyBytes_FromStringAndSize("", 0);
-
-    char *sep_data = PyBytes_AsString(sep);
-    Py_ssize_t sep_len = PyBytes_Size(sep);
-
-    Py_ssize_t total = 0;
-    for (Py_ssize_t i = 0; i < len; i++) {
-        if (i > 0) total += sep_len;
-        total += PyBytes_Size(PyList_GetItem(iterable, i));
+    if (!sep || !iterable) return NULL;
+    PyObject *fast = PySequence_Fast(iterable, "can only join an iterable");
+    if (fast == NULL) return NULL;
+    Py_ssize_t len = PySequence_Size(fast);
+    JoinBuffer b = { NULL, 0, 0 };
+    PyObject *result = NULL;
+    int ok = len >= 0;
+    for (Py_ssize_t i = 0; ok && i < len; i++) {
+        ok = (i == 0 || join_add_bytes(&b, sep, i) == 0)
+            && join_add_bytes(&b, join_item(fast, i), i) == 0;
     }
-
-    char *buf = (char *)malloc(total);
-    if (!buf) { PyErr_NoMemory(); return NULL; }
-
-    Py_ssize_t pos = 0;
-    for (Py_ssize_t i = 0; i < len; i++) {
-        if (i > 0 && sep_len > 0) {
-            memcpy(buf + pos, sep_data, sep_len);
-            pos += sep_len;
-        }
-        PyObject *item = PyList_GetItem(iterable, i);
-        char *data = PyBytes_AsString(item);
-        Py_ssize_t sz = PyBytes_Size(item);
-        memcpy(buf + pos, data, sz);
-        pos += sz;
-    }
-
-    PyObject *result = PyBytes_FromStringAndSize(buf, total);
-    free(buf);
+    if (ok) result = PyBytes_FromStringAndSize(b.data ? b.data : "", (Py_ssize_t)b.size);
+    free(b.data);
+    Py_DECREF(fast);
     return result;
 }
 

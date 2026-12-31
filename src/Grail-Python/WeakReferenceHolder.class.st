@@ -22,9 +22,22 @@ WeakReferenceHolder >> _ephemeronFired [
 
 	dead == true ifTrue: [^self].
 	dead := true.
-	callback ifNotNil: [callback value: self].
+	ephemeron := nil.
+	callback == nil ifTrue: [^ self].
+	"gc.collect() has the records of the session's classes put aside: the
+	callback, which is Python, waits for them (ClassRecordEphemeron)."
+	(ClassRecordEphemeron _deferCallbackOf: self) ifFalse: [self _runCallback]
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+WeakReferenceHolder >> _runCallback [
+	"Run the callback, once, and release it."
+
+	| block |
+	block := callback.
 	callback := nil.
-	ephemeron := nil
+	block == nil ifFalse: [block value: self]
 
 ]
 

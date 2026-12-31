@@ -13010,9 +13010,13 @@ importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedIn
 	and on the parent in place of committedInstance, as the body did.  For
 	decimal that is the body's own ``import _pydecimal'' and
 	``sys.modules[__name__] = _pydecimal''; whatever else it did to _pydecimal
-	is in the committed _pydecimal it binds."
+	is in the committed _pydecimal it binds.
+
+	os.py's body puts os.path in sys.modules, and posixpath and genericpath by
+	importing them (#3388); its warm bind does so here."
 
 	| target replacement |
+	moduleName asString = 'os' ifTrue: [os @env1:instance @env1:___registerPathModule___].
 	target := self ___canonicalModuleRedirects___ ifNotNil: [:reg |
 		reg at: moduleName asString otherwise: nil].
 	target isNil ifTrue: [^ committedInstance].
@@ -17550,11 +17554,10 @@ importlib class >> ___subclassRegistry___ [
 	reason.
 
 	Session-local, matching ___miRegistry___ and ___mroOverrideRegistry___ -- see
-	the note on the former about why a committed classInstVar was wrong.  The
-	cost is that this holds a strong reference to every class created in the
-	session, where CPython's list is weak: a test that builds throwaway classes
-	in a loop keeps them all alive until logout.  That is the same tradeoff the
-	other two registries already make, and a session is one test module long."
+	the note on the former about why a committed classInstVar was wrong.  This
+	holds a strong reference to every class created in the session, where
+	CPython's list is weak; gc.collect() takes the classes nothing else refers
+	to out of all three (ClassRecordEphemeron, #3308)."
 
 	| reg |
 	reg := SessionTemps current at: #GrailSubclassRegistry otherwise: nil.

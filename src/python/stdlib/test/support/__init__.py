@@ -57,6 +57,9 @@ _1G = 1024 * _1M
 _2G = 2 * _1G
 _4G = 4 * _1G
 MAX_Py_ssize_t = sys.maxsize
+max_memuse = 0           # Disable bigmem tests (they will still be run with
+                         # small sizes, to make sure they work.)
+real_max_memuse = 0
 
 # Timeouts (seconds) used by tests that would otherwise block forever.
 # The timeout is long enough to prevent test failure: it takes into account
@@ -190,12 +193,72 @@ def requires_zstd(reason='requires zstd'):
     return unittest.skipUnless(zstd, reason)
 
 
+# Upstream's, without the /proc memory watchdog that a run with a -M limit
+# starts: Grail's runner has no -M, so real_max_memuse is always 0.
+def bigmemtest(size, memuse, dry_run=True):
+    """Decorator for bigmem tests.
+
+    'size' is a requested size for the test (in arbitrary, test-interpreted
+    units.) 'memuse' is the number of bytes per unit for the test, or a good
+    estimate of it. For example, a test that needs two byte buffers, of 4 GiB
+    each, could be decorated with @bigmemtest(size=_4G, memuse=2).
+
+    The 'size' argument is normally passed to the decorated test method as an
+    extra argument. If 'dry_run' is true, the value passed to the test method
+    may be less than the requested value. If 'dry_run' is false, it means the
+    test doesn't support dummy runs when -M is not specified.
+    """
+    def decorator(f):
+        @functools.wraps(f)
+        def wrapper(self):
+            size = wrapper.size
+            memuse = wrapper.memuse
+            if not real_max_memuse:
+                maxsize = 5147
+            else:
+                maxsize = size
+
+            if ((real_max_memuse or not dry_run)
+                and real_max_memuse < maxsize * memuse):
+                raise unittest.SkipTest(
+                    "not enough memory: %.1fG minimum needed"
+                    % (size * memuse / (1024 ** 3)))
+
+            if real_max_memuse and verbose:
+                print()
+                print(" ... expected peak memory use: {peak:.1f}G"
+                      .format(peak=size * memuse / (1024 ** 3)))
+
+            return f(self, maxsize)
+
+        wrapper.size = size
+        wrapper.memuse = memuse
+        return wrapper
+    return decorator
+
+
+# Upstream's, verbatim.
+def bigaddrspacetest(f):
+    """Decorator for tests that fill the address space."""
+    @functools.wraps(f)
+    def wrapper(self):
+        if max_memuse < MAX_Py_ssize_t:
+            if MAX_Py_ssize_t >= 2**63 - 1 and max_memuse >= 2**31:
+                raise unittest.SkipTest(
+                    "not enough memory: try a 32-bit build instead")
+            else:
+                raise unittest.SkipTest(
+                    "not enough memory: %.1fG minimum needed"
+                    % (MAX_Py_ssize_t / (1024 ** 3)))
+        else:
+            return f(self)
+    return wrapper
+
+
 requires_IEEE_754 = _PassthroughDecorator()
 requires_docstrings = _PassthroughDecorator()
 requires_resource = _PassthroughDecorator()
 requires_mac_ver = _PassthroughDecorator()
-bigmemtest = _PassthroughDecorator()
-bigaddrspacetest = _PassthroughDecorator()
 thread_unsafe = _PassthroughDecorator()
 skip_if_sanitizer = _PassthroughDecorator()
 skip_if_unlimited_stack_size = _PassthroughDecorator()
