@@ -14,7 +14,8 @@ Class {
 		'type_params',
 		'isGeneratorCache',
 		'deletedNamesCache',
-		'isAsyncFlag'
+		'isAsyncFlag',
+		'nonlocalNamesCache'
 	],
 	#category : 'Grail-Parser'
 }
@@ -3809,7 +3810,12 @@ FunctionDefAst >> ___irIneligibilityReason___ [
 	"Module-level defs only: compiled onto moduleClassBeingCompiled, not a
 	Python class's metaclass (classBeingCompiled), so private-name mangling is a
 	no-op and moduleMethodSelector matches the pre-registered arity stub."
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #notModuleLevel].
+	"...or a method of a class a DOIT defines, built while the doit is built
+	through IR (plan P5.4): no module class, and the doit's names are its
+	leaves (PyMethodIRBuilder >> leafFor:)."
+	(CallAst moduleClassBeingCompiled isNil
+		and: [CallAst classBeingCompiled isNil or: [ModuleAst ___irBuildingDoit___ not]])
+			ifTrue: [^ #notModuleLevel].
 	"A class-body method (classBeingCompiled set): the same rules below, plus
 	the method-mode conditions -- see ___irMethodModeReason___ (which also
 	keeps methods on the simple-positional selector for now)."
@@ -4032,7 +4038,9 @@ FunctionDefAst >> ___irMethodBodyCoreOn___: aClass install: installBool [
       fctSource := moduleSrc copyFrom: defBegin to: defEnd .
       fctSource last == Character lf ifFalse:[ fctSource lf ].
       "Maglev's file and line instVars within GsNMethod debugInfo were removed, so append..."
-      fctSource add:'# line '; add: beginLine asString; add: ' file '; add: module path ; lf  .
+      "A DOIT's module has no path: its file is the compile's (plan P5.4)."
+      fctSource add:'# line '; add: beginLine asString; add: ' file ';
+        add: (module path ifNil: [AbstractNode ___sourceFilename___]) asString ; lf  .
       builder sourceString: fctSource fileName: (self ___irFileName___) line: beginLine .
 			builder sourceBase: defBegin. ].
 	"A reassigned parameter cannot be the method argument (Smalltalk args are
@@ -4197,7 +4205,8 @@ FunctionDefAst >> ___irMethodLocalClassMethodReason___ [
 	files it per class in ___irRegenerateOn___:, which is what makes the claim
 	true rather than nearly true."
 
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'method:doitScopeClass'].
+	(CallAst moduleClassBeingCompiled isNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ #'method:doitScopeClass'].
 	(self ___irEnclosingClassIsMethodLocal___
 		or: [self ___irEnclosingClassChainIsStatic___
 		or: [self ___irEnclosingClassChainReachesADef___]]) ifFalse: [^ #'invariant:method-noEnclosingClass'].
@@ -4235,7 +4244,11 @@ FunctionDefAst >> ___irMethodModeReason___ [
 	(self class == InstanceFunctionDefAst
 		or: [self class == ClassFunctionDefAst or: [self class == StaticFunctionDefAst]])
 			ifFalse: [^ #'method:notPlainInstanceMethod'].
-	ModuleAst compilingDoitScope notNil ifTrue: [^ #'method:doit'].
+	"A method of a class a DOIT defines is built through IR while the doit is
+	(plan P5.4), its free names the doit's (PyMethodIRBuilder >> leafFor:);
+	one compiled as text, in a doit that fell back, stays text."
+	(ModuleAst compilingDoitScope notNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ #'method:doit'].
 	CallAst classDefIsModuleScope == true ifFalse: [
 		"A METHOD-LOCAL class's methods are built too (cut 79); every OTHER
 		non-module-scope class still refuses -- see
@@ -9935,13 +9948,18 @@ FunctionDefAst >> nonlocalDeclaredNamesInSubtree [
 	unrelated local of the same name also counts.  The cost is one needless
 	temp copy; a miss is a module that will not compile.
 
-	Not memoised -- asked once per def while its source is generated, where the
-	del walk is asked once per name READ."
+	MEMOISED, as deletedNamesInSubtree is.  The text asks it once per def
+	while the def's source is generated, but the IR asks it once per name READ
+	(___irSelfReboundName___, through ___rebindsParameterNamed___:), and the
+	walk builds a fresh ``allInstVarNames'' Array per node: a doit defining a
+	20-method class spent more than half its time here (plan P5.4).  Safe to
+	cache for deletedNamesInSubtree's reason: the body is fully parsed before
+	codegen runs and no caller rewrites it."
 
-	| names |
-	names := IdentitySet new.
-	self collectNonlocalNamesFrom: body into: names.
-	^ names
+	nonlocalNamesCache isNil ifTrue: [
+		nonlocalNamesCache := IdentitySet new.
+		self collectNonlocalNamesFrom: body into: nonlocalNamesCache].
+	^ nonlocalNamesCache
 
 ]
 

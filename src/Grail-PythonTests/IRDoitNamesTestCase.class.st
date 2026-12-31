@@ -113,9 +113,10 @@ res = (missing, g(), h())
 IRDoitNamesTestCase >> testADoitRunsThroughIRAndIsCounted [
 	"On the IR doit path (plan P5.2; forced here, so the test runs on either
 	arm) a doit that builds runs the IR method and nothing else: ___irStats___
-	counts it ``built'', the census ``ir:doit:built'' and no ``tx:doit''.  One
-	that is refused -- a class statement, plan P5.4's -- runs as text, whole:
-	``text'' and ``text:class:doit'', and the text's own census rows."
+	counts it ``built'', the census ``ir:doit:built'' and no ``tx:doit'' -- a
+	class statement too, since plan P5.4.  One that is refused -- a
+	``globals()'' call, plan P5.5's -- runs as text, whole: ``text'' and
+	``text:<why>'', and the text's own census rows."
 
 	| g counts doits |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
@@ -125,17 +126,18 @@ IRDoitNamesTestCase >> testADoitRunsThroughIRAndIsCounted [
 	importlib ___irCensusOn: true.
 	ModuleAst ___irDoitsForce: true.
 	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'x = 1'. g } kw: nil.
-	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'class C: pass'. g } kw: nil]
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'class C: pass'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'y = globals()'. g } kw: nil]
 		ensure: [
 			ModuleAst ___irDoitsForce: nil.
 			importlib ___irCensusOn: false].
 	doits := importlib ___irStats___ at: #doit.
-	self assert: (doits at: 'built' otherwise: 0) equals: 1.
+	self assert: (doits at: 'built' otherwise: 0) equals: 2.
 	self assert: (doits at: 'text' otherwise: 0) equals: 1.
-	self assert: (doits at: 'text:class:doit' otherwise: 0) equals: 1.
+	self assert: (doits at: 'text:CallAst:frameSensitive-globals' otherwise: 0) equals: 1.
 	counts := importlib ___irCensus___ at: #counts.
-	self assert: (counts at: #'ir:doit:built' otherwise: 0) equals: 1.
-	self assert: (counts at: #'ir:doit:refused:class:doit' otherwise: 0) equals: 1.
+	self assert: (counts at: #'ir:doit:built' otherwise: 0) equals: 2.
+	self assert: (counts at: #'ir:doit:refused:CallAst:frameSensitive-globals' otherwise: 0) equals: 1.
 	self assert: (counts at: #'tx:doit' otherwise: 0) equals: 1.
 	self assert: (self ___reprOf___: 'x' in: g) equals: '1'
 
@@ -420,9 +422,10 @@ res = (y, seeded * 2, self + 1, _ * 2, f(5), m(1), [i * k for i in range(3)])
 IRDoitNamesTestCase >> testTheCensusProbeBuildsADoitAndRunsTheText [
 	"With the census on and doits on the TEXT path (the text arm, or forced
 	as here so the test runs on either), a doit is built through IR as well as
-	text and the text runs: ``ir:doit:built'' for one that builds,
-	``ir:doit:refused:<why>'' for one that does not (a class statement is plan
-	P5.4's), and ``tx:doit'' for each text compile."
+	text and the text runs: ``ir:doit:built'' for one that builds -- a class
+	statement too, since plan P5.4 -- ``ir:doit:refused:<why>'' for one that
+	does not (a ``globals()'' call is plan P5.5's), and ``tx:doit'' for each
+	text compile."
 
 	| g counts |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
@@ -431,14 +434,15 @@ IRDoitNamesTestCase >> testTheCensusProbeBuildsADoitAndRunsTheText [
 	importlib ___irCensusOn: true.
 	ModuleAst ___irDoitsForce: false.
 	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'x = 1'. g } kw: nil.
-	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'class C: pass'. g } kw: nil]
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'class C: pass'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'y = globals()'. g } kw: nil]
 		ensure: [
 			ModuleAst ___irDoitsForce: nil.
 			importlib ___irCensusOn: false].
 	counts := importlib ___irCensus___ at: #counts.
-	self assert: (counts at: #'ir:doit:built' otherwise: 0) equals: 1.
-	self assert: (counts at: #'ir:doit:refused:class:doit' otherwise: 0) equals: 1.
-	self assert: (counts at: #'tx:doit' otherwise: 0) equals: 2.
+	self assert: (counts at: #'ir:doit:built' otherwise: 0) equals: 2.
+	self assert: (counts at: #'ir:doit:refused:CallAst:frameSensitive-globals' otherwise: 0) equals: 1.
+	self assert: (counts at: #'tx:doit' otherwise: 0) equals: 3.
 	self assert: (self ___reprOf___: 'x' in: g) equals: '1'
 
 ]

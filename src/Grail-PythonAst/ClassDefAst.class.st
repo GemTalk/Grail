@@ -425,7 +425,12 @@ ClassDefAst >> ___buildsIntoBlockTemp___ [
 	bound to the enclosing def's local too, not to the class (#2430), so it
 	is the first shape again."
 
+	"A DOIT's class built through IR (plan P5.4) always: its helper answers
+	the class from that temp (___stBindName___), and the statement binds it,
+	in the doit's scope or, for a name declared ``global'', its globals."
+
 	| node |
+	(ModuleAst ___irBuildingDoit___ and: [self ___isDoitScopeClassDef___]) ifTrue: [^ true].
 	self ___bindsClassNameToModule___ ifTrue: [^ false].
 	node := parent.
 	[node notNil] whileTrue: [
@@ -2258,6 +2263,28 @@ ClassDefAst >> ___emitClassBodyDeclaredClass___: aClassDef on: e [
 
 ]
 
+{ #category : 'Grail-Class Body' }
+ClassDefAst >> ___emitClassBodyDeclaredDef___: aDef on: e [
+	"A def of a name this body declared ``global'' or ``nonlocal'' (#2430), at
+	the top of the body (___emitClassBodyValueBinding___:on:) or in a branch
+	of a class-body ``if'' (emitClassBodyIfDef:on:): it goes out through its
+	own emitter, outside the class-body runtime class, as a def nested in a
+	function does, and binds the module (or a doit's globals) or the enclosing
+	function's local -- never the class.  A def in a branch was built as a
+	value and stored on the class instead, on IR, so ``global h; if 1: def
+	h(): ...'' left h unbound (exec_global_bindings.py's class body)."
+
+	| saved |
+	saved := CallAst classBodyValueDefNode.
+	CallAst classBodyValueDefNode: aDef.
+	[e statementNode: aDef]
+		ensure: [CallAst classBodyValueDefNode: saved].
+	(self ___classBodyDeclaresNonlocal___: aDef name asSymbol) ifTrue: [
+		self ___emitCarriedNonlocalWriteBackOf___: aDef ___boundTargetNames___ first
+			from: aDef on: e]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last: lastByKey classSide: classSideBool emitter: e [
 	"Emit one class-body method source, aSource = { selector. source.
@@ -2297,6 +2324,30 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 					module: importlib ___irCensusModuleName___ def: name asString count: 1].
 			^ self].
 		(irEntry size >= 3 and: [(irEntry at: 3) == (aSource at: 3)]) ifTrue: [
+			"A def of a class a DOIT defines carries its builder (plan P5.4).
+			Only an IR class build can hold it as a literal: a class written as
+			TEXT inside the doit's build -- in a method whose class body goes to
+			the text transport (___irEmitClassBodyAsTextDo___:) -- compiles its
+			defs from text, as it did before the doit's classes were IR."
+			(irEntry size >= 4 and: [(irEntry at: 4) notNil]) ifTrue: [
+				(e isKindOf: ClassBuildIREmitter) ifFalse: [
+					self ___irNoteTextInstallOf___: aSource key: irKey classSide: classSideBool.
+					^ self
+						emitCompileMethodOn: self ___stVarName___
+						source: (aSource at: 2)
+						category: 'Grail-Class Methods'
+						env: 1
+						classSide: classSideBool
+						emitter: e].
+				self
+					emitIRDoitInstallOn: self ___stVarName___
+					id: (irEntry at: 1)
+					builder: (irEntry at: 4)
+					source: (aSource at: 2)
+					category: 'Grail-Class Methods'
+					classSide: classSideBool
+					emitter: e.
+				^ importlib ___irClassDefIdConsumed___: self name: irKey].
 			(importlib ___irInstallsDirect___: (irEntry at: 1))
 				ifTrue: [
 					self
@@ -2351,13 +2402,8 @@ ClassDefAst >> ___emitClassBodyValueBinding___: stmt on: e [
 	(self ___isClassBodyDeclaredBinding___: stmt) ifFalse: [
 		^ self emitClassBodyIfDef: stmt on: e].
 	nm := stmt name asSymbol.
-	(stmt isKindOf: ClassDefAst)
-		ifTrue: [self ___emitClassBodyDeclaredClass___: stmt on: e]
-		ifFalse: [
-			saved := CallAst classBodyValueDefNode.
-			CallAst classBodyValueDefNode: stmt.
-			[e statementNode: stmt]
-				ensure: [CallAst classBodyValueDefNode: saved]].
+	(stmt isKindOf: ClassDefAst) ifFalse: [^ self ___emitClassBodyDeclaredDef___: stmt on: e].
+	self ___emitClassBodyDeclaredClass___: stmt on: e.
 	(self ___classBodyDeclaresNonlocal___: nm) ifTrue: [
 		self ___emitCarriedNonlocalWriteBackOf___: stmt ___boundTargetNames___ first
 			from: stmt on: e]
@@ -2748,6 +2794,81 @@ ClassDefAst >> ___emitIRClassBodyRuntimeClassOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitIRDoitClassStatementOn___: aBuilder [
+	"A class statement of a DOIT -- at the top of exec'd or eval'd code, or in
+	a compound statement there -- built through IR (plan P5.4).  The module
+	class statement's shape (___emitIRModuleClassStatementOn___:) without its
+	module: the header evaluated here, in the doit's frame, in CPython's
+	__build_class__ order (every decorator, then the bases and keywords); the
+	build in a helper of its own, which is CPython's class-body frame; then the
+	decorators applied here, innermost first; then the binding, in the doit's
+	scope, as the text's ``C := ...'' binds it:
+
+	    C := d1 value: {d2 value: {self ___irClassDef_<n>_C___: {bases. keywords}} value: nil} value: nil
+
+	THE HELPER IS FILED NOWHERE.  The doit is an anonymous method of
+	UndefinedObject, which nothing may be installed on, so the send is
+	recorded and every generation of the doit performs the helper generated
+	for it (PyMethodIRBuilder >> generatedDoitMethod).
+
+	Its body is the method-local helper's walk (___irBuildClassHelper___:
+	carrying:pre:on:), in that helper's emit context, so the class's defs are
+	registered and built NOW, while the doit's names are leaves
+	(PyMethodIRBuilder >> leafFor:), and installed when the class exists
+	(importlib ___irInstallDoitDef:builder:on:or:category:globals:).
+
+	A NAME the doit binds and a decorator that raises leave the binding as it
+	was: it is made last, as CPython's STORE_NAME after __build_class__."
+
+	| preNodes preValues decoValues sel hb call leaf toGlobals needsBuildClass |
+	self isModuleLevelClassDef
+		ifTrue: [aBuilder at: self beginPosition]
+		ifFalse: [aBuilder atNode: self].
+	"A name the doit declares ``global'' binds the exec's globals, past any
+	separate locals, as an assignment to it does (#3793).  Asked before the
+	helper's build walks into the class's own scope, as the method-local
+	class statement asks its routing question."
+	toGlobals := self ___nameStoreRoutesToDoitGlobals___: name asSymbol.
+	preNodes := self ___irHelperPreNodes___.
+	preValues := OrderedCollection new.
+	decoValues := OrderedCollection new.
+	needsBuildClass := self ___builtinsAreOverridden___.
+	self ___irHeaderNodesDo___: [:n | | v |
+		(needsBuildClass and: [(self ___irIsDecoratorNode___: n) not]) ifTrue: [
+			needsBuildClass := false.
+			self ___emitIRRequireBuildClassOn___: aBuilder].
+		v := n ___emitIRValueOn___: aBuilder.
+		(self ___irIsDecoratorNode___: n)
+			ifTrue: [decoValues add: v]
+			ifFalse: [preValues add: v]].
+	needsBuildClass ifTrue: [self ___emitIRRequireBuildClassOn___: aBuilder].
+	sel := self ___irHelperSelector___: #() pre: preNodes notEmpty.
+	hb := self ___irBuildClassHelper___: sel carrying: #() pre: preNodes on: aBuilder.
+	aBuilder ___irNoteClassHelper___: sel source: hb classSide: false.
+	aBuilder at: self beginPosition.
+	call := aBuilder ___irNoteClassHelperSend___:
+		(aBuilder
+			send: sel
+			to: aBuilder selfNode
+			with: (preNodes isEmpty
+				ifTrue: [#()]
+				ifFalse: [{ aBuilder arrayOf: preValues asArray }])
+			env: 1)
+		selector: sel.
+	call := self ___irApplyDecorators___: decoValues to: call on: aBuilder.
+	aBuilder at: self beginPosition.
+	toGlobals ifTrue: [
+		aBuilder add: (self ___emitIRDoitGlobalStoreOf___: name asSymbol from: call on: aBuilder).
+		^ self].
+	leaf := aBuilder leafFor: name asSymbol.
+	leaf isNil ifTrue: [
+		^ Error signal: 'IR doit class ' , name asString , ': its name is no name of the doit'].
+	aBuilder add: (aBuilder assign: leaf from: call).
+	^ self
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 	"A MODULE-LEVEL class statement as a statement of an IR helper of the
 	module body's seam -- at the top of the body (P4.4b), or nested in a
@@ -2917,7 +3038,7 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 	method runs on, and a copy of the method onto another class generates it
 	there the same way (___irGenerateHelper___:for:, recursively)."
 
-	| builder carriedNames preNodes preValues decoValues sel hb args call |
+	| builder carriedNames preNodes preValues decoValues sel hb args call needsBuildClass |
 	builder := e builder.
 	carriedNames := e carried.
 	"The decorators stay here, where they are applied (#2387,
@@ -2926,11 +3047,16 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 	preNodes := self ___irHelperPreNodes___.
 	preValues := OrderedCollection new.
 	decoValues := OrderedCollection new.
+	needsBuildClass := self ___builtinsAreOverridden___.
 	self ___irHeaderNodesDo___: [:n | | v |
+		(needsBuildClass and: [(self ___irIsDecoratorNode___: n) not]) ifTrue: [
+			needsBuildClass := false.
+			self ___emitRequireBuildClassWith___: e].
 		v := e valueOf: [e expressionNode: n].
 		(self ___irIsDecoratorNode___: n)
 			ifTrue: [decoValues add: v]
 			ifFalse: [preValues add: v]].
+	needsBuildClass ifTrue: [self ___emitRequireBuildClassWith___: e].
 	sel := self ___irHelperSelector___: carriedNames pre: preNodes notEmpty.
 	hb := self ___irBuildClassHelper___: sel carrying: carriedNames pre: preNodes
 		on: builder nested: true.
@@ -2949,6 +3075,22 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 	decoValues isEmpty ifFalse: [
 		^ self ___emitIRNestedCallerDecorationOf___: call values: decoValues with: e].
 	e statement: [e assign: self ___stVarName___ from: [e node: call]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitIRRequireBuildClassOn___: aBuilder [
+	"``NameError ___requireBuildClass___'', as the text's class statement
+	writes it under a ``__builtins__'' override (printSmalltalkOn:): CPython's
+	LOAD_BUILD_CLASS, which looks ``__build_class__'' up in the code's
+	builtins and raises when they lack it.  Asked after the decorators and
+	before the bases, as LOAD_BUILD_CLASS stands in CPython's code."
+
+	aBuilder add: (aBuilder
+		send: #'___requireBuildClass___'
+		to: (aBuilder globalNamed: #NameError)
+		with: #()
+		env: 0)
 
 ]
 
@@ -2973,7 +3115,7 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	(___irMethodLocalClassReason___:), so the def is compiled from text,
 	class and all, as on the text arm."
 
-	| sel src carried args routesToModule routesToCell helperReason preNodes preValues decoValues call |
+	| sel src carried args routesToModule routesToCell helperReason preNodes preValues decoValues call needsBuildClass |
 	"A class a class-body loop, ``try'' or ``with'' binds (plan P3.7): built as
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
@@ -2986,6 +3128,10 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	method-local (P3) or the enclosing helper's."
 	self isModuleScopeClassDef
 		ifTrue: [^ self ___emitIRModuleClassStatementOn___: aBuilder].
+	"A class of a DOIT's own scope (plan P5.4): the same shape, with no
+	module to probe or register in."
+	self ___isDoitScopeClassDef___
+		ifTrue: [^ self ___emitIRDoitClassStatementOn___: aBuilder].
 	"ASK THE ROUTING QUESTION FIRST.  ___irBuildClassHelper___:carrying:pre:on:
 	below WALKS THE CLASS BODY, into the class's own scope, and the answer
 	differs on the two sides of that call: eligibility asked it before and got
@@ -2998,13 +3144,15 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	the same reason; the module route wins."
 	routesToCell := routesToModule not
 		and: [self ___nameStoreRoutesToClassCell___: (self ___manglePrivate___: name) asSymbol].
-	carried := self ___irCarriedCaptureNames___: (aBuilder localNameSet).
+	"In a def of a DOIT, the doit's own names are its globals, not captures
+	(PyMethodIRBuilder >> localNameSetPastDoitScope, plan P5.4)."
+	carried := self ___irCarriedCaptureNames___: (aBuilder localNameSetPastDoitScope).
 	"Eligibility refused every class the IR helper cannot build
 	(___irMethodLocalClassReason___:), so a reason HERE means the two drifted
 	apart -- some compile-context state differs between eligibility and this
 	emit.  It raises, which is a counted fallback of the whole def to text
 	(and a SystemError under GRAIL_IR_STRICT), never a silent text build."
-	helperReason := self ___irClassHelperReason___: aBuilder localNameSet.
+	helperReason := self ___irClassHelperReason___: aBuilder localNameSetPastDoitScope.
 	helperReason isNil ifFalse: [
 		Error signal: 'IR class helper for ' , name asString
 			, ' refused at emit after eligibility admitted it: ' , helperReason].
@@ -3017,11 +3165,16 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	preNodes := self ___irHelperPreNodes___.
 	preValues := OrderedCollection new.
 	decoValues := OrderedCollection new.
+	needsBuildClass := self ___builtinsAreOverridden___.
 	self ___irHeaderNodesDo___: [:n | | v |
+		(needsBuildClass and: [(self ___irIsDecoratorNode___: n) not]) ifTrue: [
+			needsBuildClass := false.
+			self ___emitIRRequireBuildClassOn___: aBuilder].
 		v := n ___emitIRValueOn___: aBuilder.
 		(self ___irIsDecoratorNode___: n)
 			ifTrue: [decoValues add: v]
 			ifFalse: [preValues add: v]].
+	needsBuildClass ifTrue: [self ___emitIRRequireBuildClassOn___: aBuilder].
 	preValues := preValues asArray.
 	sel := self ___irHelperSelector___: carried pre: preNodes notEmpty.
 	src := self ___irBuildClassHelper___: sel carrying: carried pre: preNodes on: aBuilder.
@@ -3242,6 +3395,15 @@ ClassDefAst >> ___emitQualnameStoreOn___: e [
 			e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___]
 				with: {[e symbol: '___qualname___'].
 					[e string: (prefix isNil ifTrue: [written] ifFalse: [qualname])]}]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitRequireBuildClassWith___: e [
+	"___emitIRRequireBuildClassOn___: through a class build emitter, for a
+	class nested in a class body whose helper is being built."
+
+	e statement: [e send: #'___requireBuildClass___' env: 0 to: [e var: 'NameError']]
 
 ]
 
@@ -3787,7 +3949,9 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 			"The trailer's first character, where the machinery is stamped
 			(ClassBuildIREmitter >> restAt:)."
 			restOffset := begin + slice size.
-			slice add: '# line '; add: firstLine asString; add: ' file '; add: module path; lf.
+			"A DOIT's module has no path: its file is the compile's (plan P5.4)."
+			slice add: '# line '; add: firstLine asString; add: ' file ';
+				add: (module path ifNil: [AbstractNode ___sourceFilename___]) asString; lf.
 			hb sourceString: slice fileName: (CallAst sourcePath ifNil: ['<grail>']) line: firstLine.
 			hb sourceBase: begin].
 	carriedNames isEmpty ifFalse: [
@@ -4663,13 +4827,14 @@ ClassDefAst >> ___irClassHelperReason___: localNames [
 	invariant failure, not a row: it raises, and the enclosing method falls
 	back to text as for any IR emit error."
 
-	"Built under a class body's runtime statements, or in a doit under
-	replaced builtins: printSmalltalkOn: writes those differently, and neither
-	reaches a method-local helper (measured for P3.7c: a class in a def in a
-	class-body loop, ``try'' or ``if'' is built with no runtime class set, and
-	a doit's defs are not IR)."
+	"Built under a class body's runtime statements: printSmalltalkOn: writes
+	those differently, and they do not reach a method-local helper (measured
+	for P3.7c: a class in a def in a class-body loop, ``try'' or ``if'' is
+	built with no runtime class set).  A class in a doit under replaced
+	builtins is built: its statement asks for ``__build_class__'' as the
+	text's does (___emitIRRequireBuildClassOn___:), and every builtin read in
+	it and its methods takes the slow path the doit's own reads take."
 	CallAst classBodyRuntimeClass notNil ifTrue: [^ #'irHelper:classBodyRuntime'].
-	self ___builtinsAreOverridden___ ifTrue: [^ #'irHelper:builtinsOverridden'].
 	self ___irClassHelperBodyReason___ ifNotNil: [:r | ^ r].
 	self ___irHeaderNodesDo___: [:n |
 		(n ___irEligibleValueLocals___: localNames) ifFalse: [^ #'irHelper:header']].
@@ -4866,6 +5031,81 @@ ClassDefAst >> ___irCollectNonlocalNames___: aNode into: aSet [
 		nameSym == #parent ifFalse: [
 			self ___irCollectNonlocalNames___: (aNode instVarAt: i) into: aSet]].
 	^ self
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irDoitClassFrameCallReason___ [
+	"A call of ``globals'', ``locals'', ``vars'', ``dir'', ``eval'' or
+	``exec'' in the body of a DOIT's class, outside its defs, as the tail of a
+	census row (``class:frameSensitive-<name>''), or nil.  A module class's
+	helper admits them (___irClassBodyValueReason___:bound:), but in a doit
+	the call is the text's (CallAst >> ___irCallShape___ refuses it there), so
+	the helper's build refused it after eligibility had admitted the class,
+	and the doit went to the text as a build that raised.  A def of the body
+	is a method, built on its own.
+
+	The parser's mention set for the class scope (``reads'', which takes in
+	every scope nested in it) answers first, so a class that names none of
+	them costs no walk."
+
+	| found reads |
+	body isNil ifTrue: [^ nil].
+	reads := body reads ifNil: [#()].
+	(#('globals' 'locals' 'vars' 'dir' 'eval' 'exec') anySatisfy: [:k |
+		(reads includes: k) or: [reads includes: k asSymbol]]) ifFalse: [^ nil].
+	found := nil.
+	body ___descendantsDo___: [:n |
+		(found isNil
+			and: [(n isKindOf: CallAst)
+			and: [(n function isKindOf: NameAst)
+			and: [#(#globals #locals #vars #dir #eval #exec) includes: n function id asSymbol]]])
+				ifTrue: [ | p inDef |
+					inDef := false.
+					p := n parent.
+					[p notNil and: [p ~~ self and: [inDef not]]] whileTrue: [
+						(p isKindOf: FunctionDefAst) ifTrue: [inDef := true].
+						p := p parent].
+					inDef ifFalse: [found := n function id asString]]].
+	^ found isNil
+		ifTrue: [nil]
+		ifFalse: [('class:frameSensitive-' , found) asSymbol]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irDoitClassReason___ [
+	"Why this class statement of a DOIT -- at the top of exec'd or eval'd
+	code, or in a compound statement there -- cannot be built through IR, as
+	the tail of a census row (``class:<why>''), or nil when it can (plan
+	P5.4, ___emitIRDoitClassStatementOn___:).  Its body is a helper's, judged
+	as a method-local class's helper is, with no enclosing locals: every name
+	the body does not bind is the doit's, a leaf of its scope or a name
+	resolved as the doit runs.  The header is the statement's
+	(___irDoitClassStatementReason___:)."
+
+	(type_params isNil or: [type_params isEmpty]) ifFalse: [^ #'class:typeParams'].
+	(self ___irClassHelperReason___: Set new) ifNotNil: [:r | ^ ('class:' , r) asSymbol].
+	^ self ___irDoitClassFrameCallReason___
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irDoitClassStatementReason___: localSet [
+	"Why this class statement at the top of a DOIT cannot be built through IR
+	(plan P5.4), as a census Symbol, or nil when it can: its header -- the
+	decorators, the bases and the keyword values, evaluated in the doit's
+	frame -- judged as a doit statement's values are, with the doit's names as
+	the locals (ModuleAst >> ___irDoitRefusalOf___:locals:), then the class
+	itself (___irDoitClassReason___)."
+
+	(ModuleBodySeam ___irRefusalInClassHeader___: self) ifNotNil: [:r | ^ r].
+	self ___irHeaderNodesDo___: [:n |
+		((n isKindOf: Symbol)
+			or: [(n isKindOf: ConstantAst)
+			or: [n ___irEligibleValueLocals___: localSet]]) ifFalse: [
+				^ ('class:header-' , n class name asString) asSymbol]].
+	^ self ___irDoitClassReason___
 
 ]
 
@@ -5152,8 +5392,18 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 	"An exec / eval doit has no module class and resolves names through its own
 	symbol-list scope; the helper would be a method on a class the doit does
 	not name."
-	ModuleAst compilingDoitScope notNil ifTrue: [^ #'classDef:doit'].
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'classDef:noModule'].
+	"...which a class of the doit's own scope in a compound statement of it is
+	built as, by a helper the doit performs (plan P5.4,
+	___emitIRDoitClassStatementOn___:).  A class in a def of the doit is the
+	method-local class it is in a module, with the doit's names for the
+	module's (PyMethodIRBuilder >> leafFor:), and its helper is performed by
+	the doit too."
+	ModuleAst compilingDoitScope notNil
+		ifTrue: [
+			self ___isDoitScopeClassDef___ ifTrue: [
+				^ self ___irDoitClassStatementReason___: localNames]]
+		ifFalse: [
+			CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'classDef:noModule']].
 	"DECORATORS and class KEYWORDS need no test of their own (cut 82).  Each is
 	an expression the emit evaluates in the ENCLOSING scope -- the text prints
 	them under ``CallAst inDecoratorEmit'', the exact counterpart of the
@@ -5271,12 +5521,14 @@ ClassDefAst >> ___irModuleClassReason___ [
 
 	  * ``typeParams'': a PEP 695 class, which the parser rewrites before it
 	    gets here (P4.4e);
-	  * ``doit'': an exec or eval doit, which has no module class.
+	A class at the top of an exec or eval DOIT, or nested in a compound
+	statement there, has no module class either; it is built through a helper
+	of its own too (plan P5.4, ___irDoitClassReason___).
 
 	The header is judged by the seam beside this (ModuleBodySeam class >>
 	irRefusalOf:)."
 
-	ModuleAst compilingDoitScope notNil ifTrue: [^ #'class:doit'].
+	ModuleAst compilingDoitScope notNil ifTrue: [^ self ___irDoitClassReason___].
 	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'class:noModule'].
 	(type_params isNil or: [type_params isEmpty]) ifFalse: [^ #'class:typeParams'].
 	(self ___irClassHelperReason___: Set new) ifNotNil: [:r | ^ ('class:' , r) asSymbol].
@@ -5979,6 +6231,25 @@ ClassDefAst >> ___isClassBodyUnderscoreStatement___: stmt [
 	^ (self ___classBodyNamesIn___: stmt unbindingOnly: false) anySatisfy: [:n |
 		(NameAst ___isUnderscoreBinding___: n)
 			and: [(self ___classBodyDeclaresElsewhere___: n asSymbol) not]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___isDoitScopeClassDef___ [
+	"Is this class statement one of a DOIT's own -- at the top of the exec'd
+	or eval'd code, or nested in a compound statement there -- rather than in
+	a def, a lambda or a class body?  Asked while a doit is compiled; its name
+	is then a name of the doit's scope."
+
+	| node |
+	ModuleAst compilingDoitScope isNil ifTrue: [^ false].
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: FunctionDefAst)
+			or: [(node isKindOf: LambdaAst) or: [node isKindOf: ClassDefAst]])
+				ifTrue: [^ false].
+		node := node parent].
+	^ true
 
 ]
 
@@ -6836,8 +7107,15 @@ ClassDefAst >> ___stBindName___ [
 	emits, so the class statement assigning the bare ``__P'' named an undefined
 	symbol and the whole method failed to compile (a codegen-gap stub on the
 	text arm).  Asked only outside the class's own emit, where
-	classBeingCompiled names the ENCLOSING class, which is what mangles."
+	classBeingCompiled names the ENCLOSING class, which is what mangles.
 
+	A class of a DOIT's own scope built through IR (plan P5.4) binds a temp of
+	its helper, which answers it to the doit, and the doit binds its name
+	(___emitIRDoitClassStatementOn___:).  That temp is not spelled like the
+	name, which the body reads as the doit's: ``C = 1; class C: x = C''."
+
+	(ModuleAst ___irBuildingDoit___ and: [self ___isDoitScopeClassDef___])
+		ifTrue: [^ '___irDoitClass___'].
 	^ self ___buildsIntoBlockTemp___
 		ifTrue: [NameAst ___transportIdentifierFor___: (self ___manglePrivate___: name) asSymbol]
 		ifFalse: [self ___stVarName___]
@@ -7382,6 +7660,11 @@ ClassDefAst >> emitClassBodyIfDef: aDef on: e [
 	___classBodyValueStoreWrapper___."
 
 	| fname wrapper savedValueDefNode |
+	"A def of a name the body declared ``global'' or ``nonlocal'' binds that
+	name where the declaration sends it, in a branch as at the top of the body
+	(___emitClassBodyDeclaredDef___:on:): not the class."
+	(aDef name notNil and: [self ___classBodyDeclaresElsewhere___: aDef name asSymbol])
+		ifTrue: [^ self ___emitClassBodyDeclaredDef___: aDef on: e].
 	"The name the def BINDS: a private ``def __helper'' binds _K__helper, and
 	its own emit assigns that -- so a temp and a store under the written name
 	left _K__helper undeclared (CompileError 1001, sortedcontainers'
@@ -7744,6 +8027,38 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 				target.
 				check.
 				[e string: categoryString]}]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> emitIRDoitInstallOn: classVarName id: anId builder: aBuilder source: sourceString category: categoryString classSide: classSideBool emitter: e [
+	"The install statement of a def of a class a DOIT defines (plan P5.4):
+	  importlib @env0:___irInstallDoitDef: #'<doit>|n' builder: <the builder>
+	      on: <cls>[ class] or: '<source>' category: '<cat>' globals: ___pyGlobals___
+	-- emitIRInstallOn:'s, with the def's BUILDER as a literal of the doit,
+	which built it (importlib ___irRegisterDef:forClass:name:classSide:), and
+	the doit's globals for the text fallback.  The id and the literal are kept
+	(decision D3): the method carries its ``<doit>|n'' id, and nothing in a
+	later session rebuilds it.  Only the IR emitter writes it: a doit's class
+	registers its defs only while it is built through IR."
+
+	importlib ___irCensusOn___ ifTrue: [
+		| m |
+		m := importlib ___irCensusModuleName___.
+		importlib ___irCensusNote___: #'in:IR+doit'
+			module: m def: name asString count: 1].
+	e statement: [
+		e send: #'___irInstallDoitDef:builder:on:or:category:globals:' env: 0
+			to: [e var: '___importlib___']
+			with: {
+				[e symbol: anId asString].
+				[e node: (e builder obj: aBuilder)].
+				[classSideBool
+					ifTrue: [e send: #class env: 0 to: [e var: classVarName]]
+					ifFalse: [e var: classVarName]].
+				[e string: sourceString].
+				[e string: categoryString].
+				[e var: '___pyGlobals___']}]
 
 ]
 
@@ -8888,8 +9203,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	(ClassDefAst >> ___emitIRModuleClassStatementOn___:).  False on the text
 	arm, whose emit is unchanged by it."
 	callerGuards := e leavesModuleStatementToCaller.
+	"Built as the IR helper of a DOIT's class statement (P5.4,
+	___emitIRDoitClassStatementOn___:): the statement binds the name, in the
+	doit's scope or, declared ``global'', its globals, from what the helper
+	answers -- which must then be the class."
 	bindsModuleHere := self ___bindsClassNameToModule___
-		and: [callerDecorates not and: [callerGuards not]].
+		and: [callerDecorates not and: [callerGuards not
+		and: [(ModuleAst ___irBuildingDoit___ and: [self ___isDoitScopeClassDef___]) not]]].
 	"``nonlocal C; class C: ...'' in a method of a function-local class, or in
 	a def nested in one: the function's C, through the class's setter cell
 	(#2332) -- a bare ``C := ...'' named an undeclared temp.  Asked before this

@@ -39,7 +39,9 @@ Class {
 		'doitScope',
 		'doitLeaves',
 		'doitLabel',
-		'doitCompileList'
+		'doitCompileList',
+		'doitNames',
+		'doitLeafCache'
 	]
 }
 
@@ -199,6 +201,31 @@ PyMethodIRBuilder >> ___definingModuleFor___: aClass [
 	(definingModuleClass isNil
 		or: [aClass == importlib ___irShareStandInClass___]) ifTrue: [^ nil].
 	^ definingModuleClass ___instance___
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> ___doitLeafFor___: aSymbol [
+	"The literal-variable leaf on the doit scope's association for the Python
+	name aSymbol, in a builder made while a doit is built through IR (plan
+	P5.4), or nil -- outside such a build, or for a name the doit's scope does
+	not carry (ModuleAst >> ___irDoitNamesIn___: decides which it does).  One
+	leaf per name per builder, counted as a doit-scope leaf
+	(isDoitScopeLeaf:), so a read of it is guarded as the doit's is."
+
+	| assoc leaf |
+	doitNames isNil ifTrue: [^ nil].
+	doitLeafCache notNil ifTrue: [
+		leaf := doitLeafCache at: aSymbol otherwise: nil.
+		leaf notNil ifTrue: [^ leaf]].
+	assoc := doitNames at: aSymbol otherwise: nil.
+	assoc isNil ifTrue: [^ nil].
+	leaf := GsComVarLeaf new literalVariable: assoc.
+	doitLeafCache isNil ifTrue: [doitLeafCache := IdentityKeyValueDictionary new].
+	doitLeafCache at: aSymbol put: leaf.
+	doitLeaves isNil ifTrue: [doitLeaves := IdentitySet new].
+	doitLeaves add: leaf.
+	^ leaf
 
 ]
 
@@ -408,6 +435,11 @@ PyMethodIRBuilder >> ___irNoteClassHelper___: aSelector source: aString classSid
 	it only onto the class it was built for."
 	classHelpers isNil ifTrue: [classHelpers := OrderedCollection new].
 	classHelpers add: (Array with: aSelector with: aString with: aBoolean).
+	"A DOIT's class statement (plan P5.4), or one nested in its class body:
+	there is no class to file the helper on -- the doit is an anonymous method
+	of UndefinedObject -- so it is only recorded, and every generation
+	performs it (generatedDoitMethod, ___irGenerateFor___:definer:)."
+	self ___performsItsHelpers___ ifTrue: [^ self].
 	deferredInstVars isNil ifTrue: [
 		self ___compileClassHelper___: aSelector source: aString on: targetClass.
 		aBoolean ifTrue: [
@@ -601,6 +633,17 @@ PyMethodIRBuilder >> ___noteInstVarLeaf___: aLeaf named: aSymbol [
 	instVarLeaves isNil ifTrue: [instVarLeaves := OrderedCollection new].
 	instVarLeaves add: aSymbol -> aLeaf.
 	^ aLeaf
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> ___performsItsHelpers___ [
+	"Does this build only PERFORM its class statements' helpers, never file
+	them on a class?  A doit's does (plan P5.4), and so does the helper of a
+	class statement in a doit: both are methods of UndefinedObject, which
+	nothing may be installed on."
+
+	^ self isDoit or: [targetClass == UndefinedObject]
 
 ]
 
@@ -921,6 +964,10 @@ PyMethodIRBuilder >> beDoitOver: aSymbolDictionary label: aString [
 	doitScope := aSymbolDictionary.
 	doitLabel := aString.
 	doitLeaves := IdentitySet new.
+	"The doit's own names are its registered leaves (withDoitScopeNames:do:),
+	not the lazy ones a method or class helper inside it takes (leafFor:)."
+	doitNames := nil.
+	doitLeafCache := nil.
 	^ self
 
 ]
@@ -1528,6 +1575,22 @@ PyMethodIRBuilder >> frameLimitLabel [
 ]
 
 { #category : 'generation' }
+PyMethodIRBuilder >> generatedDoitMethod [
+	"generatedMethod for a DOIT (plan P5.4): the class statements it holds
+	send helpers filed nowhere (___irNoteClassHelper___:source:classSide:), so
+	each send is turned into a perform of the helper generated for the doit's
+	class, as a copy of a method generates its helpers
+	(___irGenerateFor___:definer:).  A doit with no class statement is
+	generatedMethod."
+
+	classHelpers isNil ifTrue: [^ self generatedMethod].
+	^ self
+		___irPerformingHelpers___: [:entry | self ___irGenerateHelper___: entry for: targetClass]
+		do: [self generatedMethod]
+
+]
+
+{ #category : 'generation' }
 PyMethodIRBuilder >> generatedMethod [
 	"Generate the method from the built IR (primitive 679) and answer it WITHOUT
 	installing it anywhere -- used by the capability probe, which must have no side
@@ -1759,6 +1822,11 @@ PyMethodIRBuilder >> initClass: aClass selector: aSelector env: anEnvId [
 	sendCensus := importlib ___irSendCensus___ ifNotNil: [:census |
 		census add: { aClass. aSelector. OrderedCollection new }.
 		census last at: 3].
+	"A builder made while a DOIT is built through IR (plan P5.4) -- a class
+	statement's helper, a method of a class the doit defines -- reads the
+	doit's names as the doit does (leafFor:)."
+	doitNames := ModuleAst ___irDoitLeafAssociations___.
+	doitLeafCache := nil.
 	self ___emitPythonIdentityMarker___.
 	^ self
 
@@ -1880,11 +1948,30 @@ PyMethodIRBuilder >> isDoitScopeLeaf: aLeaf [
 
 ]
 
+{ #category : 'doit' }
+PyMethodIRBuilder >> isLocalNamed: aSymbol [
+	"Is aSymbol registered on this builder as a parameter or local -- a doit's
+	own scope leaf included -- rather than answered by leafFor:'s lazy doit
+	leaf (plan P5.4)?"
+
+	^ locals includesKey: aSymbol
+
+]
+
 { #category : 'building' }
 PyMethodIRBuilder >> leafFor: aSymbol [
-	"The VarLeaf for a registered parameter or local, or nil."
+	"The VarLeaf for a registered parameter or local, or nil.
 
-	^ locals at: aSymbol otherwise: nil
+	In a builder made while a DOIT is built through IR (plan P5.4: a class
+	statement's helper, a method of a class the doit defines), a name no
+	local of its own answers is the doit's: a literal-variable leaf on the
+	doit scope's association, made on first use (___doitLeafFor___:).  That
+	is the doit's own leaf, and what the text's method, compiled against a
+	symbol list headed by the doit's scope, reads for a bare identifier.
+	It is not a local: localNameSet and pythonLocalNames leave it out, so
+	what an emitter judges a capture of an enclosing def is unchanged."
+
+	^ (locals at: aSymbol otherwise: nil) ifNil: [self ___doitLeafFor___: aSymbol]
 
 ]
 
@@ -1912,6 +1999,24 @@ PyMethodIRBuilder >> localNameSet [
 	| names |
 	names := Set new.
 	locals keysDo: [:k | names add: k asString].
+	^ names
+
+]
+
+{ #category : 'accessing' }
+PyMethodIRBuilder >> localNameSetPastDoitScope [
+	"localNameSet without the names that are a DOIT's scope (its literal-variable
+	leaves, withDoitScopeNames:do:) where they are in force here: a doit's
+	globals, not an enclosing def's locals.  What a class statement in a def of
+	a doit carries as captures is judged against this (plan P5.4).  Its helper
+	reads a doit name through a leaf of its own (leafFor:), so a ``global y;
+	y = 1'' in its body stores to the exec's globals, as CPython's does, rather
+	than to a cell over a carried capture, which never reached them."
+
+	| names |
+	names := Set new.
+	locals keysAndValuesDo: [:k :leaf |
+		(self isDoitScopeLeaf: leaf) ifFalse: [names add: k asString]].
 	^ names
 
 ]

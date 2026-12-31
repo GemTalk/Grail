@@ -778,6 +778,44 @@ NameAst >> ___defScopesName___: aFunctionNode enteredFrom: aChildNode [
 ]
 
 { #category : 'Grail-codegen helpers' }
+NameAst >> ___doitClassBodyReadKind___ [
+	"Which of the text's EXEC/EVAL CLASS-BODY branches of
+	___emitSmalltalkOn___: reads this name, as a Symbol, or nil for none (the
+	read then takes the ordinary doit reads).  Asked by the IR, for the body of
+	a class a doit defines built through IR (plan P5.4), so that it reads what
+	the text reads: the class namespace for a name the body has bound by now,
+	then the doit's scope.  ___emitDoitClassBodyValueWith___: writes each."
+
+	| boundBefore mangled |
+	((ctx isKindOf: LoadAst)
+		and: [CallAst classBeingCompiled notNil
+		and: [CallAst moduleClassBeingCompiled isNil
+		and: [ModuleAst compilingDoitScope notNil
+		and: [CallAst inClassBodyValueEmit == true
+		and: [self ___inNestedScopeWithinClassBody___ not]]]]]) ifFalse: [^ nil].
+	self ___readsImplicitClassBodyName___ ifTrue: [^ #implicit].
+	mangled := self ___mangledId___ asSymbol.
+	boundBefore := CallAst classBodyBoundNames isNil
+		or: [CallAst classBodyBoundNames includes: mangled].
+	(boundBefore and: [CallAst classFunctionNames notNil
+		and: [CallAst classFunctionNames includes: mangled]]) ifTrue: [^ #sibling].
+	(boundBefore and: [CallAst classStaticFunctionNames notNil
+		and: [CallAst classStaticFunctionNames includes: mangled]]) ifTrue: [^ #static].
+	(boundBefore and: [CallAst classNestedClassNames notNil
+		and: [CallAst classNestedClassNames includes: mangled]]) ifTrue: [^ #nested].
+	(CallAst classBodyConditionalNames notNil
+		and: [CallAst classBodyConditionalNames includes: mangled]) ifTrue: [^ #conditional].
+	(boundBefore and: [CallAst classAttrNames notNil
+		and: [CallAst classAttrNames includes: mangled]]) ifTrue: [^ #attr].
+	(self ___classBodyReadsPastDoitLocals___
+		or: [(NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not
+		and: [(self isModuleVariableName: id) not
+		and: [self ___classBodyBindsLocally___]]]) ifTrue: [^ #dynamic].
+	^ nil
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 NameAst >> ___emitAnnotationScopeClassReadOn___: aClassDef on: aStream [
 	"The read ___annotationScopeClass___ found, from aClassDef's namespace.
 
@@ -1088,6 +1126,90 @@ NameAst >> ___emitClassBodyValueWith___: e [
 ]
 
 { #category : 'Grail-codegen helpers' }
+NameAst >> ___emitDoitClassBodyValueWith___: e [
+	"The text's EXEC/EVAL CLASS-BODY read of this name (___emitSmalltalkOn___,
+	the branch for a class body with no module class), through a
+	ClassBuildEmitter, for the IR-built body of a class a doit defines (plan
+	P5.4): the class namespace -- a sibling def, a sibling @staticmethod, a
+	nested class, a conditionally bound name, a prior class attribute, the
+	implicit ``__module__'' and the like -- then the doit's scope
+	(___emitDoitEnclosingScopeLoadOf___:with:).  ___doitClassBodyReadKind___
+	says which."
+
+	| kind clsVar mangled |
+	kind := self ___doitClassBodyReadKind___.
+	clsVar := CallAst ___classBeingCompiledVar___.
+	mangled := self ___mangledId___.
+	kind == #implicit ifTrue: [
+		^ e paren: [
+			e send: #'ifNil:' env: 0
+				to: [e paren: [
+					e send: #'___classBodyDynamicRead___:' env: 1 to: [e var: clsVar]
+						with: {[e symbol: id asString]}]]
+				with: {[e block: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]}]].
+	kind == #sibling ifTrue: [^ self ___emitSiblingFunctionWith___: e].
+	kind == #static ifTrue: [
+		self ___classBodySiblingDescriptorClass___ ifNotNil: [:w |
+			^ self ___emitSiblingFunctionWith___: e].
+		^ e paren: [
+			e send: #'receiver:selector:' env: nil to: [e var: 'BoundMethod']
+				with: {[e var: clsVar]. [e plainSymbol: mangled]}]].
+	kind == #nested ifTrue: [
+		^ e paren: [
+			e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
+				with: {[e symbol: self ___classBodyKey___]}]].
+	"A conditionally-bound name: what the class itself holds, which an
+	unconditional binding of it is too, then the doit's scope -- as the
+	module class body reads one (___emitClassBodyValueWith___:, #3639)."
+	kind == #conditional ifTrue: [
+		^ e paren: [
+			e send: #'ifNil:' env: 0
+				to: [e paren: [
+					e send: #'___classBodyDynamicRead___:' env: 1 to: [e var: clsVar]
+						with: {[e symbol: self ___classBodyKey___]}]]
+				with: {[e block: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]}]].
+	kind == #attr ifTrue: [
+		^ e paren: [
+			e send: #'ifNil:' env: 0
+				to: [e paren: [e send: mangled env: nil to: [e var: clsVar]]]
+				with: {[e block: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]}]].
+	^ e paren: [
+		e send: #'ifNil:' env: 0
+			to: [e paren: [
+				e send: #'___classBodyDynamicRead___:' env: 1 to: [e var: clsVar]
+					with: {[e symbol: mangled]}]]
+			with: {[e block: [self ___emitDoitEnclosingScopeLoadOf___: id with: e]]}]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___emitDoitEnclosingScopeLoadOf___: aSymbol with: e [
+	"emitDoitEnclosingScopeLoad:on:, through a ClassBuildEmitter (plan P5.4):
+	the doit's scope, past exec()'s separate locals where a class body must
+	not see them (#3636); the scope's own slot for a name the doit binds;
+	otherwise the name resolved at run time through the scope, else NameError."
+
+	self ___classBodyReadsPastDoitLocals___ ifTrue: [
+		^ e paren: [
+			e send: #'___resolveDoitGlobalPastLocals___:scope:' env: 0 to: [e var: 'NameError']
+				with: {[e string: (NameAst ___bindingKeyFor___: aSymbol)]. [e var: '___pyGlobals___']}]].
+	((self isModuleVariableName: aSymbol)
+		or: [CallAst moduleFunctionNames notNil
+			and: [CallAst moduleFunctionNames includes: aSymbol asSymbol]])
+		ifTrue: [^ e var: aSymbol asString].
+	((ModuleAst compilingDoitScope) notNil
+		and: [((ModuleAst compilingDoitScope) resolveSymbol: #'___pyGlobals___') notNil])
+			ifTrue: [
+				^ e paren: [
+					e send: #'___resolveDoitGlobal___:scope:' env: 0 to: [e var: 'NameError']
+						with: {[e string: (NameAst ___bindingKeyFor___: aSymbol)]. [e var: '___pyGlobals___']}]].
+	^ e paren: [
+		e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
+			with: {[e string: (NameAst ___bindingKeyFor___: aSymbol)]}]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 NameAst >> ___emitGlobalReadOn___: aStream [
 	"This name read from the GLOBALS, then builtins, in a form no enclosing
 	function's binding of it can shadow: the module instance's attribute, or
@@ -1133,12 +1255,16 @@ NameAst >> ___emitIRAnnotationScopeClassRead___: aClassDef on: aBuilder [
 	reads as it would have outside the annotation scope."
 
 	| moduleRead probe |
-	moduleRead := [
-		aBuilder
-			send: #'___moduleAttrLoad___:'
-			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledId___) }
-			env: 1].
+	"In a DOIT the globals are the exec's, read as ___emitGlobalReadOn___:
+	reads them there: a class a doit defines has no module (plan P5.4)."
+	moduleRead := (ModuleAst compilingDoitScope notNil and: [aBuilder doitGlobalsVar notNil])
+		ifTrue: [[self ___emitIRDoitGlobalReadOn___: aBuilder]]
+		ifFalse: [[
+			aBuilder
+				send: #'___moduleAttrLoad___:'
+				to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledId___) }
+				env: 1]].
 	((aClassDef body globalNames ifNil: [#()]) includes: id asSymbol)
 		ifTrue: [^ moduleRead value].
 	probe := aBuilder
@@ -1351,6 +1477,54 @@ NameAst >> ___emitIRValueCoreOn___: aBuilder [
 	(aBuilder classBuildEmitter notNil and: [self ___readsAsClassBodyValue___]) ifTrue: [
 		^ aBuilder classBuildEmitter valueOf: [
 			self ___emitClassBodyValueWith___: aBuilder classBuildEmitter]].
+	"...and in the body of a class a DOIT defines (plan P5.4).  A name the body
+	declares ``global'' is the exec's, even where an enclosing def binds it."
+	(aBuilder classBuildEmitter notNil
+		and: [ModuleAst compilingDoitScope notNil
+		and: [CallAst moduleClassBeingCompiled isNil
+		and: [(ctx isKindOf: LoadAst)
+		and: [CallAst inClassBodyValueEmit == true
+		and: [self ___inNestedScopeWithinClassBody___ not
+		and: [self ___classBodyScope___ notNil
+		and: [(self ___classBodyScope___ body globalNames ifNil: [#()])
+			includes: id asSymbol]]]]]]]) ifTrue: [
+				"...past the exec's separate locals, as a declared global is read
+				at the top level (___readsDeclaredGlobalPastDoitLocals___)."
+				aBuilder doitGlobalsVar isNil ifTrue: [^ self ___emitIRDoitGlobalReadOn___: aBuilder].
+				aBuilder atNode: self.
+				^ aBuilder
+					send: #'___resolveDoitGlobalPastLocals___:scope:' to: (aBuilder globalNamed: #NameError)
+					with: { aBuilder obj: (NameAst ___bindingKeyFor___: id). aBuilder doitGlobalsVar } env: 0].
+	"A body that can
+	bind names behind codegen's back -- locals(), vars(), a bare exec, or a
+	namespace from a metaclass's __prepare__ -- asks the namespace first, as
+	the text's CLASS-BODY LOAD_NAME branch does, then reads as it otherwise
+	would (that read re-entered with the probe off)."
+	(aBuilder classBuildEmitter notNil
+		and: [ModuleAst compilingDoitScope notNil
+		and: [CallAst moduleClassBeingCompiled isNil
+		and: [(ctx isKindOf: LoadAst)
+		and: [CallAst classBodyDynamicLocals
+		and: [CallAst classBeingCompiled notNil
+		and: [CallAst inClassBodyValueEmit == true
+		and: [self ___inNestedScopeWithinClassBody___ not]]]]]]]) ifTrue: [
+			| probe |
+			aBuilder atNode: self.
+			probe := aBuilder
+				send: #'___classBodyNameRead___:'
+				to: (aBuilder classBuildEmitter valueOf: [
+					aBuilder classBuildEmitter var: CallAst ___classBeingCompiledVar___])
+				with: { aBuilder obj: self ___mangledId___ asSymbol }
+				env: 1.
+			^ aBuilder ifNilValue: probe then: [
+				CallAst classBodyDynamicLocals: false.
+				[aBuilder add: (self ___emitIRValueOn___: aBuilder)]
+					ensure: [CallAst classBodyDynamicLocals: true]]].
+	"...and the text's doit class-body read, through the helper's
+	ClassBuildIREmitter."
+	(aBuilder classBuildEmitter notNil and: [self ___doitClassBodyReadKind___ notNil]) ifTrue: [
+		^ aBuilder classBuildEmitter valueOf: [
+			self ___emitDoitClassBodyValueWith___: aBuilder classBuildEmitter]].
 	"...and a read in a class-body METHOD DECORATOR (plan P3.3c)."
 	(aBuilder classBuildEmitter notNil and: [self ___readsAsMethodDecoratorValue___]) ifTrue: [
 		^ aBuilder classBuildEmitter valueOf: [
@@ -1437,7 +1611,8 @@ NameAst >> ___emitIRValueCoreOn___: aBuilder [
 	leaf would otherwise win and read nil."
 	(((aBuilder leafFor: id asSymbol) notNil)
 		and: [(id asSymbol == #'__class__'
-			and: [self ___nearestEnclosingFunctionDeclaresNonlocal___: #'__class__']) not])
+			and: [self ___nearestEnclosingFunctionDeclaresNonlocal___: #'__class__']) not
+		and: [(self ___readsEnclosingDefPastDoitLeaf___: aBuilder) not]])
 		ifTrue: [
 		| read |
 		"A carried capture's seeded copy in a method-local class helper is read
@@ -3241,7 +3416,10 @@ NameAst >> ___irDunderClassLoadKind___ [
 
 	(ctx isKindOf: LoadAst) ifFalse: [^ nil].
 	CallAst classBeingCompiled isNil ifTrue: [^ nil].
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ nil].
+	"A class a DOIT defines is read out of its own cell, as a method-local
+	class's is (plan P5.4)."
+	(CallAst moduleClassBeingCompiled isNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ nil].
 	(CallAst inClassBodyValueEmit == true
 		and: [CallAst classBodyValueDefNode isNil]) ifTrue: [^ nil].
 	"Widened with printSmalltalkOn:'s twin: a method DECLARING the name
@@ -3282,6 +3460,11 @@ NameAst >> ___irEligibleValueLocals___: localNames [
 	self ___readsAsMethodDecoratorValue___ ifTrue: [^ true].
 	self ___readsAsClassBodyClassCell___ ifTrue: [^ true].
 	self ___readsAsClassBodyOwnCell___ ifTrue: [^ true].
+	"A read in the body of a class a DOIT defines, built through IR, that the
+	text's exec/eval class-body branches spell (plan P5.4): ___emitIRValueOn___:
+	writes it with ___emitDoitClassBodyValueWith___:."
+	(CallAst inClassBodyValueEmit == true and: [self ___doitClassBodyReadKind___ notNil])
+		ifTrue: [^ true].
 	"...and a PEP 695 annotation scope's read of the class namespace, inside
 	a class build (plan P3.5): ___emitIRAnnotationScopeClassRead___:on:."
 	(CallAst inClassBodyValueEmit == true and: [self ___annotationScopeClass___ notNil])
@@ -3416,7 +3599,17 @@ NameAst >> ___irOrdinaryLoadKind___ [
 	resolvable global or #doitGlobal.  nil with no module class outside a doit."
 
 	self isFastPathBuiltinName ifTrue: [^ #builtinValue].
-	CallAst classBeingCompiled notNil ifTrue: [^ self ___irClassContextLoadKind___].
+	CallAst classBeingCompiled notNil ifTrue: [
+		| k |
+		k := self ___irClassContextLoadKind___.
+		"In a METHOD of a class a doit defines (plan P5.4) there is no module
+		instance: a name the doit's scope binds is a leaf (PyMethodIRBuilder
+		>> leafFor:), answered before this is asked, and any other is the
+		doit's free-name read, as below."
+		(ModuleAst compilingDoitScope notNil
+			and: [k == #moduleInstance or: [k == #moduleFunction]]) ifTrue: [
+				^ (NameAst isResolvableSymbol: id asSymbol) ifTrue: [#global] ifFalse: [#doitGlobal]].
+		^ k].
 	"In a DOIT (plan P5.1) a name its scope binds is a leaf, answered before
 	this is asked.  Any other is the text's free-name read: a resolvable
 	symbol is the bare global, as the text's bare identifier compiles; the rest
@@ -3508,6 +3701,14 @@ NameAst >> ___irSpecialNameFallsThrough___ [
 	(ctx isKindOf: LoadAst) ifFalse: [^ false].
 	sym := id asSymbol.
 	sym == #'__class__' ifTrue: [
+		"In the body of a class a DOIT defines, the text's own branches all
+		need a module class or a method, so the read is an ordinary one there
+		(plan P5.4)."
+		(ModuleAst compilingDoitScope notNil
+			and: [CallAst classBeingCompiled notNil
+			and: [CallAst moduleClassBeingCompiled isNil
+			and: [CallAst inClassBodyValueEmit == true
+			and: [CallAst classBodyValueDefNode isNil]]]]) ifTrue: [^ true].
 		^ CallAst classBeingCompiled isNil
 			and: [CallAst inClassBodyValueEmit ~~ true]].
 	sym == #'type' ifTrue: [^ true].
@@ -4190,6 +4391,21 @@ NameAst >> ___readsDoitLiveMapping___ [
 	(self isModuleVariableName: id) ifTrue: [^ false].
 	(self ___boundAtTopLevel___: id asSymbol) ifTrue: [^ false].
 	^ true
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+NameAst >> ___readsEnclosingDefPastDoitLeaf___: aBuilder [
+	"Does this read name a local of an enclosing def that the builder only
+	answers with its lazy DOIT leaf (PyMethodIRBuilder >> leafFor:, plan P5.4)?
+	A method of a class in a def of a doit reads the def's ``x'' through the
+	class's cell, as a method of a method-local class in a module does, even
+	when the doit binds an ``x'' of its own: that one is a global the def's
+	local shadows.  The lazy leaf would have read the doit's."
+
+	^ ModuleAst compilingDoitScope notNil
+		and: [(aBuilder isLocalNamed: id asSymbol) not
+		and: [self ___declaredInEnclosingFunction___: id asSymbol]]
 
 ]
 

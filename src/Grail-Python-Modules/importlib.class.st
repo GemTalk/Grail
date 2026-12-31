@@ -8116,6 +8116,9 @@ importlib class >> ___irBuilderForMethod___: aMethod [
 	builder notNil ifTrue: [
 		builder cacheTick notNil ifTrue: [builder cacheTick: self ___irBuilderCacheTick___].
 		^ builder].
+	"A def of a class a doit defined keeps its builder with the class (plan
+	P5.4, ___irKeepDoitBuilder___:for:on:)."
+	(self ___irKeptDoitBuilderFor___: aMethod) ifNotNil: [:kept | ^ kept].
 	t0 := Time millisecondClockValue.
 	builder := self ___irRebuildBuilderFor___: aMethod.
 	"The census's cost row for a miss: how many rebuilds, and their time
@@ -9078,6 +9081,20 @@ importlib class >> ___irDefTable___ [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irDoitHolderOf___: aClass [
+	"The per-class ``___dynInstVars___'' holder of aClass -- of its
+	instance side, for a metaclass -- or nil."
+
+	| cls ix |
+	aClass isNil ifTrue: [^ nil].
+	cls := aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass].
+	ix := cls class allInstVarNames indexOf: #'___dynInstVars___'.
+	ix = 0 ifTrue: [^ nil].
+	^ cls instVarAt: ix
+
+]
+
 { #category : 'Grail-IR Strict Mode' }
 importlib class >> ___irErrorText___: anException [
 	"anException's message text, or its class name when it has none (or
@@ -9418,6 +9435,43 @@ importlib class >> ___irInstallDef: anId on: aClass or: aSource category: aCateg
 ]
 
 { #category : 'Grail-Class Compilation' }
+importlib class >> ___irInstallDoitDef: anId builder: aBuilder on: aClass or: aSource category: aCategory globals: aScope [
+	"The install statement of a def of a class a DOIT defines (plan P5.4,
+	ClassDefAst >> emitIRDoitInstallOn:...): ``importlib @env0:
+	___irInstallDoitDef: #'<doit>|n' builder: <the def's builder> on: <cls>
+	or: '<source>' category: '<cat>' globals: ___pyGlobals___''.
+
+	The def was built through IR while the doit was (importlib
+	___irRegisterDef:forClass:name:classSide:), with the doit scope's
+	associations as its leaves, and the builder is a literal of the statement:
+	a ``<doit>|n'' id names no module to rebuild it from, and is never made
+	again, so nothing else needs to hold it -- the doit's method does, for as
+	long as its class statement can run.  Generated for aClass here, as a
+	method-local class's memo is (``memo'').
+
+	aSource, the def's text, is the fallback, compiled against the doit's
+	globals as the text's class build compiles it (Behavior >>
+	___compileMethod:category:globals:): a generation that raises
+	(``fallback-text''), or IR codegen off in this session
+	(``literal:flag-off'')."
+
+	self ___irCodegenEnabled___ ifFalse: [
+		self ___irNoteInstall___: 'literal:flag-off' id: anId.
+		^ aClass @env1:___compileMethod: aSource category: aCategory globals: aScope].
+	(self ___irRegenerateMethod___: aBuilder selector: aBuilder selector on: aClass category: aCategory)
+		ifTrue: [
+			| meth |
+			meth := aClass compiledMethodAt: aBuilder selector environmentId: 1 otherwise: nil.
+			self ___irCacheBuilder___: aBuilder forMethod: meth.
+			self ___irKeepDoitBuilder___: aBuilder for: meth on: aClass.
+			self ___irNoteInstall___: 'memo' id: anId.
+			^ aClass].
+	self ___irNoteInstall___: 'fallback-text' id: anId.
+	^ aClass @env1:___compileMethod: aSource category: aCategory globals: aScope
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 importlib class >> ___irInstallRefused___: anId on: aClass reason: aReason [
 	"A direct install (___irInstallDef:on:check:category:) whose def cannot be
 	built from anything this session has: raise ImportError naming the method,
@@ -9472,6 +9526,57 @@ importlib class >> ___irIsMemoId___: anId [
 	anId isNil ifTrue: [^ false].
 	^ (self ___irDefTable___ includesKey: anId) not
 		and: [self ___irSharedMethodTable___ includesKey: anId]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irKeepDoitBuilder___: aBuilder for: aMethod on: aClass [
+	"Keep aBuilder, which generated aMethod -- a def of a class a DOIT defines
+	(plan P5.4) -- for as long as the class lives, in its holder
+	(``___grailIRDoitBuilders___'', method -> builder).
+
+	A copy of the method onto another class -- the MI merge, the enum
+	gap-fill -- is generated from its builder (___copyIRMethod___:as:from:to:
+	category:site:), and a ``<doit>|n'' id names nothing to rebuild one from
+	once the session's builder cache has dropped it: the copy would raise a
+	TypeError.  The text compile this replaces kept what its copies needed,
+	the doit's scope, for the session (Behavior >>
+	___grailRememberCompileScope___:); this keeps it with the class instead,
+	where it goes when the class does (___irKeptDoitBuilderFor___:)."
+
+	| cls ix holder table |
+	(aMethod isNil or: [aBuilder isNil]) ifTrue: [^ self].
+	"The holder, made here if the class has none yet: the class statement
+	installs its defs before it makes the holder, and makes one only when
+	there is none (ClassDefAst >> ___emitHolderInitOn___:).  Set through the
+	class-instance variable, whose accessors are compiled after the defs."
+	cls := aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass].
+	ix := cls class allInstVarNames indexOf: #'___dynInstVars___'.
+	ix = 0 ifTrue: [^ self].
+	holder := cls instVarAt: ix.
+	holder isNil ifTrue: [
+		holder := GrailClassAttrHolder new.
+		cls instVarAt: ix put: holder].
+	table := holder dynamicInstVarAt: #'___grailIRDoitBuilders___'.
+	table isNil ifTrue: [
+		table := IdentityKeyValueDictionary new.
+		holder dynamicInstVarAt: #'___grailIRDoitBuilders___' put: table].
+	table at: aMethod put: aBuilder
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irKeptDoitBuilderFor___: aMethod [
+	"The builder ___irKeepDoitBuilder___:for:on: kept for aMethod, a def of a
+	class a doit defined (plan P5.4), or nil."
+
+	| holder table |
+	aMethod isNil ifTrue: [^ nil].
+	holder := self ___irDoitHolderOf___: aMethod inClass.
+	holder isNil ifTrue: [^ nil].
+	table := holder dynamicInstVarAt: #'___grailIRDoitBuilders___'.
+	table isNil ifTrue: [^ nil].
+	^ table at: aMethod otherwise: nil
 
 ]
 
@@ -10556,7 +10661,13 @@ importlib class >> ___irRegisterDef: aDef forClass: aClassDefAst name: aName cla
 	    functionBeingCompiled, the scope stack, classBeingCompiled and
 	    selfParameterName are the ones the text path would have used."
 
-	| id table ids builder |
+	| id table ids builder doit |
+	"A DOIT's class (plan P5.4) is built now too, while the doit's names are
+	the leaves it reads (PyMethodIRBuilder >> leafFor:), and its builder
+	travels in the doit's install statement rather than in the memo
+	(ClassDefAst >> emitIRDoitInstallOn:...): a ``<doit>|n'' id is never made
+	again, so a memo entry would outlive the doit for the session."
+	doit := ModuleAst ___irBuildingDoit___.
 	CallAst classDefIsModuleScope == false ifTrue: [
 		builder := [| b |
 				b := aDef ___irBuilderFor___: (classSideBool
@@ -10566,11 +10677,18 @@ importlib class >> ___irRegisterDef: aDef forClass: aClassDefAst name: aName cla
 				generateFromIR: refuses must be found NOW, as a fallback with a
 				name in the log, rather than at the first call of the enclosing
 				def -- where the emitted statement would fall back to text with
-				nothing counting the miss."
-				b generatedMethod.
+				nothing counting the miss.
+				Not a DOIT's (plan P5.4): its class statement runs once, right
+				after this, and generates the def for its class then, with the
+				text beside it as the fallback (___irInstallDoitDef:...), so a
+				throwaway generation would only double its cost."
+				doit ifFalse: [b generatedMethod].
 				b]
 			on: Error do: [:ex |
 				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				"The doit build's debugging seam (ModuleAst >> ___irDoitRun:as:)."
+				(doit and: [(SessionTemps current at: #'___grailIRDoitPassErrors___' otherwise: false) == true])
+					ifTrue: [ex pass].
 				self ___irNoteFallback___: aDef error: ex.
 				ex return: nil].
 		builder isNil ifTrue: [^ nil].
@@ -10580,6 +10698,12 @@ importlib class >> ___irRegisterDef: aDef forClass: aClassDefAst name: aName cla
 		self ___irNoteCompiled___: aDef].
 	id := self ___irDefIdFor___: aDef inClass: aClassDefAst name: aName
 		classSide: classSideBool.
+	doit ifTrue: [
+		builder isNil ifTrue: [^ nil].
+		builder defId: id asString.
+		ids := self ___irClassDefIdsFor___: aClassDefAst.
+		ids at: aName asString put: { id. aDef ___irSelector___. aDef. builder }.
+		^ id].
 	builder isNil
 		ifTrue: [
 			table := self ___irDefTable___.

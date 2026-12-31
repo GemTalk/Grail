@@ -290,7 +290,8 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 		declared ``global'' that the enclosing def ALSO binds as a local, whose
 		leaf is that def's and not this store's (#2353).  Or it is a name exec'd
 		source declares ``global'' at its top level, whose leaf is the slot its
-		locals share (#3793)."
+		locals share (#3793), or a name the body of a class in a def of exec'd
+		source declares ``global'' (plan P5.4)."
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
 		aBuilder add: (self ___emitIRModuleStoreOf___: v to: tgt on: aBuilder).
