@@ -4436,7 +4436,8 @@ builtins >> ___deleteReflected___: pyName from: target [
 	name out, a slot as well as a dynamic one."
 
 	((target @env0:class @env0:== dict)
-		@env0:or: [target @env0:class @env0:== KeyValueDictionary])
+		@env0:or: [(target @env0:isKindOf: PyExecGlobals)
+		@env0:or: [target @env0:class @env0:== KeyValueDictionary]])
 		ifTrue: [target @env0:removeKey: pyName ifAbsent: [nil]]
 		ifFalse: [[target @env1:__delitem__: pyName]
 			@env0:on: KeyError do: [:ex | ex @env0:return: nil]]
@@ -4652,9 +4653,12 @@ builtins >> ___doitGlobalsView___: aScope [
 	| given |
 	(aScope @env0:at: #'___pyGlobalsView___' otherwise: nil)
 		@env0:ifNotNil: [:parked | ^ parked].
-	(self ___execRunsIn___: aScope) ifTrue: [^ aScope].
 	given := [aScope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	"A dict exec() runs in is a live view of the scope, so it is the answer at
+	any time, as in CPython (#2767)."
+	(given @env0:isKindOf: PyExecGlobals) ifTrue: [^ given].
+	(self ___execRunsIn___: aScope) ifTrue: [^ aScope].
 	given @env0:isNil ifTrue: [^ aScope].
 	^ self ___doitGlobalsCurrent___: given
 
@@ -4801,8 +4805,13 @@ builtins >> ___doitScopeViewedBy___: aMapping [
 	So such an exec runs in the viewed scope itself (___execScopeFor___:),
 	where there is nothing to reflect (___reflectDoitScope___:...), and a
 	binding reflected into a view of another doit scope goes through the
-	view's own store (___storeReflected___:at:into:)."
+	view's own store (___storeReflected___:at:into:).
 
+	A dict exec() has run in is a view of its scope as well, whoever has it
+	(PyExecGlobals)."
+
+	(aMapping @env0:isKindOf: PyExecGlobals) ifTrue: [
+		^ aMapping @env0:___namespace___ @env0:scope].
 	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
 	aMapping @env0:___isDoitScope___ ifFalse: [^ nil].
 	^ aMapping @env0:source
@@ -4976,12 +4985,20 @@ builtins >> ___execScopeFor___: aDict [
 	A VIEW OF A DOIT SCOPE is that scope: ``exec(src, globals())'' inside an
 	exec runs in the outer exec's namespace, as it does in CPython, where
 	globals() there is the outer dict (#2962, ___doitScopeViewedBy___:).  The
-	scope keeps the globals mapping the outer exec hung on it."
+	scope keeps the globals mapping the outer exec hung on it.
+
+	A DICT BECOMES SUCH A VIEW, the first time source runs in it (PyExecGlobals),
+	so nothing below is about dicts: it is for the other mappings, a module's
+	``__dict__'' above all, and for a dict that may not be written or that a
+	database holds with a scope from before there was a PyExecGlobals."
 
 	| link scope stale |
+	(aDict @env0:isKindOf: PyExecGlobals) ifTrue: [^ aDict @env0:___execScope___].
 	(self ___doitScopeViewedBy___: aDict) @env0:ifNotNil: [:viewed | ^ viewed].
 	link := [aDict @env0:dynamicInstVarAt: #'___grailExecScope___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(link @env0:isNil @env0:and: [PyExecGlobals @env0:___adopt___: aDict])
+		ifTrue: [^ aDict @env0:___execScope___].
 	((link @env0:isKindOf: Array)
 		@env0:and: [(link @env0:size @env0:>= 2) @env0:and: [(link @env0:at: 1) @env0:== aDict]])
 		ifTrue: [
@@ -6794,7 +6811,8 @@ builtins >> ___isPlainCopyableMapping___: anObject [
 	path, and since an unseeded scope holds nothing, globals() answered
 	empty.  An exact-class test has to name the class Python instantiates."
 	^ (anObject @env0:class @env0:== dict)
-		@env0:or: [anObject @env0:class @env0:== KeyValueDictionary]
+		@env0:or: [(anObject @env0:isKindOf: PyExecGlobals)
+		@env0:or: [anObject @env0:class @env0:== KeyValueDictionary]]
 
 ]
 
@@ -7020,6 +7038,16 @@ builtins >> ___isSubclassSingle___: sub of: target [
 	(target ___respondsTo___: #'__subclasscheck__:') ifTrue: [
 		^ (target __subclasscheck__: sub) == true].
 	^ false
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___isViewOf___: aScope mapping: aMapping [
+	"Is aMapping a dict that shows what aScope holds, and the other way round
+	(PyExecGlobals)?"
+
+	^ (aMapping @env0:isKindOf: PyExecGlobals)
+		@env0:and: [aMapping @env0:___namespace___ @env0:scope @env0:== aScope]
 
 ]
 
@@ -10062,7 +10090,17 @@ builtins >> _eval: positional kw: kwargs [
 	liveGlobals := (self ___isPlainCopyableMapping___: globalsDict)
 		ifTrue: [nil]
 		ifFalse: [globalsDict].
-	scope := SymbolDictionary @env0:new.
+	"A dict exec() or eval() has run in is a view of a scope of its own, which
+	this runs in too.  Any other dict of this session becomes one, so that
+	globals() is that dict and a walrus binds in it at once.  A committed one is
+	left as it is: evaluating an expression over stored data should not write
+	the data."
+	scope := ((liveGlobals @env0:isNil) @env0:and: [(localsDict @env0:== globalsDict)
+			@env0:and: [(globalsDict @env0:isKindOf: PyExecGlobals)
+			@env0:or: [(globalsDict @env0:class @env0:== dict)
+				@env0:and: [globalsDict @env0:isCommitted @env0:not]]]])
+		ifTrue: [self ___execScopeFor___: globalsDict]
+		ifFalse: [SymbolDictionary @env0:new].
 	"A lambda the expression makes reads its free names through the globals
 	dict once eval() is over (NameError >> ___resolveDoitGlobal___:scope:), so
 	``f = eval('lambda: w', g); g['w'] = 9; f()'' is 9 as in CPython.  No
@@ -10074,7 +10112,8 @@ builtins >> _eval: positional kw: kwargs [
 	globals (NameError class >> ___resolveDoitGlobalPastLocals___:scope:)."
 	live @env0:notNil ifTrue: [
 		scope @env0:dynamicInstVarAt: #'___grailGlobalsBesideLiveLocals___' put: globalsDict].
-	seeded := liveGlobals @env0:isNil
+	seeded := (liveGlobals @env0:isNil
+			@env0:and: [(self ___isViewOf___: scope mapping: globalsDict) @env0:not])
 		ifTrue: [self ___seedDoitScope___: scope from: globalsDict]
 		ifFalse: [KeyValueDictionary @env0:new].
 	((localsDict @env0:== globalsDict) @env0:or: [live @env0:notNil]) @env0:ifFalse: [
@@ -10318,7 +10357,10 @@ builtins >> _exec: positional kw: kwargs [
 	scope := ((liveGlobals @env0:isNil) @env0:and: [localsDict @env0:== globalsDict])
 		ifTrue: [self ___execScopeFor___: globalsDict]
 		ifFalse: [self ___freshExecScopeOver___: globalsDict].
-	seeded := liveGlobals @env0:isNil
+	"A dict that is a view of its scope has nothing to be copied in, however
+	large it is (PyExecGlobals)."
+	seeded := (liveGlobals @env0:isNil
+			@env0:and: [(self ___isViewOf___: scope mapping: globalsDict) @env0:not])
 		ifTrue: [self ___seedDoitScope___: scope from: globalsDict]
 		ifFalse: [KeyValueDictionary @env0:new].
 	"THE SEEDED SCOPE MATCHES THE DICT, and is recorded as doing so, as the

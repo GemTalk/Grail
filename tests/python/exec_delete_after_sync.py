@@ -1,18 +1,20 @@
 """A name ``exec(src, g)`` binds and then deletes leaves g, even when it had
 reached g while the exec ran (#3516).
 
-Grail runs a two-argument exec in a scope of its own and writes what the
-source bound into g when the exec returns.  A module-level ``del x`` only
-empties x's slot, and the reflect-back took an empty slot that was not seeded
+Grail ran a two-argument exec in a scope of its own and wrote what the
+source bound into g when the exec returned.  A module-level ``del x`` only
+emptied x's slot, and the reflect-back took an empty slot that was not seeded
 from g for a name the source never bound.  But three things write a name into
 g while the exec runs: a ``__globals__`` read of a function the exec made, and
 the start and the end of another exec into the same dict.  A name one of them
 had written stayed in g after its ``del``, and the next exec into g bound it
 again.
 
+g is a live view of that scope now, so code that reads g while the exec runs
+sees each binding and each deletion at once (#3530).
+
 Every EXPECTED value was produced by running this file under CPython 3.14
-(``--emit``), not written by hand.  The pinned rows at the end are what Grail
-still answers differently, on purpose.
+(``--emit``), not written by hand.
 """
 
 import sys
@@ -97,6 +99,9 @@ check('a __globals__ read, del, then raise', run_raising)
 check('a function that deletes a global, between two execs', run_between)
 check('a globals() read, then del', lambda: run(
     "def f(): pass\nglobals()\ndel f\n"))
+check('a __globals__ read, del, then the dict', lambda: run(
+    "def f(): pass\nf.__globals__\ndel f\nseen = 'f' in d\n", None, 'seen'))
+check('a binding, then the dict', lambda: run("x = 1\nseen = 'x' in d\n", None, 'seen'))
 check('three arguments: the locals lose the name, the globals never had it', run_three)
 
 
@@ -115,6 +120,8 @@ EXPECTED = {
     'a __globals__ read, del, then raise': [],
     'a function that deletes a global, between two execs': ['f', 'seen', False],
     'a globals() read, then del': [],
+    'a __globals__ read, del, then the dict': ['seen', False],
+    'a binding, then the dict': ['seen', 'x', True],
     'three arguments: the locals lose the name, the globals never had it': [[], ['z']],
 }
 
@@ -125,42 +132,13 @@ def mismatches():
             for k, v in EXPECTED.items() if r.get(k) != v]
 
 
-# -- pinned: what Grail still answers differently ---------------------------
-
-pinned = {
-    'a __globals__ read, del, then the dict': outcome(lambda: run(
-        "def f(): pass\nf.__globals__\ndel f\nseen = 'f' in d\n", None, 'seen')),
-    'a binding, then the dict': outcome(lambda: run(
-        "x = 1\nseen = 'x' in d\n", None, 'seen')),
-}
-
-KNOWN_DIVERGENCES = {
-    # CPython: ['seen', False].  The dict hears of a deletion, as of a binding, only when the
-    # exec returns, a __globals__ read brings it up to date, or another exec into it starts or
-    # ends -- not when the source reads it (#3530).
-    'a __globals__ read, del, then the dict': ['seen', True],
-    # CPython: ['seen', 'x', True].  The same for a binding (#3530).
-    'a binding, then the dict': ['seen', 'x', False],
-}
-
-
-def stale_pins():
-    """The pinned rows Grail no longer answers as pinned: fixed, so move them to EXPECTED."""
-    return ['%s: got %r, pinned %r' % (k, pinned[k], v)
-            for k, v in KNOWN_DIVERGENCES.items() if pinned[k] != v]
-
-
 if __name__ == '__main__':
     if sys.argv[1:] == ['--emit']:
         for k in r:
             print('    %r: %r,' % (k, r[k]))
-        for k in pinned:
-            print('PINNED %r: %r,' % (k, pinned[k]))
     else:
         for k in EXPECTED:
             actual = r.get(k)
             print('%-4s %s: %r' % ('OK' if actual == EXPECTED[k] else 'FAIL', k, actual))
         for extra in [k for k in r if k not in EXPECTED]:
             print('FAIL %s is not in EXPECTED' % extra)
-        for k, grail in KNOWN_DIVERGENCES.items():
-            print('%-5s %s: %r' % ('OK' if pinned[k] == grail else 'XFAIL', k, pinned[k]))

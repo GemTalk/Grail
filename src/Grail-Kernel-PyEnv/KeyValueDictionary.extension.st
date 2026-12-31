@@ -453,11 +453,13 @@ KeyValueDictionary >> ___pyUpdate___: other [
 		can clear or resize `other` (test_dict test_merge_and_mutate).  Snapshot
 		the pairs first (so the live-storage walk can't fault on the mutation),
 		then insert, re-checking `other`'s structural version after each step."
-		ver := (other @env0:respondsTo: #'___version___')
-			ifTrue: [other @env0:___version___] ifFalse: [nil].
 		pairs := OrderedCollection @env0:new.
 		other @env0:keysAndValuesDo: [:key :value |
 			pairs @env0:add: key. pairs @env0:add: value].
+		"After the walk, which hands a dict exec() ran in the globals its code
+		has bound since (PyExecGlobals): that is no mutation."
+		ver := (other @env0:respondsTo: #'___version___')
+			ifTrue: [other @env0:___version___] ifFalse: [nil].
 		1 @env0:to: (pairs @env0:size @env0:- 1) by: 2 do: [:i |
 			self @env0:at: (pairs @env0:at: i) put: (pairs @env0:at: i @env0:+ 1).
 			(ver @env0:notNil @env0:and: [(other @env0:___version___) @env0:~= ver]) ifTrue: [
@@ -673,7 +675,7 @@ KeyValueDictionary >> __dict__ [
 	test_reduce_5tuple reduces a dict subclass through ``self.__dict__''.
 	An EXACT dict has no instance dict, exactly as in CPython."
 
-	self @env0:class == dict ifTrue: [
+	(self @env0:class == dict or: [self @env0:isKindOf: PyExecGlobals]) ifTrue: [
 		^ AttributeError ___signal___:
 			'''dict'' object has no attribute ''__dict__'''
 	].
