@@ -724,6 +724,14 @@ PythonParser >> ___atCompoundStatement___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___atComprehensionClause___ [
+	"Does a ``for'' or an ``async for'' clause open at the cursor?"
+
+	^ (self atKeyword: 'for') or: [self atKeyword: 'async']
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___atEvalInputEnd___ [
 	"Whether eval input has nothing left but newlines and its end marker.  A
 	NEWLINE can only trail it -- inside brackets the tokenizer emits none --
@@ -1260,11 +1268,26 @@ PythonParser >> ___checkUnparenthesizedComprehension___: aMessage [
 
 { #category : 'Grail-parsing' }
 PythonParser >> ___checkUnparenthesizedComprehension___: aMessage elements: anArray [
-	"The list and set form: CPython's invalid_comprehension draws the hint
-	over the elements that should have been parenthesised."
+	"The list and set form.  CPython's invalid_comprehension draws the hint over
+	the items that should have been parenthesised, or over a single item and
+	its comma, ``[b, for x in y]''.  It reads the clauses first, so an error in
+	them is reported instead (``[a, b for x]'': 'in' expected after for-loop
+	variables), and clauses that do not parse are plain invalid syntax at the
+	``for'', where the parse without the error rules stopped.  With those rules
+	off it reads no further than that: ``z{1: [b, c for'' is invalid syntax at
+	the ``{'', not the open bracket."
 
-	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
-		^ self ___syntaxError___: aMessage from: anArray first to: anArray last]
+	self ___atComprehensionClause___ ifFalse: [^ self].
+	self ___errorRulesAreOff___ ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+	([self ___lookAheadAt___: position do: [self ___readComprehensionClauses___].
+	  true] on: SyntaxError do: [:ex |
+		(self ___messageOf___: ex) = 'invalid syntax'
+			ifTrue: [ex return: false]
+			ifFalse: [ex pass]]) ifFalse: [
+				^ self ___invalidSyntaxAt___: self peek].
+	^ self ___syntaxError___: aMessage
+		from: anArray first
+		to: (anArray size = 1 ifTrue: [self lastToken] ifFalse: [anArray last])
 
 ]
 
@@ -4356,7 +4379,7 @@ PythonParser >> ___parseDictOrSetDisplay___ [
 	elts := Array new.
 	elts add: first.
 	[self matchOp: ','] whileTrue: [
-		(self atOp: '}') ifFalse: [
+		((self atOp: '}') or: [self ___atComprehensionClause___]) ifFalse: [
 			elts add: self parseStarExpression.
 			self ___checkStrayEquals___: elts last.
 		].
@@ -4588,7 +4611,7 @@ PythonParser >> ___parseListDisplay___ [
 	elts := Array new.
 	elts add: expr.
 	[self matchOp: ','] whileTrue: [
-		(self atOp: ']') ifFalse: [
+		((self atOp: ']') or: [self ___atComprehensionClause___]) ifFalse: [
 			elts add: self parseStarExpression.
 			self ___checkStrayEquals___: elts last.
 		].
