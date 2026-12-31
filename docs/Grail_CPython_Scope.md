@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 88 | 2 | 0 | 90 |
+| P1 | 90 | 0 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
-| P3 | 53 | 3 | 1 | 57 |
+| P3 | 54 | 2 | 1 | 57 |
 | P4 | 68 | 7 | 0 | 75 |
-| **In-scope** | **241** | **14** | **1** | **256** |
+| **In-scope** | **244** | **11** | **1** | **256** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 256 in-scope modules, **255 are wired into the harness** (P1 90 · P2 34 · P3 56 · P4 75) and **241 of those score OK**.
+Of the 256 in-scope modules, **255 are wired into the harness** (P1 90 · P2 34 · P3 56 · P4 75) and **244 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -141,14 +141,14 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 90 | 4748 | 533 | 4213 | 11% |
-| P2 | 58 | 5703 | 728 | 4973 | 13% |
-| P3 | 56 | 10129 | 1422 | 8705 | 14% |
-| P4 | 92 | 10011 | 1272 | 8730 | 13% |
-| other | 24 | 1199 | 285 | 914 | 24% |
-| **all** | **320** | **31790** | **4240** | **27535** | **13%** |
+| P1 | 90 | 4753 | 502 | 4251 | 11% |
+| P2 | 58 | 6282 | 730 | 5550 | 12% |
+| P3 | 56 | 10179 | 1395 | 8783 | 14% |
+| P4 | 92 | 10013 | 1259 | 8747 | 13% |
+| other | 24 | 1211 | 286 | 925 | 24% |
+| **all** | **320** | **32438** | **4172** | **28256** | **13%** |
 
-OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_sys` 64 of 97 · `test_stat` 15 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 162 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
+OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 41 of 57 · `test_sys` 69 of 103 · `test_stat` 14 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 160 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
 <!-- /test-tally -->
 
 Most of the heavy skips are CPython's own, not Grail's. A module that tests a C
@@ -204,7 +204,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_contains` | Membership (`in`) protocol (language). |
 | ✅ | `test_coroutines` | Coroutines / async-await (language). |
 | ✅ | `test_decorators` | Decorators (language). |
-| ❗ | `test_descr` | Descriptors / new-style class machinery (language). |
+| ✅ | `test_descr` | Descriptors / new-style class machinery (language). |
 | ✅ | `test_descrtut` | Descriptor tutorial doctests (language). |
 | ✅ | `test_dict` | dict — core type (in harness). |
 | ✅ | `test_dictcomps` | Dict comprehensions (language). |
@@ -243,7 +243,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_long` | Arbitrary-precision int (language). |
 | ✅ | `test_longexp` | Very long expressions (parser stress). |
 | ✅ | `test_metaclass` | Metaclasses (language). |
-| ❗ | `test_module` | Module objects & namespace (language). |
+| ✅ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
 | ✅ | `test_patma` | Structural pattern matching (language). |
 | ✅ | `test_pep646_syntax` | Variadic generics syntax / PEP 646 (language). |
@@ -352,7 +352,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
-| ❗ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
+| ✅ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ✅ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
 | ✅ | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
@@ -848,23 +848,19 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**16 of the 320 rows on the committed board are not OK.**
+**12 of the 320 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_descr` FAIL, 162 tests: 1 failed, 0 errors, 13 skipped
-- `test.test_module` FAIL, 39 tests: 1 failed, 0 errors, 1 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 - `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 458 skipped
+- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 457 skipped
 - `test.test_codecmaps_cn` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
 - `test.test_codecmaps_hk` SKIP, 3 tests: 0 failed, 0 errors, 3 skipped
 - `test.test_codecmaps_jp` SKIP, 15 tests: 0 failed, 0 errors, 15 skipped
 - `test.test_codecmaps_kr` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_inspect` FAIL, 363 tests: 1 failed, 0 errors, 53 skipped
-- `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
-- `test.test_import` ERROR, 119 tests: 0 failed, 3 errors, 61 skipped
+- `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
 - `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
 <!-- /not-ok-rows -->
 
