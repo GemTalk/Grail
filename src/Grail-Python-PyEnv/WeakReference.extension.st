@@ -15,7 +15,7 @@ WeakReference class >> ___callBack___: aCallback with: aReference [
 				or: [ex @env0:isKindOf: AlmostOutOfStackError])
 					ifTrue: [ex @env0:pass].
 			(sys instance)
-				___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while calling weakref callback '
 					@env0:, ([(builtins instance repr: aCallback) @env0:asString]
