@@ -62,6 +62,28 @@ r['the_refusals_are_cpythons'] = [outcome(lambda: map(str)), outcome(lambda: map
 r['a_pickled_one_resumes'] = [list(pickle.loads(pickle.dumps(map(str, [1, 2])))),
                               list(pickle.loads(pickle.dumps(filter(None, [0, 3])))),
                               list(pickle.loads(pickle.dumps(zip([1], [2]))))]
+
+
+class FilterInit(filter):
+    """filter's __new__ lets a keyword through to a subclass's own __init__."""
+
+    def __init__(self, *args, newarg=None):
+        self.newarg = newarg
+
+
+class ReversedInit(reversed):
+    def __init__(self, *args, newarg=None):
+        self.newarg = newarg
+
+
+def built(cls, *args):
+    made = cls(*args, newarg=3)
+    return type(made) is cls, list(made), made.newarg
+
+
+r['a_subclass_init_takes_keywords'] = [
+    built(FilterInit, None, [0, 1]), built(ReversedInit, 'ab'),
+    outcome(lambda: F(None, [1], newarg=3)), outcome(lambda: FilterInit(None, [1], other=1))]
 r['the_class_pickles_by_name'] = pickle.loads(pickle.dumps(map)) is map
 
 EXPECTED = {
@@ -83,6 +105,10 @@ EXPECTED = {
         "TypeError: zip() got an unexpected keyword argument 'k'",
         "TypeError: 'int' object is not iterable"],
     'a_pickled_one_resumes': [['1', '2'], [3], [(1, 2)]],
+    'a_subclass_init_takes_keywords': [
+        (True, [1], 3), (True, ['b', 'a'], 3),
+        'TypeError: filter() takes no keyword arguments',
+        "TypeError: FilterInit.__init__() got an unexpected keyword argument 'other'"],
     'the_class_pickles_by_name': True,
 }
 
