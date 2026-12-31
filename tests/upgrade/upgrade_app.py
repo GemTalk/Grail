@@ -227,9 +227,9 @@ def _describe_logger(log):
 
 
 class Headers(collections.UserDict):
-    """UserDict, UserList, UserString and ChainMap became real subclasses of the
-    collections.abc classes in December 2026, and namedtuple's classes are built
-    another way: an app's subclass gets both changes."""
+    """UserDict, UserList, UserString and ChainMap took CPython's methods in
+    December 2026, and namedtuple's classes are built another way: an app's
+    subclass gets both changes."""
     def __setitem__(self, key, item):
         super().__setitem__(key.lower(), item)
 
