@@ -1163,6 +1163,12 @@ BaseException >> ___captureFrameLocalsIfSuggestible___ [
 				@env0:on: AbstractException do: [:e | e @env0:return: nil].
 			sc @env0:notNil ifTrue: [
 				[sc @env0:keysDo: [:k | names @env0:add: k @env0:asString]]
+					@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+			"...and its own locals, if it was handed some."
+			sc := [((Python @env0:at: #builtins) instance) @env1:___grailExecLocals___]
+				@env0:on: AbstractException do: [:e | e @env0:return: nil].
+			(sc @env0:isKindOf: KeyValueDictionary) ifTrue: [
+				[sc @env0:keysDo: [:k | names @env0:add: k @env0:asString]]
 					@env0:on: AbstractException do: [:e | e @env0:return: nil]]].
 		"The receiver is reported even when the frame has no temporaries at all --
 		 ``def m(self): self.typo'' has none -- so this must not sit inside a guard

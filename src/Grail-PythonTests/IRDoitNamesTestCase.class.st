@@ -283,7 +283,7 @@ rw = walrus()
 { #category : 'Grail-Tests' }
 IRDoitNamesTestCase >> testALiveMappingIsReadAsTheDoitRuns [
 	"exec with a locals mapping that is not a plain dict reads a free name
-	through it as the code runs (NameError class >> ___resolveDoitName___:),
+	through it as the code runs (PyDoitNames >> ___moduleAttrLoad___:),
 	its __missing__ included; a separate plain locals dict takes the bindings."
 
 	| g l m |

@@ -9,7 +9,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ExecGlobalSeparateLocalsTestCase >> fixtureCheckCount [
 
-	^ 124
+	^ 126
 
 ]
 
