@@ -6,6 +6,9 @@ try_reuse_basic_ref; :376-399, insert_weakref).
 
 Keyed by the referent's oop, not by the referent, so the table holds no
 referent alive; a reused oop is told apart by the reference's own value.
+The session has a second table, ``proxies'', of the weakref.proxy without a
+callback of each object, which CPython shares the same way.
+
 A reference whose referent died stays until the next sweep, which runs once
 the table has doubled since the last one.
 "
@@ -43,12 +46,30 @@ SharedWeakReferences class >> initialSweepSize [
 
 ]
 
+{ #category : 'Grail-Weak-accessing' }
+SharedWeakReferences class >> proxies [
+	"The session's references inside shared proxies."
+
+	^ SessionTemps current at: #'GrailSharedWeakProxies' ifAbsent: [
+		SessionTemps current at: #'GrailSharedWeakProxies' put: self empty]
+
+]
+
 { #category : 'Grail-Weak-private' }
 SharedWeakReferences >> add: aWeakReference on: anObject [
 
 	references size >= sweepSize ifTrue: [self forgetDead].
 	references at: (self keyFor: anObject) put: aWeakReference.
 	^ aWeakReference
+
+]
+
+{ #category : 'Grail-Weak-private' }
+SharedWeakReferences >> forget: anObject [
+	"Drop anObject's entry, so that only what the program holds keeps its
+	 reference alive (WeakReference class >> ___referencesTo___:)."
+
+	references removeKey: (self keyFor: anObject) ifAbsent: [nil]
 
 ]
 

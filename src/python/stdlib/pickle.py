@@ -670,18 +670,13 @@ def _is_function_like(obj):
 def _proxy_referent(obj):
     """The live referent of a Grail weakref.proxy, else None.
 
-    Asked with isinstance: ``type(p)'' answers the REFERENT's class, because
-    the proxy overrides __class__ -- which is the point of a proxy."""
+    Asked of the type: ``p.__class__'' answers the REFERENT's class, which is
+    the point of a proxy."""
     try:
-        from weakref import _Proxy
+        from weakref import ProxyType, _live
     except ImportError:
         return None
-    if isinstance(obj, _Proxy):
-        referent = obj._Proxy__ref()
-        if referent is None:
-            raise ReferenceError("weakly-referenced object no longer exists")
-        return referent
-    return None
+    return _live(obj) if issubclass(type(obj), ProxyType) else None
 
 
 def _grail_new(cls, args=(), kwargs=None, newobj_ex=False):

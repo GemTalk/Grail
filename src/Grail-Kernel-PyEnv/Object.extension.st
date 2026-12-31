@@ -17635,8 +17635,10 @@ Object >> ___grailWeakrefSubclassNew___: positional kw: keywords [
 	CPython's weakref_new builds one (Objects/weakrefobject.c): the referent
 	and an optional callback, positionally."
 
-	(keywords @env0:notNil and: [keywords @env0:notEmpty]) ifTrue: [
-		^ TypeError ___signal___: 'ref() takes no keyword arguments'].
+	(keywords @env0:notNil and: [keywords @env0:notEmpty and: [
+		"__new__ ignores them; it is weakref.ref's own __init__ that refuses."
+		(self ___hasUserInit___) @env0:not]]) ifTrue: [
+			^ TypeError ___signal___: 'ref() takes no keyword arguments'].
 	positional @env0:isEmpty ifTrue: [
 		^ TypeError ___signal___: '__new__ expected at least 1 argument, got 0'].
 	positional @env0:size @env0:> 2 ifTrue: [

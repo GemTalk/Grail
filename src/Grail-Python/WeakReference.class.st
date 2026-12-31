@@ -8,6 +8,14 @@ Class {
 	#category : 'Grail-Weak'
 }
 
+{ #category : 'Grail-Attribute Access' }
+WeakReference class >> ___grailReadonlyAttributes___ [
+	"weakref.ref's members -- see Object class >> ___grailReadonlyAttributes___."
+
+	^ #( '__callback__' )
+
+]
+
 { #category : 'Grail-Weak-private' }
 WeakReference class >> _flushProcessStackAreas [
 	"Push every switched-out GsProcess's stack out to object memory, so that a
@@ -60,7 +68,7 @@ WeakReference class >> _on: anObject callback: aBlockOrNil [
 		 held for good (test_recursion_error_cleanup, #3324)."
 		BaseException ___passStackOverflow___: ex.
 		"target ineligible (e.g. byte object); leave as a permanent strong ref"].
-	wr _setHolder: h hashCache: anObject hash.
+	wr _setHolder: h hashCache: nil.
 	^wr
 
 ]
@@ -86,6 +94,18 @@ WeakReference class >> on: anObject callback: aBlock [
 ]
 
 { #category : 'Grail-Weak-constructors' }
+WeakReference class >> pythonOn: anObject callback: aBlock pythonCallback: aCallable [
+	"A reference Python holds: getweakrefs() lists it, and its __callback__ is
+	 aCallable (nil for none)."
+
+	| wr |
+	wr := self _on: anObject callback: aBlock.
+	wr _beHeldAs: wr callback: aCallable.
+	^ wr
+
+]
+
+{ #category : 'Grail-Weak-constructors' }
 WeakReference class >> sharedOn: anObject [
 	"The weak reference without a callback that every weakref.ref(anObject)
 	 answers while it lives (SharedWeakReferences).  A special or committed
@@ -93,8 +113,10 @@ WeakReference class >> sharedOn: anObject [
 	 so its reference holds it strongly, and sharing that reference would hold
 	 it for the rest of the session."
 
-	(anObject isSpecial or: [anObject isCommitted]) ifTrue: [^ self on: anObject].
-	^ SharedWeakReferences current referenceTo: anObject ifNonePut: [self on: anObject]
+	(anObject isSpecial or: [anObject isCommitted])
+		ifTrue: [^ self pythonOn: anObject callback: nil pythonCallback: nil].
+	^ SharedWeakReferences current referenceTo: anObject ifNonePut: [
+		self pythonOn: anObject callback: nil pythonCallback: nil]
 
 ]
 
@@ -102,6 +124,22 @@ WeakReference class >> sharedOn: anObject [
 WeakReference class >> sharedReferenceTo: anObject ifNone: aBlock [
 
 	^ SharedWeakReferences current referenceTo: anObject ifNone: aBlock
+
+]
+
+{ #category : 'Grail-Weak-private' }
+WeakReference >> _beHeldAs: anObject callback: aCallable [
+	"anObject is what Python holds for me: myself, or the proxy around me."
+
+	holder _ephemeron _setReference: anObject callback: aCallable for: self
+
+]
+
+{ #category : 'Grail-Weak-private' }
+WeakReference >> _ephemeron [
+	"nil when I am dead."
+
+	^ holder == nil ifTrue: [nil] ifFalse: [holder _ephemeron]
 
 ]
 
@@ -128,10 +166,17 @@ WeakReference >> = aWeakReference [
 
 { #category : 'Grail-Weak-comparing' }
 WeakReference >> hash [
-	"Hash frozen at creation so the reference remains usable as a dict key
-	 after its referent dies or after a commit + read-back."
+	"The referent's hash, read once and kept, so the reference remains usable
+	 as a dict key after its referent dies or after a commit + read-back.  The
+	 same cache as Python's hash(ref) fills (__hash__), which refuses a
+	 reference that was never hashed while its referent lived; Smalltalk needs
+	 a number for any object."
 
-	^hashCache
+	| referent |
+	hashCache == nil ifFalse: [^ hashCache].
+	referent := self value.
+	referent == nil ifTrue: [^ self identityHash].
+	^ [self @env1:__hash__] on: TypeError do: [:ex | ex return: referent identityHash]
 
 ]
 

@@ -71,6 +71,74 @@ WeakReference class >> ___isRootedAtObject___: aClass [
 ]
 
 { #category : 'Grail-Weak-Python' }
+WeakReference class >> ___isValue___: anObject [
+	"Is anObject of one of the built-in value types that CPython gives no
+	weak-reference support?  CPython refuses list, dict, bytearray, object and
+	the exceptions too, whose references Grail keeps taking."
+
+	^ anObject @env0:isSpecial or: [
+		anObject ___grailIsPythonClass___ not and: [
+			anObject @env0:class ___grailIsPythonClass___ not and: [
+				#( 'int' 'float' 'str' 'bytes' 'tuple' 'complex' 'NoneType' 'bool'
+					'range' 'slice' 'ellipsis' 'NotImplementedType' )
+						@env0:includes: (anObject ___pyTypeNameForError___ @env0:asString)]]]
+
+]
+
+{ #category : 'Grail-Weak-Python' }
+WeakReference class >> ___proxyReferenceTo___: anObject callback: aCallback in: aProxy [
+	"The reference inside aProxy, a new weakref.proxy.  A callback receives the
+	proxy, and getweakrefs() lists it; a proxy without one is shared, as the
+	reference without one is."
+
+	| ref shared |
+	self ___refuseUnreferenceable___: anObject.
+	ref := aCallback == None
+		ifTrue: [self @env0:on: anObject]
+		ifFalse: [self @env0:on: anObject
+			callback: [:r | WeakReference ___callBack___: aCallback with: aProxy]].
+	ref @env0:_beHeldAs: aProxy callback: (aCallback == None ifTrue: [nil] ifFalse: [aCallback]).
+	(aCallback == None and: [anObject @env0:isCommitted not]) ifTrue: [
+		shared := SharedWeakReferences @env0:proxies.
+		shared @env0:forget: anObject.
+		shared @env0:referenceTo: anObject ifNonePut: [ref]].
+	^ ref
+
+]
+
+{ #category : 'Grail-Weak-Python' }
+WeakReference class >> ___referencesTo___: anObject [
+	"The references and proxies to anObject that the program holds, in the order
+	CPython keeps them (Objects/weakrefobject.c, insert_weakref): the shared
+	reference, the shared proxy, then the others, newest first.
+
+	Nothing records them as they are made, which every reference would pay for.
+	They are found by looking through the session's memory for the ephemerons
+	of this object, after a collection, since one the program has dropped is
+	still there until then.  Under a millisecond for the search, and what
+	___collectUnreachable___ says for the collection."
+
+	| found |
+	anObject @env0:isSpecial ifTrue: [^ #()].
+	SharedWeakReferences @env0:current @env0:forget: anObject.
+	SharedWeakReferences @env0:proxies @env0:forget: anObject.
+	self ___collectUnreachable___.
+	found := ((SystemRepository @env0:listInstancesInMemory: { WeakReferenceEphemeron })
+		@env0:at: 1) @env0:select: [:each |
+			(each @env0:referent) == anObject and: [(each @env0:_reference) ~~ nil]].
+	^ (found @env0:asSortedCollection: [:a :b | | rankA rankB |
+		rankA := self ___sharingRankOf___: a.
+		rankB := self ___sharingRankOf___: b.
+		rankA @env0:= rankB
+			ifTrue: [(a @env0:serial) @env0:>= (b @env0:serial)]
+			ifFalse: [rankA @env0:< rankB]])
+		@env0:asArray @env0:collect: [:each |
+			self ___shareAgain___: each.
+			each @env0:_reference]
+
+]
+
+{ #category : 'Grail-Weak-Python' }
 WeakReference class >> ___refuseUnreferenceable___: anObject [
 	"CPython refuses a weak reference to an object whose type has no
 	__weakref__ slot, ``cannot create weak reference to 'NoWeak' object''
@@ -78,16 +146,46 @@ WeakReference class >> ___refuseUnreferenceable___: anObject [
 	instance of a Python class, whose __slots__ and whose bases' grant no
 	__weakref__ (Object >> ___grailProvidesInstanceSlot___:): Grail took the
 	reference (test_descr test_weakrefs, test_dataclasses
-	test_slots_no_weakref).  An instance of a built-in type keeps the
-	references it took, and so does an instance of a class over one
+	test_slots_no_weakref).  A number, a string or another built-in value is
+	refused too (___isValue___:).  An instance of any other built-in type keeps
+	the references it took, and so does an instance of a class over one
 	(___isRootedAtObject___:)."
 
 	| referentClass |
+	(self ___isValue___: anObject)
+		ifTrue: [^ TypeError ___signal___: (self ___cannotReferenceMessageFor: anObject)].
 	referentClass := anObject @env0:class.
 	(referentClass ___grailIsPythonClass___
 		and: [(self ___isRootedAtObject___: referentClass)
 		and: [(referentClass ___grailProvidesInstanceSlot___: '__weakref__') @env0:not]])
 			ifTrue: [^ TypeError ___signal___: (self ___cannotReferenceMessageFor: anObject)]
+
+]
+
+{ #category : 'Grail-Weak-Python' }
+WeakReference class >> ___shareAgain___: anEphemeron [
+	"Put a shared reference or proxy that is still held back in its table."
+
+	| rank table |
+	rank := self ___sharingRankOf___: anEphemeron.
+	rank @env0:= 3 ifTrue: [^ self].
+	(anEphemeron @env0:referent) @env0:isCommitted ifTrue: [^ self].
+	table := rank @env0:= 1
+		ifTrue: [SharedWeakReferences @env0:current]
+		ifFalse: [SharedWeakReferences @env0:proxies].
+	table @env0:referenceTo: (anEphemeron @env0:referent)
+		ifNonePut: [anEphemeron @env0:_holderReference]
+
+]
+
+{ #category : 'Grail-Weak-Python' }
+WeakReference class >> ___sharingRankOf___: anEphemeron [
+	"1 for a weakref.ref without a callback, 2 for a proxy without one, 3 for
+	any other."
+
+	(anEphemeron @env0:_callback) == nil ifFalse: [^ 3].
+	((anEphemeron @env0:_reference) @env0:isKindOf: WeakReference) ifFalse: [^ 2].
+	^ (anEphemeron @env0:_reference) @env0:class == WeakReference ifTrue: [1] ifFalse: [3]
 
 ]
 
@@ -100,7 +198,7 @@ WeakReference class >> __new__: anObject [
 
 	self ___refuseUnreferenceable___: anObject.
 	self == WeakReference ifTrue: [^ self @env0:sharedOn: anObject].
-	^self @env0:on: anObject
+	^self @env0:pythonOn: anObject callback: nil pythonCallback: nil
 
 ]
 
@@ -108,12 +206,16 @@ WeakReference class >> __new__: anObject [
 WeakReference class >> __new__: anObject _: aCallback [
 	"weakref.ref(obj, callback) — create a weak reference whose callback runs
 	 when obj is reclaimed.  aCallback is any Python callable; the block here
-	 is what the holder evaluates (___callBack___:with:)."
+	 is what the holder evaluates (___callBack___:with:).  A weak container's
+	 is a WeakRemovals, which runs no Python."
 
 	aCallback == None ifTrue: [^self __new__: anObject].
 	self ___refuseUnreferenceable___: anObject.
-	^self @env0:on: anObject
-		callback: [:r | WeakReference ___callBack___: aCallback with: r]
+	^self @env0:pythonOn: anObject
+		callback: ((aCallback @env0:isKindOf: WeakRemovals)
+			ifTrue: [[:r | aCallback @env0:note: r]]
+			ifFalse: [[:r | WeakReference ___callBack___: aCallback with: r]])
+		pythonCallback: aCallback
 
 ]
 
@@ -137,6 +239,22 @@ WeakReference >> ___hexAddress___: anObject [
 	"anObject's address as reprs print it, as object.__repr__ does."
 
 	^ (anObject ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
+
+]
+
+{ #category : 'Grail-Initialization' }
+WeakReference >> ___init__: positional kw: keywords [
+	"CPython's weakref___init__: it checks its arguments and does nothing, all
+	having been done by __new__."
+
+	(keywords == nil or: [keywords @env0:isEmpty]) ifFalse: [
+		^ TypeError ___signal___: 'ref() takes no keyword arguments'].
+	positional @env0:isEmpty ifTrue: [
+		^ TypeError ___signal___: '__init__ expected at least 1 argument, got 0'].
+	positional @env0:size @env0:> 2 ifTrue: [
+		^ TypeError ___signal___: '__init__ expected at most 2 arguments, got '
+			@env0:, positional @env0:size @env0:printString].
+	^ None
 
 ]
 
@@ -171,6 +289,18 @@ WeakReference >> __call__ [
 
 ]
 
+{ #category : 'Grail-Accessors' }
+WeakReference >> __callback__ [
+	"The callable the reference was made with while its object lives, or None."
+
+	| ephemeron callback |
+	ephemeron := self @env0:_ephemeron.
+	ephemeron == nil ifTrue: [^ None].
+	callback := ephemeron @env0:_callback.
+	^ callback == nil ifTrue: [None] ifFalse: [callback]
+
+]
+
 { #category : 'Grail-Introspection' }
 WeakReference >> __class_getitem__: item [
 	"``weakref.ref[int]'' -- a types.GenericAlias, as CPython's weakref.ref
@@ -184,19 +314,42 @@ WeakReference >> __class_getitem__: item [
 
 { #category : 'Grail-Weak-Python' }
 WeakReference >> __eq__: other [
-	^self @env0:= other
+	"CPython's weakref_richcompare: two references are equal when their objects
+	are, while both live, and otherwise only when they are the same one."
+
+	| mine theirs |
+	(other @env0:isKindOf: WeakReference) ifFalse: [^ NotImplemented].
+	mine := self @env0:value.
+	theirs := other @env0:value.
+	(mine == nil or: [theirs == nil]) ifTrue: [^ self == other].
+	^ mine ___cmpEq___: theirs
 
 ]
 
 { #category : 'Grail-Weak-Python' }
 WeakReference >> __hash__ [
-	^self @env0:hash
+	"The object's own hash, kept for after its death; a reference never hashed
+	before that has none, and one to an unhashable object raises as it does."
+
+	| referent |
+	hashCache == nil ifFalse: [^ hashCache].
+	referent := self @env0:value.
+	referent == nil ifTrue: [^ TypeError ___signal___: 'weak object has gone away'].
+	hashCache := builtins instance hash: referent.
+	^ hashCache
 
 ]
 
 { #category : 'Grail-Weak-Python' }
 WeakReference >> __ne__: other [
-	^(self @env0:= other) @env0:not
+	"See __eq__:."
+
+	| mine theirs |
+	(other @env0:isKindOf: WeakReference) ifFalse: [^ NotImplemented].
+	mine := self @env0:value.
+	theirs := other @env0:value.
+	(mine == nil or: [theirs == nil]) ifTrue: [^ self ~~ other].
+	^ mine ___cmpNe___: theirs
 
 ]
 
