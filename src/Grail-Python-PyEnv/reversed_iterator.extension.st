@@ -5,7 +5,8 @@ reversed_iterator class >> ___construct___: positional kw: kwargs [
 	"reversed(x) from a call's arguments: exactly one, no keywords
 	(Objects/enumobject.c:424-436, reversed_vectorcall)."
 
-	TypeError @env0:___refuseKeywordsIn___: kwargs for: 'reversed'.
+	self ___grailInheritsPythonInit___ ifFalse: [
+		TypeError @env0:___refuseKeywordsIn___: kwargs for: 'reversed'].
 	positional @env0:size @env0:= 1 ifFalse: [
 		^ TypeError ___signal___: ('reversed expected 1 argument, got '
 			@env0:, positional @env0:size @env0:printString)].

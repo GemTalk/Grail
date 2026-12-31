@@ -282,14 +282,16 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 			^ self].
 	((tgt isKindOf: NameAst)
 		and: [(aBuilder leafFor: tgt id asSymbol) isNil
-			or: [(tgt ___classBodyScopeDeclares___: tgt id)
-				and: [(self isModuleScopeStoreTarget: tgt)
-					or: [tgt ___nameStoreRoutesToDoitGlobals___: tgt id]]]]) ifTrue: [
+			or: [((tgt ___classBodyScopeDeclares___: tgt id)
+				and: [self isModuleScopeStoreTarget: tgt])
+			or: [tgt ___nameStoreRoutesToDoitGlobals___: tgt id]]]) ifTrue: [
 		"A module-scope store (cut 69): the target has no leaf on the builder
 		because it is not a local of this def -- or it is a name a class body
 		declared ``global'' that the enclosing def ALSO binds as a local, whose
-		leaf is that def's and not this store's (#2353).  In a DOIT that name
-		goes to the exec's globals the same way (plan P5.4)."
+		leaf is that def's and not this store's (#2353).  Or it is a name exec'd
+		source declares ``global'' at its top level, whose leaf is the slot its
+		locals share (#3793), or a name the body of a class in a def of exec'd
+		source declares ``global'' (plan P5.4)."
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
 		aBuilder add: (self ___emitIRModuleStoreOf___: v to: tgt on: aBuilder).
@@ -1037,7 +1039,7 @@ AssignAst >> printSmalltalkOn: aStream [
 				 run after the exec is over."
 				aStream
 					nextPutAll: '(NameError @env0:___storeDoitGlobal___: ''';
-					nextPutAll: tgt id asString;
+					nextPutAll: (NameAst ___bindingKeyFor___: tgt id) asString;
 					nextPutAll: ''' value: '.
 				value printSmalltalkWithParenthesisOn: aStream.
 				aStream nextPutAll: ' scope: ___pyGlobals___).'.

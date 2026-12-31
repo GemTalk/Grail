@@ -117,6 +117,7 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
 		#(#FileIO #mode #getset 'String giving the file mode')
 		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available')
+		#(#FileIO #'_finalizing' #member nil)
 		#(#PyFrame #'f_back' #getset nil)
 		#(#PyFrame #'f_locals' #getset 'Return the mapping used by the frame to look up local variables.')
 		#(#PyFrame #'f_lineno' #getset 'Return the current line number in the frame.')
@@ -360,7 +361,7 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector [
 	in the program's hands are untouched, and their older stamp is exactly what
 	marks them as predating the change."
 
-	| tbl s pyName idx |
+	| tbl s pyName idx reads |
 	tbl := SessionTemps @env0:current
 		@env0:at: #'GrailUnboundMethodCache' otherwise: nil.
 	tbl == nil ifTrue: [^ self].
@@ -373,6 +374,14 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector [
 				ifTrue: [s]
 				ifFalse: [s @env0:copyFrom: 1 to: idx @env0:- 1]) @env0:asSymbol].
 	tbl @env0:do: [:per | per @env0:removeKey: pyName ifAbsent: [nil]].
+	"...and the ones remembered for a read off a built-in type (Behavior >>
+	___grailBuiltinTypeRead___:), or ``dict.update'' would answer the dropped
+	handle while a subclass's inherited read answers the new one."
+	reads := SessionTemps @env0:current
+		@env0:at: #'GrailBuiltinTypeReads' otherwise: nil.
+	reads == nil ifFalse: [
+		reads @env0:do: [:per |
+			per == false ifFalse: [per @env0:removeKey: pyName ifAbsent: [nil]]]].
 	^ self
 
 ]

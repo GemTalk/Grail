@@ -363,7 +363,7 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	___openDescriptor___:.  An opener, when there is one, makes the descriptor
 	in place of the open below (#3246)."
 
-	| file fsPath mode hasR hasW hasA hasX hasPlus hasB hasT count gsMode gsfile inst fd native errName errno buffering isReadable isWritable lineBuffering |
+	| file fsPath mode hasR hasW hasA hasX hasPlus hasB hasT count gsMode gsfile inst fd native errName errno buffering isReadable isWritable lineBuffering openArguments fileStat |
 	"Converted first, as CPython's argument clinic does: ``buffering='x''' is a
 	TypeError whatever else is wrong."
 	buffering := bufferingArg == nil ifTrue: [-1] ifFalse: [bufferingArg ___asIndex___].
@@ -483,19 +483,27 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	quotes, so open('a$b', 'w') wrote the file a.  So does A PATH TOO LONG
 	for those primitives, which end the program (#3695).  _pyio's FileIO opens with
 	os.open, which calls the C library's open(2) with the path as written."
+	openArguments := [{ fsPath. mode. buffering.
+		(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
+		(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
+		(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
+		closefdArg.
+		openerArg == nil ifTrue: [None] ifFalse: [openerArg] }].
 	((openerArg == nil @env0:or: [openerArg == None]) @env0:not
 		@env0:or: [(os instance) ___pathNeedsLibc___: fsPath]) ifTrue: [
-		^ self ___pyioOpen___: { fsPath. mode. buffering.
-				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
-				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
-				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
-				closefdArg.
-				openerArg == nil ifTrue: [None] ifFalse: [openerArg] }].
+		^ self ___pyioOpen___: openArguments @env0:value].
 	"An error names the argument as given -- bytes stay bytes -- as CPython's
 	open() does."
 	errName := (fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file].
-	((GsFile @env0:isServerDirectory: ((os instance) ___primPath___: file)) == true) ifTrue: [
-		(os instance) ___signalErrno: 21 filename: errName].
+	"One stat for both questions.  A NAMED PIPE goes by os.open as well: GsFile
+	would wait for its other end inside the C library, and stop the Python
+	thread about to open that end (os >> ___openNamedPipe___:flags:mode:)."
+	fileStat := GsFile @env0:stat: ((os instance) ___primPath___: file) isLstat: false.
+	(fileStat @env0:isKindOf: GsFileStat) ifTrue: [
+		fileStat @env0:isDirectory ifTrue: [
+			(os instance) ___signalErrno: 21 filename: errName].
+		((os instance) ___isNamedPipe___: fileStat) ifTrue: [
+			^ self ___pyioOpen___: openArguments @env0:value]].
 	hasX ifTrue: [
 		((GsFile @env0:existsOnServer: ((os instance) ___primPath___: file)) == true) ifTrue: [
 			(os instance) ___signalErrno: 17 filename: errName]].
@@ -521,6 +529,10 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 				errno := (os instance) ___errnoOfOpening: file mode: gsMode.
 				errno @env0:= 0 ifTrue: [errno := 2]].
 			^ (os instance) ___signalErrno: errno filename: errName].
+		"The file is there and could not be opened: open(2) says why, EACCES for
+		one whose permissions refuse this mode (#3749)."
+		errno := (os instance) ___errnoOfOpening: file mode: gsMode.
+		errno @env0:= 0 ifFalse: [^ (os instance) ___signalErrno: errno filename: errName].
 		OSError ___signal___: ('could not open file: ' @env0:, ((builtins @env0:___instance___) repr: errName) @env0:asString)].
 	"CPython's open() makes the file, then refuses text without a buffer, or
 	its TextIOWrapper refuses the newline, and the file is closed: the file
@@ -806,6 +818,16 @@ FileIO >> ___checkDescriptor___ [
 
 ]
 
+{ #category : 'Grail-State' }
+FileIO >> ___closeLayers___ [
+	"_io_FileIO_close: a file closed while _finalizing is true was never
+	closed by the program, and the ResourceWarning says so."
+
+	self _finalizing ifTrue: [self ___deallocWarn___: self].
+	^ super ___closeLayers___
+
+]
+
 { #category : 'Grail-Private' }
 FileIO >> ___descriptorIsClosed___ [
 	"GrailIOBase's (#2782)."
@@ -945,8 +967,8 @@ FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd opener: anOpener [
 	refuses.  A descriptor given as aFile is opened over as it is, and the
 	opener is not called.
 
-	A path with $ or a double quote, or one too long for GsFile (os >>
-	___pathNeedsLibc___:), is opened as an opener opens one, by
+	A path with $ or a double quote, or one too long for GsFile, or a named
+	pipe's (os >> ___pathNeedsOsOpen___:), is opened as an opener opens one, by
 	os.open with fileio.c's flags and mode 0o666 (#2781): ___openPath___:
 	opens through GsFile, which would expand it (see ___open___:...opener:)."
 
@@ -958,7 +980,7 @@ FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd opener: anOpener [
 	descriptor == nil ifFalse: [
 		^ self ___openOver___: descriptor named: aFile mode: binaryMode closefd: aClosefd].
 	noOpener := anOpener == nil @env0:or: [anOpener == None].
-	(noOpener @env0:and: [((os instance) ___pathNeedsLibc___: ((os instance) fspath: aFile)) @env0:not]) ifTrue: [
+	(noOpener @env0:and: [((os instance) ___pathNeedsOsOpen___: ((os instance) fspath: aFile)) @env0:not]) ifTrue: [
 		^ self ___openPath___: aFile mode: binaryMode closefd: aClosefd].
 	(FileIO ___pathHasNul___: ((os instance) fspath: aFile)) ifTrue: [
 		^ ValueError ___signal___: 'embedded null byte'].
@@ -1070,8 +1092,10 @@ FileIO >> ___withReprGuard___: aBlock [
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> __delattr__: name [
-	"GrailIOBase's (#2782)."
+	"_finalizing is a C bool field in CPython, which cannot be deleted."
 
+	name @env0:asString @env0:= '_finalizing' ifTrue: [
+		^ TypeError ___signal___: 'can''t delete numeric/char attribute'].
 	^ super __delattr__: name
 
 ]
@@ -1132,8 +1156,11 @@ FileIO >> __repr__ [
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> __setattr__: name _: value [
-	"GrailIOBase's (#2782)."
+	"_finalizing is a C bool field in CPython, which takes only a bool."
 
+	(name @env0:asString @env0:= '_finalizing'
+		and: [(value @env0:isKindOf: Boolean) @env0:not]) ifTrue: [
+			^ TypeError ___signal___: 'attribute value type must be bool'].
 	^ super __setattr__: name _: value
 
 ]
@@ -1187,6 +1214,14 @@ FileIO >> _dealloc_warn: aSource [
 
 ]
 
+{ #category : 'Grail-State' }
+FileIO >> _finalizing [
+	"Whether the file is being finalized (fileio's finalizing field).  A
+	close() while it is true warns that the file was left open."
+
+	^ (self @env0:dynamicInstVarAt: #_finalizing) == true
+
+]
 
 { #category : 'Grail-Private' }
 FileIO >> _rawRead: n [

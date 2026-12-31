@@ -990,6 +990,10 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	given @env0:isNil ifTrue: [^ { view. view }].
+	"A dict the source ran in is a live view of its scope at any time."
+	((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
+		@env0:and: [(scope @env0:includesKey: #'___pyGlobalsView___') @env0:not])
+			ifTrue: [^ { given. given }].
 	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
 		@env0:and: [[((Python @env0:at: #builtins) @env0:___instance___)
 				@env1:___execRunsIn___: scope]
@@ -1152,7 +1156,9 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 				into the __context__ of anything the finally raised."
 				(self ___isControlFlowSignal___: ex)
 					ifTrue: [finallyBlock value]
-					ifFalse: [self ___runFinally___: finallyBlock during: ex].
+					ifFalse: [
+						self ___saveFramesUnwoundTo___: [ranFinally] by: ex.
+						self ___runFinally___: finallyBlock during: ex].
 				propExc := ex.
 				"RETURN from the handler rather than ``pass'', then re-signal
 				below.  Both keep the exception propagating, but an exception
@@ -4436,8 +4442,8 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 	exception gets past a non-matching Python except on its way out.
 	(stkSerialNum looks like an activation id and is not: measured, every
 	block on one stack carried the same one.)  A handler block with no
-	staticLink -- one that captures nothing -- matches nothing, and that
-	region is left as it was.
+	staticLink, one that captures nothing, is matched by its method instead
+	(___tryOfHandlerAt___:in:).
 
 	The dead frames are relabelled, not removed.  Positions matter: the
 	walk turns a triple index into an f_locals level by one constant
@@ -4445,10 +4451,8 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 	onto the wrong locals.  The kernel method put in their place is
 	skipped by the pair walk like any other non-Python frame."
 
-	| out linkIx execHandler i |
+	| out execHandler i |
 	out := triples @env0:copy.
-	linkIx := ExecBlock @env0:allInstVarNames @env0:indexOf: #staticLink.
-	linkIx @env0:= 0 ifTrue: [^ out].
 	execHandler := nil.
 	i := 1.
 	[i @env0:<= out @env0:size] whileTrue: [
@@ -4459,50 +4463,9 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 					@env0:includesIdentical: meth @env0:selector)
 			and: [meth @env0:inClass @env0:== AbstractException]])
 				ifTrue: [
-					| link home found j k |
+					| k |
 					execHandler := meth.
-					"The handler block: the nearest frame inward that is a block
-					 of code outside ExecBlock (whose own on:do: wraps a lazy
-					 except selector in a block of its own)."
-					link := nil.
-					home := nil.
-					found := false.
-					j := i @env0:- 3.
-					[found not and: [j @env0:>= 1]] whileTrue: [
-						| m r |
-						m := out @env0:at: j.
-						r := out @env0:at: j @env0:+ 2.
-						((r @env0:isKindOf: ExecBlock)
-							and: [(m @env0:isKindOf: GsNMethod)
-							and: [m @env0:homeMethod @env0:inClass @env0:~~ ExecBlock]])
-								ifTrue: [
-									found := true.
-									link := r @env0:instVarAt: linkIx.
-									home := m @env0:homeMethod].
-						j := j @env0:- 3].
-					"The try that caught: by the shared staticLink when the handler
-					 has one, which names the activation.  Failing that, a PROTECTED
-					 block with no staticLink of its own -- a try body that captures
-					 nothing, ``try: raise ValueError'' -- from the handler's own
-					 method: such a block has no context to share, so the link test
-					 can never match it, and the handler then reported the raise's
-					 line instead of its own (``h'' in an except body read as line
-					 11, the raise, where CPython says 13).  The nearest such on:do:
-					 outward is taken; only a recursive call of the same function,
-					 caught by a different try of the same method, could put a
-					 nearer one there."
-					k := nil.
-					found ifTrue: [
-						link @env0:isNil ifFalse: [
-							k := self ___catchingOnDoIn___: out from: i @env0:+ 3
-								matching: [:r | (r @env0:instVarAt: linkIx) @env0:== link]].
-						k @env0:isNil ifTrue: [
-							k := self ___catchingOnDoIn___: out from: i @env0:+ 3
-								matching: [:r |
-									(r @env0:instVarAt: linkIx) @env0:isNil
-										and: [([r @env0:method @env0:homeMethod]
-												@env0:on: Error do: [:e | e @env0:return: nil])
-											@env0:== home]]]].
+					k := self ___tryOfHandlerAt___: i in: out.
 					k @env0:isNil ifFalse: [
 						i @env0:+ 3 @env0:to: k @env0:- 3 by: 3 do: [:x |
 							out @env0:at: x put: execHandler].
@@ -5889,6 +5852,31 @@ BaseException class >> ___runFinally___: finallyBlock during: anException [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___saveFramesUnwoundTo___: aBlock by: anException [
+	"A finally is about to unwind the frames anException left, from the raise to
+	the try aBlock was made in (___ensureFinally___:finally:).  Keep what their
+	variables are read from, for the traceback the next except clause builds
+	(#3685).
+
+	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
+	reasons.  Not for a committed exception, which this would dirty."
+
+	| payload st |
+	System stackDepth > 512 ifTrue: [^ self].
+	payload := self ___payloadOf___: anException.
+	(payload isKindOf: BaseException) ifFalse: [^ self].
+	st := payload _gsStack.
+	(st isNil or: [payload isCommitted]) ifTrue: [^ self].
+	[payload ___saveUnwound___: aBlock capture: st]
+		on: Exception do: [:ex |
+			(ex isKindOf: AlmostOutOfStack)
+				ifTrue: [ex pass]
+				ifFalse: [ex return: nil]].
+	^ self
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___setCurrentException___: anExceptionOrNil [
 	"Set (nil clears) the session's currently-handled exception.  Clearing
@@ -6261,6 +6249,10 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	levels add: (self ___trimCapturedStack___: st).
 	self ___setGeneratorStack___: levels on: anException.
 	anException _gsStack: nil.
+	"Kept by their place in the body's process, which means nothing in the
+	consumer's."
+	(anException dynamicInstVarAt: #'___unwoundFrames___') isNil ifFalse: [
+		anException dynamicInstVarAt: #'___unwoundFrames___' put: nil].
 	^ self
 
 ]
@@ -6529,6 +6521,70 @@ BaseException class >> ___trimCapturedStack___: st [
 		(st at: i) isNil ifTrue: [^ out asArray].
 		out add: (st at: i); add: (st at: i + 1); add: (st at: i + 2)].
 	^ out asArray
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___tryOfHandlerAt___: i in: triples [
+	"The index of the on:do: frame (or a kernel helper of it) that installed the
+	handler the frame at i is running, or nil.  i is an _executeHandler: or
+	_executeOuterHandler: frame; ___neutralizeHandledRaiseFrames___: says how the
+	two are matched."
+
+	| link linkIx home found j k |
+	linkIx := ExecBlock @env0:allInstVarNames @env0:indexOf: #staticLink.
+	linkIx @env0:= 0 ifTrue: [^ nil].
+	"The handler block: the nearest frame inward that is a block
+	 of code outside ExecBlock (whose own on:do: wraps a lazy
+	 except selector in a block of its own)."
+	link := nil.
+	home := nil.
+	found := false.
+	j := i @env0:- 3.
+	[found not and: [j @env0:>= 1]] whileTrue: [
+		| m r |
+		m := triples @env0:at: j.
+		r := triples @env0:at: j @env0:+ 2.
+		((r @env0:isKindOf: ExecBlock)
+			and: [(m @env0:isKindOf: GsNMethod)
+			and: [m @env0:homeMethod @env0:inClass @env0:~~ ExecBlock]])
+				ifTrue: [
+					found := true.
+					link := r @env0:instVarAt: linkIx.
+					home := m @env0:homeMethod].
+		j := j @env0:- 3].
+	"The try that caught: by the shared staticLink when the handler
+	 has one, which names the activation.  Failing that, a PROTECTED
+	 block with no staticLink of its own -- a try body that captures
+	 nothing, ``try: raise ValueError'' -- from the handler's own
+	 method: such a block has no context to share, so the link test
+	 can never match it, and the handler then reported the raise's
+	 line instead of its own (``h'' in an except body read as line
+	 11, the raise, where CPython says 13).  The nearest such on:do:
+	 outward is taken; only a recursive call of the same function,
+	 caught by a different try of the same method, could put a
+	 nearer one there."
+	k := nil.
+	found ifTrue: [
+		link @env0:isNil ifFalse: [
+			k := self ___catchingOnDoIn___: triples from: i @env0:+ 3
+				matching: [:r | (r @env0:instVarAt: linkIx) @env0:== link]].
+		k @env0:isNil ifTrue: [
+			k := self ___catchingOnDoIn___: triples from: i @env0:+ 3
+				matching: [:r |
+					(r @env0:instVarAt: linkIx) @env0:isNil
+						and: [([r @env0:method @env0:homeMethod]
+								@env0:on: Error do: [:e | e @env0:return: nil])
+							@env0:== home]]].
+		"A clause that captures nothing under a try body that does: the nearest
+		 try of that method."
+		(k @env0:isNil and: [link @env0:isNil]) ifTrue: [
+			k := self ___catchingOnDoIn___: triples from: i @env0:+ 3
+				matching: [:r |
+					([r @env0:method @env0:homeMethod]
+						@env0:on: Error do: [:e | e @env0:return: nil])
+							@env0:== home]]].
+	^ k
 
 ]
 
@@ -7052,11 +7108,10 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	level with the one the triple named, so a bad offset costs missing locals
 	rather than another frame''s variables reported under this frame''s name.
 
-	Frames already carrying f_locals -- the innermost, from the raise-time
-	snapshot -- are left alone: that one was taken at the raise and is the more
-	faithful of the two."
+	The innermost frame already carries f_locals, from the raise-time snapshot.
+	That is added to, not replaced."
 
-	| maxOrd levels offset budget anchor1 anchor2 outer |
+	| maxOrd outermost levels offset budget anchor1 anchor2 count outer unwound |
 	(pushedFrames isNil or: [pushedFrames @env0:isEmpty]) ifTrue: [^ self].
 	(st isNil or: [st @env0:size @env0:< 2]) ifTrue: [^ self].
 	anchor1 := st @env0:at: 2.
@@ -7066,15 +7121,17 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	pushedFrames @env0:do: [:each |
 		(each @env0:at: 2) @env0:do: [:part | | ord |
 			ord := part @env0:at: 1.
-			(ord notNil and: [ord @env0:> maxOrd]) ifTrue: [maxOrd := ord]]].
+			(ord notNil and: [ord @env0:> maxOrd]) ifTrue: [
+				maxOrd := ord.
+				outermost := part @env0:at: 2]]].
 	maxOrd @env0:= 0 ifTrue: [^ self].
 	"The offset by the outer ends of the capture and the stack, which stays right
 	when a handler has raised again: each ``raise'' puts the two innermost methods
 	on the stack once more, and the search below takes the nearest pair, so a
 	frame of a recursive function could show another call's variables (#3657).
 	The sweep's own frames are three more than stackDepth counts here."
-	outer := System @env0:stackDepth @env0:+ 3 @env0:-
-		(((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3).
+	count := ((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3.
+	outer := System @env0:stackDepth @env0:+ 3 @env0:- count.
 	"Enough levels for the deepest frame we kept, plus room for the handler
 	machinery the offset has to cross, which grows when a handler has raised
 	again.  512 is the ceiling the sweep has always had."
@@ -7083,13 +7140,12 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 	levels := PyFrame @env0:___liveFrameContentsByLevel___: budget.
 	(levels isNil or: [levels @env0:isEmpty]) ifTrue: [^ self].
 	offset := nil.
-	(outer @env0:>= 0 and: [ | fc1 fc2 |
-		fc1 := levels @env0:atOrNil: 1 @env0:+ outer.
-		fc2 := levels @env0:atOrNil: 2 @env0:+ outer.
-		(fc1 notNil and: [(fc1 @env0:atOrNil: 1) == anchor1])
-			and: [anchor2 isNil
-				or: [fc2 notNil and: [(fc2 @env0:atOrNil: 1) == anchor2]]]])
-					ifTrue: [offset := outer].
+	"Right when the outermost frame on this traceback is where it says.  The two
+	innermost methods cannot tell: a finally the exception passed has unwound
+	them, and in a recursive function the search then found another call's
+	(#3685)."
+	(BaseException ___liveFrameContentsFor___: outermost
+		at: maxOrd in: levels offset: outer) notNil ifTrue: [offset := outer].
 	0 to: (levels @env0:size @env0:- 1) do: [:o | | fc1 fc2 |
 		offset isNil ifTrue: [
 			fc1 := levels @env0:atOrNil: 1 @env0:+ o.
@@ -7101,7 +7157,12 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 						(fc2 notNil and: [(fc2 @env0:atOrNil: 1) == anchor2])
 							ifTrue: [offset := o]]]]].
 	offset isNil ifTrue: [^ self].
-	pushedFrames @env0:do: [:each | | frame contents locals |
+	"What a finally has unwound (___saveUnwound___:capture:).  Only until here:
+	the frames hold the variables from now on, and frame.clear() lets them go."
+	unwound := self @env0:dynamicInstVarAt: #'___unwoundFrames___'.
+	unwound isNil ifFalse: [
+		self @env0:dynamicInstVarAt: #'___unwoundFrames___' put: nil].
+	pushedFrames @env0:do: [:each | | frame contents kept locals snapshot |
 		frame := each @env0:at: 1.
 		"NIL *OR EMPTY*.  The raise-time snapshot reads only the ONE innermost
 		 marked frame, and when the raise is inside a ``try:'' body that frame is
@@ -7113,17 +7174,39 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: st [
 		 answer is not an answer -- refilling it can only find names the snapshot
 		 did not, and when there really are none ___pyLocalsFromFrameContentsList___
 		 answers nil and the empty dict is left exactly as it was."
-		(self ___frameLocalsWorthReplacing___: frame) ifTrue: [
+		"Nor is a part of one.  A raise inside a nested block, a ``with'' body say,
+		 leaves the variables of that block's frame and not the function's others
+		 (the text arm; #3685).  What is read here is the later of the two, as
+		 CPython's is, so it wins; the snapshot adds what this cannot read."
+		snapshot := frame @env0:dynamicInstVarAt: #'f_locals'.
+		(offset @env0:== outer and: [snapshot notNil and: [
+			snapshot @env0:== (self @env0:dynamicInstVarAt: #'___frameLocals___')]])
+				ifFalse: [snapshot := nil].
+		(snapshot notNil or: [self ___frameLocalsWorthReplacing___: frame]) ifTrue: [
+			"The live parts first, for their values win: the finally may have
+			 assigned to a variable since the try body's part was kept."
 			contents := OrderedCollection @env0:new.
+			kept := OrderedCollection @env0:new.
 			(each @env0:at: 2) @env0:do: [:part | | fc |
 				fc := BaseException ___liveFrameContentsFor___: (part @env0:at: 2)
 					at: (part @env0:at: 1) in: levels offset: offset.
+				(fc isNil and: [unwound notNil and: [(part @env0:at: 1) notNil]]) ifTrue: [
+					fc := unwound @env0:at: count @env0:- (part @env0:at: 1) otherwise: nil.
+					(fc notNil and: [(fc @env0:at: 1) @env0:~~ (part @env0:at: 2)])
+						ifTrue: [fc := nil].
+					fc notNil ifTrue: [kept @env0:add: fc].
+					fc := nil].
 				fc notNil ifTrue: [contents @env0:add: fc]].
+			contents @env0:addAll: kept.
 			contents @env0:isEmpty ifFalse: [
 				locals := PyFrame @env0:___pyLocalsFromFrameContentsList___:
 					contents @env0:asArray.
 				locals isNil ifFalse: [
-					frame @env0:dynamicInstVarAt: #'f_locals' put: locals]]]]
+					snapshot isNil
+						ifTrue: [frame @env0:dynamicInstVarAt: #'f_locals' put: locals]
+						ifFalse: [
+							locals @env0:keysAndValuesDo: [:name :value |
+								snapshot @env0:at: name put: value]]]]]]
 
 ]
 
@@ -7236,7 +7319,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	Such a raise yields only the frames inside the generator, and the single-frame
 	fallback still applies when that leaves nothing."
 
-	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx |
+	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen boundaryIdx skipTo execMeth outerMeth |
 	st := walkable @env0:at: 1.
 	"Record the frame just pushed, against the capture triple it came from.
 	Read back off ``tracebackObj'' rather than returned by the push, because
@@ -7321,6 +7404,9 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		ifFalse: [givenIdx ifNil: [self ___catchIndexIn___: walkable outside: nil]].
 	pushed := 0.
 	boundaryIdx := 1.
+	skipTo := 0.
+	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
+	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 	startIdx to: st @env0:size by: 3 do: [:i |
 		| meth ip name home isDoitFrame |
 		"The generator/consumer boundary: everything before it ran in the
@@ -7357,6 +7443,21 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 			^ pushed @env0:= 0
 				ifTrue: [nil]
 				ifFalse: [flushGen isNil ifTrue: [0] ifFalse: [i]]].
+		"RAISED IN AN EXCEPT CLAUSE: from the frame that runs its handler out to the
+		on:do: of its try, the frames are the handled exception's.  The tests below
+		know them by their method not being the pending block's, and in a recursive
+		function it is: the call that raised was taken for the one whose clause this
+		is, which then had two entries (#3684)."
+		(isFresh and: [pendingHome notNil
+			and: [i >= skipTo and: [meth == execMeth or: [meth == outerMeth]]]]) ifTrue: [
+				| try |
+				try := BaseException ___tryOfHandlerAt___: i in: st.
+				"In this section: a generator's body is a stack of its own."
+				(try notNil and: [boundary isNil
+					or: [boundaryIdx > boundary size
+					or: [try < (boundary at: boundaryIdx)]]])
+						ifTrue: [skipTo := try]].
+		i < skipTo ifTrue: [meth := execMeth].
 		ip := st @env0:at: i @env0:+ 1.
 		"Which METHOD a frame belongs to: a block answers its home, a method
 		answers itself.  CPython has no frame of its own for a block (a
@@ -8595,6 +8696,45 @@ BaseException >> ___safeStrForTraceback___ [
 			on: Error, BaseException do: [:ex |
 				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 				ex return: '<exception str() failed>']
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___saveUnwound___: aBlock capture: st [
+	"Keep the frame contents of every Python frame inward of the activation
+	aBlock was made in, by its distance from the outer end of the stack.  That
+	is where ___attachFrameLocalsWork___:capture: looks for a frame that is no
+	longer live.
+
+	The activation is known by its variable context, the block's static link:
+	an inner finally of the same method that is letting the exception go on has
+	a frame here too.  Its blocks' frames, the handler's among them, share the
+	context, so the method's own is looked for.  Only the frames the capture names in the same place are
+	kept, so not those of the handler or of anything run since the raise."
+
+	| link count offset levels stop saved |
+	link := aBlock instVarAt: (ExecBlock allInstVarNames indexOf: #staticLink).
+	link isNil ifTrue: [^ self].
+	count := ((BaseException ___endOfCapture___: st) - 2) // 3.
+	offset := System stackDepth + 3 - count.
+	levels := PyFrame ___liveFrameContentsByLevel___: 32.
+	stop := levels findFirst: [:fc |
+		(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
+	stop = 0 ifTrue: [
+		levels := PyFrame ___liveFrameContentsByLevel___: 512.
+		stop := levels findFirst: [:fc |
+		(fc atOrNil: 4) == link and: [(fc at: 1) homeMethod == (fc at: 1)]].
+		stop = 0 ifTrue: [^ self]].
+	saved := self dynamicInstVarAt: #'___unwoundFrames___'.
+	(1 max: offset + 1) to: (stop - 1 min: offset + count) do: [:lvl | | fc ord |
+		fc := levels at: lvl.
+		ord := lvl - offset.
+		((fc atOrNil: 1) == (st at: ord * 3 - 1)
+			and: [BaseException ___isGeneratedPythonMethod___: (fc at: 1) homeMethod]) ifTrue: [
+				saved isNil ifTrue: [
+					saved := IdentityKeyValueDictionary new.
+					self dynamicInstVarAt: #'___unwoundFrames___' put: saved].
+				saved at: count - ord put: fc]]
 
 ]
 

@@ -47,10 +47,9 @@
 # WHAT IS NOT IMPLEMENTED: nothing in this file.  All 15 constructor
 # parameters, subparsers, argument groups, mutually exclusive groups,
 # fromfile_prefix_chars, allow_abbrev, exit_on_error, suggest_on_error and
-# color=True all work.  The one deviation is inherited from shutil: with no
-# ioctl, get_terminal_size answers $COLUMNS or the 80x24 fallback rather than
-# the real terminal width, so help text wraps at 78 columns unless COLUMNS is
-# set.  CPython on a build without the terminal query does the same.
+# color=True all work.  Help text wraps at 78 columns unless COLUMNS is set,
+# whatever the terminal's width: Grail's sys.__stdout__ has no descriptor for
+# shutil.get_terminal_size to ask about.
 #
 # Author: Steven J. Bethard <steven.bethard@gmail.com>.
 # New maintainer as of 29 August 2019:  Raymond Hettinger <raymond.hettinger@gmail.com>

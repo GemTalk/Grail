@@ -169,27 +169,17 @@ KeyValueDictionary class >> __new__: source [
 	sequences."
 
 	| result iter done keysMethod keysIter k idx |
+	"An exact dict from an exact dict is its copy."
+	(source @env0:class == PyDict and: [self == PyDict]) ifTrue: [^ source @env0:copy].
 	result := self ___new___.
 
-	"Mapping fast path: a plain dict / raw KeyValueDictionary copies straight
-	from Smalltalk storage (insertion order).  A dict SUBCLASS that overrides
-	Python iteration order -- collections.OrderedDict after move_to_end, or any
-	class overriding keys()/__iter__ -- must be copied through its Python
-	keys() so the override is honored, exactly as CPython dict() does
-	(test_dict_copy_order).  Detect an override by whether keys() resolves
-	BELOW the base ``dict'' class; if so, fall through to the keys() protocol."
-	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
-	(#3066)."
-	((source isKindOf: KeyValueDictionary) and: [(source isKindOf: module) == false]) ifTrue: [
-		| keysOwner |
-		keysOwner := source @env0:class @env0:whichClassIncludesSelector: #'keys' environmentId: 1.
-		(keysOwner == nil or: [keysOwner == dict]) ifTrue: [
-			source @env0:keysAndValuesDo: [:_k :_v |
-				result @env0:at: _k put: _v
-			].
-			^ result
-		]
-	].
+	"Any other dict is copied from its storage unless it iterates its own way
+	(___grailIsReadFromStorage___).  This tested whether keys() came from
+	``dict'', but PyDict takes keys() from this class, so every dict was
+	copied through the protocol, key by key."
+	((source isKindOf: KeyValueDictionary) and: [source ___grailIsReadFromStorage___]) ifTrue: [
+		result ___pyUpdate___: source.
+		^ result].
 
 	"Python mapping protocol: source has a ``keys`` method.  Iterate
 	keys and copy each via ``__getitem__``.  Catches collections.
@@ -348,6 +338,26 @@ KeyValueDictionary >> ___duplicateKeyword___: aKey for: aCallee [
 
 ]
 
+{ #category : 'Grail-Python Dict' }
+KeyValueDictionary >> ___grailIsReadFromStorage___ [
+	"Does copying or merging this dict read its entries directly?  CPython's
+	dict_merge does for a dict whose tp_iter is dict's, so a subclass's own
+	keys() or __getitem__ is not called.  One with an __iter__ of its own is
+	read as any mapping is, by keys() and __getitem__; so is one of Grail's
+	Smalltalk subclasses with a keys() of its own (PyFrameLocals).
+
+	A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+
+	| owner |
+	self @env0:class == PyDict ifTrue: [^ true].
+	(self isKindOf: module) ifTrue: [^ false].
+	self ___iterIsPythonDefined___ ifTrue: [^ false].
+	owner := self @env0:class @env0:whichClassIncludesSelector: #'keys' environmentId: 1.
+	^ owner == KeyValueDictionary or: [owner == nil or: [owner ___grailIsPythonClass___]]
+
+]
+
 { #category : 'Grail-Initialization' }
 KeyValueDictionary >> ___init__: positional kw: keywords [
 	"Varargs dict.__init__ -- the form the Super resolver picks for
@@ -441,23 +451,22 @@ KeyValueDictionary >> ___pyUpdate___: other [
 	storage base lost every name dict has (importlib >>
 	___primaryChainProvides___:forClass:mergingFrom:).  A Smalltalk subclass
 	that merges differently -- module, ClassBodyLocals -- overrides THIS
-	selector, so each route still reaches it.  (__init__: still copies a plain
-	dict source from its storage itself, without coming here.)"
+	selector, so each route still reaches it."
 
 	| keysMethod keysIter iter done k idx ver pairs |
-	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
-	(#3066)."
-	((other isKindOf: KeyValueDictionary) and: [(other isKindOf: module) == false]) ifTrue: [
+	((other isKindOf: KeyValueDictionary) and: [other ___grailIsReadFromStorage___]) ifTrue: [
 		"CPython raises RuntimeError if `other` is structurally mutated while it
 		is being merged -- a key's __eq__/__hash__, run as THIS dict inserts,
 		can clear or resize `other` (test_dict test_merge_and_mutate).  Snapshot
 		the pairs first (so the live-storage walk can't fault on the mutation),
 		then insert, re-checking `other`'s structural version after each step."
-		ver := (other @env0:respondsTo: #'___version___')
-			ifTrue: [other @env0:___version___] ifFalse: [nil].
 		pairs := OrderedCollection @env0:new.
 		other @env0:keysAndValuesDo: [:key :value |
 			pairs @env0:add: key. pairs @env0:add: value].
+		"After the walk, which hands a dict exec() ran in the globals its code
+		has bound since (PyExecGlobals): that is no mutation."
+		ver := (other @env0:respondsTo: #'___version___')
+			ifTrue: [other @env0:___version___] ifFalse: [nil].
 		1 @env0:to: (pairs @env0:size @env0:- 1) by: 2 do: [:i |
 			self @env0:at: (pairs @env0:at: i) put: (pairs @env0:at: i @env0:+ 1).
 			(ver @env0:notNil @env0:and: [(other @env0:___version___) @env0:~= ver]) ifTrue: [
@@ -673,7 +682,7 @@ KeyValueDictionary >> __dict__ [
 	test_reduce_5tuple reduces a dict subclass through ``self.__dict__''.
 	An EXACT dict has no instance dict, exactly as in CPython."
 
-	self @env0:class == dict ifTrue: [
+	(self @env0:class == dict or: [self @env0:isKindOf: PyExecGlobals]) ifTrue: [
 		^ AttributeError ___signal___:
 			'''dict'' object has no attribute ''__dict__'''
 	].
@@ -841,30 +850,11 @@ KeyValueDictionary >> __init__: source [
 	``no parent method __init__'' miss."
 
 	source == nil ifTrue: [^ None].
-	source == None ifTrue: [^ None].
-	"Plain dict / raw KVD: copy from Smalltalk storage (insertion order).  A
-	subclass overriding Python iteration (OrderedDict, keys()/__iter__ override)
-	falls through to the keys() protocol so the override is honored, as CPython
-	does -- keys() resolving below base ``dict'' signals the override."
-	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
-	(#3066)."
-	((source isKindOf: KeyValueDictionary) and: [(source isKindOf: module) == false]) ifTrue: [
-		| keysOwner |
-		keysOwner := source @env0:class @env0:whichClassIncludesSelector: #'keys' environmentId: 1.
-		(keysOwner == nil or: [keysOwner == dict]) ifTrue: [
-			source @env0:keysAndValuesDo: [:_k :_v |
-				self @env0:at: _k put: _v].
-			^ None]].
-	"Mapping protocol: iterate keys + index by [k]."
-	((source @env0:class @env0:whichClassIncludesSelector: #'keys' environmentId: 1) notNil) ifTrue: [
-		(source keys) @env0:do: [:k |
-			self @env0:at: k put: (source __getitem__: k)].
-		^ None].
-	"Iterable of (k, v) pairs: update:'s, through the __iter__ protocol.  This
-	was a Smalltalk do:, which only a list or tuple understands, so a dict
-	subclass whose __init__ chained ``super().__init__(zip(...))'' -- or a
-	generator, or any iterator -- died on an uncatchable MessageNotUnderstood
-	(test_pprint test_default_dict, through collections.defaultdict)."
+	"The copy is update:'s, whatever source is.  A fast path here asked for a
+	keys() that ``dict'' itself defines, which no dict has, and what keys()
+	answered was then sent a Smalltalk do:, so ``{}.__init__(od)'' for an
+	OrderedDict ended the program on an uncatchable MessageNotUnderstood.  A
+	source of pairs did the same (test_pprint test_default_dict)."
 	self ___pyUpdate___: source.
 	^ None
 
@@ -1067,7 +1057,8 @@ KeyValueDictionary >> copy [
 
 	For a Python SUBCLASS the copy is a plain dict, as CPython's dict.copy
 	answers, built from the raw entries without consulting the subclass's
-	overrides.  It answered the subclass: OpenTelemetry's Context forbids
+	overrides -- unless it has an __iter__ of its own, which CPython's
+	dict_merge honours here too.  It answered the subclass: OpenTelemetry's Context forbids
 	every write and set_value copies the current one to write into, so every
 	set_value raised ValueError (FastAPI's opentelemetry tutorials).
 	Subclasses that want their own type back say so with their own copy
@@ -1077,7 +1068,7 @@ KeyValueDictionary >> copy [
 	| result |
 	(self @env0:class ___grailIsPythonClass___) ifFalse: [^ self @env0:copy].
 	result := dict ___new___.
-	self @env0:keysAndValuesDo: [:k :v | result @env0:at: k put: v].
+	result ___pyUpdate___: self.
 	^ result
 
 ]

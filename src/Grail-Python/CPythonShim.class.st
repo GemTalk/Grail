@@ -1250,12 +1250,15 @@ CPythonShim >> ___prefixedWrapperFor: aValue [
 		u := aValue class == Unicode7 ifTrue: [aValue] ifFalse: [aValue asUnicodeString].
 		n := u size.
 		ascii := u class == Unicode7.
-		kind := ascii
-			ifTrue: [1]
-			ifFalse: [u class == Unicode32
-				ifTrue: [4]
-				ifFalse: [(u detect: [:c | c codePoint > 255] ifNone: [nil]) isNil
-					ifTrue: [1] ifFalse: [2]]].
+		"By the characters, not the class: a str subclass is not Unicode32
+		itself but holds any of them, and one past 16rFFFF does not fit two
+		bytes."
+		kind := 1.
+		ascii ifFalse: [
+			| widest |
+			widest := 0.
+			u do: [:c | c codePoint > widest ifTrue: [widest := c codePoint]].
+			widest > 255 ifTrue: [kind := widest > 16rFFFF ifTrue: [4] ifFalse: [2]]].
 		hdr := ascii ifTrue: [40] ifFalse: [56].
 		size := hdr + (n + 1 * kind).
 		size := size + 7 // 8 * 8.
@@ -2783,6 +2786,7 @@ CPythonShim >> initTypeAddresses [
 	"Map collection types"
 	typeAddresses at: OrderedCollection put: (typeAddresses at: #list).
 	typeAddresses at: KeyValueDictionary put: (typeAddresses at: #dict).
+	typeAddresses at: PyExecGlobals put: (typeAddresses at: #dict).
 	typeAddresses at: IdentityKeyValueDictionary put: (typeAddresses at: #dict).
 	"Map Array and all subclasses (including the tuple class) to the tuple type."
 	addr := typeAddresses at: #tuple.

@@ -1,7 +1,7 @@
 """Fixture: code an exec() defines reads the globals dict as it runs.
 
-Grail runs exec(src, g) in a scope seeded from g and copies the bindings back
-afterwards.  A function the exec defines keeps reading that scope, so it
+Grail ran exec(src, g) in a scope seeded from g and copied the bindings back
+afterwards.  A function the exec defined kept reading that scope, so it
 never saw what happened to g after the exec returned:
 
 * a name a LATER exec bound -- ``def g(): return next(me)'' then
@@ -14,11 +14,10 @@ never saw what happened to g after the exec returned:
 Each exec into one dict now reuses the scope the earlier ones left, and a
 name with no slot in it is read from the dict at run time.
 
-What the copy-back still cannot see is pinned in KNOWN_DIVERGENCES: a
-``global'' write in such a function reaches the dict only at the next exec,
-and a name deleted from the dict stays readable through a slot compiled
-before the delete.  globals() called after the exec used to be pinned too;
-it is the exec's dict now (#3449).
+The dict is a live view of that scope now (#3530, #3784), so a ``global''
+write in such a function is in the dict at once, and a name deleted from the
+dict is gone for the function too.  globals() called after the exec is the
+exec's dict (#3449).
 
 Every EXPECTED check holds under CPython 3.14, which is what makes it
 evidence.
@@ -176,22 +175,15 @@ EXPECTED = {
     'a_deletion_survives_the_next_exec': (False, []),
     'an_eval_lambda_reads_later_globals': 9,
     'a_global_write_reaches_the_next_exec': 2,
+    'a_global_write_is_seen_at_once': (1, 2, 2),
+    'a_deleted_name_read_by_a_slot': "NameError: name 'x' is not defined",
     'globals_after_the_exec': 3,
-}
-
-KNOWN_DIVERGENCES = {
-    # CPython: (1, 2, 2) -- a ``global'' write lands in the exec's scope and reaches the dict at
-    # the next exec (a_global_write_reaches_the_next_exec).
-    'a_global_write_is_seen_at_once': (1, 2, 0),
-    # CPython: "NameError: name 'x' is not defined" -- f was compiled with a slot for x; the slot is dropped only at the next
-    # exec into the dict (a_deletion_survives_the_next_exec).
-    'a_deleted_name_read_by_a_slot': 1,
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
     len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS,
-    sorted(r) == sorted(list(EXPECTED) + list(KNOWN_DIVERGENCES)))
+    sorted(r) == sorted(EXPECTED))
 
 
 if __name__ == '__main__':
@@ -200,8 +192,4 @@ if __name__ == '__main__':
         ok = actual == EXPECTED[key]
         print('%-5s %-40s -> %s' % ('OK' if ok else 'FAIL', key,
                                     'as expected' if ok else repr(actual)))
-    for key, expected in KNOWN_DIVERGENCES.items():
-        actual = r[key]
-        print('%-5s %-40s -> %r' % ('OK' if actual == expected else 'XFAIL',
-                                    key, actual))
     print(SUMMARY)

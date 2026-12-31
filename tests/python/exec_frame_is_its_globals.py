@@ -9,11 +9,8 @@ the scope and never g -- and None for the same frame in a traceback, so
 
 Each row below is what CPython 3.14 answers (``--emit`` printed EXPECTED).
 
-While the exec itself runs, its body's frame, ``globals()`` and ``locals()``
-still answer the live view of the scope: the names the source binds are
-slots of the scope, and a store into the dict reaches a slot only at the next
-exec into it (#2622), so a store through ``globals()`` there has to go to the
-scope.  That is pinned in KNOWN_DIVERGENCES with CPython's answers.
+So it is while the exec itself runs, for its body's frame, ``globals()`` and
+``locals()`` (#2767).
 
 A method of a class exec() made reported no globals at all (#3505): it is
 compiled into its class, not into the exec'd code, and a frame looked only
@@ -276,6 +273,8 @@ def _a_method_called_while_the_exec_runs():
 r['a live frame of a function exec defined'] = outcome(_live_frame)
 r['a store through that frame is in the dict'] = outcome(_store_through_the_frame)
 r['the same frame in a traceback'] = outcome(_traceback_frame)
+r['the exec body: f_globals, globals() and locals()'] = outcome(_the_exec_body)
+r['the exec body in a traceback'] = outcome(_the_exec_body_in_a_traceback)
 r['a store through globals() reaches a name the source binds'] = outcome(_store_to_a_bound_name)
 r['a frame taken early sees a later binding'] = outcome(_a_frame_taken_early)
 r["a module's __dict__"] = outcome(_a_module_dict)
@@ -299,6 +298,8 @@ EXPECTED = {
     'a live frame of a function exec defined': [True, True],
     'a store through that frame is in the dict': [1, True],
     'the same frame in a traceback': [True, 'boom'],
+    'the exec body: f_globals, globals() and locals()': [True, True, True],
+    'the exec body in a traceback': True,
     'a store through globals() reaches a name the source binds': 5,
     'a frame taken early sees a later binding': 5,
     "a module's __dict__": True,
@@ -325,29 +326,6 @@ def mismatches():
             for k, v in EXPECTED.items() if r.get(k) != v]
 
 
-# -- pinned: what Grail still answers differently ---------------------------
-
-pinned = {
-    'the exec body: f_globals, globals() and locals()': outcome(_the_exec_body),
-    'the exec body in a traceback': outcome(_the_exec_body_in_a_traceback),
-}
-
-KNOWN_DIVERGENCES = {
-    # CPython: [True, True, True] -- the dict IS the namespace.  While the exec runs, Grail
-    # answers a live view of its scope, where a store reaches the names the source binds; a
-    # store into the dict reaches them only at the next exec into it (#2622).
-    'the exec body: f_globals, globals() and locals()': [False, False, False],
-    # CPython: True.  The frame is built while the exec runs, so it has the same view.
-    'the exec body in a traceback': False,
-}
-
-
-def stale_pins():
-    """The pinned rows Grail no longer answers as pinned: fixed, so move them to EXPECTED."""
-    return ['%s: got %r, pinned %r' % (k, pinned[k], v)
-            for k, v in KNOWN_DIVERGENCES.items() if pinned[k] != v]
-
-
 if __name__ == '__main__':
     if sys.argv[1:] == ['--emit']:
         for k in r:
@@ -358,5 +336,3 @@ if __name__ == '__main__':
             print('%-4s %s: %r' % ('OK' if actual == EXPECTED[k] else 'FAIL', k, actual))
         for extra in [k for k in r if k not in EXPECTED]:
             print('FAIL %s is not in EXPECTED' % extra)
-        for k, grail in KNOWN_DIVERGENCES.items():
-            print('%-5s %s: %r' % ('OK' if pinned[k] == grail else 'XFAIL', k, pinned[k]))

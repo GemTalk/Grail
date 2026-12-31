@@ -71,9 +71,13 @@ DeleteAst >> ___deletesOwnTopLevelDef___: aNameAst [
 	  * the body defines the name with exactly ONE def, on an earlier line.
 	    The class holds one method per name whatever the body says, so with
 	    two defs, or a def after the del, the method is also a LATER binding,
-	    and unfiling it would delete that too."
+	    and unfiling it would delete that too.
+
+	Code an exec() compiled has no module: its def stored the function in the
+	exec's globals, and the delete removes it from there (PyDoitGlobals)."
 
 	| node module sym defs |
+	self ___storesInDoitGlobals___ ifTrue: [^ false].
 	node := parent.
 	[node notNil] whileTrue: [
 		((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
@@ -164,7 +168,8 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 						aBuilder add: (aBuilder
 							send: #'___deleteDoitGlobal___:scope:'
 							to: (aBuilder globalNamed: #NameError)
-							with: { aBuilder obj: t id asString. aBuilder doitGlobalsVar } env: 0)]
+							with: { aBuilder obj: (NameAst ___bindingKeyFor___: t id) asString.
+								aBuilder doitGlobalsVar } env: 0)]
 					ifFalse: [
 				(self isModuleScopeTarget: t)
 					ifTrue: [
@@ -601,7 +606,7 @@ DeleteAst >> printSmalltalkOn: aStream [
 							ifTrue: [
 								aStream
 									nextPutAll: 'NameError @env0:___deleteDoitGlobal___: ''';
-									nextPutAll: target id;
+									nextPutAll: (NameAst ___bindingKeyFor___: target id);
 									nextPutAll: ''' scope: ___pyGlobals___.']
 							ifFalse: [
 								| identifier |

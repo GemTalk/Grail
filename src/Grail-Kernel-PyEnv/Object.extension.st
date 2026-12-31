@@ -6461,6 +6461,8 @@ Object class >> ___moduleAttrIdentityTable___ [
 		"os.times_result, whose module CPython reports as ``posix''."
 		t @env0:at: #'PyTimesResult' put: #('times_result' 'posix').
 		t @env0:at: #'PyUnameResult' put: #('uname_result' 'posix').
+		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
+		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
 		"struct.  ``error'' and ``Struct'' are too generic to claim as
@@ -7448,7 +7450,7 @@ Object class >> ___pythonBuiltinTypeNameTable___ [
 		as it did, reading ``SymbolDictionary'', for as long as the registry
 		was one."
 		answers @env0:value: #( #PyDict #KeyValueDictionary #PyInstanceDict #PyModuleDict
-				 #PySysModules ) @env0:value: 'dict'.
+				 #PySysModules #PyExecGlobals ) @env0:value: 'dict'.
 		answers @env0:value: #( #Interval ) @env0:value: 'range'.
 		"``property'' is PropertyDescriptor -- class-named for the Smalltalk side,
 		since AbstractPropertyDescriptor's other subclass (enum.property) must not
@@ -12566,9 +12568,15 @@ Object >> ___grailBuiltinNewOwner___ [
 	because their __new__ was MEASURED to behave the same called either way:
 	``int.__new__(S, x)'' and ``S.__new__(S, x)'' give the same answer for
 	each of them.  ``object'' already reads as object's own handle
-	(UnboundMethod class >> ___forClassRead___:)."
+	(UnboundMethod class >> ___forClassRead___:).
+
+	A function STORED as a class's __new__ -- ``C.__new__ = f'', or the one
+	CPython's namedtuple gives type() -- is defined there too, though no method
+	is compiled: it read as the built-in's."
 
 	| c name canon |
+	((self ___classAttrOverlayLookup___: self name: #'__new__') ~~ nil
+		or: [(self ___classChainAttrLookup___: #'__new__') ~~ nil]) ifTrue: [^ nil].
 	c := self.
 	[c ~~ nil and: [(c @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 			environmentId: 1) ~~ nil]] whileTrue: [
@@ -12610,6 +12618,13 @@ Object >> ___grailBuiltinStorage___ [
 	storage == PythonInstance ifTrue: [^ Object].
 	^ ((Python @env0:at: #importlib) @env0:___exposedBuiltinFor___: storage) @env0:ifNil: [storage]
 
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailBuiltinTypeRead___: aSym [
+	"Nothing: the receiver is not a class.  See Behavior's."
+
+	^ nil
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -14280,8 +14295,10 @@ Object >> ___grailIteratesItsOwnWay___ [
 	"Whether a Python class has given this sequence an __iter__ of its own.  Then
 	unpacking it has to iterate, as CPython's unpack_iterable takes every list
 	or tuple that is not exactly one by its iterator: platform's uname_result
-	is a tuple of five that iterates six values.  An exact list or tuple is
-	answered first, as it is what nearly every unpacking unpacks."
+	is a tuple of five that iterates six values.  So too when it gave one a
+	__getitem__: the values are read by index otherwise, and CPython's iterator
+	does not call it.  An exact list or tuple is answered first, as it is what
+	nearly every unpacking unpacks."
 
 	| sequenceClass owner |
 
@@ -14290,6 +14307,8 @@ Object >> ___grailIteratesItsOwnWay___ [
 		@env0:or: [sequenceClass == tuple @env0:or: [sequenceClass == Array]])
 			@env0:ifTrue: [^ false].
 	owner := sequenceClass @env0:whichClassIncludesSelector: #'__iter__' environmentId: 1.
+	(owner ~~ nil @env0:and: [owner ___grailIsPythonClass___]) @env0:ifTrue: [^ true].
+	owner := sequenceClass @env0:whichClassIncludesSelector: #'__getitem__:' environmentId: 1.
 	^ owner ~~ nil @env0:and: [owner ___grailIsPythonClass___]
 
 ]
@@ -18859,7 +18878,7 @@ Object >> ___matchNativeCollectionFlag___ [
 	class := self @env0:class.
 	(class == list or: [class == tuple]) ifTrue: [^ 32].
 	((self isKindOf: range) or: [self isKindOf: memoryview]) ifTrue: [^ 32].
-	(class == dict or: [self isKindOf: mappingproxy]) ifTrue: [^ 64].
+	(class == dict or: [(self isKindOf: PyExecGlobals) or: [self isKindOf: mappingproxy]]) ifTrue: [^ 64].
 	((self isKindOf: PythonInstance)
 		or: [(self isKindOf: list) or: [(self isKindOf: tuple) or: [self isKindOf: dict]]])
 			ifTrue: [^ nil].
@@ -19874,6 +19893,9 @@ Object >> ___pyAttrDelete___: aName [
 		(sym @env0:== #'__text_signature__' and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
+		((aName @env0:asString @env0:= '__flags__')
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+				^ AttributeError ___signal___: 'readonly attribute'].
 		"``del Cls.x'' through a metaclass @property's deleter, as ``Cls.x = v''
 		goes through its setter (___pyAttrStore___:put:).  Grail had no such
 		branch, so the delete fell to the class's own dict and missed."
@@ -20301,6 +20323,11 @@ Object >> ___pyAttrLoad___: aSym [
 		(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
 		dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
 		dynValue == nil ifFalse: [^ dynValue]].
+	"A method of a built-in type, read off the type (``dict.__setitem__''), is
+	one object for the session: Behavior >> ___grailBuiltinTypeRead___:.  One
+	send, which answers nil for every receiver that is not a class."
+	dynValue := self ___grailBuiltinTypeRead___: aSym.
+	dynValue == nil ifFalse: [^ dynValue].
 	"``__class_getitem__'' is read as the subscript would find it
 	(___grailClassGetitemRead___).  Tested by SIZE first, as __weakref__ is, so
 	the common read pays one comparison."
@@ -20761,6 +20788,10 @@ Object >> ___pyAttrLoad___: aSym [
 		(aSym == #'__text_signature__'
 			or: [s @env0:size == 18 and: [s @env0:= '__text_signature__']])
 				ifTrue: [^ self ___grailTextSignature___].
+		"``__flags__'' is type's member descriptor, a data descriptor too."
+		(aSym == #'__flags__'
+			or: [s @env0:size == 9 and: [s @env0:= '__flags__']])
+				ifTrue: [^ self ___grailTypeFlags___].
 		"A METACLASS reaches neither accessor: __name__ and __qualname__ are
 		written on ``object class'', and a metaclass's own class chain runs to
 		Metaclass3 rather than through it -- the same asymmetry the __module__
@@ -21955,6 +21986,9 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
+		((aName @env0:asString @env0:= '__flags__')
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+				^ AttributeError ___signal___: 'readonly attribute'].
 		"Installing __hash__ on a class at runtime has to become visible to
 		hash(), which reaches Object >> __hash__ by an ordinary message send and
 		so cannot see a dynamic class attribute.  Record that one exists; that
@@ -22033,6 +22067,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		___grailModuleStoreDropsFirstLineno___."
 		(aName @env0:asString @env0:= '__module__')
 			ifTrue: [self ___grailModuleStoreDropsFirstLineno___].
+		"A metaclass's check decides again for every ABC, and answers kept for
+		them were ABCMeta's (builtins >> ___abcAnswer___:for:)."
+		((aName @env0:asString @env0:= '__instancecheck__')
+			or: [aName @env0:asString @env0:= '__subclasscheck__'])
+				ifTrue: [SessionTemps @env0:current @env0:removeKey: #'GrailAbcAnswers' ifAbsent: []].
 		"(Enum member-reassignment is guarded in __setattr__:_:, the single
 		store entry point, BEFORE the accessor-setter dispatch.)"
 		"``C.m = f'' HAS TO REACH ``self.m()'' in C's own methods, and a self-send
@@ -22676,7 +22715,7 @@ Object >> ___pyKwargsSplatFor___: aCallee [
 	"Grail's own dictionaries -- a dict, any Smalltalk dictionary Grail's
 	runtime builds keywords in (datetime's replace() hands a Dictionary), and
 	the globals() view -- are what callees already read keywords from."
-	self @env0:class == dict ifTrue: [^ self].
+	(self @env0:class == dict or: [self @env0:isKindOf: PyExecGlobals]) ifTrue: [^ self].
 	"An instance of a PYTHON subclass of dict becomes a plain dict, as CPython
 	always hands the callee.  Passed through, the callee's binding copied it
 	with its class and instVars, so an OrderedDict's kwargs SHARED the
@@ -24353,7 +24392,7 @@ Object >> ___unpackByIteration___: nBefore star: hasStar after: nAfter [
 	done := false.
 	[it @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true. ex @env0:return: nil].
 	done @env0:ifFalse: [
-		(self @env0:class == PyDict) @env0:ifTrue: [
+		(self @env0:class == PyDict @env0:or: [self @env0:isKindOf: PyExecGlobals]) @env0:ifTrue: [
 			ValueError ___signal___: ('too many values to unpack (expected '
 				@env0:, nBefore @env0:printString @env0:, ', got '
 				@env0:, self @env0:size @env0:printString @env0:, ')')].
@@ -24893,12 +24932,12 @@ Object >> __dir__ [
 	__mro__ -- so they were missing exactly where CPython lists them, and
 	rlcompleter, which adds dir(type(cls)) to a class's completions, offered no
 	``CompleteMe.__name__'' (test_rlcompleter test_attr_matches).  Only the
-	names Grail answers: CPython's __basicsize__, __flags__ and their kin have
-	no Grail value, and a listed name every read of refuses would be worse."
+	names Grail answers: CPython's __basicsize__, __dictoffset__ and their kin
+	have no Grail value, and a listed name every read of refuses would be worse."
 	(self @env0:isBehavior and: [(self == type) or: [self @env0:inheritsFrom: type]]) ifTrue: [
 		| names |
 		names := result @env0:asSet.
-		#('__base__' '__bases__' '__call__' '__module__' '__mro__' '__name__' '__or__'
+		#('__base__' '__bases__' '__call__' '__flags__' '__module__' '__mro__' '__name__' '__or__'
 			'__prepare__' '__qualname__' '__ror__' '__type_params__') @env0:do: [:name |
 				(names @env0:includes: name) ifFalse: [result := result @env0:copyWith: name]]].
 	"``new'' is a raw Smalltalk class-side selector (Object class>>new)

@@ -1106,9 +1106,9 @@ FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf
 	   pos: positional names: #('a' 'b') skip: 0 accepted: #('a' 'b')
 	   posonly: #() name: 'f']'' -- printKeywordChecksOn:...'s send.
 	1. too many positional (absent with *args): ``((positional size) > nPos)
-	   ifTrue: [TypeError ___signal___: ('f() takes from 1 to 2 positional
-	   arguments but ' , positional size printString , (positional size > 1
-	   ifTrue: [' were given'] ifFalse: [' was given']))]''.
+	   ifTrue: [TypeError ___signalArgumentError___: ('() takes from 1 to 2
+	   positional arguments but ' , positional size printString , (positional
+	   size > 1 ifTrue: [' were given'] ifFalse: [' was given'])) of: 'f']''.
 
 	With keyword-only parameters the second guard's body is
 	___emitIRTooManyWithKeywordOnlyOn___:'s runtime-counted variant."
@@ -1148,7 +1148,7 @@ FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf
 			ifFalse: [
 				sig := total printString.
 				plural := total = 1 ifTrue: [''] ifFalse: ['s']].
-		prefix := qname , '() takes ' , sig , ' positional argument' , plural , ' but '.
+		prefix := '() takes ' , sig , ' positional argument' , plural , ' but '.
 		cond := aBuilder send: #> to: (self ___irPosSize___: posLeaf on: aBuilder)
 			with: { aBuilder obj: nPos } env: 0.
 		aBuilder if: cond then: [
@@ -1163,7 +1163,7 @@ FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf
 							with: { aBuilder obj: 1 } env: 0)
 						then: [aBuilder add: (aBuilder obj: ' were given')]
 						else: [aBuilder add: (aBuilder obj: ' was given')].
-					aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
+					aBuilder add: (self ___irSignalArgumentCount___: (self ___irConcat___: {
 							aBuilder obj: prefix.
 							aBuilder send: #printString
 								to: given value with: { } env: 0.
@@ -2528,8 +2528,7 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 	-- and the receiver is the shared one, so a def and an assignment to the
 	same global cannot reach different objects.  A decorated one reads the slot
 	back between steps, as emitOrderedLocalDecoratorsOn: does for this shape.
-	The read goes to the same module receiver as the store -- the text reads
-	``self'', which is the module only for a module-level enclosing def."
+	The read goes to the same module receiver as the store."
 	moduleStore := [:v |
 		aBuilder
 			send: #dynamicInstVarAt:put:
@@ -2600,12 +2599,12 @@ FunctionDefAst >> ___emitIRTooManyWithKeywordOnlyOn___: aBuilder pos: posLeaf kw
 	    | ___kg___ | ___kg___ := 0.
 	    (kwargs isNil) ifFalse: [{ 'k'. 'j' } do: [:___n___ | kwargs keysDo: [:___k___ |
 	        (___k___ asString) = ___n___ ifTrue: [___kg___ := ___kg___ + 1]]]].
-	    ___kg___ > 0 ifTrue: [TypeError ___signal___: (prefix , positional size printString
+	    ___kg___ > 0 ifTrue: [TypeError ___signalArgumentError___: (prefix , positional size printString
 	        , ' positional argument' , (positional size > 1 ifTrue: ['s'] ifFalse: [''])
 	        , ' (and ' , ___kg___ printString , ' keyword-only argument'
-	        , (___kg___ > 1 ifTrue: ['s'] ifFalse: ['']) , ') were given')].
-	    TypeError ___signal___: (prefix , positional size printString
-	        , (positional size > 1 ifTrue: [' were given'] ifFalse: [' was given']))
+	        , (___kg___ > 1 ifTrue: ['s'] ifFalse: ['']) , ') were given') of: 'f'].
+	    TypeError ___signalArgumentError___: (prefix , positional size printString
+	        , (positional size > 1 ifTrue: [' were given'] ifFalse: [' was given'])) of: 'f'
 
 	Emitted inside the caller's ``ifTrue:'' block; ``___kg___'' is the text's
 	inlined-block temp, declared as a method temp by the prologue.  ``given''
@@ -2635,7 +2634,7 @@ FunctionDefAst >> ___emitIRTooManyWithKeywordOnlyOn___: aBuilder pos: posLeaf kw
 			to: (aBuilder arrayOf: (args kwonlyargs collect: [:a | aBuilder obj: a pythonName]))
 			with: { outer } env: 0)].
 	aBuilder if: (aBuilder send: #> to: (aBuilder var: kg) with: { aBuilder obj: 0 } env: 0) then: [
-		aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
+		aBuilder add: (self ___irSignalArgumentCount___: (self ___irConcat___: {
 				aBuilder obj: prefix.
 				aBuilder send: #printString to: given value with: { } env: 0.
 				aBuilder obj: ' positional argument'.
@@ -2646,7 +2645,7 @@ FunctionDefAst >> ___emitIRTooManyWithKeywordOnlyOn___: aBuilder pos: posLeaf kw
 				plural value: (aBuilder var: kg).
 				aBuilder obj: ') were given' } on: aBuilder)
 			on: aBuilder)].
-	aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
+	aBuilder add: (self ___irSignalArgumentCount___: (self ___irConcat___: {
 			aBuilder obj: prefix.
 			aBuilder send: #printString to: given value with: { } env: 0.
 			aBuilder ifValue: (aBuilder send: #> to: given value
@@ -5200,6 +5199,16 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	^ (self ___rebindsParameterNamed___: selfName)
 		ifTrue: [selfName]
 		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___irSignalArgumentCount___: messageNode on: aBuilder [
+	"``TypeError ___signalArgumentError___: (message) of: 'f'''."
+
+	^ aBuilder send: #'___signalArgumentError___:of:'
+		to: (aBuilder globalNamed: #TypeError)
+		with: { messageNode. aBuilder obj: (self ___qualifiedNameFor___: name) asString }
 
 ]
 
@@ -7818,7 +7827,8 @@ FunctionDefAst >> emitOrderedLocalDecoratorBaseOn: aStream [
 	(self isModuleScopeNestedDefTarget)
 		ifTrue: [
 			aStream
-				nextPutAll: '(self @env0:dynamicInstVarAt: #''';
+				nextPut: $(; nextPutAll: self ___moduleStoreReceiverExpr___;
+				nextPutAll: ' @env0:dynamicInstVarAt: #''';
 				nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 				nextPutAll: ''' ifAbsent: [nil])']
 		ifFalse: [aStream nextPutAll: self ___mangledName___]
@@ -9371,10 +9381,14 @@ FunctionDefAst >> isModuleScopeNestedDefTarget [
 	variables, no enclosing function shadows it, and we're inside a
 	module-body compile (not a user class body).  Drives whether the
 	bare ``<name> := ...'' emit gets rewritten to a
-	dynamicInstVarAt:put: store."
+	dynamicInstVarAt:put: store.
+
+	In code an exec() compiled, a name declared ``global'' is stored in the
+	exec's globals the same way (#3798)."
 
 	| node |
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
+	CallAst moduleClassBeingCompiled ifNil: [
+		^ self ___nameStoreRoutesToDoitGlobals___: self ___mangledName___ asSymbol].
 	"``global f'' in the nearest enclosing scope forces the module route,
 	ahead of BOTH guards below: it holds inside a class METHOD (where the
 	receiver becomes the module singleton, not self), and it holds for a
@@ -9829,7 +9843,8 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 	whose sibling ___grailCheckMultipleValues___:pos:kw:skip:name: says why it
 	is not emitted inline)."
 	self printKeywordChecksOn: aStream positionalName: posName kwargsName: kwName nPositional: nPos.
-	args vararg isNil ifTrue: [ | defcount sig plural prefix off total given |
+	args vararg isNil ifTrue: [ | defcount sig plural prefix off total given qname |
+		qname := (self ___qualifiedNameFor___: name) asString.
 		off := self ___arityReceiverOffset___: nPos.
 		total := nPos + off.
 		given := off = 0
@@ -9843,19 +9858,18 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 			ifFalse: [
 				sig := total printString.
 				plural := total = 1 ifTrue: [''] ifFalse: ['s']].
-		prefix := (self ___qualifiedNameFor___: name)
-			, '() takes ' , sig , ' positional argument' , plural , ' but '.
+		prefix := '() takes ' , sig , ' positional argument' , plural , ' but '.
 		args kwonlyargs isEmpty
 			ifTrue: [
 				"No keyword-only section."
 				aStream
 					nextPutAll: '(('; nextPutAll: posName;
 					nextPutAll: ' @env0:size) @env0:> '; print: nPos;
-					nextPutAll: ') ifTrue: [TypeError ___signal___: (''';
+					nextPutAll: ') ifTrue: [TypeError ___signalArgumentError___: (''';
 					nextPutAll: prefix;
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, ('; nextPutAll: given;
-					nextPutAll: ' @env0:> 1 ifTrue: ['' were given''] ifFalse: ['' was given'']))].'; lf ]
+					nextPutAll: ' @env0:> 1 ifTrue: ['' were given''] ifFalse: ['' was given''])) of: '''; nextPutAll: qname; nextPutAll: '''].'; lf ]
 			ifFalse: [
 				"CPython's too_many_positional() grows a parenthetical when the
 				call ALSO bound keyword-only parameters: ``takes 3 positional
@@ -9876,17 +9890,17 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 				aStream
 					nextPutAll: '} @env0:do: [:___n___ | '; nextPutAll: kwName;
 					nextPutAll: ' @env0:keysDo: [:___k___ | (___k___ @env0:asString) @env0:= ___n___ ifTrue: [___kg___ := ___kg___ @env0:+ 1]]]].'; lf;
-					nextPutAll: '  ___kg___ @env0:> 0 ifTrue: [TypeError ___signal___: (''';
+					nextPutAll: '  ___kg___ @env0:> 0 ifTrue: [TypeError ___signalArgumentError___: (''';
 					nextPutAll: prefix;
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, '' positional argument'' @env0:, (';
 					nextPutAll: given;
-					nextPutAll: ' @env0:> 1 ifTrue: [''s''] ifFalse: ['''']) @env0:, '' (and '' @env0:, ___kg___ @env0:printString @env0:, '' keyword-only argument'' @env0:, (___kg___ @env0:> 1 ifTrue: [''s''] ifFalse: ['''']) @env0:, '') were given'')].'; lf;
-					nextPutAll: '  TypeError ___signal___: (''';
+					nextPutAll: ' @env0:> 1 ifTrue: [''s''] ifFalse: ['''']) @env0:, '' (and '' @env0:, ___kg___ @env0:printString @env0:, '' keyword-only argument'' @env0:, (___kg___ @env0:> 1 ifTrue: [''s''] ifFalse: ['''']) @env0:, '') were given'') of: '''; nextPutAll: qname; nextPutAll: '''].'; lf;
+					nextPutAll: '  TypeError ___signalArgumentError___: (''';
 					nextPutAll: prefix;
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, ('; nextPutAll: given;
-					nextPutAll: ' @env0:> 1 ifTrue: ['' were given''] ifFalse: ['' was given'']))].'; lf ] ].
+					nextPutAll: ' @env0:> 1 ifTrue: ['' were given''] ifFalse: ['' was given''])) of: '''; nextPutAll: qname; nextPutAll: '''].'; lf ] ].
 
 ]
 
@@ -11415,7 +11429,9 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 				``{ name }'' form."
 				(self isModuleScopeNestedDefTarget) ifTrue: [
 					aStream
-						nextPutAll: ' value: { (self @env0:dynamicInstVarAt: #''';
+						nextPutAll: ' value: { (';
+						nextPutAll: self ___moduleStoreReceiverExpr___;
+						nextPutAll: ' @env0:dynamicInstVarAt: #''';
 						nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 						nextPutAll: ''' ifAbsent: [nil]) } value: nil).'
 				] ifFalse: [

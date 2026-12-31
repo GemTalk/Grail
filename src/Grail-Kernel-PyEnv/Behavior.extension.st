@@ -377,6 +377,51 @@ Behavior >> ___grailBoxedBuiltinType___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Behavior >> ___grailBuiltinTypeRead___: aSym [
+	"The method handle ``tuple.__getitem__'' reads, remembered for the session,
+	or nil when the ordinary read has to find it (#2809).
+
+	That read walks the class and metaclass chains and costs 10 to 30
+	microseconds, and it is how Python code reaches the base implementation:
+	``dict.__setitem__(self, k, v)'', ``object.__new__(cls)''.  Its answer
+	cannot change: a program may not store on a built-in type (``cannot set
+	'x' attribute of immutable type 'dict'').  A class a program CAN store on
+	is read every time.
+
+	Only a method handle is kept.  It names its receiver and selector, so it
+	runs whatever method an install puts there later.  A name that reads as
+	anything else, or is missing, is kept as false, which says ``read it''.
+	That mark goes in before the first read, which comes back here."
+
+	| temps byType reads known |
+	temps := SessionTemps @env0:current.
+	byType := temps @env0:at: #'GrailBuiltinTypeReads' otherwise: nil.
+	byType == nil ifTrue: [
+		byType := IdentityKeyValueDictionary @env0:new.
+		temps @env0:at: #'GrailBuiltinTypeReads' put: byType].
+	reads := byType @env0:at: self otherwise: nil.
+	reads == nil ifTrue: [
+		"A Python class, or one still being built: not kept here at all, since
+		an entry would keep the class alive for the session."
+		((self ___respondsTo___: #___dynInstVars___) or: [self @env0:isCommitted @env0:not])
+			ifTrue: [^ nil].
+		reads := ((self ___respondsTo___: #___pythonBuiltinTypeModule___)
+			and: [self ___pythonBuiltinTypeModule___ @env0:= 'builtins'])
+				ifTrue: [IdentityKeyValueDictionary @env0:new]
+				ifFalse: [false].
+		byType @env0:at: self put: reads].
+	reads == false ifTrue: [^ nil].
+	known := reads @env0:at: aSym otherwise: nil.
+	known == nil ifFalse: [^ known == false ifTrue: [nil] ifFalse: [known]].
+	(aSym @env0:isKindOf: Symbol) ifFalse: [^ nil].
+	reads @env0:at: aSym put: false.
+	known := self ___pyAttrLoad___: aSym.
+	((known @env0:isKindOf: UnboundMethod) or: [known @env0:isKindOf: BoundMethod])
+		ifTrue: [reads @env0:at: aSym put: known].
+	^ known
+]
+
 { #category : 'Grail-Class Compilation' }
 Behavior >> ___grailCallByReadSource___ [
 	"The varargs __call__ of a class whose class-side __call__ may have no
@@ -1552,6 +1597,42 @@ Behavior >> ___grailTextSignature___ [
 			and: [(doc @env0:at: i @env0:+ 1) == Character @env0:lf]]) ifTrue: [^ None].
 		i := i @env0:+ 1].
 	^ None
+
+]
+
+{ #category : 'Grail-Reflection' }
+Behavior >> ___grailTypeFlags___ [
+	"``cls.__flags__'': the Py_TPFLAGS_* bits of CPython's type object that say
+	something about a Grail class (Include/object.h).
+
+	  Py_TPFLAGS_IMMUTABLETYPE  a built-in, whose attributes cannot be set
+	  Py_TPFLAGS_HEAPTYPE       any other class
+	  Py_TPFLAGS_BASETYPE       a class another can derive from
+	  Py_TPFLAGS_READY          every class
+	  and what abc._grail_type_flags adds: the sequence and mapping bits a
+	  pattern tests, IS_ABSTRACT, MATCH_SELF and the *_SUBCLASS bits.
+
+	The bits that describe CPython's memory layout and call machinery
+	(HAVE_GC, MANAGED_DICT, INLINE_VALUES, HAVE_VECTORCALL, ...) are never set.
+
+	A private name, read before the class's own namespace, for the reason
+	___grailTextSignature___ gives."
+
+	| flags abcModule |
+	flags := 4096.
+	"function, method and the descriptor types are classes of _types.py here,
+	and immutable built-ins to a program."
+	flags := flags @env0:bitOr:
+		((self ___grailIsPythonClass___
+			and: [((self ___pyAttrLoad___: #'__module__') @env0:= 'builtins') @env0:not])
+				ifTrue: [512] ifFalse: [256]).
+	"bool and typing.Union refuse a subclass on their own."
+	((importlib @env0:___isFinalType___: self) or: [self == Boolean or: [self == PyUnionType]])
+		ifFalse: [flags := flags @env0:bitOr: 1024].
+	abcModule := (importlib @env0:___instance___) @env1:import_module: 'abc'.
+	^ flags @env0:bitOr:
+		((abcModule @env1:___pyAttrLoad___: #'_grail_type_flags')
+			@env1:value: { self } value: nil)
 
 ]
 

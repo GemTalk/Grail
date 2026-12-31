@@ -337,7 +337,7 @@ ModuleAst class >> ___namedExpressionIn___: aValue insideComprehension: aBoolean
 	A lambda's DEFAULTS are searched: they are evaluated where the lambda is
 	written, so ``type X = [lambda v=(w := 1): v for _ in y]'' binds w in the
 	alias's scope (#2403).  Only the body is a scope of its own, as
-	PythonParser >> ___classBodyNamedExprIn___:top: has it for a class body."
+	PythonParser >> ___checkNamedExprsIn___:scopes: has it for the others."
 
 	aValue isNil ifTrue: [^ nil].
 	aValue isString ifTrue: [^ nil].

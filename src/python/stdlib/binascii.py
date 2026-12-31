@@ -164,10 +164,9 @@ def a2b_uu(data, /):
     """Decode a line of uuencoded data."""
     ascii_data = _ascii_buffer(data)
     ascii_len = len(ascii_data)
-    # C:222 reads the length byte unconditionally; for empty input that is
-    # the buffer's NUL terminator, so b'' decodes to 32 NUL bytes in 3.14.4.
-    first = ascii_data[0] if ascii_len > 0 else 0
-    bin_len = (first - 32) & 0o77
+    if ascii_len == 0:
+        raise Error("Missing length byte")
+    bin_len = (ascii_data[0] - 32) & 0o77
     ascii_len -= 1
     pos = 1
     out = bytearray()

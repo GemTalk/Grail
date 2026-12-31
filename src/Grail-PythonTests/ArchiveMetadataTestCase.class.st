@@ -261,20 +261,30 @@ ArchiveMetadataTestCase >> testExtractRestoresModeAndMtime [
 
 { #category : 'Grail-Tests - os.chmod' }
 ArchiveMetadataTestCase >> testFollowSymlinksFalseIsRejectedRatherThanIgnored [
-	"A DOCUMENTED DIVERGENCE, so it is asserted here rather than in the
-	CPython-compared table: CPython on macOS has lchmod and supports this;
-	CPython on LINUX does not, answers False from
-	``os.chmod in os.supports_follow_symlinks'', and copystat skips the call.
-	Grail matches Linux -- the platform CI measures -- and refuses rather than
-	faking it, because the two chmod(1) implementations disagree about how:
-	BSD chmod has ``-h'' and GNU chmod has no such flag, so a faked version
-	would silently follow the link on Linux and change the WRONG file's
-	permissions.  That is a security bug, not a missing feature."
+	"os.chmod of a symbolic link with follow_symlinks=False must never change the
+	file the link names: that is a security bug, not a missing feature.  macOS
+	has lchmod and changes the link; Linux has not, and refuses.  Both are
+	CPython's answers."
 
-	self
-		should: [self eval: 'import os
-os.chmod("$TMP/archive_meta_fs", 0o600, follow_symlinks=False)']
-		raise: NotImplementedError
+	| result |
+	result := self eval: 'import os, sys
+name = "$TMP/archive_meta_fs"
+for each in (name, name + "_link"):
+    if os.path.lexists(each):
+        os.remove(each)
+open(name, "w").close()
+os.chmod(name, 0o640)
+os.symlink(name, name + "_link")
+try:
+    os.chmod(name + "_link", 0o600, follow_symlinks=False)
+    refused = False
+except NotImplementedError:
+    refused = True
+kept = os.stat(name).st_mode & 0o777
+os.remove(name + "_link")
+os.remove(name)
+(refused, kept) == (sys.platform != "darwin", 0o640)'.
+	self assert: result
 
 ]
 
