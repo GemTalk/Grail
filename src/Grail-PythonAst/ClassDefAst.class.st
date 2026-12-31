@@ -3221,6 +3221,58 @@ ClassDefAst >> ___emitQualnameStoreOn___: e [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___emitRuntimeAllocationOn___: src initSelector: initSelector ownNew: aBoolean [
+	"The part of the instantiation method that allocates through the runtime
+	allocator, which calls whatever __new__ the class has: a def, or an
+	attribute assigned to it.  Every class takes it but a direct subclass of
+	str, bytes, bytearray, tuple or dict with no __new__ of its own
+	(emitInstantiationMethodFor:initSelector:emitter:).  aBoolean says whether
+	the class has a Python __new__ of its own, a def or an assigned one."
+
+	| lf |
+	lf := Character lf asString.
+	"Route through the runtime allocator so a class-body (or
+	inherited) ``def __new__(cls, ...)`` runs with the class
+	as receiver before __init__ -- see object class >>
+	___allocateInstance___:kw: (vendored fractions.py's
+	Fraction.__new__ carries ALL of its construction)."
+	src nextPutAll: 'instance := self @env1:___allocateInstance___: ___pos___ kw: ___kw___.'; nextPutAll: lf.
+	"Watched for __del__ here too, before the checks below can
+	answer it: the allocator watches what it makes itself, but
+	not what a class's own __new__ makes some other way --
+	``dict.__new__(cls)'' in the pure-Python OrderedDict.  The
+	watch is idempotent (Object >> ___grailWatchForDel___, #2755)."
+	src nextPutAll: 'instance @env1:___grailWatchForDel___.'; nextPutAll: lf.
+	"A CLASS came back -- this is a metaclass called directly,
+	``Meta(name, bases, ns)'', which is how six.add_metaclass
+	builds (#1411) -- and its __init__ cannot be reached by
+	the sends below: they go to the CLASS, whose own chain is
+	the Smalltalk metaclass's and ends at object's no-op, not
+	to the Python metaclass that built it.  See
+	object class >> ___grailInitBuiltClass___:pos:kw:."
+	src nextPutAll: '(instance @env0:isBehavior) ifTrue: [^ self @env1:___grailInitBuiltClass___: instance pos: ___pos___ kw: ___kw___].'; nextPutAll: lf.
+	"__new__ answered something that is not an instance of this
+	class: CPython hands it back without __init__ (#1425).  See
+	object >> ___grailNewResultSkipsInit___:."
+	src nextPutAll: '(self @env1:___grailNewResultSkipsInit___: instance) ifTrue: [^ instance].'; nextPutAll: lf.
+	"A subclass of a built-in COLLECTION (list, ...) with no
+	__init__ of its own inherits population from the built-in
+	__init__.  Detected at RUNTIME (isKindOf) so DYNAMIC bases --
+	``class T(self.type2test)'' (list_tests test_getitemoverwriteiter)
+	-- work too, unlike the static firstBaseIsX paths above.
+	``new:'' says whether the class defined its own __new__;
+	CPython then makes the inherited __init__ lenient about the
+	args __new__ already consumed (test_keywords_in_subclass's
+	subclass_with_new)."
+	initSelector isNil ifTrue: [
+		src
+			nextPutAll: 'instance @env1:___pyBuiltinSubclassInit___: ___pos___ kw: ___kw___ new: ';
+			nextPutAll: (aBoolean ifTrue: ['true'] ifFalse: ['false']);
+			nextPutAll: '.'; nextPutAll: lf]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitTable___: aSelector entries: entries category: aCategory emitter: e [
 	"Compile the class-side accessor aSelector answering a KeyValueDictionary
@@ -7401,7 +7453,7 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 	subclass with no __new__ of its own takes the direct allocator
 	shortcut above."
 
-	| src lf |
+	| src lf shortcut |
 	lf := Character lf asString.
 	src := AppendStream on: Unicode7 new.
 	src nextPutAll: 'value: ___pos___ value: ___kw___'; nextPutAll: lf.
@@ -7422,6 +7474,15 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 		nextPutAll: lf.
 	src nextPutAll: '___metaResult___ @env0:== #''___noMetaCall___'' ifFalse: [^ ___metaResult___].';
 		nextPutAll: lf.
+	"The three shortcuts below are the built-in's own __new__.  A __new__
+	ASSIGNED to the class -- ``C.__new__ = f'', or ``__new__ = f'' in the body
+	-- is an attribute, which definesOwnNew does not see, so the shortcut
+	ignored it where CPython calls it.  The runtime allocator calls it."
+	shortcut := self definesOwnNew not
+		and: [self firstBaseIsStr or: [self firstBaseIsBytesLike
+		or: [self firstBaseIsTuple or: [self firstBaseIsDict]]]].
+	shortcut ifTrue: [
+		src nextPutAll: '(self @env1:___dynamicClassAttr___: #''__new__'') == nil ifTrue: ['; nextPutAll: lf].
 	((self firstBaseIsStr or: [self firstBaseIsBytesLike])
 		and: [self definesOwnNew not])
 		ifTrue: [
@@ -7522,44 +7583,12 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 					initSelector isNil ifTrue: [
 						src nextPutAll: 'instance @env1:___initFrom___: ___pos___ kw: ___kw___.'; nextPutAll: lf]]
 				ifFalse: [
-					"Route through the runtime allocator so a class-body (or
-					inherited) ``def __new__(cls, ...)`` runs with the class
-					as receiver before __init__ -- see object class >>
-					___allocateInstance___:kw: (vendored fractions.py's
-					Fraction.__new__ carries ALL of its construction)."
-					src nextPutAll: 'instance := self @env1:___allocateInstance___: ___pos___ kw: ___kw___.'; nextPutAll: lf.
-					"Watched for __del__ here too, before the checks below can
-					answer it: the allocator watches what it makes itself, but
-					not what a class's own __new__ makes some other way --
-					``dict.__new__(cls)'' in the pure-Python OrderedDict.  The
-					watch is idempotent (Object >> ___grailWatchForDel___, #2755)."
-					src nextPutAll: 'instance @env1:___grailWatchForDel___.'; nextPutAll: lf.
-					"A CLASS came back -- this is a metaclass called directly,
-					``Meta(name, bases, ns)'', which is how six.add_metaclass
-					builds (#1411) -- and its __init__ cannot be reached by
-					the sends below: they go to the CLASS, whose own chain is
-					the Smalltalk metaclass's and ends at object's no-op, not
-					to the Python metaclass that built it.  See
-					object class >> ___grailInitBuiltClass___:pos:kw:."
-					src nextPutAll: '(instance @env0:isBehavior) ifTrue: [^ self @env1:___grailInitBuiltClass___: instance pos: ___pos___ kw: ___kw___].'; nextPutAll: lf.
-					"__new__ answered something that is not an instance of this
-					class: CPython hands it back without __init__ (#1425).  See
-					object >> ___grailNewResultSkipsInit___:."
-					src nextPutAll: '(self @env1:___grailNewResultSkipsInit___: instance) ifTrue: [^ instance].'; nextPutAll: lf.
-					"A subclass of a built-in COLLECTION (list, ...) with no
-					__init__ of its own inherits population from the built-in
-					__init__.  Detected at RUNTIME (isKindOf) so DYNAMIC bases --
-					``class T(self.type2test)'' (list_tests test_getitemoverwriteiter)
-					-- work too, unlike the static firstBaseIsX paths above.
-					``new:'' says whether the class defined its own __new__;
-					CPython then makes the inherited __init__ lenient about the
-					args __new__ already consumed (test_keywords_in_subclass's
-					subclass_with_new)."
-					initSelector isNil ifTrue: [
-						src
-							nextPutAll: 'instance @env1:___pyBuiltinSubclassInit___: ___pos___ kw: ___kw___ new: ';
-							nextPutAll: (self definesOwnNew ifTrue: ['true'] ifFalse: ['false']);
-							nextPutAll: '.'; nextPutAll: lf]]]].
+					self ___emitRuntimeAllocationOn___: src initSelector: initSelector
+						ownNew: self definesOwnNew]]].
+	shortcut ifTrue: [src nextPutAll: ']'; nextPutAll: lf.
+		src nextPutAll: 'ifFalse: ['; nextPutAll: lf.
+		self ___emitRuntimeAllocationOn___: src initSelector: initSelector ownNew: true.
+		src nextPutAll: '].'; nextPutAll: lf].
 	"Descriptor-bound __init__ override: a setattr-installed
 	``cls.__init__ = synth_fn'' lands in the class''s ___dynInstVars___
 	store.  Probe for it BEFORE the static dispatch so dataclass-
