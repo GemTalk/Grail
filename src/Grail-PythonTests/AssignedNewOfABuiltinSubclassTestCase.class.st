@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 AssignedNewOfABuiltinSubclassTestCase >> fixtureCheckCount [
 
-	^ 20
+	^ 26
 
 ]
 

@@ -102,6 +102,24 @@ class NotAnInstance(tuple):
         raise AssertionError('__init__ ran')
 
 
+class ReadInTheBody(tuple):
+    __new__ = make_tuple
+    alias = __new__
+    first = __new__ = make_tuple
+
+
+class Int(int):
+    __new__ = lambda cls, *args: int.__new__(cls, 7)
+
+
+class List(list):
+    __new__ = lambda cls, *args: list.__new__(cls)
+
+
+class Super(tuple):
+    __new__ = lambda cls, *args: super(Super, cls).__new__(cls, args)
+
+
 class Restored(tuple):
     __new__ = make_tuple
 
@@ -141,6 +159,15 @@ check('bytes, in the body', lambda: bytes(Bytes(65, 66)))
 check('bytearray, then __init__', lambda: bytes(ByteArray(65, 66)))
 check('dict, then __init__', lambda: sorted(Dict(1).items()))
 check('dict, then dict.__init__', lambda: sorted(PlainDict({'a': 1}).items(), key=str))
+check('read in the body', lambda: (ReadInTheBody.alias is make_tuple,
+                                   ReadInTheBody.first is make_tuple, ReadInTheBody(1, 2)))
+check('read off the class', lambda: (BodyTuple.__new__ is make_tuple, '__new__' in BodyTuple.__dict__,
+                                     BodyTupleChild.__new__ is make_tuple,
+                                     '__new__' in BodyTupleChild.__dict__))
+check('called through the class', lambda: BodyTuple.__new__(BodyTupleChild, 1, 2))
+check('int, in the body', lambda: (Int(3) + 0, type(Int(3)) is Int))
+check('list, in the body', lambda: list(List('ab')))
+check('super', lambda: Super(1, 2))
 check('not an instance', lambda: NotAnInstance(1))
 check('the built-in one assigned back', lambda: Restored('ab'))
 check('deleted again', lambda: Deleted('ab'))
@@ -180,6 +207,18 @@ EXPECTED = {
         [('init', (1,)), ('new', (1,))],
     'dict, then dict.__init__':
         [('a', 1), ('new', ({'a': 1},))],
+    'read in the body':
+        (True, True, (1, 2)),
+    'read off the class':
+        (True, True, True, False),
+    'called through the class':
+        (1, 2),
+    'int, in the body':
+        (7, True),
+    'list, in the body':
+        ['a', 'b'],
+    'super':
+        (1, 2),
     'not an instance':
         'something else',
     'the built-in one assigned back':

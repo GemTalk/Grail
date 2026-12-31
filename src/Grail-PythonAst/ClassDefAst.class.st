@@ -19,6 +19,24 @@ Class {
 }
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst class >> ___hasNoAccessorPair___: aName [
+	"Is aName one whose class-body binding gets no accessor pair, and lives in
+	the class's holder alone?
+
+	``__name__'' and ``__qualname__'' (___isTypeNameAttr___:), and
+	``__new__''.  Its pair would be ``__new__'' and ``__new__:'', which are not
+	a getter and a setter but the allocator with no argument and with one
+	(object >> ___mayDispatchToSetter___:).  Under ``__new__ = f'' in a body,
+	the built-in's own __new__, called by f, sent ``__new__: value'' to the
+	class and reached the setter, or ``__new__'' and got f back (#3763).  A
+	call of the class finds f in the holder (object >>
+	___allocateInstance___:kw:), as it finds one assigned later."
+
+	^ aName asSymbol == #'__new__' or: [self ___isTypeNameAttr___: aName]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst class >> ___isProtocolDunderAttr___: aName [
 	"Is aName a special METHOD name -- one Grail dispatches as a Smalltalk send
 	(``=='' sends __eq__:, ``+'' sends __add__:) -- so that the class-side
@@ -2179,11 +2197,11 @@ ClassDefAst >> ___emitClassAttrStore___: aName with: aValueBlock on: e [
 	protocol dunder, ___isProtocolDunderAttr___:); aValueBlock emits the
 	value.
 
-	``__name__'' and ``__qualname__'' have no setter to send to: they go
-	through object >> ___classBodyTypeNameStore___:put: (#2838, see
-	ClassDefAst class >> ___isTypeNameAttr___:)."
+	``__name__'', ``__qualname__'' and ``__new__'' have no setter to send to:
+	they go through object >> ___classBodyTypeNameStore___:put: (#2838, #3763,
+	see ClassDefAst class >> ___hasNoAccessorPair___:)."
 
-	(self class ___isTypeNameAttr___: aName) ifTrue: [
+	(self class ___hasNoAccessorPair___: aName) ifTrue: [
 		^ e statement: [
 			e send: #'___classBodyTypeNameStore___:put:' env: 1
 				to: [e var: self ___stVarName___]
@@ -10072,12 +10090,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	name in its place (___defsTakingABoundName___).
 
 	NOR FOR ``__name__'' OR ``__qualname__'', which the class reads from type
-	whatever its body binds (ClassDefAst class >> ___isTypeNameAttr___:)."
+	whatever its body binds, NOR FOR ``__new__'', whose two selectors are the
+	allocator's (ClassDefAst class >> ___hasNoAccessorPair___:)."
 	defsTakingANameInOrder := self ___defsTakingABoundName___.
 	namesTakenByDefs := (defsTakingANameInOrder collect: [:def | def ___mangledName___ asSymbol]) asIdentitySet.
 	(classAttrs reject: [:pair |
 		pair value isNil or: [(namesTakenByDefs includes: pair key asSymbol)
-			or: [self class ___isTypeNameAttr___: pair key]]]) do: [:pair |
+			or: [self class ___hasNoAccessorPair___: pair key]]]) do: [:pair |
 		| attrName lf accessorSrc setterSrc |
 		attrName := pair key asString.
 		lf := Character lf asString.
@@ -10906,11 +10925,11 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						RHS, so every name shares the single evaluation -- one
 						GrailEnumAuto marker, which the enum builder then aliases.
 						A name a later def takes has no accessor to read it with, nor
-						does ``__name__'' or ``__qualname__''."
+						does ``__name__'', ``__qualname__'' or ``__new__''."
 						| readFirstTarget |
 						readFirstTarget := [:name |
 							((namesTakenByDefs includes: name asSymbol)
-								or: [self class ___isTypeNameAttr___: name])
+								or: [self class ___hasNoAccessorPair___: name])
 								ifTrue: [e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar with: {[e symbol: name asString]}]
 								ifFalse: [e send: name env: nil to: clsVar]].
 						(deletedNames includes: pair key asSymbol)
