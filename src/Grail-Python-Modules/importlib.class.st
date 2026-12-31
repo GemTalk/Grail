@@ -17210,13 +17210,25 @@ importlib class >> ___sourceStringForPath___: pathString [
 	read every file as UTF-8, so a module declared Latin-1 failed to import
 	with a Smalltalk ``ill-formed Utf8'' error.  A file with no BOM that
 	declares UTF-8 or nothing -- nearly all of them -- keeps the native
-	decode."
+	decode.
 
-	| file contents builtinsModule text |
+	A null byte is refused before anything is decoded, as compile() refuses
+	it (Python/pythonrun.c:1644).  Grail read the file, and one in a comment
+	or a string was accepted.  For the script itself the refusal says where
+	(builtins >> ___signalNullByteAt___:inScript:)."
+
+	| file contents builtinsModule text nullIndex |
 	file := self ___openServerFile___: pathString mode: 'rb'.
 	contents := file contentsAsUtf8.
 	file close.
 	builtinsModule := builtins ___instance___.
+	"indexOf: refuses an empty collection, and many an __init__.py is empty."
+	nullIndex := contents isEmpty ifTrue: [0] ifFalse: [contents indexOf: 0].
+	nullIndex = 0 ifFalse: [
+		^ self ___compilingFile___: pathString do: [
+			(SessionTemps current at: #'GrailScriptPath' otherwise: nil) = pathString
+				ifTrue: [builtinsModule ___signalNullByteAt___: nullIndex inScript: contents asByteArray]
+				ifFalse: [SyntaxError @env1:___signal___: 'source code string cannot contain null bytes']]].
 	(builtinsModule ___needsSourceDecoding___: contents) ifFalse: [
 		text := [contents decodeToUnicode] on: Error do: [:ex | ex return: nil].
 		text isNil ifFalse: [^ text]].
@@ -19395,14 +19407,20 @@ importlib class >> runPath: pathString arguments: anArrayOrNil [
 
 	argv[0] is the path AS GIVEN, not absolutized -- CPython answers 'pkg/mod.py'
 	for ``python3 pkg/mod.py'', and ___argvFromCommandLine___: already matches
-	that for the launcher path."
+	that for the launcher path.
+
+	The path is noted while the script runs, because CPython reads the script
+	from its file and a module as a string, and words the refusal of a null
+	byte differently (___sourceStringForPath___:)."
 
 	anArrayOrNil == nil ifFalse: [
 		sys @env1:___setArgv___:
 			(Array @env0:with: pathString @env0:asString) , anArrayOrNil].
 	self @env1:___installScriptDir___: pathString.
 	self ___grailAppFromEnvironment___.
-	^ self ___runTopFile___: pathString
+	SessionTemps current at: #'GrailScriptPath' put: pathString.
+	^ [self ___runTopFile___: pathString]
+		ensure: [SessionTemps current removeKey: #'GrailScriptPath' ifAbsent: []]
 
 ]
 
