@@ -238,14 +238,15 @@ UnboundMethod class >> ___definesNotDispatches___: aSelector in: aClass [
 	the copy it was given from a base the superclass chain does not lead to
 	(importlib class >> ___mergeSecondaryBases___:bases:resolved:)."
 
-	| own |
+	| own bases |
 	own := aClass @env0:persistentMethodDictForEnv: 1.
 	(own ~~ nil and: [own @env0:includesKey: aSelector]) ifTrue: [^ true].
 	(aClass @env0:includesSelector:
 			('___grailOrig_' @env0:, aSelector @env0:asString) @env0:asSymbol
 		environmentId: 1) ifFalse: [^ true].
-	^ (importlib @env0:___basesOf___: (aClass @env0:isMeta
-		ifTrue: [aClass @env0:thisClass] ifFalse: [aClass])) @env0:size @env0:> 1
+	bases := importlib @env0:___basesRecordOf___: (aClass @env0:isMeta
+		ifTrue: [aClass @env0:thisClass] ifFalse: [aClass]).
+	^ bases ~~ nil and: [bases @env0:size @env0:> 1]
 
 ]
 
