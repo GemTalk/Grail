@@ -377,6 +377,51 @@ Behavior >> ___grailBoxedBuiltinType___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Behavior >> ___grailBuiltinTypeRead___: aSym [
+	"The method handle ``tuple.__getitem__'' reads, remembered for the session,
+	or nil when the ordinary read has to find it (#2809).
+
+	That read walks the class and metaclass chains and costs 10 to 30
+	microseconds, and it is how Python code reaches the base implementation:
+	``dict.__setitem__(self, k, v)'', ``object.__new__(cls)''.  Its answer
+	cannot change: a program may not store on a built-in type (``cannot set
+	'x' attribute of immutable type 'dict'').  A class a program CAN store on
+	is read every time.
+
+	Only a method handle is kept.  It names its receiver and selector, so it
+	runs whatever method an install puts there later.  A name that reads as
+	anything else, or is missing, is kept as false, which says ``read it''.
+	That mark goes in before the first read, which comes back here."
+
+	| temps byType reads known |
+	temps := SessionTemps @env0:current.
+	byType := temps @env0:at: #'GrailBuiltinTypeReads' otherwise: nil.
+	byType == nil ifTrue: [
+		byType := IdentityKeyValueDictionary @env0:new.
+		temps @env0:at: #'GrailBuiltinTypeReads' put: byType].
+	reads := byType @env0:at: self otherwise: nil.
+	reads == nil ifTrue: [
+		"A Python class, or one still being built: not kept here at all, since
+		an entry would keep the class alive for the session."
+		((self ___respondsTo___: #___dynInstVars___) or: [self @env0:isCommitted @env0:not])
+			ifTrue: [^ nil].
+		reads := ((self ___respondsTo___: #___pythonBuiltinTypeModule___)
+			and: [self ___pythonBuiltinTypeModule___ @env0:= 'builtins'])
+				ifTrue: [IdentityKeyValueDictionary @env0:new]
+				ifFalse: [false].
+		byType @env0:at: self put: reads].
+	reads == false ifTrue: [^ nil].
+	known := reads @env0:at: aSym otherwise: nil.
+	known == nil ifFalse: [^ known == false ifTrue: [nil] ifFalse: [known]].
+	(aSym @env0:isKindOf: Symbol) ifFalse: [^ nil].
+	reads @env0:at: aSym put: false.
+	known := self ___pyAttrLoad___: aSym.
+	((known @env0:isKindOf: UnboundMethod) or: [known @env0:isKindOf: BoundMethod])
+		ifTrue: [reads @env0:at: aSym put: known].
+	^ known
+]
+
 { #category : 'Grail-Class Compilation' }
 Behavior >> ___grailCallByReadSource___ [
 	"The varargs __call__ of a class whose class-side __call__ may have no
