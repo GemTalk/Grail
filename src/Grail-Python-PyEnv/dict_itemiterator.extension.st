@@ -131,6 +131,14 @@ dict_itemiterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+dict_itemiterator >> __reduce__ [
+	"CPython's dictiter_reduce: iter() over a list of the items still to come."
+
+	^ self ___reduceOver___: self @env0:___remaining___
+
+]
+
 { #category : 'Grail-Internal' }
 dict_itemiterator >> _getstate [
 	"Answer (dict, position) for pickling -- see pickle.py's iterator tags.

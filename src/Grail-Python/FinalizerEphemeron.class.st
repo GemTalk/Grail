@@ -209,7 +209,9 @@ FinalizerEphemeron class >> on: anObject do: aTwoArgBlock with: anArgument [
 	self _runPending.
 	(anObject isSpecial or: [anObject isCommitted]) ifTrue: [^ nil].
 	ep := self new _setReferent: anObject action: aTwoArgBlock argument: anArgument.
-	[ep beEphemeron: true] on: Error do: [:ex | ^ nil].
+	[ep beEphemeron: true] on: Error do: [:ex |
+		BaseException ___passStackOverflow___: ex.
+		^ nil].
 	self _registry add: ep.
 	^ ep
 

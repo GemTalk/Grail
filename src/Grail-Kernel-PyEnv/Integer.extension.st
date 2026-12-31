@@ -229,7 +229,9 @@ Integer class >> ___fromText: aString literal: anObject [
 	self ___checkStrDigitLimit___: aString.
 	^ [self ___parseInt: (aString @env0:trimBoth: [:c | c @env0:unicodeIsWhitespace]) radix: 10]
 		@env0:on: Error
-		do: [:ex | self ___invalidLiteral___: anObject base: 10]
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			self ___invalidLiteral___: anObject base: 10]
 
 ]
 
@@ -987,6 +989,7 @@ Integer >> ___intTrueDivFloat___: other [
 	(ZeroDivisionError @env0:___isZeroDivisor___: other) ifTrue: [
 		ZeroDivisionError ___signal___: 'division by zero'].
 	f := [(self @env0:/ other) @env0:asFloat] @env0:on: Error do: [:ex |
+		BaseException @env0:___passStackOverflow___: ex.
 		OverflowError ___signal___: 'integer division result too large for a float'].
 	((f @env0:_getKind) @env0:== 3) ifTrue: [
 		OverflowError ___signal___: 'integer division result too large for a float'].

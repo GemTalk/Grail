@@ -484,6 +484,51 @@ Object class >> ___grailDescriptorNameKeepsItsMethod___: aName [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailDivertCallsToGetattribute___ [
+	"Put a self-send dispatcher over every method an instance of this class can
+	be sent, because the class, or one it inherits from, defines
+	__getattribute__ in Python.
+
+	``o.m(x)'' compiles to the send ``o m: x'', which runs the method and reads
+	no attribute, so the class's __getattribute__ never saw the name (#3290).
+	Asking at the call would cost every call in the system.  The dispatchers
+	that make a send honour ``o.m = f'' stand in the right place already, and
+	pay only where they are installed; in such a class they ask
+	__getattribute__ instead of looking for a store
+	(object >> ___grailGetattributeOverrideFor___:).
+
+	Up the chain to the first class already done, whose dispatchers this one
+	inherits, or to object, whose methods are all dunders to Python.
+
+	NOT A NATIVE METHOD WITH NO ARGUMENT (dict.keys).  Grail's own code sends
+	those to walk an object, where CPython goes to the C function and asks
+	nobody.  Python's ``o.keys()'' reads the attribute and calls it, so only
+	``self.keys()'' inside the class still misses.  Nor any other native name
+	with a leading underscore, nor a module class, for the reasons in
+	___grailKernelSelectorIsPatchable___:on:for:."
+
+	| names walker |
+	((self @env0:inheritsFrom: module) or: [self == module]) ifTrue: [^ self].
+	names := IdentitySet @env0:new.
+	walker := self.
+	[walker == nil or: [walker == Object
+		or: [walker ~~ self and: [walker ___grailHasGetattributeProbe___]]]] @env0:whileFalse: [
+			(self ___grailSelectorsByPythonNameOf___: walker) @env0:keysAndValuesDo: [:pyName :sels |
+				((self ___grailString___: pyName startsWith: '__') not
+					and: [sels @env0:anySatisfy: [:sel |
+						(self @env1:___isPythonSourceMethodCategory___:
+								(self ___grailDefCategoryOf___: sel on: walker))
+							or: [(pyName @env0:at: 1) ~~ $_
+								and: [(sel @env0:asString @env0:includes: $:)
+								and: [self ___grailKernelSelectorIsPatchable___: sel on: walker for: self]]]]])
+					ifTrue: [names @env0:add: pyName @env0:asSymbol]].
+			walker := walker @env0:superclass].
+	names @env0:do: [:each | self ___grailInstallSelfSendDispatchers___: each].
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailFastOverrideHolderFor___: aSymbol [
 	"The fast-path holder for the Python name aSymbol on this class, or nil
 	when this class takes the full override probe.
@@ -687,6 +732,17 @@ Object class >> ___grailHasDescriptorGet___: aValue [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailHasGetattributeProbe___ [
+	"Do my instances' dispatchers ask __getattribute__ (or a base's do)?"
+
+	| owner |
+	owner := self @env0:whichClassIncludesSelector: #'___grailSelfSendOverrideFor___:' environmentId: 0.
+	^ owner ~~ nil and: [(owner @env0:categoryOfSelector: #'___grailSelfSendOverrideFor___:' environmentId: 0)
+		== #'Grail-Getattribute Probe']
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailHasPythonDefNamed___: aName [
 	"Does this class, or a class above it, compile a Python DEF named aName, in
 	a class that does not declare aName a @property?  Such a def is what
@@ -731,6 +787,21 @@ Object class >> ___grailHasPythonDefNamed___: aName [
 			ifTrue: [^ true].
 		walker := walker @env0:superclass].
 	^ false
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailInstallGetattributeProbe___ [
+	"Make the dispatchers on this class ask its __getattribute__.  A SESSION
+	method, as they are, and installed with them, so a later session that
+	installs a committed class's dispatchers again gets it too."
+
+	self ___grailHasGetattributeProbe___ ifTrue: [^ self].
+	self @env1:___compileSessionMethod: '___grailSelfSendOverrideFor___: aSymbol
+	"Installed by object class >> ___grailInstallGetattributeProbe___."
+	^ self @env1:___grailGetattributeOverrideFor___: aSymbol'
+		category: 'Grail-Getattribute Probe' scope: nil environmentId: 0.
+	^ self
 
 ]
 
@@ -996,6 +1067,8 @@ Object class >> ___grailInstallSelfSendDispatchers___: aSymbol [
 	pairs := self ___grailCompiledSelectorsForPythonName___: sym.
 	classPairs := self ___grailClassSideSelectorsForPythonName___: sym.
 	(pairs @env0:isEmpty and: [classPairs @env0:isEmpty]) ifTrue: [^ false].
+	(pairs @env0:isEmpty not and: [self ___grailTakesOverAttributeReads___])
+		ifTrue: [self ___grailInstallGetattributeProbe___].
 	pairs @env0:do: [:each |
 		self ___grailInstallOneDispatcher___: (each @env0:at: 1)
 			definedIn: (each @env0:at: 2) name: sym on: self].
@@ -1906,6 +1979,26 @@ Object class >> ___grailTakesNoArguments___ [
 	^ self == Object
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailTakesOverAttributeReads___ [
+	"Does this class, or one it inherits from, define __getattribute__ in
+	Python?  Then that class has a ___pyAttrLoad___: of its own, compiled by
+	___grailBeginClassBuild___ for a def and by
+	___grailInstallAssignedGetattributeHookAsSessionMethods: for a value.  The
+	other classes with one are Grail's own (Behavior, module), written in
+	Smalltalk."
+
+	| owner |
+	owner := self @env0:whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1.
+	(owner == nil or: [owner == Object]) ifTrue: [^ false].
+	(owner @env0:categoryOfSelector: #'___pyAttrLoad___:' environmentId: 1)
+		== #'Grail-Assigned Getattribute' ifTrue: [^ true].
+	^ (owner @env0:includesSelector: #'__getattribute__:' environmentId: 1)
+		and: [self @env1:___isPythonSourceMethodCategory___:
+			(self ___grailDefCategoryOf___: #'__getattribute__:' on: owner)]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object class >> ___grailUnwritableAttributes___ [
 	"The attributes of this type that cannot be set or deleted, which CPython
@@ -2164,10 +2257,15 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 	Answers #'___noRecover___' when aValue answers the selector, so the caller
 	forwards as it always did.  Whatever the flag says in this session: the
 	send may have been compiled with it on elsewhere (the deployed stdlib,
-	after a default install), and with the recovery off it died uncaught."
+	after a default install), and with the recovery off it died uncaught.
 
-	(aValue @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1) == nil
-		ifFalse: [^ #'___noRecover___'].
+	A class that defines __getattribute__ in Python is asked for the builtin's
+	own methods too (#3290): their call is recovered like any other, by a load,
+	which its hook answers.  A dunder send is Grail's, and is declined there."
+
+	((aValue @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1) == nil
+		or: [self @env0:class ___grailTakesOverAttributeReads___])
+			ifFalse: [^ #'___noRecover___'].
 	^ self @env0:___directCallRecover___: aSelector args: anArray
 
 ]
@@ -2743,7 +2841,9 @@ Object >> ___pyClassNameForError___ [
 	"tp_name rather than __name__ itself: a type CPython implements in C names
 	its module there -- ``type object 'collections.deque' has no attribute''."
 	^ [self @env1:___pyTpName___]
-		on: Error do: [:ex | ex return: self @env0:name @env0:asString]
+		on: Error do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: self @env0:name @env0:asString]
 
 ]
 
@@ -2788,7 +2888,9 @@ Object >> ___pyDnuTypeName___ [
 	must still get its TypeError, not a nested failure."
 
 	^ [self @env1:___pyTypeNameForError___]
-		on: Error do: [:ex | ex return: self class name asString]
+		on: Error do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: self class name asString]
 
 ]
 
@@ -3559,7 +3661,9 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 					(root @env1:___classChainAttrLookup___: pyName @env0:asSymbol)
 						@env0:ifNil: [self @env1:___classAttrOverlayLookup___: root
 							name: pyName @env0:asSymbol]]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+				@env0:on: AbstractException do: [:ex |
+					BaseException @env0:___passStackOverflow___: ex.
+					ex @env0:return: nil]].
 		held @env0:notNil ifTrue: [ | fn |
 			fn := self @env1:___pyAttrLoad___: pyName @env0:asSymbol.
 			^ varargs

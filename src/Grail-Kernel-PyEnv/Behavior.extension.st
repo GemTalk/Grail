@@ -743,6 +743,21 @@ Behavior >> ___grailInheritsPythonInit___ [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailInheritsPythonNew___ [
+	"Is the __new__ that the receiver finds a Python one, its own or
+	inherited, rather than a built-in's?  The three homes
+	___allocateInstance___:kw: looks in: a def, a decorated def on the class
+	side, and one assigned to the class."
+
+	| owner |
+	owner := self @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1.
+	^ (owner ~~ nil and: [owner ___grailIsPythonClass___])
+		or: [(self ___respondsTo___: #'___grailClassSideNew___')
+		or: [(self ___dynamicClassAttr___: #'__new__') ~~ nil]]
+
+]
+
 { #category : 'Grail-Reflection' }
 Behavior >> ___grailInheritsStorageOf___: aBase [
 	"Whether this class carries aBase's storage -- the test __base__ uses to

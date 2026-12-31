@@ -2715,6 +2715,17 @@ CallAst >> ___directCallSelector___ [
 
 ]
 
+{ #category : 'Grail-Global Shadow Probe' }
+CallAst >> ___doitShadowProbeName___ [
+	"The name of the builtin this calls, when a global of the exec() whose code
+	this is may hide it at run time; else nil (NameAst >>
+	___builtinMayBeShadowed___)."
+
+	(function isKindOf: NameAst) ifFalse: [^ nil].
+	^ function ___builtinMayBeShadowed___ ifTrue: [function id asString] ifFalse: [nil]
+
+]
+
 { #category : 'Grail-super' }
 CallAst >> ___emitClassBodyLambdaSuperProxyWith___: e lambda: aLambda [
 	"The arm of a class-body lambda's ``super()'' inside the shadow probe,
@@ -2815,7 +2826,7 @@ CallAst >> ___emitIRArgumentsArrayOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
-CallAst >> ___emitIRArityMismatchOn___: aBuilder [
+CallAst >> ___emitIRArityMismatchErrorOn___: aBuilder [
 	"printArityMismatchErrorOn:forName: -- ``(TypeError ___signal___: '<msg>')''.
 
 	ONE send carrying ONE literal, because that is the whole of the text's
@@ -2838,6 +2849,18 @@ CallAst >> ___emitIRArityMismatchOn___: aBuilder [
 	aBuilder atNode: self.
 	^ aBuilder send: #'___signal___:' to: (aBuilder globalNamed: #TypeError)
 		with: { aBuilder obj: (self ___arityMismatchMessageFor___: name) }
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+CallAst >> ___emitIRArityMismatchOn___: aBuilder [
+	"The raise, unless a global of the exec's hides the builtin at run time
+	(#3794), as printArityMismatchErrorOn:forName: has it."
+
+	self ___doitShadowProbeName___ ifNotNil: [:shadow |
+		^ self ___emitIRModuleSlotProbeOn___: aBuilder name: shadow then: [
+			self ___emitIRArityMismatchErrorOn___: aBuilder]].
+	^ self ___emitIRArityMismatchErrorOn___: aBuilder
 
 ]
 
@@ -2894,6 +2917,24 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
 		with: { aBuilder arrayOf: { argVal. globals. locals }. aBuilder nilLit }
 		env: 1
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+CallAst >> ___emitIRBuiltinReceiver___: aBlock on: aBuilder [
+	"___printBuiltinReceiver___:on: as IR.  aBlock answers a new node for the
+	receiver each time."
+
+	| shadows |
+	(self ___doitShadowProbeName___) isNil ifTrue: [^ aBlock value].
+	shadows := [aBuilder var: (GsComVarLeaf new
+		literalVariable: ModuleAst compilingDoitShadowsAssociation)].
+	^ aBuilder
+		ifValue: (aBuilder send: #== to: shadows value with: { aBuilder nilLit } env: 0)
+		then: [aBuilder add: aBlock value]
+		else: [aBuilder add: (aBuilder
+			send: #'___calleeNamed___:else:' to: shadows value
+			with: { aBuilder obj: function id asSymbol. aBlock value } env: 0)]
 
 ]
 
@@ -3462,10 +3503,20 @@ CallAst >> ___emitIRModuleSlotProbeOn___: aBuilder name: aName then: aBlock [
 
 	| bLeaf probeVal cond |
 	bLeaf := aBuilder tempNamed: self ___irShadowProbeTempSymbol___.
-	probeVal := aBuilder
-		send: #'dynamicInstVarAt:'
-		to: (self ___emitIRModuleInstanceOn___: aBuilder)
-		with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0.
+	probeVal := self ___doitShadowProbeName___ isNil
+		ifTrue: [aBuilder
+			send: #'dynamicInstVarAt:'
+			to: (self ___emitIRModuleInstanceOn___: aBuilder)
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0]
+		ifFalse: [ | shadows |
+			shadows := [aBuilder var: (GsComVarLeaf new
+				literalVariable: ModuleAst compilingDoitShadowsAssociation)].
+			aBuilder
+				ifValue: (aBuilder send: #== to: shadows value with: { aBuilder nilLit } env: 0)
+				then: [aBuilder add: aBuilder nilLit]
+				else: [aBuilder add: (aBuilder
+					send: #'___globalNamed___:' to: shadows value
+					with: { aBuilder obj: aName asSymbol } env: 0)]].
 	"Not a statement of its own: see ___emitIRModuleSelfSendOn___:varargs:."
 	cond := aBuilder
 		send: #==
@@ -3852,7 +3903,9 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 			^ self ___emitIRBuiltinShadowProbeOn___: aBuilder varargs: false name: shadow].
 		argVals := arguments collect: [:a | a ___emitIRValueOn___: aBuilder].
 		aBuilder atNode: self.
-		builtinsInst := self ___emitIRBuiltinsInstanceOn___: aBuilder.
+		builtinsInst := self
+			___emitIRBuiltinReceiver___: [self ___emitIRBuiltinsInstanceOn___: aBuilder]
+			on: aBuilder.
 		^ aBuilder send: self bareCallFastPathSelector to: builtinsInst with: argVals env: 1].
 	shape == #builtinVarargs ifTrue: [
 		| builtinsInst argsArray kw shadow |
@@ -3864,7 +3917,9 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 		argsArray := self ___emitIRArgumentsArrayOn___: aBuilder.
 		kw := self ___emitIRKeywordsOn___: aBuilder.
 		aBuilder atNode: self.
-		builtinsInst := self ___emitIRBuiltinsInstanceOn___: aBuilder.
+		builtinsInst := self
+			___emitIRBuiltinReceiver___: [self ___emitIRBuiltinsInstanceOn___: aBuilder]
+			on: aBuilder.
 		^ aBuilder send: self bareCallVarargsSelector to: builtinsInst
 			with: { argsArray. kw } env: 1].
 	shape == #classNew ifTrue: [
@@ -3874,7 +3929,9 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 		aBuilder atNode: self.
 		^ aBuilder
 			send: (self ___irFixedAritySelector___: self bareCallClassNewSelector)
-			to: (aBuilder globalNamed: function id asSymbol)
+			to: (self
+				___emitIRBuiltinReceiver___: [aBuilder globalNamed: function id asSymbol]
+				on: aBuilder)
 			with: argVals env: 1].
 	shape == #attrFixed ifTrue: [
 		| recv |
@@ -5778,6 +5835,36 @@ CallAst >> ___passesItsSplatWhole___ [
 
 ]
 
+{ #category : 'Grail-other' }
+CallAst >> ___printArityMismatchErrorOn___: aStream forName: aSymbol [
+	"The raise itself, as printArityMismatchErrorOn:forName: says."
+
+	aStream nextPutAll: '(TypeError ___signal___: '''.
+	aStream nextPutAll: (self ___arityMismatchMessageFor___: aSymbol).
+	aStream nextPutAll: ''')'
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+CallAst >> ___printBuiltinReceiver___: aSource on: aStream [
+	"Print aSource, the receiver of a direct send to a builtin.  In code exec()
+	compiled, a global that hides the builtin takes its place
+	(PyExecNamespace >> ___calleeNamed___:else:, #3794)."
+
+	(self ___doitShadowProbeName___) isNil ifTrue: [
+		aStream nextPutAll: aSource.
+		^ self].
+	aStream
+		nextPutAll: '((___pyShadows___ @env0:== nil) ifTrue: [';
+		nextPutAll: aSource;
+		nextPutAll: '] ifFalse: [___pyShadows___ @env0:___calleeNamed___: #''';
+		nextPutAll: function id asString;
+		nextPutAll: ''' else: ';
+		nextPutAll: aSource;
+		nextPutAll: '])'
+
+]
+
 { #category : 'Grail-Module Self-Send' }
 CallAst >> ___printModuleSendProbeEndOn___: aStream [
 	"The tail: close the rebound branch, and probe the module's slot."
@@ -6116,7 +6203,7 @@ CallAst >> ___scopeCallProbeName___ [
 
 	(self ___isScopeReadingCall___ or: [self ___isBareEvalExecCall___])
 		ifFalse: [^ nil].
-	^ self ___moduleGlobalShadowName___
+	^ self ___moduleGlobalShadowName___ ifNil: [self ___doitShadowProbeName___]
 
 ]
 
@@ -6305,12 +6392,16 @@ CallAst >> ___superNameIsShadowed___ [
 	    freevars with module shadow: ('__class__',)
 	    freevars with local shadow:  ('__class__', 'super')
 
-	so the unconditional classNeedsClassCell: below stays unconditional."
+	so the unconditional classNeedsClassCell: below stays unconditional.
+
+	exec()'s source with a ``__builtins__'' of its own takes ``super'' from
+	there, as it takes ``len'' (#3677)."
 
 	^ (function isKindOf: NameAst)
 		and: [function id = #'super'
 			and: [(function ___declaredInEnclosingFunction___: #'super')
-				or: [function isModuleVariableName: #'super']]]
+				or: [(function isModuleVariableName: #'super')
+				or: [self ___builtinsAreOverridden___]]]]
 
 ]
 
@@ -7042,11 +7133,14 @@ CallAst >> printArityMismatchErrorOn: aStream forName: aSymbol [
 	The message includes the function name, the positional arg count,
 	and the keyword arg count, but not the expected arity (computing
 	that would require enumerating all selectors on builtins matching
-	the base name)."
+	the base name).
 
-	aStream nextPutAll: '(TypeError ___signal___: '''.
-	aStream nextPutAll: (self ___arityMismatchMessageFor___: aSymbol).
-	aStream nextPutAll: ''')'
+	A global that hides the builtin at run time is called instead (#3794)."
+
+	self ___doitShadowProbeName___ ifNotNil: [:shadow |
+		^ self printGlobalShadowProbeOn: aStream name: shadow then: [
+			self ___printArityMismatchErrorOn___: aStream forName: aSymbol]].
+	self ___printArityMismatchErrorOn___: aStream forName: aSymbol
 
 ]
 
@@ -7120,7 +7214,7 @@ CallAst >> printBareCallClassNewDirectOn: aStream selector: aSelector [
 	colonIdx := base indexOf: $:.
 	colonIdx > 0 ifTrue: [base := base copyFrom: 1 to: colonIdx - 1].
 	aStream nextPut: $(.
-	aStream nextPutAll: funcName.
+	self ___printBuiltinReceiver___: funcName on: aStream.
 	aStream nextPutAll: ' @env1:'; nextPutAll: base.
 	nargs = 0 ifTrue: [
 		aStream nextPut: $).
@@ -7164,8 +7258,9 @@ CallAst >> printBareCallDirectOn: aStream selector: aSelector [
 
 	| funcName |
 	funcName := function id asString.
-	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) '.
-	aStream nextPutAll: funcName; nextPut: $:; space.
+	aStream nextPut: $(.
+	self ___printBuiltinReceiver___: '((Python @env0:at: #builtins) @env0:___instance___)' on: aStream.
+	aStream space; nextPutAll: funcName; nextPut: $:; space.
 	(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
 	2 to: arguments size do: [:i |
 		aStream nextPutAll: ' _: '.
@@ -7200,8 +7295,9 @@ CallAst >> printBareCallVarargsDirectOn: aStream selector: aSelector [
 
 	| funcName |
 	funcName := function id asString.
-	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) _'.
-	aStream nextPutAll: funcName; nextPutAll: ': '.
+	aStream nextPut: $(.
+	self ___printBuiltinReceiver___: '((Python @env0:at: #builtins) @env0:___instance___)' on: aStream.
+	aStream nextPutAll: ' _'; nextPutAll: funcName; nextPutAll: ': '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.
@@ -7593,6 +7689,17 @@ CallAst >> printGlobalShadowProbeOn: aStream name: aName then: aBlock [
 	nesting is shallow and the duplicated text is usually a bare name."
 
 	| recv |
+	self ___doitShadowProbeName___ ifNotNil: [
+		aStream nextPutAll: '((___pyShadows___ @env0:== nil or: [(___pyShadows___ @env0:___globalNamed___: #'''.
+		aStream nextPutAll: aName; nextPutAll: ''') @env0:== nil]) ifTrue: ['.
+		aBlock value.
+		aStream nextPutAll: '] ifFalse: [(___pyShadows___ @env0:___globalNamed___: #'''.
+		aStream nextPutAll: aName; nextPutAll: ''') @env1:___pyCallValue___: '.
+		self printArgumentsArrayOn: aStream.
+		aStream nextPutAll: ' kw: '.
+		self printKeywordsDictOn: aStream.
+		aStream nextPutAll: '])'.
+		^ self].
 	"``self'' inside the module body and its top-level defs, the module singleton
 	spelled out inside a user class METHOD -- where self is the Python instance.
 	The same helper the ``global x'' store uses, and getting this wrong is not a

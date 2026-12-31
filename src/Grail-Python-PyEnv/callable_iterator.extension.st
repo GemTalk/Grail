@@ -50,15 +50,27 @@ callable_iterator >> __next__ [
 	    and raises StopIteration."
 
 	| result |
-	exhausted @env0:ifTrue: [StopIteration @env0:signal].
+	exhausted @env0:ifTrue: [StopIteration @env0:___signalEnd___].
 	result := [callable value: { } value: nil]
 		@env0:on: StopIteration
 		do: [:ex | exhausted := true. ex @env0:pass].
-	exhausted @env0:ifTrue: [StopIteration @env0:signal].
+	exhausted @env0:ifTrue: [StopIteration @env0:___signalEnd___].
 	(sentinel ___pyRichEqBool___: result) @env0:ifTrue: [
 		exhausted := true.
-		StopIteration @env0:signal].
+		StopIteration @env0:___signalEnd___].
 	^ result
+
+]
+
+{ #category : 'Grail-Pickle Support' }
+callable_iterator >> __reduce__ [
+	"CPython's calliter_reduce: ``(iter, (callable, sentinel))'', or an empty
+	iterator once spent."
+
+	exhausted ifTrue: [^ self ___reduceOver___: tuple @env0:new].
+	^ tuple @env0:withAll: {
+		self ___builtinNamed___: #'iter'.
+		tuple @env0:withAll: { callable. sentinel } }
 
 ]
 

@@ -1152,7 +1152,8 @@ PythonParser >> ___checkNamedExprTarget___: aName scopes: scopes [
 PythonParser >> ___checkStrayEquals___: anExpr [
 	"An ``='' where a test ends: CPython's invalid_named_expression.  After a
 	bare name it suggests ``=='' or ``:='', drawn over ``name = value''; after
-	another expression it says that expression cannot be assigned to here."
+	another expression, ``(name)'' among them, it says that expression cannot
+	be assigned to here."
 
 	| rhs |
 	(self atOp: '=') ifFalse: [^ self].
@@ -1160,7 +1161,7 @@ PythonParser >> ___checkStrayEquals___: anExpr [
 		and: [(self ___startsWithExcludedAtom___: anExpr) not]) ifFalse: [^ self].
 	rhs := self ___rhsAfterEqualsIsBitwiseOr___.
 	rhs isNil ifTrue: [^ self].
-	(anExpr isKindOf: NameAst) ifTrue: [
+	((anExpr isKindOf: NameAst) and: [(self ___isParenthesized___: anExpr) not]) ifTrue: [
 		^ self ___syntaxError___:
 			'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
 			from: anExpr to: rhs].
@@ -4697,8 +4698,7 @@ PythonParser >> ___parseParenExpr___ [
 			from: startTok to: self lastToken ; yourself
 	].
 
-	(self atOp: '**') ifTrue: [
-		^ self ___syntaxError___: 'cannot use double starred expression here' at: self peek].
+	(self atOp: '**') ifTrue: [^ self ___refuseDoubleStarredGroup___].
 	"A YIELD EXPRESSION IS A WHOLE GROUP: CPython's group is ``'(' (yield_expr
 	| named_expression) ')''', one of the few places a yield may start -- see
 	___parseStarExpressionsOrYield___.  An f-string field arrives here too,
@@ -5925,6 +5925,33 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 		bad isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad]].
 	^ self ___invalidSyntaxAt___: (self ___tokenAfterDelTargetsFrom___: start)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___refuseDoubleStarredGroup___ [
+	"Refuse the ``**'' at the cursor, which opens a parenthesis.  CPython's
+	invalid_group is ``'(' a='**' expression ')''', and only that whole group
+	is ``cannot use double starred expression here''.  It parses the
+	expression with the error rules on, so an error in it is the one raised:
+	``(**b c)'' is the missing comma.  Anything else, ``(**b, c)'', is plain
+	invalid syntax at the ``**'' (#3514)."
+
+	| start named applies |
+	start := position.
+	(self ___errorRulesAreOff___ or: [openExpressions notEmpty
+		and: [self ___stringRuleHides___: openExpressions last]])
+			ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+	applies := self ___lookAheadAt___: start + 1 do: [
+		[self ___withWalrus___: #leave do: [self parseExpression].
+		self ___signalRuleErrorBefore___: self peek.
+		self atOp: ')'] on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+			ex return: false]].
+	named isNil ifFalse: [
+		^ self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)].
+	applies ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+	^ self ___syntaxError___: 'cannot use double starred expression here' at: self peek
 
 ]
 
@@ -7419,15 +7446,10 @@ PythonParser >> ___signalStarredExpressionErrorFrom___: start [
 PythonParser >> ___signalStarredTrailerErrorFrom___: start [
 	"Raise the error in the starred item of a subscript or a call whose
 	operand starts at start, as ___signalStarredExpressionErrorFrom___:
-	does.  Not when CPython read the expression the subscript or call is in
-	with the error rules off and kept it: after a string
-	(___stringRuleHides___:), or as the operand of a name (memoizedOperand).
-	``print b [*c = d]'' is the missing parentheses."
+	does.  Not when CPython read the subscript or call with the error rules off
+	(___trailerWasReadWithRulesOff___)."
 
-	| open |
-	open := openExpressions isEmpty ifTrue: [nil] ifFalse: [openExpressions last].
-	(open notNil and: [memoizedOperand = open or: [self ___stringRuleHides___: open]])
-		ifTrue: [^ self].
+	self ___trailerWasReadWithRulesOff___ ifTrue: [^ self].
 	self ___signalStarredExpressionErrorFrom___: start
 
 ]
@@ -8472,6 +8494,20 @@ PythonParser >> ___topLevelFrom: first to: last do: aBlock [
 						ifFalse: [(lambdas > 0 and: [t isOp: ':'])
 							ifTrue: [lambdas := lambdas - 1]
 							ifFalse: [lambdas = 0 ifTrue: [aBlock value: k]]]]]]]
+
+]
+
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___trailerWasReadWithRulesOff___ [
+	"Did CPython read the expression the subscript or call at the cursor is in
+	with the error rules off, and keep it, so that an error of the rules' own
+	in there is never raised?  After a string (___stringRuleHides___:), or as
+	the operand of a name (memoizedOperand): ``print b [*c = d]'' and ``print b
+	[c = d]'' are the missing parentheses."
+
+	| open |
+	open := openExpressions isEmpty ifTrue: [nil] ifFalse: [openExpressions last].
+	^ open notNil and: [memoizedOperand = open or: [self ___stringRuleHides___: open]]
 
 ]
 
@@ -12198,9 +12234,13 @@ PythonParser >> parseMatchSubject [
 PythonParser >> parseMatchSubjectElement [
 
 	"One element of a match subject: CPython's star_named_expression -- a
-	walrus, or a starred expression."
+	walrus, or a starred expression.  An ``='' after it may have been meant as
+	``=='' (#3260)."
 
-	^ self ___withWalrus___: true do: [self parseStarExpression]
+	^ self ___withWalrus___: true do: [ | element |
+		element := self parseStarExpression.
+		self ___checkStrayEquals___: element.
+		element]
 
 ]
 
@@ -12639,7 +12679,10 @@ PythonParser >> parseSliceOrExpr [
 				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 			hasColon := true.
 		] ifFalse: [
-			"Just an expression, not a slice"
+			"Just an expression, not a slice: CPython's named_expression, so an
+			``='' after it may have been meant as ``=='' (#3260)."
+			self ___trailerWasReadWithRulesOff___ ifFalse: [
+				self ___checkStrayEquals___: lower].
 			^lower
 		].
 	].

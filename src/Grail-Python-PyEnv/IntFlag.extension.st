@@ -110,8 +110,8 @@ IntFlag >> __and__: other [
 	| ov |
 	ov := self ___flagOperandOrNil___: other.
 	ov @env0:isNil ifTrue: [^ NotImplemented].
-	^ Enum ___grailIntFlagValue: self @env0:class
-		value: ((self @env0:dynamicInstVarAt: #value) @env0:bitAnd: ov)
+	^ Enum ___grailFlagValue: self @env0:class
+		value: ((self @env0:dynamicInstVarAt: #value) ___pyBitAnd___: ov)
 		foreign: (self ___foreignFlagClassOf___: other)
 
 ]
@@ -133,16 +133,9 @@ IntFlag >> __contains__: other [
 
 { #category : 'Grail-IntFlag Member' }
 IntFlag >> __invert__ [
-	"~A: the mask-complement within the class's named bits (CPython 3.11+
-	gives IntFlag the same positive-complement invert as Flag).  KEEP boundary
-	complements within the FULL named-member mask (including an explicit
-	multi-bit ``MASK = 255''), so ``~OpenAB.A'' is OpenAB(254), not B."
+	"``~A''.  See Enum class >> ___grailFlagInverse:."
 
-	| mask v |
-	mask := Enum ___grailFlagNamedMask: self @env0:class.
-	v := self @env0:dynamicInstVarAt: #value.
-	^ Enum ___grailIntFlagValue: self @env0:class
-		value: (mask @env0:bitXor: (mask @env0:bitAnd: v))
+	^ Enum ___grailFlagInverse: self
 
 ]
 
@@ -160,7 +153,7 @@ IntFlag >> __iter__ [
 
 { #category : 'Grail-IntFlag Member' }
 IntFlag >> __len__ [
-	"``len(member)'' -- the number of single-bit flags set (CPython 3.11+), so
+	"``len(member)'' -- the number of bits set, unnamed ones included, so
 	len(Color.BLACK) is 0 and len(Color.WHITE) is 3.
 
 	Also what ``Color.__len__(member)'' reaches: the class's own __len__ shadows
@@ -169,7 +162,7 @@ IntFlag >> __len__ [
 	found the unary metaclass method and reported ``__len__() takes a different
 	number of arguments (1 given)''."
 
-	^ (Enum ___grailFlagComponents: self) @env0:size
+	^ (self @env0:dynamicInstVarAt: #value) bit_count
 
 ]
 
@@ -178,7 +171,7 @@ IntFlag >> __or__: other [
 	| ov |
 	ov := self ___flagOperandOrNil___: other.
 	ov @env0:isNil ifTrue: [^ NotImplemented].
-	^ Enum ___grailIntFlagValue: self @env0:class
+	^ Enum ___grailFlagValue: self @env0:class
 		value: ((self @env0:dynamicInstVarAt: #value) @env0:bitOr: ov)
 		foreign: (self ___foreignFlagClassOf___: other)
 
@@ -219,10 +212,9 @@ IntFlag >> __repr__ [
 	(Enum ___grailIsGlobalEnum: self @env0:class) ifTrue: [^ Enum ___grailGlobalMemberRepr: self].
 	v := self @env0:dynamicInstVarAt: #value.
 	nm0 := self @env0:dynamicInstVarAt: #name.
-	((nm0 @env0:isNil or: [nm0 == None])
-		and: [(v isKindOf: Integer) and: [v @env0:= 0]]) ifTrue: [
+	(nm0 @env0:isNil or: [nm0 == None]) ifTrue: [
 		^ '<' @env0:, self @env0:class @env0:name @env0:asString
-			@env0:, ': 0>'].
+			@env0:, ': ' @env0:, v @env0:printString @env0:, '>'].
 	^ '<' @env0:, self @env0:class @env0:name @env0:asString @env0:, '.'
 		@env0:, self ___compositeName___ @env0:, ': '
 		@env0:, v @env0:printString @env0:, '>'
@@ -251,8 +243,8 @@ IntFlag >> __xor__: other [
 	| ov |
 	ov := self ___flagOperandOrNil___: other.
 	ov @env0:isNil ifTrue: [^ NotImplemented].
-	^ Enum ___grailIntFlagValue: self @env0:class
-		value: ((self @env0:dynamicInstVarAt: #value) @env0:bitXor: ov)
+	^ Enum ___grailFlagValue: self @env0:class
+		value: ((self @env0:dynamicInstVarAt: #value) ___pyBitXor___: ov)
 		foreign: (self ___foreignFlagClassOf___: other)
 
 ]

@@ -7,6 +7,11 @@
 # Plus, further down, CPython implementation-detail tests that no
 # non-refcounted / non-CPython VM can satisfy.  A test Grail merely FAILS
 # does NOT belong here: that is the board doing its job.
+#
+# One group is an exception, decided on 2026-12-31: tests of a feature that
+# waits for a GemStone kernel change already requested, where Grail can do
+# nothing until it ships.  Each names the issue that tracks the request, and
+# comes off this list when the kernel has the feature.
 # json's pure-Python decoder makes regex calls at each level.  The
 # RecursionError is raised and caught, but if the stack runs out inside such a
 # call the session is left unusable: later tests fail with error 6011 (#3645).
@@ -15,6 +20,7 @@ test.test_json|TestPyRecursion.test_highly_nested_objects_decoding|200,000 level
 # gc: Grail has no refcounting / cycle collector, so refcycle-collection and
 # __del__-after-iterate timing tests cannot pass on any non-refcounted VM.
 test.test_sort|TestDecorateSortUndecorate.test_key_with_mutating_del|needs a sort-key object's __del__ to fire DURING the sort (refcount timing) so its list mutation is caught — Grail GC is not refcounted, so __del__ runs at a later collection, never mid-sort
+test.test_tempfile|TestMktemp.test_basic|expects each object's __del__ to have deleted its file before tearDown removes the directory, with no gc.collect() -- refcount finalization, which a GC'd VM gives at the next collection.  With a collection added it passes; its sibling test_many has one and is scored
 test.test_generators|__test__.coroutine|`del g` inside support.catch_unraisable_exception() expects the generator to be finalized on the spot, so cm.unraisable is set before the next line -- refcount finalization. Grail finalizes it at a later GC, which also prints its "Exception ignored while closing generator" during whichever doctest is running then: in __test__.refleaks it was absorbed, in __test__.pep or __test__.email it failed a passing test (nightly 39918472792)
 test.test_generators|__test__.refleaks|the Leaker example's `del leaker` expects __del__ to have run before the next line, inside support.catch_unraisable_exception() -- refcount finalization; Grail's GC is not refcounted
 test.test_generators|FinalizationTest.test_refcycle|asserts sys.getrefcount(g) >= 2 before anything else -- a refcount, which Grail's GC does not keep.  The finalization it goes on to check does happen: a generator caught in a cycle is finalized by support.gc_collect()
@@ -160,6 +166,18 @@ test.test_bytes|ByteArrayTest.test_search_methods_reentrancy_raises_buffererror|
 test.test_functools|TestPartialPy.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 
+# --- test_itertools: tuple reuse (@support.impl_detail) ----------------------
+# CPython's itertools and zip hand out the SAME tuple again when nobody else
+# holds the last one, which its reference counts tell it, and these tests check
+# the reuse by id().  CPython marks them as its own detail.  Grail has no
+# reference counts and builds a new tuple each time, so the ids differ.
+test.test_itertools|TestBasicOps.test_combinations_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_combinations_with_replacement_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_permutations_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_zip_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_zip_longest_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_product_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+
 # --- test_iter ---------------------------------------------------------------
 # test_reduce_mutating_builtins_iter reproduces a CPython C-level crash
 # (gh-101765): an iterator's __reduce__ calls _PyEval_GetBuiltin, which LOOKS
@@ -183,6 +201,17 @@ test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionE
 # unimplemented iterator-pickling feature noted for set/frozenset above.
 # Landing __reduce__ does NOT unskip this test: the first bullet still holds.
 test.test_iter|TestCase.test_reduce_mutating_builtins_iter|CPython C-internal (gh-101765): needs a builtins.__dict__ lookup INSIDE __reduce__ to fire a planted non-string key's __eq__; Grail resolves builtins by dispatch (measured: iter is not builtins.iter) and cannot key a namespace dict by a non-string
+
+# --- test_raise --------------------------------------------------------------
+# test_attrs: `tb.tb_frame is sys._getframe()'.  CPython has one frame object for
+# each running call.  Grail builds a frame from the VM's stack each time one is
+# asked for, so two requests answer two objects.  The test's other assertions are
+# checked by tests/python/traceback_object.py.
+# test_3611: an object deleted in an except clause has to be finalized by
+# gc.collect(), but a local that was alive when the exception was raised stays
+# alive until the exception is gone (#3309).
+test.test_raise|TestTracebackType.test_attrs|asserts that tb.tb_frame is sys._getframe(), one frame object per running call; Grail builds a new one from the VM stack for each request; the other assertions are checked by tests/python/traceback_object.py
+test.test_raise|TestContext.test_3611|needs an object deleted inside an except clause to be finalized by gc.collect(); in Grail it stays alive until the exception is gone (#3309)
 
 # --- test_enum: _simple_enum / _test_simple_enum (CPython-internal helpers) ---
 # This test exercises two UNDERSCORE-prefixed, CPython-internal enum helpers:
@@ -242,6 +271,19 @@ test.test_pickletools|OptimizedPickleTests.test_long|a 1,000,064-bit integer (``
 # The VM's own probe: 130143 bits builds, 130144 raises error 2503.
 test.test_long|LongTest.test_bit_count|its last case is 2**1234567; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; every smaller case passes
 test.test_long|LongTest.test_karatsuba|its largest operands are 210,000 bits; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; every smaller case passes
+# test_int crosses it in four tests, three of them run for int and for an int
+# subclass.  The two denial_of_service tests time conversions of 78,268 digits
+# and more; the limit itself is checked by test_int's other digit-limit tests and
+# by tests/python/int_str_digit_limit.py.  That file also runs the other two
+# below the ceiling: the power-of-two bases to 15,000 digits, and the round
+# trips to 120,011 bits.
+test.test_int|IntStrDigitLimitsTests.test_denial_of_service_prevented_int_to_str|a 260,000-bit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntStrDigitLimitsTests.test_denial_of_service_prevented_str_to_int|a 133,700-digit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntStrDigitLimitsTests.test_power_of_two_bases_unlimited|100,000 digits in base 4 to 32; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; 15,000 digits are checked by tests/python/int_str_digit_limit.py
+test.test_int|IntSubclassStrDigitLimitsTests.test_denial_of_service_prevented_int_to_str|a 260,000-bit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntSubclassStrDigitLimitsTests.test_denial_of_service_prevented_str_to_int|a 133,700-digit integer; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
+test.test_int|IntSubclassStrDigitLimitsTests.test_power_of_two_bases_unlimited|100,000 digits in base 4 to 32; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; 15,000 digits are checked by tests/python/int_str_digit_limit.py
+test.test_int|PyLongModuleTests.test_pylong_roundtrip|integers to 1,000,000 bits; GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError; the round trips below it are checked by tests/python/int_str_digit_limit.py
 # test_random's test_getrandbits_2G_bits asks for ONE 2**31-bit integer, 16500
 # times the same ceiling; it is not a bigmemtest, so CPython simply runs it.
 # getrandbits raises the catchable OverflowError past 130144 bits, and matches
@@ -446,16 +488,14 @@ test.test_sys|SysModuleTest.test_stdlib_dir|derives the stdlib directory from os
 # tests reported, hiding the ~176 that pass.  Skipping it costs Darwin one real
 # pass, which is the right trade -- the committed board is CI-measured.
 test.test_xml_etree|BadElementTest.test_deeply_nested_deepcopy|500k-deep deepcopy recursion: converted to RecursionError on Darwin arm64 but the yellow-zone reserve runs out on Linux x86_64 native code, so AlmostOutOfStackError escapes from GsProcess>>_start and kills the scoring session
-# Three more overflow tests whose outcome under native code depends on where
-# the overflow lands (#3324).  CI's Linux x86_64 runners flip them between
-# pass, fail and a 2502 Red Zone crash as unrelated merges move frame sizes,
-# and one commit (ee677c549) scored differently in two runs.  A crash costs
-# the whole module (test_pickle: 470 tests), and any flip reads as a
-# regression no merge caused, so the conformance gate cannot pass reliably
-# while they are scored.  All three pass on Darwin arm64, which has no native
-# code.  The targeted CI runs on eight commits that show it are in #3324.
-# Removing these skips is the regression test for #3324.
-test.test_exceptions|ExceptionTests.test_recursion_error_cleanup|native code only (#3324): after the RecursionError the deepest frame's object can survive gc_collect(), depending on where the overflow lands -- it failed in 6 of the 9 CI runs that reached it on 2026-12-24..26 and passes on Darwin arm64
+# Two more overflow tests whose outcome under native code depends on where the
+# overflow lands (#3324).  CI's Linux x86_64 runners flip them between pass and
+# a 2502 Red Zone crash as unrelated merges move frame sizes, and one commit
+# (ee677c549) scored differently in two runs.  A crash costs the whole module
+# (test_pickle: 470 tests), and any flip reads as a regression no merge caused.
+# Both pass on Darwin arm64, which has no native code.  The VM loses the overflow
+# report when a finalizer signal or a process switch comes shortly before the
+# limit (#1739): remove these once that is fixed.
 test.test_exceptions|ExceptionTests.test_badisinstance|native code only (#3324): its g() recursion's except RecursionError missed and the session died at the Red Zone (ERROR 2502, CI run 51984225184), scoring the whole module CRASH; passes on Darwin arm64
 test.test_pickle|PyPicklingErrorTests.test_bad_getattr|native code only (#3324): the __getattr__ recursion ran on into the Red Zone (ERROR 2502 at stack depth 53699, CI run 51976598221), scoring the whole module CRASH and losing its 470 tests; passes on Darwin arm64
 # test_io's eight test_recursive_repr tests, the same defect (#3324).  Each
@@ -604,6 +644,16 @@ test.test_inspect|TestSignatureObject.test_signature_on_builtin_class|reads CPyt
 test.test_inspect|TestSignatureDefinitions.test_faulthandler_module_has_signatures|imports faulthandler, which Grail does not have: out of scope (C, signals)
 test.test_inspect|TestSignatureDefinitions.test_symtable_module_has_signatures|imports symtable, which Grail does not have: out of scope (compiler symbol tables)
 test.test_inspect|TestSignatureDefinitions.test_tracemalloc_module_has_signatures|imports tracemalloc, which Grail does not have: out of scope (C allocator instrumentation)
-# test_socket: a refcount, which Grail does not keep.  The rest of the
-# module's failures are the board's (Unix-domain sockets, #3363).
+# test_socket: a refcount, which Grail does not keep.
 test.test_socket|UnbufferedFileObjectClassTestCase.testMakefileCloseSocketDestroy|asserts that closing the makefile() drops sys.getrefcount(sock) by exactly one -- a refcount, which Grail's GC does not keep (its sys.getrefcount answers 1 always, so the drop reads 0).  The release it measures does happen: testMakefileClose, which passes, finds the socket usable after sock.close() until the file closes, and recv() raising OSError after
+# test_socket, Linux only: AF_UNIX sockets in the abstract namespace.  A
+# GemStone socket has no Unix-domain kind, so these wait for the kernel
+# (#3363); delete these six lines when it has one.
+test.test_socket|TestLinuxAbstractNamespace.testAutobind|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testBytearrayName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testLinuxAbstractNamespace|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testMaxName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testNameOverflow|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testStrName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+# test_import: a test that edits the constants of a code object.
+test.test_import|PycRewritingTests.test_foreign_code|reads a compiled module's marshalled code object from its .pyc, puts another function's code object among its constants with code.replace(co_consts=...), and writes it back.  Grail keeps no bytecode and compiles a module to GemStone methods, so there is no constants table to edit

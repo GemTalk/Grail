@@ -328,9 +328,8 @@ CharacterCollection class >> __new__: obj [
 			str(self) does not recurse (test_float test_floatconversion), while a
 			__str__ that answers a str subclass instance is answered that
 			instance (test_str test_conversion).  Every answer used to be coerced
-			down, the overriding ones too."
-			^ ([obj __str__] @env0:on: AbstractException do: [:ex | obj])
-				@env0:___strResult___].
+			down, the overriding ones too.  What __str__ raises is raised (#3836)."
+			^ obj __str__ @env0:___strResult___].
 		^ ([obj __str__] @env0:on: MessageNotUnderstood do: [:ex | obj __repr__])
 			@env0:___strResult___].
 
