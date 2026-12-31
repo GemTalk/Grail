@@ -87,6 +87,10 @@ def run_python_until_end(*args, **env_vars):
     cwd = env_vars.pop('__cwd', None)
     isolated = env_vars.pop('__isolated', not env_vars)
     clean = env_vars.pop('__cleanenv', None)
+    # Grail's os.environ lists a variable it does not expect only once it has
+    # been asked for, and these choose how the child compiles and runs.
+    for name in ('GRAIL_DIRECT_CALLS', 'GRAIL_IR_STRICT', 'GRAIL_TEMPOBJ_KB'):
+        os.environ.get(name)
     env = {}
     for name, value in os.environ.items():
         if isolated and name.startswith('PYTHON'):
