@@ -289,6 +289,72 @@ r['url_values'] = str(tuple(_u))
 r['url_class'] = type(_u).__name__
 
 
+
+# --- a __new__ given to type() as a function -------------------------------
+
+def _pair(_cls, a, b):
+    return tuple.__new__(_cls, (a, b))
+
+
+FromDef = type('FromDef', (tuple,), {'__new__': _pair})
+FromLambda = type('FromLambda', (tuple,), {
+    '__new__': lambda _cls, a, b: tuple.__new__(_cls, (a, b))})
+
+
+class Splat(FromDef):
+    def __new__(cls, x):
+        return super().__new__(cls, *(x, x))
+
+
+class Written(FromLambda):
+    def __new__(cls, x):
+        return super().__new__(cls, x, x)
+
+
+class OneKeyword(FromDef):
+    def __new__(cls, x):
+        return super().__new__(cls, x, b=x)
+
+
+class AllKeywords(FromLambda):
+    def __new__(cls, x):
+        return super().__new__(cls, **{'a': x, 'b': x})
+
+
+class Explicit(FromDef):
+    def __new__(cls, x):
+        return super(Explicit, cls).__new__(cls, x, x)
+
+
+class Grandchild(Splat):
+    def __new__(cls, x):
+        return super().__new__(cls, x)
+
+
+r['new_from_namespace'] = str(tuple(
+    tuple(c(3)) for c in (Splat, Written, OneKeyword, AllKeywords, Explicit,
+                          Grandchild)))
+
+
+# --- a __new__ stored in a class made by a class statement -----------------
+
+class Stored(tuple):
+    pass
+
+
+Stored.__new__ = _pair
+
+
+class OverStored(Stored):
+    pass
+
+
+r['stored_new'] = str((
+    type(Stored.__new__).__name__, type(OverStored.__new__).__name__,
+    type(FromDef.__new__).__name__, tuple(Stored.__new__(Stored, 1, 2)),
+    tuple(OverStored.__new__(OverStored, 1, 2))))
+
+
 EXPECTED = {
     'plain_pair': '(1, 2)',
     'plain_class': 'B',
@@ -308,6 +374,8 @@ EXPECTED = {
     'url_scheme': 'http',
     'url_values': "('http', 'example.com')",
     'url_class': 'Url',
+    'stored_new': "('function', 'function', 'function', (1, 2), (1, 2))",
+    'new_from_namespace': '((3, 3), (3, 3), (3, 3), (3, 3), (3, 3), (3, 3))',
 }
 
 

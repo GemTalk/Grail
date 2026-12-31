@@ -619,9 +619,7 @@ FlaskScaffoldingTestCase >> testCollectionsChainMapLookup [
 
 { #category : 'Grail-Tests - collections' }
 FlaskScaffoldingTestCase >> testCollectionsChainMapParents [
-	"ChainMap.parents() drops the first / writable map.  CPython's
-	property form isn't yet supported on Grail nested-class
-	accessors so it's exposed as a plain method."
+	"The property ChainMap.parents drops the first, writable map."
 
 	| mod result |
 	mod := self loadFixture: 'use_collections'.
