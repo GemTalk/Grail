@@ -778,10 +778,10 @@ ImportlibTestCase >> testLoadModuleWritesPerModuleDebugFiles [
 
 	tpzContents := (GsFile open: tpzPath mode: 'rb' onClient: false)
 		contentsAsUtf8 decodeToUnicode.
-	self assert: (tpzContents includesString: 'module subclass: ''Reprlib''').
-	self assert: (tpzContents includesString: 'method: Reprlib').
+	self assert: (tpzContents includesString: 'module subclass: ''reprlib''').
+	self assert: (tpzContents includesString: 'method: reprlib').
 	self assert: (tpzContents includesString: 'recursive_repr').
-	self assert: (tpzContents includesString: 'maxlevel')
+	self assert: (tpzContents includesString: '_possibly_sorted')
 
 ]
 
