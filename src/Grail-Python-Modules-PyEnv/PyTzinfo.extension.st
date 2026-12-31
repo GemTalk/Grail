@@ -1,5 +1,14 @@
 Extension { #name : 'PyTzinfo' }
 
+{ #category : 'Grail-Instance Creation' }
+PyTzinfo class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ``tzinfo.__new__(tzinfo)'' read
+	object's __new__, which refuses a tzinfo.  timezone's own builds a timezone."
+
+	^ self == PyTimezone ifTrue: [nil] ifFalse: [PyTzinfo]
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 PyTzinfo class >> ___grailPythonDictNames___ [
 	"CPython 3.14's ``sorted(tzinfo.__dict__)'' and ``sorted(timezone.__dict__)''.
