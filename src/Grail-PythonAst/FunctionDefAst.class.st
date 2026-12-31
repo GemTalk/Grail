@@ -2057,7 +2057,8 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 		ifTrue: [inner]
 		ifFalse: [aBuilder send: #shallowCopy to: inner with: { } env: 0].
 	specs := OrderedCollection new.
-	doc := self ___docString___.
+	"No docstring at optimize level 2, as printSmalltalkOn: (plan P5.3)."
+	doc := self ___grailOptimizeLevel___ >= 2 ifFalse: [self ___docString___].
 	"The name stamp is ONE keyword send with the optional annotate: and doc:
 	parts -- ``___pyNamed___:'' / ``:annotate:'' / ``:doc:'' / ``:annotate:doc:''
 	-- as printSmalltalkOn: emits it."
