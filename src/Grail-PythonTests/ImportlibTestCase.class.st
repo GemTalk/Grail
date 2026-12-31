@@ -756,32 +756,32 @@ ImportlibTestCase >> testIrForPath [
 ImportlibTestCase >> testLoadModuleWritesPerModuleDebugFiles [
 	"loadModuleFromPath: writes $TMP/codegen/<module>.tpz and .ir for
 	EVERY Python module it compiles, not just __main__.  Drive a
-	fresh import of itertools (a stdlib module that compiles from
-	src/python/stdlib/itertools.py) and verify its per-module debug
+	fresh import of reprlib (a stdlib module that compiles from
+	src/python/stdlib/reprlib.py) and verify its per-module debug
 	files appear with the expected Topaz framing."
 
 	| tpzPath irPath tpzContents |
-	tpzPath := (self tmp: 'codegen/itertools.tpz').
-	irPath := (self tmp: 'codegen/itertools.ir').
+	tpzPath := (self tmp: 'codegen/reprlib.tpz').
+	irPath := (self tmp: 'codegen/reprlib.ir').
 	(GsFile existsOnServer: tpzPath) ifTrue: [GsFile removeServerFile: tpzPath].
 	(GsFile existsOnServer: irPath) ifTrue: [GsFile removeServerFile: irPath].
 
 	"Force a re-load — drop the cached singleton so loadModuleFromPath:
-	(and therefore the debug capture) runs again.  itertools is deployed
+	(and therefore the debug capture) runs again.  reprlib is deployed
 	(scripts/deployFrameworks.gs), so it is un-deployed in this session only:
 	otherwise the import binds it and compiles nothing."
-	self ___unregisterDeployedModule___: 'itertools'.
-	importlib @env1:instance @env1:import_module: 'itertools'.
+	self ___unregisterDeployedModule___: 'reprlib'.
+	importlib @env1:instance @env1:import_module: 'reprlib'.
 
 	self assert: (GsFile existsOnServer: tpzPath).
 	self assert: (GsFile existsOnServer: irPath).
 
 	tpzContents := (GsFile open: tpzPath mode: 'rb' onClient: false)
 		contentsAsUtf8 decodeToUnicode.
-	self assert: (tpzContents includesString: 'module subclass: ''Itertools''').
-	self assert: (tpzContents includesString: 'method: Itertools').
-	self assert: (tpzContents includesString: 'chain').
-	self assert: (tpzContents includesString: 'repeat')
+	self assert: (tpzContents includesString: 'module subclass: ''reprlib''').
+	self assert: (tpzContents includesString: 'method: reprlib').
+	self assert: (tpzContents includesString: 'recursive_repr').
+	self assert: (tpzContents includesString: '_possibly_sorted')
 
 ]
 

@@ -32,9 +32,10 @@ output pushnew runCommittedModuleInstanceTest.out
 ! Fixture, under /tmp/grail_cmi_<user>.  Every body appends its name to
 ! runs.log, which is how a re-run is seen:
 !
-!   script.py          run as __main__ outside any app.  Imports the four
-!                      modules deployFrameworks.gs used to un-register (itertools,
-!                      re, dataclasses, threading) and grail_cmi_dep, and
+!   script.py          run as __main__ outside any app.  Imports
+!                      reprlib, the three modules deployFrameworks.gs used to
+!                      un-register (re, dataclasses, threading; itertools, the
+!                      fourth, is native now) and grail_cmi_dep, and
 !                      has the shapes of #2586: a local
 !                      class in a module function, a nested def, a module-level
 !                      class's method, and a local class inside that method;
@@ -51,7 +52,7 @@ output pushnew runCommittedModuleInstanceTest.out
 !   app/grail_cmi_helper.py, the app's own module.
 !   other.py           another top file, run as __main__ later.
 !
-! Session A: run script.py, keep its functions, then un-register itertools,
+! Session A: run script.py, keep its functions, then un-register reprlib,
 !   re, dataclasses, threading and grail_cmi_dep the way deployFrameworks.gs
 !   did.  Commit.
 ! Session A2: run app/top.py in the app, keep its functions.  Commit.
@@ -104,8 +105,8 @@ apps ifNotNil: [apps removeKey: app ifAbsent: []].
   UserGlobals removeKey: k ifAbsent: []].
 importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
 System commitTransaction ifFalse: [self error: 'the self-heal commit failed'].
-"How session A found the four modules deployFrameworks.gs used to un-register, and
-their submodules, so session F leaves them that way."
+"How session A found reprlib and the three modules deployFrameworks.gs used to un-register,
+and their submodules, so session F leaves them that way."
 mods := importlib ___canonicalModules___.
 hashes := importlib ___canonicalModuleHashes___.
 unregister := [:nm |
@@ -115,7 +116,7 @@ unregister := [:nm |
 found := Dictionary new.
 mods keysAndValuesDo: [:k :v | | ks |
   ks := k asString.
-  (#('itertools' 're' 'dataclasses' 'threading') anySatisfy: [:nm | ks = nm or: [ks beginsWith: nm , '.']])
+  (#('reprlib' 're' 'dataclasses' 'threading') anySatisfy: [:nm | ks = nm or: [ks beginsWith: nm , '.']])
     ifTrue: [found at: ks put: { v . hashes at: k otherwise: nil }]].
 UserGlobals at: #'Grail_cmi_registered' put: found.
 [GsFile createServerDirectory: root] on: Error do: [:e | e return: nil].
@@ -254,7 +255,7 @@ def use_valuedefs(n):
 write value: 'script.py' value: 'TAG = "script"
 with open("ROOT/runs.log", "a") as _f:
     _f.write("script\n")
-import itertools
+import reprlib
 import re
 import dataclasses
 import threading
@@ -269,13 +270,13 @@ class Point:
     y: int = 0
 
 
-def use_chain(n):
-    return list(itertools.chain([1, 2], [n]))
+def use_repr(n):
+    return reprlib.Repr().repr([1, 2, n])
 
 
 def use_modules(n):
     return (PAT.sub("-", "caab"), dataclasses.astuple(Point(n)), Point(n) == Point(n, 0),
-            threading.current_thread().name, sorted(itertools.chain([2], [1])))
+            threading.current_thread().name, reprlib.Repr().repr([1, 2]))
 
 
 def use_dep(n):
@@ -341,10 +342,10 @@ def use_helper_names(n):
 ' , shapes.
 [
   main := importlib runPath: root , '/script.py'.
-  #(#safe #use_chain #use_modules #use_dep #use_dep_names #use_local #use_nested #use_host_direct #use_host_local #use_kinds #use_deep #use_inherited #use_valuedefs) do: [:k |
+  #(#safe #use_repr #use_modules #use_dep #use_dep_names #use_local #use_nested #use_host_direct #use_host_local #use_kinds #use_deep #use_inherited #use_valuedefs) do: [:k |
     UserGlobals at: ('Grail_cmi_script_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
-  instances := #('itertools' 're' 'dataclasses' 'threading') collect: [:nm | mods at: nm otherwise: nil].
-  check value: 'A: script.py imported itertools, re, dataclasses and threading, registered'
+  instances := #('reprlib' 're' 'dataclasses' 'threading') collect: [:nm | mods at: nm otherwise: nil].
+  check value: 'A: script.py imported reprlib, re, dataclasses and threading, registered'
     value: (instances allSatisfy: [:each | each notNil]).
   UserGlobals at: #'Grail_cmi_instances' put: instances.
   UserGlobals at: #'Grail_cmi_dep_instance' put: (mods at: 'grail_cmi_dep' otherwise: nil).
@@ -352,7 +353,7 @@ def use_helper_names(n):
     value: (UserGlobals at: #'Grail_cmi_dep_instance') notNil.
   "Un-register them as scripts/deployFrameworks.gs did: the instance and the
   hash go, the classes and the instance stay committed."
-  #('itertools' 're' 'dataclasses' 'threading' 'grail_cmi_dep') do: unregister.
+  #('reprlib' 're' 'dataclasses' 'threading' 'grail_cmi_dep') do: unregister.
 ] on: AbstractException do: [:e |
   failures add: 'A: raised ' , e class name , ': ' , e messageText asString.
   e return: nil].
@@ -432,21 +433,21 @@ it := instances first.
 dep := UserGlobals at: #'Grail_cmi_dep_instance'.
 [
   check value: 'B: a fresh session starts with nothing to commit' value: System needsCommit not.
-  "#2768: itertools is un-registered and committed."
-  r := call value: #'Grail_cmi_script_use_chain' value: 3.
-  check value: 'B: list(chain([1, 2], [3])) from a committed caller (#2768)' value: r asString = '[1, 2, 3]'.
+  "#2768: reprlib is un-registered and committed."
+  r := call value: #'Grail_cmi_script_use_repr' value: 3.
+  check value: 'B: reprlib.Repr().repr([1, 2, 3]) from a committed caller (#2768)' value: r asString = '''[1, 2, 3]'''.
   sinst := module ___sessionInstances___ at: it class otherwise: nil.
-  check value: 'B: chain''s module is the committed itertools, adopted, not a new one' value: sinst == it.
+  check value: 'B: Repr''s module is the committed reprlib, adopted, not a new one' value: sinst == it.
   written := (System _writtenObjects ifNil: [#()]) size.
   check value: 'B: and nothing was written (255 objects before the fix)' value: written = 0.
   check value: 'B: nor left to commit' value: System needsCommit not.
-  check value: 'B: the adopted itertools does not take the name in sys.modules'
-    value: ((importlib @env1:modules) includesKey: 'itertools') not.
-  "All four modules deployFrameworks.gs used to un-register."
+  check value: 'B: the adopted reprlib does not take the name in sys.modules'
+    value: ((importlib @env1:modules) includesKey: 'reprlib') not.
+  "All four modules."
   r := call value: #'Grail_cmi_script_use_modules' value: 3.
-  check value: 'B: re, dataclasses, threading and itertools answer from a committed caller'
-    value: r asString = '(''c-b'', (3, 0), True, ''MainThread'', [1, 2])'.
-  instances with: #('itertools' 're' 'dataclasses' 'threading') do: [:inst :nm |
+  check value: 'B: re, dataclasses, threading and reprlib answer from a committed caller'
+    value: r asString = '(''c-b'', (3, 0), True, ''MainThread'', ''[1, 2]'')'.
+  instances with: #('reprlib' 're' 'dataclasses' 'threading') do: [:inst :nm |
     check value: 'B: ' , nm , ' is its committed instance, or untouched, never a new one'
       value: ((module ___sessionInstances___ at: inst class otherwise: inst) == inst)].
   check value: 'B: and none of them wrote anything' value: (System _writtenObjects ifNil: [#()]) size = 0.
@@ -669,7 +670,7 @@ found := UserGlobals at: #'Grail_cmi_registered' otherwise: nil.
 mods := importlib ___canonicalModules___.
 hashes := importlib ___canonicalModuleHashes___.
 found ifNotNil: [
-  (mods keys select: [:k | #('itertools' 're' 'dataclasses' 'threading')
+  (mods keys select: [:k | #('reprlib' 're' 'dataclasses' 'threading')
       anySatisfy: [:nm | k asString = nm or: [k asString beginsWith: nm , '.']]]) do: [:k |
     mods removeKey: k ifAbsent: [].
     hashes removeKey: k ifAbsent: []].

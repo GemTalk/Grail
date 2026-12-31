@@ -6504,6 +6504,9 @@ Object class >> ___moduleAttrIdentityTable___ [
 		c_make_encoder."
 		t @env0:at: #'PyJsonScanner' put: #('Scanner' '_json').
 		t @env0:at: #'PyJsonEncoder' put: #('Encoder' '_json').
+		"itertools' types, each a class named after it."
+		#('_grouper' '_tee' '_tee_dataobject' 'accumulate' 'batched' 'chain' 'combinations' 'combinations_with_replacement' 'compress' 'count' 'cycle' 'dropwhile' 'filterfalse' 'groupby' 'islice' 'pairwise' 'permutations' 'product' 'repeat' 'starmap' 'takewhile' 'zip_longest') @env0:do: [:each |
+			t @env0:at: ('itertools_' @env0:, each) @env0:asSymbol put: { each. 'itertools' }].
 		"io.UnsupportedOperation: _iomodule.c sets its __module__ to io."
 		t @env0:at: #'UnsupportedOperation' put: #('UnsupportedOperation' 'io').
 
@@ -11049,7 +11052,8 @@ Object >> ___classDict___ [
 							wrapping: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol)])]].
 		"The class methods only some types have, listed by the type's Python
 		name: __class_getitem__ on the generic containers, __prepare__ on type,
-		and the alternate constructors of datetime's date, datetime and time.
+		and the alternate constructors of datetime's date, datetime and time and
+		of itertools.chain.
 		CPython 3.14 keeps each as a classmethod_descriptor.  Grail writes them
 		on the class side, on the instance side (``set >> __class_getitem__:''),
 		or not at all where Object class's serves.  So the entry was a
@@ -11085,7 +11089,8 @@ Object >> ___classDict___ [
 				'fromtimestamp' 'strptime' 'today')
 			#('datetime.datetime' 'combine' 'fromisoformat' 'fromtimestamp' 'now'
 				'strptime' 'utcfromtimestamp' 'utcnow')
-			#('datetime.time' 'fromisoformat' 'strptime') )
+			#('datetime.time' 'fromisoformat' 'strptime')
+			#('itertools.chain' '__class_getitem__' 'from_iterable') )
 				@env0:detect: [:row | (row @env0:at: 1) @env0:= key] ifNone: [#()].
 		2 @env0:to: names @env0:size do: [:i | | nm owner |
 			nm := names @env0:at: i.

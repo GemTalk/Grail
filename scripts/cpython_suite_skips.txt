@@ -166,6 +166,18 @@ test.test_bytes|ByteArrayTest.test_search_methods_reentrancy_raises_buffererror|
 test.test_functools|TestPartialPy.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 
+# --- test_itertools: tuple reuse (@support.impl_detail) ----------------------
+# CPython's itertools and zip hand out the SAME tuple again when nobody else
+# holds the last one, which its reference counts tell it, and these tests check
+# the reuse by id().  CPython marks them as its own detail.  Grail has no
+# reference counts and builds a new tuple each time, so the ids differ.
+test.test_itertools|TestBasicOps.test_combinations_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_combinations_with_replacement_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_permutations_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_zip_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_zip_longest_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_product_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+
 # --- test_iter ---------------------------------------------------------------
 # test_reduce_mutating_builtins_iter reproduces a CPython C-level crash
 # (gh-101765): an iterator's __reduce__ calls _PyEval_GetBuiltin, which LOOKS
