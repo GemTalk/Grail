@@ -126,6 +126,16 @@ SuperNewBindingTestCase >> testObjectNewThroughSuperIsUnchanged [
 
 ]
 
+{ #category : 'Grail-Tests - Class side' }
+SuperNewBindingTestCase >> testStoredNewIsTheFunction [
+	"A function stored as a class's __new__ is what the class and its
+	subclasses read, not the built-in base's."
+
+	self assert: (self at: 'stored_new') @env0:asString
+		equals: '(''function'', ''function'', ''function'', (1, 2), (1, 2))'.
+
+]
+
 { #category : 'Grail-Tests - Instance side' }
 SuperNewBindingTestCase >> testSuperNewDoesNotBindTheClassTwice [
 	"The repro, in two plain classes.  ``A.__new__() takes 2 positional

@@ -336,6 +336,24 @@ r['new_from_namespace'] = str(tuple(
                           Grandchild)))
 
 
+# --- a __new__ stored in a class made by a class statement -----------------
+
+class Stored(tuple):
+    pass
+
+
+Stored.__new__ = _pair
+
+
+class OverStored(Stored):
+    pass
+
+
+r['stored_new'] = str((
+    type(Stored.__new__).__name__, type(OverStored.__new__).__name__,
+    type(FromDef.__new__).__name__, tuple(Stored(1, 2)), tuple(OverStored(1, 2))))
+
+
 EXPECTED = {
     'plain_pair': '(1, 2)',
     'plain_class': 'B',
@@ -355,6 +373,7 @@ EXPECTED = {
     'url_scheme': 'http',
     'url_values': "('http', 'example.com')",
     'url_class': 'Url',
+    'stored_new': "('function', 'function', 'function', (1, 2), (1, 2))",
     'new_from_namespace': '((3, 3), (3, 3), (3, 3), (3, 3), (3, 3), (3, 3))',
 }
 
