@@ -997,8 +997,7 @@ os >> ___callFspath___: anObject [
 	returned, never from inside it."
 
 	| fn bound missing |
-	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
-		@env0:notNil ifTrue: [^ anObject __fspath__].
+	(self ___hasFspathMethod___: anObject) ifTrue: [^ anObject __fspath__].
 	fn := self ___fspathClassAttrOf___: anObject.
 	missing := false.
 	bound := [anObject ___typeAttrBound___: fn]
@@ -1676,6 +1675,19 @@ os >> ___has___: aCallout for: aFunctionName [
 ]
 
 { #category : 'Grail-Filesystem' }
+os >> ___hasFspathMethod___: anObject [
+	"Does anObject's class or a superclass define __fspath__ as a method, with
+	no nearer class assigning the name?  ``__fspath__ = None'' in a subclass
+	takes the method away, as in CPython."
+
+	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
+		@env0:isNil ifTrue: [^ false].
+	^ ((anObject @env0:isKindOf: PythonInstance)
+		and: [anObject ___nearerClassHolds___: #'__fspath__' before: #'__fspath__']) not
+
+]
+
+{ #category : 'Grail-Filesystem' }
 os >> ___hasNul___: aPath [
 	"Does a str or bytes path contain a NUL?  Anything else answers false and
 	is left to the caller's own type check."
@@ -1872,8 +1884,7 @@ os >> ___isPathLike___: anObject [
 	os.fspath(Path(...)) raised TypeError -- which is what stopped CPython's
 	zipfile from adding a file named by a Path (ZipInfo.from_file)."
 
-	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
-		@env0:notNil ifTrue: [^ true].
+	(self ___hasFspathMethod___: anObject) ifTrue: [^ true].
 	^ (self ___fspathClassAttrOf___: anObject) notNil
 
 ]
@@ -3885,6 +3896,8 @@ os >> _listdir: positional kw: kwargs [
 		for: 'listdir'
 		arg: 'path'
 		accepting: self @env0:class ___pathOrNoneKinds.
+	"The primitive lists the current directory for an empty path."
+	actualPath @env0:isEmpty ifTrue: [^ self ___signalErrno: 2 filename: actualPath].
 	"GsFile>>contentsOfDirectory: expands a PATTERN; it does not open a
 	directory, so it answers something plausible for two paths CPython
 	refuses outright, and neither answer looked like an error:
@@ -4070,13 +4083,13 @@ os >> _open: positional kw: kwargs [
 	descriptor (PEP 446): os.get_inheritable answers False for it, and
 	os.set_inheritable(fd, True) is how a caller hands one to a child."
 	flags := flags @env0:bitOr: (self @env0:class ___openFlags @env0:at: #O_CLOEXEC).
-	path := self ___fsPath___: path.
-	"This refuses what is no path."
+	path := self ___pathOfType___: path for: 'open' arg: 'path' accepting: self @env0:class ___pathKinds.
+	"This refuses one with a NUL in it."
 	self ___cPathFor: path.
 	(self ___waitsToOpen___: path in: dirFd flags: flags) ifTrue: [
 		^ self ___openNamedPipe___: path in: dirFd flags: flags mode: mode].
 	fd := self ___open___: (self ___cPathFor: path) in: dirFd flags: flags mode: mode
-		ifFail: [:errno | ^ self ___signalErrno: errno filename: (self ___fsPath___: path)].
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 	self @env0:class ___openFds @env0:add: fd.
 	^ fd
 
@@ -4135,28 +4148,20 @@ os >> _rmdir: positional kw: kwargs [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> _scandir: positional kw: kwargs [
-	"os.scandir(path='.') -- an iterator of DirEntry, one per directory entry.
+	"os.scandir(path='.') -- an iterator of DirEntry, one per directory entry,
+	each holding the inode and the type the listing gave.
 
 	The entries are read EAGERLY here rather than block by block as CPython's
-	does, because GsFile answers a whole directory listing in one call and
-	there is no partial-read primitive under it.  What that costs is memory on
-	a very large directory; what it does NOT cost is the interface, which is
-	why this still answers an iterator object rather than a list -- ``with
-	os.scandir(p) as it:'' is the spelling CPython's own library uses.
+	does.  What that costs is memory on a very large directory; what it does
+	NOT cost is the interface, which is why this still answers an iterator
+	object rather than a list -- ``with os.scandir(p) as it:'' is the spelling
+	CPython's own library uses."
 
-	Errors come from listdir, which raises FileNotFoundError for a missing
-	path and NotADirectoryError for a file, so scandir inherits CPython's
-	behaviour for both without restating it."
-
-	| target names entries dirFd |
-	target := (positional @env0:size @env0:>= 1)
-		ifTrue: [positional @env0:at: 1]
-		ifFalse: [
-			((kwargs @env0:isNil) @env0:not and: [kwargs @env0:includesKey: 'path'])
-				ifTrue: [kwargs @env0:at: 'path']
-				ifFalse: ['.']].
+	| target entries dirFd fd cls |
+	target := self ___walkArgAt___: positional at: 1 kw: kwargs name: 'path' default: None.
 	target == None ifTrue: [target := '.'].
 	entries := OrderedCollection @env0:new.
+	cls := self @env0:class.
 	(self ___isDescriptorArgument___: target) ifTrue: [
 		"The entries look themselves up in that directory (os_DirEntry)."
 		dirFd := self ___fileDescriptorArgument___: target.
@@ -4169,13 +4174,30 @@ os >> _scandir: positional kw: kwargs [
 		___fsPathChecked___: target
 		for: 'scandir'
 		arg: 'path'
-		accepting: self @env0:class ___pathOrNoneKinds.
-	names := self listdir: target.
-	names @env0:do: [:name |
-		entries @env0:addLast:
-			(os_DirEntry
-				@env0:name: name
-				path: ((os_path instance) join: target _: name))].
+		accepting: cls ___pathOrNoneKinds.
+	(cls ___fdCallouts @env0:at: #fdopendir otherwise: nil) == nil ifTrue: [
+		"An Intel Mac.  Its entries ask lstat for what they are."
+		(self listdir: target) @env0:do: [:name |
+			entries @env0:addLast: (os_DirEntry
+				@env0:name: name path: ((os_path instance) join: target _: name)
+				inode: nil type: 0)].
+		^ os_ScandirIterator @env0:onEntries: entries].
+	"O_NONBLOCK, as opendir(3) has it: a named pipe is refused, not waited on."
+	fd := self ___open___: (self ___cPathFor: target) in: nil
+		flags: ((cls ___openFlags @env0:at: #O_CLOEXEC)
+			@env0:bitOr: ((cls ___openFlags @env0:at: #O_DIRECTORY)
+			@env0:bitOr: self ___nonblockFlag___))
+		mode: 0
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: target].
+	cls ___openFds @env0:add: fd.
+	[
+		(self ___entriesOfDirectory___: fd) @env0:do: [:each | | name |
+			name := bytes @env0:withAll: (each @env0:at: 1).
+			(target isKindOf: ByteArray) ifFalse: [name := self fsdecode: name].
+			entries @env0:addLast: (os_DirEntry
+				@env0:name: name path: ((os_path instance) join: target _: name)
+				inode: (each @env0:at: 2) type: (each @env0:at: 3))]
+	] @env0:ensure: [self close: fd].
 	^ os_ScandirIterator @env0:onEntries: entries
 
 ]
@@ -4363,10 +4385,10 @@ os >> _walk: positional kw: kwargs [
 	have meant a nested generator, and so a forked GsProcess, per directory."
 
 	| top topdown onerror followlinks linksAreFiles |
-	positional @env0:size @env0:< 1 ifTrue: [
+	top := self ___walkArgAt___: positional at: 1 kw: kwargs name: 'top' default: nil.
+	top == nil ifTrue: [
 		TypeError ___signal___:
 			'walk() missing 1 required positional argument: ''top'''].
-	top := positional @env0:at: 1.
 	topdown := self ___walkArgAt___: positional at: 2 kw: kwargs
 		name: 'topdown' default: true.
 	onerror := self ___walkArgAt___: positional at: 3 kw: kwargs
