@@ -2462,6 +2462,30 @@ PythonParser >> ___formattedValueOf: exprAst conversion: conversionChar formatSp
 
 ]
 
+{ #category : 'Grail-target validation' }
+PythonParser >> ___forTargetPrefixFrom___: start parsing: aBlock [
+	"The value of aBlock over the longest run of tokens from start that it
+	parses, as a PEG rule would read them, or nil when there is none.  The
+	cursor is left where the reading stopped: after the run, or at the token
+	aBlock could not accept.  An error with a message of its own is raised.
+	A bare ``not'' met on the way does not move the generic error
+	(___secondPass___:)."
+
+	| failedAt value |
+	position := start.
+	^ self ___secondPass___: [
+		value := [aBlock value] on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+		failedAt isNil ifFalse: [
+			(self ___endOfLongestRunFrom___: start before: failedAt
+				parsing: [value := aBlock value]) isNil ifTrue: [value := nil].
+			position := failedAt].
+		value]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___fstringContentSpanOf___: aToken [
 	"The source indexes of the first and last characters between aToken's
@@ -3061,11 +3085,7 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 	(aTok type == #INDENT) ifTrue: [
 		^ self ___raise___: IndentationError message: 'unexpected indent' atIndent: aTok].
 	(aTok type == #DEDENT) ifTrue: [^ self ___signalUnexpectedUnindentAt___: aTok].
-	self ___signalStringInterruptionBefore___: aTok.
-	self ___signalDictionaryErrorBefore___: aTok.
-	self ___signalLegacyCallBefore___: aTok.
-	self ___signalMissingCommaBefore___: aTok.
-	self ___signalOperandErrorBefore___: aTok.
+	self ___signalRuleErrorBefore___: aTok.
 	^ self ___syntaxError___: 'invalid syntax' at: (self ___tokenReadPast___: aTok)
 
 ]
@@ -4398,6 +4418,41 @@ PythonParser >> ___parseEvalInput___ [
 		value: value;
 		from: startTok to: self lastToken;
 		yourself)
+
+]
+
+{ #category : 'Grail-target validation' }
+PythonParser >> ___parseForTarget___ [
+	"Parse one target of a ``for'' and answer it, or nil when it cannot be
+	assigned to.  An ``await'' opens no target, so the cursor stays at it."
+
+	| target start |
+	start := position.
+	(self atOp: '*') ifTrue: [self advance].
+	(self atKeyword: 'await') ifTrue: [^ nil].
+	position := start.
+	target := self parseStarTarget.
+	^ (self ___invalidTarget___: target kind: #star) isNil ifTrue: [target] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-target validation' }
+PythonParser >> ___parseForTargets___: aBoolean [
+	"Parse the targets of a ``for'', a comprehension's when aBoolean, up to
+	the ``in'', and answer them.  When they are not targets, or no ``in''
+	follows, the error is worked out after the failed parse has unwound
+	(___reportForTargetFrom___:stoppedAt:comprehension:)."
+
+	| start targets stop |
+	start := position.
+	targets := [self parseStarTargets] on: SyntaxError do: [:ex |
+		(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+		stop := position.
+		ex return: nil].
+	stop isNil ifTrue: [
+		(targets notNil and: [self atKeyword: 'in']) ifTrue: [^ targets].
+		stop := position].
+	^ self ___reportForTargetFrom___: start stoppedAt: stop comprehension: aBoolean
 
 ]
 
@@ -6014,36 +6069,45 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 ]
 
 { #category : 'Grail-target validation' }
-PythonParser >> ___reportForTargetFrom___: aPosition comprehension: aBoolean [
-	"A ``for'' whose target is not followed by ``in''.  CPython re-reads
-	what follows the ``for'': in a comprehension, bitwise_or expressions not
-	followed by ``in'' are ``'in' expected after for-loop variables''
-	(invalid_for_if_clause); then the whole as star_expressions, where a
-	target that cannot be assigned to is named (invalid_for_target --
-	``for x + 1 in y'' is ``cannot assign to expression'').  Otherwise it is
-	the generic error, at the token the target stopped on."
+PythonParser >> ___reportForTargetFrom___: aPosition stoppedAt: stop comprehension: aBoolean [
+	"Raise the error for a ``for'' whose targets, from aPosition, are not
+	targets followed by ``in''; the parse of them stopped at the token at
+	stop.  CPython's error pass reads what follows the ``for'' again, with the
+	error rules on, so an error with a message of its own that it meets there
+	is the one reported: ``for 's' + (b c): pass'' is the missing comma
+	(#3692).
 
-	| failTok expr bad |
-	failTok := self peek.
+	In a comprehension it reads bitwise_or expressions first, and unless an
+	``in'' follows them the error is ``'in' expected after for-loop
+	variables'', at the furthest token read (invalid_for_if_clause).  Then it
+	reads star_expressions, and names a target in them that cannot be
+	assigned to: ``for x + 1 in y'' is ``cannot assign to expression''
+	(invalid_for_target).  Each reading takes the longest run that parses.
+	Otherwise the error is the generic one where the targets stopped."
+
+	| followed expr bad |
 	aBoolean ifTrue: [
-		position := aPosition.
-		expr := [self parseBitwiseOr. [self matchOp: ','] whileTrue: [
-					(self atKeyword: 'in') ifFalse: [self parseBitwiseOr]]. true]
-			on: SyntaxError do: [:ex | ex return: false].
-		(expr and: [(self atKeyword: 'in') not]) ifTrue: [
+		followed := self ___forTargetPrefixFrom___: aPosition parsing: [
+			[self parseBitwiseOr.
+			 (self matchOp: ',') and: [self ___canStartExpression___: self peek]] whileTrue.
+			self atKeyword: 'in'].
+		followed == false ifTrue: [
 			^ self ___syntaxError___: '''in'' expected after for-loop variables'
-				at: self peek]].
-	position := aPosition.
-	"A bare ``not'' this re-read meets does not move the generic error: ``for
-	a not b'' stays at the ``not''."
-	expr := self ___secondPass___: [
-		[self parseStarExpressions] on: SyntaxError do: [:ex | ex return: nil]].
+				at: (tokens at: (position max: stop))]].
+	expr := self ___forTargetPrefixFrom___: aPosition parsing: [
+		| read |
+		read := self parseStarExpressions.
+		self ___signalRuleErrorBefore___: self peek.
+		read].
 	expr isNil ifFalse: [
 		bad := self ___invalidTarget___: expr kind: #for.
 		bad isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: bad)
 				node: bad]].
-	^ self ___invalidSyntaxAt___: failTok
+	"Reading the targets again raises the error that stopped them, if one did."
+	position := aPosition.
+	self parseStarTargets.
+	^ self ___invalidSyntaxAt___: (tokens at: stop)
 
 ]
 
@@ -7113,6 +7177,20 @@ PythonParser >> ___signalPositionalArgumentFrom___: startIndex failedAt: failedI
 		at: ((first isName and: [startIndex < tokens size])
 			ifTrue: [tokens at: startIndex + 1]
 			ifFalse: [first])
+
+]
+
+{ #category : 'Grail-target validation' }
+PythonParser >> ___signalRuleErrorBefore___: aTok [
+	"Raise the error of a rule of CPython's that looks at what follows an
+	expression, when one applies with aTok right after it.  Answer self when
+	none does."
+
+	self ___signalStringInterruptionBefore___: aTok.
+	self ___signalDictionaryErrorBefore___: aTok.
+	self ___signalLegacyCallBefore___: aTok.
+	self ___signalMissingCommaBefore___: aTok.
+	self ___signalOperandErrorBefore___: aTok
 
 ]
 
@@ -9687,17 +9765,14 @@ PythonParser >> parseComprehensions [
 	| generators |
 	generators := Array new.
 	[(self atKeyword: 'for') or: [self atKeyword: 'async']] whileTrue: [
-		| forTok target iter ifs isAsync targetPos |
+		| forTok target iter ifs isAsync |
 		isAsync := 0.
 		(self atKeyword: 'async') ifTrue: [
 			self advance.
 			isAsync := 1.
 		].
 		forTok := self advance. "consume 'for'"
-		targetPos := position.
-		target := self parseStarTargets.
-		(self atKeyword: 'in') ifFalse: [
-			^ self ___reportForTargetFrom___: targetPos comprehension: true].
+		target := self ___parseForTargets___: true.
 		"Comprehension targets are comprehension-local in Python 3 —
 		flag the registration so declareWrite: keeps them out of the
 		enclosing scope's write set (see declareWrite:).  Save/restore
@@ -10167,12 +10242,9 @@ PythonParser >> parseFactor [
 PythonParser >> parseFor [
 	"Parse: for target in iter: body [else: body]"
 
-	| tok target iter body orelse targetPos typeComment |
+	| tok target iter body orelse typeComment |
 	tok := self advance. "consume 'for'"
-	targetPos := position.
-	target := self parseStarTargets.
-	(self atKeyword: 'in') ifFalse: [
-		^ self ___reportForTargetFrom___: targetPos comprehension: false].
+	target := self ___parseForTargets___: false.
 	self setStoreCtx: target.
 	self expect: #KEYWORD value: 'in'.
 	iter := self parseStarExpressions.
@@ -12376,11 +12448,14 @@ PythonParser >> parseStarTarget [
 
 { #category : 'Grail-parsing - star expressions' }
 PythonParser >> parseStarTargets [
-	"Parse assignment targets, possibly starred, possibly as tuple."
+	"Parse the targets of a ``for'', possibly starred, possibly as a tuple.
+	Answer nil at the first that cannot be assigned to, with the cursor after
+	it: CPython reads star_targets, which ends there, so ``for a(), *b c in
+	d'' has read only the comma when it goes on to the error."
 
 	| first targets startTok aTok |
 	startTok := self peek.
-	first := self parseStarTarget.
+	(first := self ___parseForTarget___) isNil ifTrue: [^ nil].
 	((aTok := self peek) notNil and: [ aTok isOp: ',']) ifFalse: [^first].
 
 	targets := Array new.
@@ -12388,7 +12463,9 @@ PythonParser >> parseStarTargets [
 	[self matchOp: ','] whileTrue: [
 		((aTok := self peek) notNil and: [( aTok isKeyword: 'in') not and: [ aTok isNewline not 
      and: [( aTok isOp: ':') not and: [( aTok isOp: ')') not]]]]) ifTrue: [
-			targets add: self parseStarTarget.
+			| next |
+			(next := self ___parseForTarget___) isNil ifTrue: [^ nil].
+			targets add: next.
 		].
 	].
 	^TupleAst new
