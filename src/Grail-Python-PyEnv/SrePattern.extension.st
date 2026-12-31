@@ -184,9 +184,9 @@ SrePattern >> ___searchFrom___: pos in: aString to: endpos mustAdvance: mustAdva
 
 { #category : 'Grail-Methods - Private' }
 SrePattern >> ___subjectText___: aSubject [
-	"What ___subWithExpansion___ slices: aSubject itself when it is a str,
-	bytes or bytearray, else a bytes copy of its buffer (a memoryview, an
-	array.array, an instance with __buffer__).
+	"What sub slices, and whose size is where finditer and scanner stop:
+	aSubject itself when it is a str, bytes or bytearray, else a bytes copy of
+	its buffer (a memoryview, an array.array, an instance with __buffer__).
 
 	The search made first raises CPython's TypeError for a subject this
 	pattern cannot search: one with no buffer, or a buffer for a str pattern."
@@ -563,14 +563,14 @@ SrePattern >> finditer: aString [
 	iterable in Python; werkzeug.routing uses ``for m in p.finditer(s)'').
 	Walks the string with scanner semantics (see
 	___searchFrom___:in:to:mustAdvance:)."
-	^ self finditer: aString _: 0 _: aString @env0:size
+	^ self finditer: aString _: 0 _: (self ___subjectText___: aString) @env0:size
 
 ]
 
 { #category : 'Grail-Methods' }
 SrePattern >> finditer: aString _: pos [
 	"finditer(string, pos) -> iterator of SreMatch."
-	^ self finditer: aString _: pos _: aString @env0:size
+	^ self finditer: aString _: pos _: (self ___subjectText___: aString) @env0:size
 
 ]
 
@@ -696,14 +696,14 @@ SrePattern >> pattern [
 { #category : 'Grail-Methods' }
 SrePattern >> scanner: aString [
 	"scanner(string) -> SreScanner positioned at 0."
-	^ (SreScanner @env0:new) ___init___: self string: aString cursor: 0 endpos: aString @env0:size
+	^ (SreScanner @env0:new) ___init___: self string: aString cursor: 0 endpos: (self ___subjectText___: aString) @env0:size
 
 ]
 
 { #category : 'Grail-Methods' }
 SrePattern >> scanner: aString _: pos [
 	"scanner(string, pos) -> SreScanner."
-	^ (SreScanner @env0:new) ___init___: self string: aString cursor: pos endpos: aString @env0:size
+	^ (SreScanner @env0:new) ___init___: self string: aString cursor: pos endpos: (self ___subjectText___: aString) @env0:size
 
 ]
 

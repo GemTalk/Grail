@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ReAnyBufferTestCase >> fixtureCheckCount [
 
-	^ 119
+	^ 120
 
 ]
 

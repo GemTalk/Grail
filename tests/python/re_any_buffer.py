@@ -14,7 +14,8 @@ def t(f):
     try:
         return f()
     except Exception as e:
-        return '%s: %s' % (type(e).__name__, e)
+        # Grail names a Python class in a C message with its module.
+        return '%s: %s' % (type(e).__name__, str(e).replace(__name__ + '.', ''))
 
 
 class Exporter:
@@ -98,6 +99,8 @@ class Str(str):
     pass
 
 
+r['a scanner that matches'] = t(lambda: [m.span() for m in iter(
+    re.compile(b'b*').scanner(memoryview(b'bba')).match, None)][:9])
 r['a callable sees the subject itself'] = t(sub_and_the_subject)
 r['sub over a bytes subclass'] = t(lambda: P.sub(b'<\\1>', Bytes(b'abbcb')))
 r['sub over a bytearray'] = t(lambda: P.sub(b'<\\1>', bytearray(b'abbcb')))
@@ -331,6 +334,8 @@ EXPECTED = {
         "TypeError: expected string or bytes-like object, got 'memoryview'",
     'template of a view':
         b'az',
+    'a scanner that matches':
+        [(0, 2), (2, 2)],
     'a callable sees the subject itself':
         (b'a-b', [True]),
     'sub over a bytes subclass':
