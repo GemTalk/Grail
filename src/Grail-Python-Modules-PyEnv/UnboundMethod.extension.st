@@ -117,6 +117,7 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
 		#(#FileIO #mode #getset 'String giving the file mode')
 		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available')
+		#(#FileIO #'_finalizing' #member nil)
 		#(#PyFrame #'f_back' #getset nil)
 		#(#PyFrame #'f_locals' #getset 'Return the mapping used by the frame to look up local variables.')
 		#(#PyFrame #'f_lineno' #getset 'Return the current line number in the frame.')

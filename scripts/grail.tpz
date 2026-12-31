@@ -100,7 +100,13 @@ describeException := [:exc |
             text ]
                     on: Error, BaseException do:[:inner |
                         inner return: (exc messageText ifNil:[ exc description ]) ]]
-        ifFalse:[ exc messageText ifNil:[ exc description ]]].
+        ifFalse:[ | text |
+            " A kernel error's messageText can be empty (OutOfRange's from a
+              CByteArray store is), and the program then ended without a word. "
+            text := exc messageText .
+            (text == nil or:[ text isEmpty ])
+                ifTrue:[ exc class name asString , ' (error ' , exc number asString , ')' ]
+                ifFalse:[ text ]]].
 " How an uncaught exception is reported: through sys.excepthook first, as
   CPython's _PyErr_PrintEx does (issue #1954).  The launcher used to print
   every one itself, so a program's own  sys.excepthook = hook  was never
