@@ -46,17 +46,29 @@ ExecExceptTracebackTestCase >> fixtureResultsName [
 { #category : 'Grail-Tests' }
 ExecExceptTracebackTestCase >> testEveryDoitRunsThroughIR [
 	"On the IR arm each of the fixture's 26 doits is built
-	(``built'' in ___irStats___'s #doit) and none runs as text."
+	(``built'' in ___irStats___'s #doit) and none runs as text.
+
+	The count is of the fixture's doits ALONE, so the fixture is loaded once
+	before it is counted: the modules its doits import (traceback, and what
+	traceback imports on first use) run doits of their own the first time,
+	and how many depends on the stdlib, not on this change -- since
+	collections took CPython's namedtuple, tokenize's TokenInfo builds its
+	__new__ with an eval, which made the count 27 in a session that had not
+	imported tokenize yet.  The second load finds them in sys.modules."
 
 	| doits |
 	importlib ___irCodegenEnabled___ ifFalse: [^ self].
+	self ___forget___.
+	importlib
+		loadModuleFromPath: importlib grailDir , '/' , self fixturePath
+		name: self fixtureModuleName.
 	self ___forget___.
 	importlib ___irStatsReset___.
 	importlib
 		loadModuleFromPath: importlib grailDir , '/' , self fixturePath
 		name: self fixtureModuleName.
 	doits := importlib ___irStats___ at: #doit.
-	self assert: (doits at: 'built' otherwise: 0) equals: 26.
+	self assert: (doits at: 'built' otherwise: 0) = 26 description: doits printString.
 	self assert: (doits keys reject: [:k | k = 'built']) isEmpty description: doits printString
 
 ]
