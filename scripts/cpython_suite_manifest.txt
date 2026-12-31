@@ -1928,12 +1928,7 @@ test.test_logging
 # --- test_tempfile (added 2026-12-29) ---
 #
 # CPython 3.14.8's, vendored verbatim, over CPython's own tempfile.py, which
-# replaces Grail's small one (#3596).  One test fails, removing a directory
-# whose file should have gone when its object was finalized:
-#   TestMktemp.test_basic
-#       expects __del__ as the last reference goes, with no gc.collect():
-#       CPython's reference counting, which Grail does not have
-# Measured in CI (Linux x86_64):
+# replaces Grail's small one (#3596).  TestMktemp.test_basic is skip-listed: it
+# needs __del__ to run as the last reference goes, with no gc.collect().
 #
-#   118t 0F 1E 13 skip
 test.test_tempfile
