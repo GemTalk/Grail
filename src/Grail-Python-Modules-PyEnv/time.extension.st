@@ -1114,18 +1114,10 @@ time >> ___tzEnvironmentSpec___ [
 	the host's zone while under CPython it re-timed everything after the first
 	pin to UTC -- and left TZ='' in os.environ for every later test.
 
-	Reached through the env-0 ``at:otherwise:'' protocol, which os_Environ
-	implements for exactly this caller: when environ became a read-through
-	view the DNU here was swallowed by the on:do: below and TZ read as unset,
-	which silently un-pinned the zone for every run_with_tz test."
+	What the process has, which is what tzset(3) reads, not os.environ."
 
-	| osMod env v |
-	osMod := (Python @env0:at: #os otherwise: nil).
-	osMod == nil ifTrue: [^ nil].
-	env := [osMod @env0:___instance___ ___environView___]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	env == nil ifTrue: [^ nil].
-	v := [env @env0:at: 'TZ' otherwise: nil]
+	| v |
+	v := [PyProcessEnvironment @env0:___envRawGet___: 'TZ']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	v == nil ifTrue: [^ nil].
 	v := v @env0:asString.
