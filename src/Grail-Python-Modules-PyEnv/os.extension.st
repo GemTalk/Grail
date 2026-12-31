@@ -188,13 +188,12 @@ os class >> ___fdCallouts [
 	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
 	and recvfrom, v9: pipe, dup2
 	and poll, v10: kill, killpg, waitpid, waitid, getppid, getpgrp, getpgid
-	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd, v13: the ones from
-	chflags to ttyname_r below, v14: the ones from getgroups to tcgetpgrp),
-	so a session
-	that cached the older table does not answer nil for the new one."
+	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd,
+	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
+	to tcgetpgrp, v15: stat, statx and utimensat), so a session that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v14'
+		@env0:at: #'Grail_os_fd_callouts_v15'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -237,6 +236,7 @@ os class >> ___fdCallouts [
 					#mknod #int32 #(#ptr #uint32 #uint64)
 					#preadv2 #int64 #(#int32 #ptr #int32 #int64 #int32)
 					#pwritev2 #int64 #(#int32 #ptr #int32 #int64 #int32)
+					#statx #int32 #(#int32 #ptr #int32 #uint32 #ptr)
 					#statvfs #int32 #(#ptr #ptr))])
 				@env0:, #(
 					#chown #int32 #(#ptr #uint32 #uint32)
@@ -261,7 +261,16 @@ os class >> ___fdCallouts [
 					#sched_get_priority_max #int32 #(#int32)
 					#sched_get_priority_min #int32 #(#int32)
 					#sched_yield #int32 #()
-					#tcgetpgrp #int32 #(#int32)).
+					#tcgetpgrp #int32 #(#int32)
+					#futimens #int32 #(#int32 #ptr)
+					#utimensat #int32 #(#int32 #ptr #ptr #int32)).
+			"An Intel Mac's plain stat has an older layout."
+			(self ___isDarwin and: [(System @env0:gemVersionAt: #cpuArchitecture)
+					@env0:asLowercase @env0:includesString: 'arm']) ifTrue: [
+				more := more @env0:, #(
+					#fstat #int32 #(#int32 #ptr)
+					#lstat #int32 #(#ptr #ptr)
+					#stat #int32 #(#ptr #ptr))].
 			1 @env0:to: more @env0:size by: 3 do: [:i |
 				d @env0:at: (more @env0:at: i) put: (CCallout @env0:library: lib
 					name: (more @env0:at: i) @env0:asString
@@ -803,21 +812,12 @@ os >> ___applyChmod___: aPath mode: aMode [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> ___applyUtime___: aPath atime: at mtime: mt follow: followSymlinks [
-	"Set aPath's access and modification times to the whole Unix-epoch seconds
-	at / mt, and answer None.  The one place that actually touches the clock;
-	every os.utime spelling above funnels here once its arguments are settled.
+	"Set the access and modification times of aPath, a path or an open file's
+	descriptor, to at and mt, in nanoseconds since 1970, or both to the system's
+	own clock when at is nil.  Every os.utime spelling funnels here.
 
-	utimes(2) -- lutimes(2) for follow_symlinks=False, which acts on the link
-	itself -- through libc, with the path as the exact bytes it names
-	(___cPathFor:).  This ran touch(1) through the shell, which could not name
-	a file whose name is not valid UTF-8 (a shell command is a String), cost a
-	process or two per call, and reported no status, so success had to be
-	measured by stat'ing the file again.  The system call reports its errno.
-
-	Each time is a struct timeval, {seconds, microseconds}: 16 bytes on both
-	64-bit platforms, so the pair is 32.  Microseconds are 0 -- whole seconds,
-	as os.stat reports them here.  An int64 written at offset 8 also covers
-	Darwin's 32-bit tv_usec, since the four bytes after it are padding.
+	utimensat(2), or futimens(2) for a descriptor.  Each time is a struct
+	timespec, {seconds, nanoseconds}, two int64s.
 
 	The range check comes FIRST, so an out-of-range timestamp is an
 	OverflowError rather than a FileNotFoundError: argument conversion, then
@@ -825,17 +825,28 @@ os >> ___applyUtime___: aPath atime: at mtime: mt follow: followSymlinks [
 	as CPython's is."
 
 	| path times |
-	path := self ___fsPathChecked___: aPath for: 'utime' arg: 'path'.
-	{ at. mt } @env0:do: [:t |
-		(t @env0:between: -9223372036854775808 and: 9223372036854775807) ifFalse: [
-			^ OverflowError ___signal___: 'timestamp out of range for platform time_t']].
-	times := CByteArray @env0:gcMalloc: 32.
-	times @env0:int64At: 0 put: at.
-	times @env0:int64At: 8 put: 0.
-	times @env0:int64At: 16 put: mt.
-	times @env0:int64At: 24 put: 0.
-	self ___libc: (followSymlinks ifTrue: [#utimes] ifFalse: [#lutimes])
-		with: { self ___cPathFor: path. times }
+	path := (self ___isDescriptorArgument___: aPath)
+		ifTrue: [self ___fileDescriptorArgument___: aPath]
+		ifFalse: [
+			self ___fsPathChecked___: aPath for: 'utime' arg: 'path'
+				accepting: self @env0:class ___pathOrDescriptorKinds].
+	at == nil ifFalse: [
+		times := CByteArray @env0:gcMalloc: 32.
+		{ at. mt } @env0:doWithIndex: [:t :i | | seconds |
+			seconds := t @env0:// 1000000000.
+			(seconds @env0:between: -9223372036854775808 and: 9223372036854775807) ifFalse: [
+				^ OverflowError ___signal___: 'timestamp out of range for platform time_t'].
+			times @env0:int64At: i @env0:- 1 @env0:* 16 put: seconds.
+			times @env0:int64At: i @env0:- 1 @env0:* 16 @env0:+ 8 put: t @env0:\\ 1000000000]].
+	(path @env0:isKindOf: Integer) ifTrue: [
+		followSymlinks ifFalse: [
+			^ ValueError ___signal___: 'utime: cannot use fd and follow_symlinks together'].
+		self ___libc: #futimens with: { self ___pathDescriptor___: path. times }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
+	self ___libc: #utimensat
+		with: { self @env0:class ___atCwd___. self ___cPathFor: path. times.
+			followSymlinks ifTrue: [0] ifFalse: [self @env0:class ___isDarwin ifTrue: [16r20] ifFalse: [16r100]] }
 		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 	^ None
 
@@ -1977,6 +1988,24 @@ os >> ___nameIn___: aStruct at: anOffset [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___nanosecondsOf___: aNumber [
+	"A time in seconds as whole nanoseconds, rounded down, as
+	_PyTime_ObjectToTimespec reads one: a float's fraction is scaled on its own,
+	so a large time keeps the digits it has."
+
+	| whole |
+	((aNumber @env0:isKindOf: Integer) or: [aNumber @env0:isKindOf: Boolean]) ifTrue: [
+		^ aNumber ___asIndex___ @env0:* 1000000000].
+	(aNumber @env0:~= aNumber) ifTrue: [
+		^ ValueError ___signal___: 'Invalid value NaN (not a number)'].
+	(aNumber @env0:abs @env0:< 1.0e300) ifFalse: [^ 1 @env0:bitShift: 200].
+	whole := aNumber @env0:truncated.
+	^ whole @env0:* 1000000000
+		@env0:+ ((aNumber @env0:- whole @env0:asFloat) @env0:* 1.0e9) @env0:floor
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___nonblockFlag___ [
 	"O_NONBLOCK, as this platform's <fcntl.h> numbers it."
@@ -2637,6 +2666,52 @@ os >> ___signalFileNotRemoved: path [
 ]
 
 { #category : 'Grail-Filesystem' }
+os >> ___statOfDescriptor___: n ifFail: aBlock [
+	"The os.stat_result of the open file n, or aBlock's answer for the errno."
+
+	| buffer result |
+	n @env0:< 0 ifTrue: [^ aBlock @env0:value: 9].
+	(self @env0:class ___fdCallouts @env0:at: #fstat otherwise: nil) == nil ifFalse: [
+		buffer := CByteArray @env0:gcMalloc: 144.
+		self ___libc: #fstat with: { n. buffer }
+			ifFail: [:errno | ^ aBlock @env0:value: errno].
+		^ PyStatResult @env0:onDarwinStat: buffer].
+	"AT_EMPTY_PATH, 0x1000: the path is empty, and n is the file."
+	buffer := self ___statx___: n path: #[ 0 ] flags: 16r1000
+		ifFail: [:errno | ^ aBlock @env0:value: errno].
+	buffer == nil ifFalse: [^ PyStatResult @env0:onStatx: buffer].
+	result := self ___fstatOrErrno___: n.
+	(result @env0:isKindOf: GsFileStat) ifTrue: [^ PyStatResult @env0:on: result].
+	^ aBlock @env0:value: result
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___statOfPath___: path isLstat: isLstat [
+	"The os.stat_result of the file at path.
+
+	From the system call itself, for the fraction of a second in its times and
+	for the fields only macOS has, which GsFileStat lacks (#3719).  GsFileStat
+	still answers where the call cannot be made, in whole seconds, and it is
+	what the predicates ask (___statOrNil___:lstat:), which need neither."
+
+	| buffer bytes |
+	(self @env0:class ___fdCallouts @env0:at: #stat otherwise: nil) == nil ifFalse: [
+		buffer := CByteArray @env0:gcMalloc: 144.
+		self ___libc: (isLstat ifTrue: [#lstat] ifFalse: [#stat])
+			with: { CByteArray @env0:withAll: (self ___pathBytes___: path) nullTerminate: true. buffer }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ PyStatResult @env0:onDarwinStat: buffer].
+	bytes := self ___pathBytes___: path.
+	buffer := self ___statx___: self @env0:class ___atCwd___ path: bytes
+		flags: (isLstat ifTrue: [16r100] ifFalse: [0])
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	buffer == nil ifFalse: [^ PyStatResult @env0:onStatx: buffer].
+	^ PyStatResult @env0:on: (self ___statOrSignal___: path isLstat: isLstat)
+
+]
+
+{ #category : 'Grail-Filesystem' }
 os >> ___statOfPathOrDescriptor___: aPathOrDescriptor [
 	"The GsFileStat os.stat reports on, or what CPython's os.stat raises.  A
 	descriptor is fstat'ed, as CPython's path converter allows for os.stat."
@@ -2758,6 +2833,26 @@ os >> ___statvfs___: aName with: aPathOrDescriptor ifFail: aBlock [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___statx___: n path: bytes flags: flags ifFail: aBlock [
+	"Linux's struct statx, which has one layout on every processor, where struct
+	stat has one for each.  nil where it cannot be asked: this is not Linux, or
+	a container's filter refuses a call it does not know, with ENOSYS, 38, or
+	EPERM, 1, which stat never answers."
+
+	| buffer |
+	self @env0:class ___isDarwin ifTrue: [^ nil].
+	buffer := CByteArray @env0:gcMalloc: 256.
+	"0x7FF is STATX_BASIC_STATS."
+	self ___libc: #statx
+		with: { n. (CByteArray @env0:withAll: bytes nullTerminate: true). flags. 16r7FF. buffer }
+		ifFail: [:errno |
+			(errno @env0:= 38 or: [errno @env0:= 1]) ifTrue: [^ nil].
+			^ aBlock @env0:value: errno].
+	^ buffer
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> ___stoppedStatusOf___: pid options: options [
 	"The wait status of a child that has stopped or gone on since it was last
@@ -2802,7 +2897,7 @@ os >> ___utimePair___: aValue name: aName integersOnly: intsOnly [
 						(bytes ___pyTypeNameOf___: each) @env0:,
 						''' object cannot be interpreted as an integer')]]
 			ifFalse: [
-				(each @env0:isKindOf: Number) ifFalse: [
+				((each @env0:isKindOf: Number) or: [each @env0:isKindOf: Boolean]) ifFalse: [
 					TypeError ___signal___: ('argument must be int or float, not '
 						@env0:, (bytes ___pyTypeNameOf___: each))]]].
 	^ aValue
@@ -3823,92 +3918,38 @@ os >> _truncate: positional kw: kwargs [
 os >> _utime: positional kw: kwargs [
 	"os.utime(path, times=None, *, ns=..., dir_fd=None, follow_symlinks=True).
 
-	WHAT A CALLER CAN RELY ON.  The times are REALLY SET -- ___applyUtime___
-	reads them back and raises if they did not take -- to WHOLE SECONDS.  Any
-	sub-second part of the argument is floored away, matching os.stat here,
-	whose float st_mtime is always a whole number of seconds (GsFileStat
-	exposes whole seconds only).  So a round trip through os.utime + os.stat
-	agrees with CPython on math.floor(st_mtime) and not on st_mtime itself.
+	The times are set to the nanosecond, as far as the filesystem keeps them.
+	times=None, or none given, means NOW, by the system's own clock.  Giving both
+	times and ns is CPython's ValueError.  path may be a descriptor.
 
-	times=None (or omitted) means NOW, and ``now'' is read from the gem's
-	clock and then set explicitly rather than left to touch's own default, so
-	that the read-back check above has something to compare against.
+	dir_fd is refused with NotImplementedError rather than ignored: resolving the
+	path against the wrong directory would be a wrong answer."
 
-	ns=(atime_ns, mtime_ns) is accepted and floored to seconds by the same
-	rule; it is not rejected, because rejecting it would push callers onto
-	times= for no gain when the truncation is the same either way.  Giving
-	both times= and ns= is CPython's ValueError.
-
-	follow_symlinks=False is IMPLEMENTED (touch -h).  dir_fd is not, and says
-	so with NotImplementedError rather than accepting and ignoring it: on
-	Linux and macOS CPython honours dir_fd, so silently resolving the path
-	against the wrong directory would be a wrong answer, not a missing
-	feature.  os.utime is deliberately NOT added to os.supports_follow_symlinks
-	-- membership there is tested by object identity, and an attribute load of
-	a module method here builds a fresh BoundMethod each time, so the set could
-	only ever answer false.
-
-	A failure to apply the times raises PermissionError, which is CPython's
-	class for the usual causes: not owning the file, or not being allowed to
-	write it.  performOnServer: hands back no exit status to tell the causes
-	apart, so the errno is always EPERM, and a read-only filesystem (EROFS
-	in CPython, a plain OSError) is reported the same way."
-
-	| n path times ns timesGiven nsGiven follow at mt pair |
-	n := positional @env0:size.
-	n @env0:< 1 ifTrue: [
-		TypeError ___signal___: 'utime() missing required argument ''path'' (pos 1)'].
-	n @env0:> 2 ifTrue: [
-		TypeError ___signal___: ('utime() takes at most 2 positional arguments ('
-			@env0:, (n @env0:printString) @env0:, ' given)')].
-	path := positional @env0:at: 1.
-	times := None.
-	timesGiven := false.
-	nsGiven := false.
-	follow := true.
-	n @env0:= 2 ifTrue: [
-		times := positional @env0:at: 2.
-		timesGiven := true].
-	(kwargs @env0:isNil @env0:or: [kwargs @env0:isEmpty]) ifFalse: [
-		kwargs @env0:keysDo: [:k | | key |
-			key := k @env0:asString.
-			(#( 'times' 'ns' 'dir_fd' 'follow_symlinks' ) @env0:includes: key)
-				ifFalse: [
-					TypeError ___signal___:
-						('utime() got an unexpected keyword argument '''
-							@env0:, key @env0:, '''')].
-			key @env0:= 'times' ifTrue: [
-				timesGiven ifTrue: [
-					TypeError ___signal___:
-						'utime() got multiple values for argument ''times'''].
-				times := kwargs @env0:at: k.
-				timesGiven := true].
-			key @env0:= 'ns' ifTrue: [
-				ns := kwargs @env0:at: k.
-				nsGiven := true].
-			key @env0:= 'dir_fd' ifTrue: [
-				(kwargs @env0:at: k) == None ifFalse: [
-					NotImplementedError ___signal___:
-						'utime: dir_fd unavailable on this platform']].
-			key @env0:= 'follow_symlinks' ifTrue: [
-				follow := (kwargs @env0:at: k) ___isTruthy___]]].
-	(nsGiven @env0:and: [timesGiven @env0:and: [times ~~ None]]) ifTrue: [
+	| args path times ns nsGiven follow at mt pair |
+	args := self ___arguments___: #('path' 'times' 'ns' 'dir_fd' 'follow_symlinks')
+		defaults: { #(). { None }. { nil. true }. { None. true }. { true. true } }
+		positional: positional kw: kwargs for: 'utime'.
+	path := args @env0:at: 1.
+	times := args @env0:at: 2.
+	ns := args @env0:at: 3.
+	nsGiven := ns ~~ nil.
+	self ___refuseDirFd___: (args @env0:at: 4) for: 'utime'.
+	follow := (args @env0:at: 5) ___isTruthy___.
+	(nsGiven and: [times ~~ None]) ifTrue: [
 		ValueError ___signal___:
 			'utime: you may specify either ''times'' or ''ns'' but not both'].
 	nsGiven
 		ifTrue: [
 			pair := self ___utimePair___: ns name: 'ns' integersOnly: true.
-			at := (pair @env0:at: 1) @env0:// 1000000000.
-			mt := (pair @env0:at: 2) @env0:// 1000000000]
+			at := pair @env0:at: 1.
+			mt := pair @env0:at: 2]
 		ifFalse: [
-			(timesGiven @env0:and: [times ~~ None])
+			times ~~ None
 				ifTrue: [
 					pair := self ___utimePair___: times name: 'times' integersOnly: false.
-					at := (pair @env0:at: 1) @env0:floor.
-					mt := (pair @env0:at: 2) @env0:floor]
-				ifFalse: [
-					at := System @env0:timeGmt.
-					mt := at]].
+					at := self ___nanosecondsOf___: (pair @env0:at: 1).
+					mt := self ___nanosecondsOf___: (pair @env0:at: 2)]
+				ifFalse: [at := nil]].
 	^ self ___applyUtime___: path atime: at mtime: mt follow: follow
 
 ]
@@ -4307,20 +4348,16 @@ os >> fspath: path [
 
 { #category : 'Grail-File Descriptors' }
 os >> fstat: fd [
-	"os.fstat(fd) -- the kernel's own fstat primitive, which answers the same
-	GsFileStat os.stat wraps, so the two agree field for field."
+	"os.fstat(fd) -- os.stat of an open file."
 
-	| n result |
 	"NOT ___fd:, which admits only descriptors os.open handed out.  That
 	guard exists so os.close / os.write cannot reach the gem's own
 	descriptors; fstat only READS, and the descriptor it is usually given is
 	a Python file's own -- ``os.fstat(f.fileno())'', which http.server's
 	send_head does for every file it serves -- which os.open never saw.  A
-	closed or bogus descriptor still answers EBADF, from the primitive."
-	n := self ___asCInt: fd.
-	result := self ___fstatOrErrno___: n.
-	(result @env0:isKindOf: GsFileStat) ifTrue: [^ PyStatResult @env0:on: result].
-	^ self ___signalErrno: result
+	closed or bogus descriptor still answers EBADF."
+	^ self ___statOfDescriptor___: (self ___asCInt: fd)
+		ifFail: [:errno | self ___signalErrno: errno]
 
 ]
 
@@ -4672,11 +4709,11 @@ os >> initialize [
 	self @env0:at: #supports_fd put: (set ___new___).
 	(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: #stat).
 	(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: #pathconf).
-	#(#chdir #chmod #chown #statvfs #truncate) @env0:do: [:each |
+	#(#chdir #chmod #chown #statvfs #truncate #utime) @env0:do: [:each |
 		(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: each)].
 	self @env0:at: #supports_dir_fd put: (set ___new___).
 	self @env0:at: #supports_follow_symlinks put: (set ___new___).
-	(self @env0:class ___isDarwin ifTrue: [#(#chflags #chmod #chown #link)] ifFalse: [#(#chown #link)])
+	(self @env0:class ___isDarwin ifTrue: [#(#chflags #chmod #chown #link #utime)] ifFalse: [#(#chown #link #utime)])
 		@env0:do: [:each |
 			(self @env0:at: #supports_follow_symlinks) add: (self ___pyAttrLoad___: each)].
 	self @env0:at: #supports_effective_ids put: (set ___new___).
@@ -4707,8 +4744,7 @@ os >> initialize [
 	self @env0:at: #DirEntry put: os_DirEntry.
 	"``os.stat_result'' is the TYPE os.stat() answers.  CPython's pathlib reads
 	it in a class body -- ``hasattr(os.stat_result, 'st_flags')'' decides whether
-	_PosixPathInfo gets _bsd_flags -- so without it pathlib failed at import.
-	PyStatResult has no st_flags, which is Linux CPython's answer too."
+	_PosixPathInfo gets _bsd_flags -- so without it pathlib failed at import."
 	self @env0:at: #stat_result put: PyStatResult.
 	self @env0:at: #times_result put: PyTimesResult.
 	self @env0:at: #uname_result put: PyUnameResult.
@@ -4871,12 +4907,10 @@ os >> lseek: fd _: position _: how [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> lstat: aPath [
-	"os.lstat(path) — like stat but does not follow symlinks."
+	"os.lstat(path) -- like stat but does not follow symlinks."
 
-	| statResult path |
-	path := self ___fsPathChecked___: aPath for: 'lstat' arg: 'path'.
-	statResult := self ___statOrSignal___: path isLstat: true.
-	^ PyStatResult @env0:on: statResult
+	^ self ___statOfPath___: (self ___fsPathChecked___: aPath for: 'lstat' arg: 'path')
+		isLstat: true
 
 ]
 
@@ -5458,14 +5492,17 @@ os >> set_inheritable: fd _: inheritable [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> stat: aPath [
-	"os.stat(path) — get file status.  An integer, or anything else with
+	"os.stat(path) -- get file status.  An integer, or anything else with
 	__index__, is a file DESCRIPTOR, as CPython's os.stat takes it."
 
-	"Answer CPython's os.stat_result, not the raw GsFileStat: the fields are the
-	same but Python code reads them as ``st_size'' / ``st_mtime'' (linecache does
-	so on every source lookup, django's session and file-storage backends too),
-	and a GsFileStat only answers GemStone names.  See PyStatResult."
-	^ PyStatResult @env0:on: (self ___statOfPathOrDescriptor___: aPath)
+	| path |
+	(self ___isDescriptorArgument___: aPath) ifTrue: [
+		path := self ___fileDescriptorArgument___: aPath.
+		^ self ___statOfDescriptor___: path
+			ifFail: [:errno | self ___signalErrno: errno filename: path]].
+	path := self ___fsPathChecked___: aPath for: 'stat' arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	^ self ___statOfPath___: path isLstat: false
 
 ]
 
