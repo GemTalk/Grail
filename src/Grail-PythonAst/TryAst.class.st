@@ -155,6 +155,13 @@ TryAst >> ___emitIRExceptStarBodyOn___: aBuilder ex: exLeaf rest: restLeaf norm:
 
 	| beg |
 	beg := aBuilder globalNamed: #BaseExceptionGroup.
+	"A return, break or continue out of the body is no exception."
+	aBuilder
+		if: (self ___emitIRControlSignalGuard___: exLeaf on: aBuilder)
+		then: [aBuilder add: (aBuilder send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)].
+	aBuilder add: (aBuilder
+		send: #'___atItsTry___:' to: (aBuilder globalNamed: #BaseException)
+		with: { aBuilder var: exLeaf } env: 0).
 	self ___emitIRPushCatchingFrameOn___: aBuilder ex: exLeaf.
 	aBuilder add: (aBuilder assign: normLeaf from: (aBuilder
 		send: #'___exceptStarNormalize___:' to: beg
@@ -336,12 +343,9 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 	    ((___ex isKindOf: PythonReturn) or: [(___ex isKindOf: PythonBreak)
 	        or: [___ex isKindOf: PythonContinue]]) ifTrue: [___ex @env0:pass].
 	    (payload) ___pushCatchingFrame___: (PyCode ...) pos: nil.
-	    ___savedExc := BaseException @env0:___currentException___.
-	    BaseException @env0:___setCurrentException___: (payload).
-	    BaseException @env0:___enterHandler___[: #token].
+	    ___savedExc := BaseException @env0:___beginHandler___: (payload) token: tok-or-nil.
 	    [ <name := payload.>  handler body...
-	    ] @env0:ensure: [BaseException @env0:___exitHandler___.
-	        BaseException @env0:___setCurrentException___: ___savedExc].
+	    ] @env0:ensure: [BaseException @env0:___endHandler___: ___savedExc. <del name>].
 	    [false] ]
 
 	The control-flow pass-guard keeps a Python ``except'' from swallowing a
@@ -376,6 +380,10 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 			aBuilder if: guard then: [
 				aBuilder add: (aBuilder
 					send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)].
+			"A clause with a type asks in PyLazyExceptSelector >> handles:."
+			h type isNil ifTrue: [aBuilder add: (aBuilder
+				send: #'___atItsTry___:' to: base
+				with: { aBuilder var: exLeaf } env: 0)].
 			"The function's frame, or ``<module>'' at module scope (P4.3b): the
 			frame the text names (___emitPushCatchingFrameOn___:target:)."
 			(self ___emitIRCatchingCodeOn___: aBuilder) ifNotNil: [:pyCode |
@@ -395,16 +403,13 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 						with: { pyCode. aBuilder nilLit. aBuilder obj: n asString }
 						env: 0)]].
 			aBuilder add: (aBuilder assign: savedLeaf from: (aBuilder
-				send: #'___currentException___' to: base with: { } env: 0)).
-			aBuilder add: (aBuilder
-				send: #'___setCurrentException___:' to: base
-				with: { payload value } env: 0).
-			aTokenOrNil isNil
-				ifTrue: [aBuilder add: (aBuilder
-					send: #'___enterHandler___' to: base with: { } env: 0)]
-				ifFalse: [aBuilder add: (aBuilder
-					send: #'___enterHandler___:' to: base
-					with: { aBuilder var: aTokenOrNil } env: 0)].
+				send: #'___beginHandler___:token:' to: base
+				with: {
+					payload value.
+					aTokenOrNil isNil
+						ifTrue: [aBuilder nilLit]
+						ifFalse: [aBuilder var: aTokenOrNil] }
+				env: 0)).
 			innerBlk := aBuilder inBlockDo: [
 				h name ifNotNil: [:n |
 					"Through the module-scope-aware store, as the text routes it:
@@ -421,18 +426,17 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 			ensureBlk := aBuilder inBlockDo: [
 				"PEP 3110: the ``as'' target is deleted when the handler ends, and
 				f_locals follows -- in the ensure: so a return, break or re-raise
-				out of the handler unbinds too."
+				out of the handler unbinds too.  After the exception has stopped
+				being the current one, as CPython does it."
+				aBuilder add: (aBuilder
+					send: #'___endHandler___:' to: base
+					with: { aBuilder var: savedLeaf } env: 0).
 				h name ifNotNil: [:n |
 					aBuilder add: (aBuilder
 						send: #'___unbindCatchingTarget___:' to: payload value
 						with: { aBuilder obj: n asString } env: 0).
 					"And the binding itself: PEP 3110's implicit ``del NAME''."
-					self ___emitIRCatchTargetDeleteOf___: n on: aBuilder].
-				aBuilder add: (aBuilder
-					send: #'___exitHandler___' to: base with: { } env: 0).
-				aBuilder add: (aBuilder
-					send: #'___setCurrentException___:' to: base
-					with: { aBuilder var: savedLeaf } env: 0)].
+					self ___emitIRCatchTargetDeleteOf___: n on: aBuilder]].
 			aBuilder add: (aBuilder
 				send: #ensure: to: innerBlk with: { ensureBlk } env: 0).
 			answersFalse ifTrue: [aBuilder add: aBuilder falseLit]]
@@ -452,8 +456,8 @@ TryAst >> ___emitIRProtectedPartOn___: aBuilder [
 	THE SHIELD.  H1's body runs INSIDE H2's protected block, but Python's except
 	clauses are alternatives for the try BODY only -- a raise inside a handler
 	must leave the whole statement.  So every clause after the first gets a
-	``shieldedFor: tok'' selector and every handler calls ``___enterHandler___:
-	tok'' (the no-arg form when there is a single clause), where tok is a fresh
+	``shieldedFor: tok'' selector and every handler calls ``___beginHandler___:
+	payload token: tok'' (nil when there is a single clause), where tok is a fresh
 	object made as the try is entered and held in a temp of the enclosing
 	method or closure (___tryTokenTempName___ says why per activation, and why
 	a temp).  A bare ``except:'' after the first clause wraps BaseException in
@@ -575,7 +579,11 @@ TryAst >> ___emitIRSelectorFor___: aHandler index: anIndex token: aToken on: aBu
 	it carries the try-body position (___irTryStampPosition___) -- the block's
 	contents keep the header's line for a failing type expression."
 	aBuilder at: self ___irTryStampPosition___.
-	anIndex = 1 ifTrue: [^ aBuilder send: #on: to: lazy with: { typeBlk } env: 0].
+	anIndex = 1 ifTrue: [
+		^ aToken isNil
+			ifTrue: [aBuilder send: #on: to: lazy with: { typeBlk } env: 0]
+			ifFalse: [aBuilder send: #on:firstFor: to: lazy
+				with: { typeBlk. aBuilder var: aToken } env: 0]].
 	^ aBuilder send: #on:shieldedFor: to: lazy
 		with: { typeBlk. aBuilder var: aToken } env: 0
 
@@ -1108,7 +1116,7 @@ TryAst >> ___tryTokenTempName___ [
 	"The temp that holds THIS try statement's token while it runs: a fresh
 	object made each time the try is entered, which a later clause's shield
 	(PyLazyExceptSelector >> handles:) and every handler's
-	BaseException ___enterHandler___: share.  Only a try with two or more
+	BaseException ___beginHandler___:token: share.  Only a try with two or more
 	clauses has one.
 
 	PER ACTIVATION, because a function may run this try again from inside one of
@@ -1228,7 +1236,11 @@ TryAst >> printExceptStarOn: aStream [
 	aStream decreaseIndent.
 	aStream nextPutAll: '] @env0:on: BaseException @env0:___catchAll___ do: [:'; nextPutAll: exVar;
 		nextPutAll: ' | | '; nextPutAll: restVar; nextPut: $ ; nextPutAll: normVar;
-		nextPut: $ ; nextPutAll: rrVar; nextPutAll: ' | '; increaseIndent; lf.
+		nextPut: $ ; nextPutAll: rrVar; nextPutAll: ' | '; increaseIndent; lf;
+		"A return, break or continue out of the body is no exception."
+		nextPutAll: '(BaseException @env0:___isControlFlowSignal___: '; nextPutAll: exVar;
+		nextPutAll: ') ifTrue: ['; nextPutAll: exVar; nextPutAll: ' @env0:pass].'; lf;
+		nextPutAll: 'BaseException @env0:___atItsTry___: '; nextPutAll: exVar; nextPut: $.; lf.
 	self ___emitPushCatchingFrameOn___: aStream.
 	aStream nextPutAll: normVar;
 		nextPutAll: ' := BaseExceptionGroup @env1:___exceptStarNormalize___: ';
@@ -1321,7 +1333,7 @@ TryAst >> printSmalltalkOn: aStream [
 	every handler after it.
 
 	The shield is a DEPTH.  Each handler body brackets itself with
-	BaseException ___enterHandler___ / ___exitHandler___ (through the ensure: that
+	BaseException ___beginHandler___:token: / ___endHandler___: (through the ensure: that
 	already restores sys.exc_info()), and the selectors of handlers 2..N record
 	the depth at which they were INSTALLED and handle nothing once the depth has
 	risen above it.  Nesting therefore works: a try inside a handler installs its
@@ -1490,7 +1502,9 @@ TryAst >> printSmalltalkOn: aStream [
 						mashed selector."
 						handler type printSmalltalkWithParenthesisOn: aStream].
 				index = 1
-					ifTrue: [aStream nextPutAll: '])']
+					ifTrue: [aStream nextPutAll: (useTryToken
+						ifTrue: ['] firstFor: ', self ___tryTokenTempName___, ')']
+						ifFalse: ['])'])]
 					ifFalse: [
 						"Records the depth as it is INSTALLED, which is what makes the
 						shield exact under nesting."
@@ -1505,6 +1519,9 @@ TryAst >> printSmalltalkOn: aStream [
 		aStream
 			nextPutAll: '((___ex isKindOf: PythonReturn) or: [(___ex isKindOf: PythonBreak) or: [___ex isKindOf: PythonContinue]]) ifTrue: [___ex @env0:pass].';
 			lf.
+		"A clause with a type asks in PyLazyExceptSelector >> handles:."
+		handler type ifNil: [
+			aStream nextPutAll: 'BaseException @env0:___atItsTry___: ___ex.'; lf].
 		"Traceback: give the exception a frame for the function catching it, at
 		___curPos___ (the try-body statement it propagated from) -- but only as a
 		FALLBACK (___pushCatchingFrame___ no-ops if a deeper frame already
@@ -1523,8 +1540,8 @@ TryAst >> printSmalltalkOn: aStream [
 		it must see the PAYLOAD: sys.exc_info(), the ``as e'' binding and a bare
 		``raise'' in the body all read what these two lines record."
 		aStream
-			nextPutAll: '___savedExc := BaseException @env0:___currentException___. BaseException @env0:___setCurrentException___: (BaseException @env0:___payloadOf___: ___ex). BaseException @env0:___enterHandler___';
-			nextPutAll: (useTryToken ifTrue: [': ', self ___tryTokenTempName___] ifFalse: ['']);
+			nextPutAll: '___savedExc := BaseException @env0:___beginHandler___: (BaseException @env0:___payloadOf___: ___ex) token: ';
+			nextPutAll: (useTryToken ifTrue: [self ___tryTokenTempName___] ifFalse: ['nil']);
 			nextPutAll: '. [';
 			lf.
 		handler name ifNotNil: [
@@ -1536,7 +1553,7 @@ TryAst >> printSmalltalkOn: aStream [
 			aStream lf.
 		].
 		handler body printSmalltalkOn: aStream.
-		aStream lf; nextPutAll: '] @env0:ensure: ['.
+		aStream lf; nextPutAll: '] @env0:ensure: [BaseException @env0:___endHandler___: ___savedExc. '.
 		"CPython DELETES the ``as'' target when the handler ends -- PEP 3110's
 		 implicit ``del e'', which is why reading a caught exception after its
 		 except block raises NameError.  f_locals has to follow: the sub-exception
@@ -1553,7 +1570,7 @@ TryAst >> printSmalltalkOn: aStream [
 				nextPutAll: '''. '.
 			"And the binding itself: PEP 3110's implicit ``del NAME''."
 			self ___emitCatchTargetDeleteOf___: n on: aStream].
-		aStream nextPutAll: 'BaseException @env0:___exitHandler___. BaseException @env0:___setCurrentException___: ___savedExc]'.
+		aStream nextPut: $].
 		"Answer ``false'' so a handler that RAN can never be mistaken for a body
 		that fell through -- otherwise the else would fire off whatever the
 		handler's last statement happened to evaluate to."
