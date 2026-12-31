@@ -55,7 +55,14 @@ KNOWN = {}
 # only identity is lost.
 _FROM_OLD_RELEASE = ('the members were written by a Grail that committed no record '
                      'for a mixin enum (before a6bef49c)')
+# A frozenset hashed otherwise before #3751, so a dict or set committed by such a
+# Grail holds its frozenset keys where a lookup no longer goes.  It has to be
+# rebuilt, which lookup.rebuilt.* checks.
+_OLD_FROZENSET_HASH = ('the container was written by a Grail that hashed frozensets '
+                       'otherwise (before #3751); it must be rebuilt')
 KNOWN_FROM_RELEASE = {
+    'lookup.dict.frozenset': _OLD_FROZENSET_HASH,
+    'lookup.set.frozenset': _OLD_FROZENSET_HASH,
     'type.enum_member_identity.functional_int_mixin': _FROM_OLD_RELEASE,
     'lookup.enum_member.stored_key_is_member.weight': _FROM_OLD_RELEASE,
 }
@@ -102,6 +109,10 @@ for key, value in upgrade_app.key_values():
           lambda key=key, value=value: expect_equal(stored['keyed_dict'].get(key, '<missing>'), value))
     check('lookup.set.' + value,
           lambda key=key: (key in stored['keyed_set'], 'not found'))
+check('lookup.rebuilt.dict.frozenset',
+      lambda: expect_equal(dict(stored['keyed_dict'].items()).get(frozenset([1, 2])), 'frozenset'))
+check('lookup.rebuilt.set.frozenset',
+      lambda: (frozenset([1, 2]) in set(list(stored['keyed_set'])), 'not found'))
 
 for name, cls in sorted(upgrade_app.expected_types().items(), key=lambda kv: kv[0]):
     check('type.' + name,
