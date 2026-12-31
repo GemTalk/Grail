@@ -1477,8 +1477,9 @@ needing a design rather than a corrected value:
 
 ## OPEN: recursion depth is physical, so deep-recursion tests are fragile
 
-`sys.setrecursionlimit()` raises `NotImplementedError` (GemStone issue
-#52046): Grail's recursion limit is **physical Smalltalk stack
+`sys.setrecursionlimit()` accepts 1000 or more, which changes only what
+`sys.getrecursionlimit()` reports, and raises `NotImplementedError` below
+that (GemStone issue #52046): Grail's recursion limit is **physical Smalltalk stack
 exhaustion**, not a counter, and the depth is fixed at login by
 `GEM_MAX_SMALLTALK_STACK_DEPTH`. Measured 2026-09-03 under the suite's
 own topaz settings:
@@ -1621,7 +1622,7 @@ closed:
   test exercises works, and works with room to spare; CI already reads 3
   and the committed baseline matches. What Grail does not have is
   CPython's *deterministic* limit, and that is a known, documented
-  platform difference (`sys.setrecursionlimit` → `NotImplementedError`,
+  platform difference (`sys.setrecursionlimit` cannot lower it,
   GemStone #52046) of the same kind as the absence of refcounting GC.
 
 The residual risk is unchanged and worth restating: any future codegen

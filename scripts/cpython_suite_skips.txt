@@ -437,7 +437,7 @@ test.test_funcattrs|FunctionPropertiesTest.test_func_default_args|assigning __de
 # test_long_context_chain drives Python recursion to exhaustion and then formats
 # the resulting ~5762-link __context__ chain.  Grail's recursion limit is
 # PHYSICAL Smalltalk stack exhaustion, not CPython's counter
-# (sys.setrecursionlimit raises NotImplementedError, GemStone #52046), and
+# (sys.setrecursionlimit cannot lower it, GemStone #52046), and
 # GEM_MAX_SMALLTALK_STACK_DEPTH is capped at 80000 by the VM -- the suite
 # already runs at the ceiling, and a bigger budget could not help anyway since
 # the test consumes whatever it is given.
@@ -455,15 +455,14 @@ test.test_funcattrs|FunctionPropertiesTest.test_func_default_args|assigning __de
 # hypotheses closed by measurement, in docs/Issues.md.
 test.test_traceback|TestTracebackException.test_long_context_chain|recursion depth is physical stack exhaustion, not a counter: the test's own assertions pass by 24x in isolation, but its margin inside unittest's outcome machinery is a knife edge that any codegen change moves
 #
-# Tests built on sys.setrecursionlimit.  Each sets a limit and asserts what
-# happens at it; Grail cannot set one.  Its recursion limit is physical
-# Smalltalk stack exhaustion, fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH,
-# and the kernel offers no way to move it at run time: System class >>
-# stackLimit: says "Has no effect in this release" (re-checked on 4.0,
-# 2026-11-15).  So sys.setrecursionlimit raises NotImplementedError
-# deliberately (GemStone #52046), and these are a GemStone limitation, skipped
-# on purpose rather than scored as failures.
-test.test_sys|SysModuleTest.test_setrecursionlimit|sets a recursion limit and reads it back; Grail's limit is physical stack exhaustion and cannot be set (setrecursionlimit raises NotImplementedError, GemStone #52046)
+# Tests built on sys.setrecursionlimit.  Each sets a LOW limit and asserts what
+# happens at it.  Grail's recursion limit is physical Smalltalk stack
+# exhaustion, fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH, and the kernel
+# offers no way to move it at run time: System class >> stackLimit: says "Has no
+# effect in this release" (re-checked on 4.0, 2026-11-15).  So
+# sys.setrecursionlimit accepts 1000 or more and raises NotImplementedError
+# below that, deliberately (GemStone #52046), and these are a GemStone
+# limitation, skipped on purpose rather than scored as failures.
 test.test_sys|SysModuleTest.test_recursionlimit_recovery|sets limits of 50..1000 and recurses into each twice; Grail's limit is physical stack exhaustion and cannot be set (GemStone #52046)
 test.test_exceptions|ExceptionTests.test_recursion_in_except_handler|sets a limit relative to the current depth before each of its scenarios; Grail's limit is physical stack exhaustion and cannot be set (GemStone #52046)
 # test_stdlib_dir derives the expected sys._stdlib_dir from os.__file__.

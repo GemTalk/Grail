@@ -1630,8 +1630,10 @@ sys >> getprofile [
 
 { #category : 'Grail-Built-in Functions' }
 sys >> getrecursionlimit [
-	"getrecursionlimit() -> 1000"
-	^ 1000
+	"getrecursionlimit() -> int: CPython's 1000, or what setrecursionlimit was
+	given in this session.  It is not how deep a call can go; see there."
+
+	^ SessionTemps @env0:current @env0:at: #GrailRecursionLimit otherwise: 1000
 
 ]
 
@@ -2308,27 +2310,32 @@ sys >> setprofile: profilefunc [
 
 { #category : 'Grail-Built-in Functions' }
 sys >> setrecursionlimit: limit [
-	"RAISES, deliberately, rather than accepting the call and doing nothing.
+	"setrecursionlimit(limit).  1000 or more is accepted, and reported by
+	getrecursionlimit; less raises NotImplementedError.
 
-	CPython's limit is a COUNTER checked on every Python call, so setting it takes
-	effect immediately.  Grail has no such counter: the limit is physical Smalltalk
-	stack exhaustion, the VM signals AlmostOutOfStack (or AlmostOutOfStackError,
-	when AlmostOutOfStackError class>>enable has been sent), and the depth actually
+	CPython's limit is a COUNTER checked on every Python call.  Grail has no such
+	counter: the limit is physical Smalltalk stack exhaustion, and the depth
 	available is fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH -- a startup-only
-	parameter, since System configurationAt:put: answers ImproperOperation for it.
-	So there is nothing this method could set.
+	parameter, since System configurationAt:put: answers ImproperOperation for it
+	(GemStone #52046).
 
-	IT USED TO ANSWER None SILENTLY, which is the worse failure: a caller that
-	lowered the limit to bound a recursion got no error and no effect, and then
-	measured whatever the gem's real ceiling happened to be.  An explicit failure
-	is the honest answer to a request Grail cannot satisfy.
+	So the two directions differ.  RAISING the limit asks for permission to
+	recurse deeper, which Grail never refuses, and CPython does not promise that
+	depth either; programs do it when they start, and refusing stopped them.
+	LOWERING it asks for a RecursionError at that depth, which Grail cannot
+	give: a caller bounding a recursion would get no error and no effect.  1000,
+	the default getrecursionlimit answers, is the line, so that a caller can put
+	back what it read."
 
-	NOTE the asymmetry with getrecursionlimit(), which still answers 1000: a READ
-	has a defensible answer (the configured nominal depth) and real code branches on
-	it -- django's query.py divides it by 16 -- while a WRITE has none."
-
-	^ NotImplementedError ___signal___:
-		'sys.setrecursionlimit() is unsupported (see GemStone issue #52046): Grail''s recursion limit is physical Smalltalk stack exhaustion, not a counter, and the depth is fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH'
+	| n |
+	n := (os instance) ___asCInt: limit.
+	n @env0:< 1 ifTrue: [
+		^ ValueError ___signal___: 'recursion limit must be greater or equal than 1'].
+	n @env0:< 1000 ifTrue: [
+		^ NotImplementedError ___signal___:
+			'sys.setrecursionlimit() cannot set a limit below 1000 (see GemStone issue #52046): Grail''s recursion limit is physical Smalltalk stack exhaustion, not a counter, and the depth is fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH'].
+	SessionTemps @env0:current @env0:at: #GrailRecursionLimit put: n.
+	^ None
 
 ]
 
