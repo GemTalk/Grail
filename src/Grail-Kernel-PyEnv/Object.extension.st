@@ -19567,6 +19567,36 @@ Object >> ___noteOffChainStore___: aName [
 	(st @env0:at: #'GrailOffChainValues' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Object >> ___noteStandIn___: standIn for: aClass [
+	"aClass is built, or kept, for a class statement whose sole base is this
+	object, and standIn is what ___standInForSoleBase___ answered.  Leave what
+	the header said and what it resolved to where the end of the statement looks
+	for them.  Answers aClass.
+
+	PEP 560 records what was WRITTEN in the class header, which is the only way
+	back to a base the substitution replaced or removed.
+
+	STASHED, not stored: the class exists but its ___dynInstVars___ holder does
+	not yet -- ClassDefAst declares it later -- so storing here is an uncatchable
+	``does not understand ___dynInstVars___''.  ___pyClassDefined___: installs it
+	at the end of the class statement (___grailInstallOrigBases___).
+
+	What the bases RESOLVED to is what __prepare__ is handed next, read back by
+	___grailPrepareBases___: so the hook is not asked twice."
+
+	(SessionTemps @env0:current
+		@env0:at: #'GrailPendingOrigBases'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: aClass put: (standIn @env0:at: 2).
+	(SessionTemps @env0:current
+		@env0:at: #'GrailPendingResolvedBases'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: aClass put: (standIn @env0:at: 3).
+	^ aClass
+
+]
+
 { #category : 'Grail-Arithmetic' }
 Object >> ___numericReflectedFirst___: other selector: refSelector [
 	"The answer of ``other''s REFLECTED method (__radd__ & co.) when CPython
@@ -23761,6 +23791,30 @@ Object >> ___slotNameMangled___: aName in: aClass [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Object >> ___standInForSoleBase___ [
+	"What a class statement whose only base is this object, no class, is built
+	on (PEP 560): { the class to subclass. the bases as written. the bases they
+	resolve to }, or nil for an object that offers no __mro_entries__.  Runs the
+	hook, which a class statement must do once.
+
+	Only the first entry can become the Smalltalk superclass -- single
+	inheritance -- and an EMPTY answer means the base contributed nothing, so
+	the class is rooted at PythonInstance exactly as ``class D:'' would be."
+
+	| hook written entries |
+	self ___isMetaclassBase___ ifTrue: [^ nil].
+	hook := self ___grailMroEntriesHook___.
+	hook == nil ifTrue: [^ nil].
+	written := tuple @env0:withAll: (Array @env0:with: self).
+	entries := self ___grailMroEntriesFor___: written hook: hook.
+	entries @env0:isNil ifTrue: [entries := #()].
+	^ { (entries @env0:isEmpty ifTrue: [PythonInstance] ifFalse: [entries @env0:at: 1]).
+		written.
+		(tuple @env0:withAll: entries) }
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class X(base)`` where base is NOT a class (a BoundMethod --
@@ -23804,7 +23858,7 @@ Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: cla
 	from one, so M gets type's methods rather than EnumMeta's.  CPython's mro
 	here is (M, EnumType, type, object) and Grail's is (M, type, object) --
 	nearer than before, and still short one link."
-	| meth |
+	| standIn newCls |
 	self ___isMetaclassBase___ ifTrue: [
 		^ type @env1:___subclass___: aSymbol
 			instVarNames: ivarNames classInstVarNames: classIvarNames].
@@ -23812,50 +23866,14 @@ Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: cla
 	subclass INSTEAD of itself.  importlib ___resolveMroEntries___ does the
 	same substitution where a class has several bases; this is the SOLE-base
 	path, which reaches here because codegen sent ___subclass___ straight to
-	the object it was given.
-
-	Only the first entry can become the Smalltalk superclass -- single
-	inheritance -- and an EMPTY answer means the base contributed nothing, so
-	the class is rooted at PythonInstance exactly as ``class D:'' would be.
-	PyGenericAlias overrides this method for the same reason; this generalises
-	it to any object that implements the protocol."
-	meth := self ___grailMroEntriesHook___.
-	meth == nil ifFalse: [ | entries base newCls origTuple |
-		origTuple := tuple @env0:withAll: (Array @env0:with: self).
-		entries := self ___grailMroEntriesFor___: origTuple hook: meth.
-		base := (entries @env0:isNil or: [entries @env0:isEmpty])
-			ifTrue: [PythonInstance]
-			ifFalse: [entries @env0:at: 1].
-		newCls := base @env1:___subclass___: aSymbol
-			instVarNames: ivarNames classInstVarNames: classIvarNames.
-		"PEP 560 records what was WRITTEN in the class header, which is the
-		only way back to a base the substitution replaced or removed.  The
-		multi-base path in importlib ___registerBases___ has always done
-		this; the sole-base path did not, so ``class E(c)'' -- the shape the
-		protocol is most used in, since a generic alias is normally the only
-		base -- came out with no __orig_bases__ at all.
-
-		STASHED, not stored: the class exists but its ___dynInstVars___
-		holder does not yet -- ClassDefAst declares it AFTER this returns --
-		so storing here is an uncatchable ``does not understand
-		___dynInstVars___''.  ___pyClassDefined___: installs it at the end of
-		the class statement, by which time the holder is there."
-		(SessionTemps @env0:current
-			@env0:at: #'GrailPendingOrigBases'
-			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-				@env0:at: newCls put: origTuple.
-		"And what they RESOLVED to, which __prepare__ is handed next -- read back
-		by ___grailPrepareBases___: so the hook is not asked twice.  Dropped with
-		the orig bases, at the end of the class statement."
-		(SessionTemps @env0:current
-			@env0:at: #'GrailPendingResolvedBases'
-			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-				@env0:at: newCls
-				put: (tuple @env0:withAll: (entries @env0:isNil
-					ifTrue: [#()] ifFalse: [entries])).
-		^ newCls].
-	TypeError ___signal___: ('cannot subclass a non-class base ('
-		@env0:, self @env0:class @env0:name @env0:asString @env0:, ')')
+	the object it was given."
+	standIn := self ___standInForSoleBase___.
+	standIn == nil ifTrue: [
+		TypeError ___signal___: ('cannot subclass a non-class base ('
+			@env0:, self @env0:class @env0:name @env0:asString @env0:, ')')].
+	newCls := (standIn @env0:at: 1) @env1:___subclass___: aSymbol
+		instVarNames: ivarNames classInstVarNames: classIvarNames.
+	^ self ___noteStandIn___: standIn for: newCls
 
 ]
 

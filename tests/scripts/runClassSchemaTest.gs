@@ -157,6 +157,141 @@ check value: 'rebase() moves every instance onto the rebuilt class, values and n
 check value: 'rebase() committed itself' value: System needsCommit not.
 noteAndClean value: 'rebase()'.
 
+"2b. The same for a base written with a SUBSCRIPT (#3858).  ``Base[int]'' is an
+alias, no class, and a class it became the base of used to be replaced without
+a word, with the committed Item left on the old one."
+f := GsFile openWriteOnServer: path.
+f nextPutAll: 'import gemdb
+import types
+
+
+class Base:
+    __class_getitem__ = classmethod(types.GenericAlias)
+
+    def kind(self):
+        return "base"
+
+
+class Other:
+    def kind(self):
+        return "other"
+
+
+class Item(Base[int]):
+    def __init__(self):
+        self.a = 1
+        self.b = 2
+
+
+class Gone:
+    def __init__(self):
+        self.g = 9
+'.
+f close.
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+r := [importlib loadModuleFromPath: path name: modName. 'ran']
+  on: ImportError do: [:ex | ex return: 'refused'].
+check value: 'a base changed to a subscripted one is refused at import' value: r = 'refused'.
+System abortTransaction.
+r := evalPython value: '
+import gemdb, gemdb.schema
+gemdb.commit()
+res = gemdb.schema.rebase("' , modName , '.Item")
+it = gemdb.root["grail_cls_item"]
+str(res["classes"]) + "," + str(res["instances"]) + "," + str(res["left_behind"]) + " " + \
+    str(it.a) + "," + str(it.b) + " " + it.kind() + " " + str(type(it).__orig_bases__[0].__args__)
+'.
+check value: 'rebase() moves every instance onto a class with a subscripted base'
+  value: r = '1,1,0 1,2 base (<class ''int''>,)'.
+noteAndClean value: 'rebase() to a subscripted base'.
+
+"2c. Another subscript is no base change: the class, and so the committed Item,
+is kept, and says what the new source says."
+f := GsFile openWriteOnServer: path.
+f nextPutAll: 'import gemdb
+import types
+
+
+class Base:
+    __class_getitem__ = classmethod(types.GenericAlias)
+
+    def kind(self):
+        return "base"
+
+
+class Other:
+    def kind(self):
+        return "other"
+
+
+class Item(Base[str]):
+    def __init__(self):
+        self.a = 1
+        self.b = 2
+
+
+class Gone:
+    def __init__(self):
+        self.g = 9
+'.
+f close.
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+r := [importlib loadModuleFromPath: path name: modName. 'ran']
+  on: ImportError do: [:ex | ex return: 'refused'].
+check value: 'a changed subscript is not refused' value: r = 'ran'.
+r := evalPython value: '
+import gemdb, sys
+it = gemdb.root["grail_cls_item"]
+str(type(it) is sys.modules["' , modName , '"].Item) + " " + str(type(it).__orig_bases__[0].__args__)
+'.
+check value: 'the class is kept, with the new __orig_bases__'
+  value: r = 'True (<class ''str''>,)'.
+noteAndClean value: 'the changed subscript'.
+
+"2d. ...and back to a plain base, for the steps below."
+f := GsFile openWriteOnServer: path.
+f nextPutAll: 'import gemdb
+import types
+
+
+class Base:
+    __class_getitem__ = classmethod(types.GenericAlias)
+
+    def kind(self):
+        return "base"
+
+
+class Other:
+    def kind(self):
+        return "other"
+
+
+class Item(Other):
+    def __init__(self):
+        self.a = 1
+        self.b = 2
+
+
+class Gone:
+    def __init__(self):
+        self.g = 9
+'.
+f close.
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+r := [importlib loadModuleFromPath: path name: modName. 'ran']
+  on: ImportError do: [:ex | ex return: 'refused'].
+check value: 'a subscripted base changed to another class is refused' value: r = 'refused'.
+System abortTransaction.
+r := evalPython value: '
+import gemdb, gemdb.schema
+gemdb.commit()
+res = gemdb.schema.rebase("' , modName , '.Item")
+it = gemdb.root["grail_cls_item"]
+str(res["instances"]) + " " + it.kind() + " " + str(hasattr(type(it), "__orig_bases__"))
+'.
+check value: 'rebase() back to a plain base leaves no __orig_bases__' value: r = '1 other False'.
+noteAndClean value: 'rebase() back'.
+
 "3. A class REMOVED from the source is refused at import."
 f := GsFile openWriteOnServer: path.
 f nextPutAll: 'import gemdb

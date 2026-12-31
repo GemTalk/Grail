@@ -303,6 +303,14 @@ PyUnionType >> ___smalltalkRepr___ [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+PyUnionType >> ___standInForSoleBase___ [
+	"Nothing: ``class E(int | str)'' is refused (___subclass___:...)."
+
+	^ nil
+
+]
+
 { #category : 'Grail-Instantiation' }
 PyUnionType >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class E(int | str)'' -- a union INSTANCE as a base.  CPython 3.14's
