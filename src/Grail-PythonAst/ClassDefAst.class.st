@@ -325,10 +325,14 @@ ClassDefAst >> ___bindsClassNameToModule___ [
 	This is deliberately SEPARATE from isModuleScopeClassDef, which also
 	gates the canonical-class registry.  A function-local class is minted
 	fresh per execution and must not enter that registry no matter where
-	its name is bound."
+	its name is bound.
+
+	In code an exec() compiled, the exec's globals take the module's place
+	(#3798)."
 
 	self isModuleScopeClassDef ifTrue: [^ true].
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
+	CallAst moduleClassBeingCompiled ifNil: [
+		^ self ___nameStoreRoutesToDoitGlobals___: name asSymbol].
 	^ self ___nearestEnclosingScopeDeclaresGlobal___: name asSymbol
 
 ]

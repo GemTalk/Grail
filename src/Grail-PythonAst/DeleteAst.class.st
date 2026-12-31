@@ -164,7 +164,8 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 						aBuilder add: (aBuilder
 							send: #'___deleteDoitGlobal___:scope:'
 							to: (aBuilder globalNamed: #NameError)
-							with: { aBuilder obj: t id asString. aBuilder doitGlobalsVar } env: 0)]
+							with: { aBuilder obj: (NameAst ___bindingKeyFor___: t id) asString.
+								aBuilder doitGlobalsVar } env: 0)]
 					ifFalse: [
 				(self isModuleScopeTarget: t)
 					ifTrue: [
@@ -601,7 +602,7 @@ DeleteAst >> printSmalltalkOn: aStream [
 							ifTrue: [
 								aStream
 									nextPutAll: 'NameError @env0:___deleteDoitGlobal___: ''';
-									nextPutAll: target id;
+									nextPutAll: (NameAst ___bindingKeyFor___: target id);
 									nextPutAll: ''' scope: ___pyGlobals___.']
 							ifFalse: [
 								| identifier |
