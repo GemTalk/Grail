@@ -139,17 +139,17 @@ TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: nam
 		i > 0
 			ifTrue: [
 				i <= bound ifTrue: [
-					^ self @env1:___signal___: qualname , '() got multiple values for argument ''' , s , '''']]
+					^ self @env1:___signal___: (BaseException @env1:___liveQualifiedName___: qualname) , '() got multiple values for argument ''' , s , '''']]
 			ifFalse: [
 				(accepted notNil and: [(accepted includes: s) not]) ifTrue: [ | po |
 					po := posonly select: [:p | keywords includesKey: p].
 					po isEmpty ifFalse: [ | ws |
 						ws := WriteStream on: String new.
 						po do: [:p | ws nextPutAll: p] separatedBy: [ws nextPutAll: ', '].
-						^ self @env1:___signal___: qualname
+						^ self @env1:___signal___: (BaseException @env1:___liveQualifiedName___: qualname)
 							, '() got some positional-only arguments passed as keyword arguments: '''
 							, ws contents , ''''].
-					^ self @env1:___signal___: qualname , '() got an unexpected keyword argument ''' , s , '''']]].
+					^ self @env1:___signal___: (BaseException @env1:___liveQualifiedName___: qualname) , '() got an unexpected keyword argument ''' , s , '''']]].
 	^ nil
 
 ]
