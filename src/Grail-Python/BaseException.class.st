@@ -1437,6 +1437,18 @@ BaseException class >> ___forgetMethodCaches___ [
 
 ]
 
+{ #category : 'Grail-Exception handling' }
+BaseException class >> ___forgetMiSecondaryBasesOf___: aClass [
+	"Take back every ___registerMiSecondaryBase___:for: of aClass: a rebuild
+	keeps the class and is about to give it its bases again.  Writes only where
+	aClass is recorded, as this is committed state."
+
+	MiSecondaryBases == nil ifTrue: [^ self].
+	MiSecondaryBases keysAndValuesDo: [:base :subs |
+		(subs includesIdentical: aClass) ifTrue: [subs remove: aClass]]
+
+]
+
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___frame: aFrame isActivationOf: aFresh [
 	"Whether aFrame, handed out for a stack position by an earlier walk, is

@@ -1744,6 +1744,7 @@ importlib class >> ___builtSubclassOf: aParent name: aSymbol pyName: aName modul
 		(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
 			[bag includes: existing] whileTrue: [bag remove: existing]].
 		existing @env1:___grailResetClassNamespace___.
+		self ___forgetBasesOf___: existing.
 		(SessionTemps current at: #'GrailRebuildingClasses' ifAbsentPut: [IdentitySet new])
 			add: existing.
 		"The subclass link, which ___subclass___ records for a new class and the
@@ -2634,7 +2635,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	    reuses the identity like a dropped one
 	    (docs/Class_Attribute_Single_Home.md)."
 
-	| key reg existing minted supersedesLive root |
+	| key reg existing minted supersedesLive root parent standIn |
 	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aModuleName do: [self ___canonicalSubclassOf: aParent name: aName module: aModuleName instVarNames: ivNames classInstVarNames: civNames]].
 	"A session-local module's class (``__main__'') mints fresh every run, as
@@ -2660,7 +2661,17 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	Compared with the named parent, a float or int subclass -- and an enum
 	mixed with either -- was a base change on every rebuild, minted afresh,
 	and left its stored instances and members on the old class (#1863)."
-	root := self ___subclassRootOf___: aParent.
+	"...nor is it when the base is no class: ``class S(Generic[T])'' and ``class
+	T(dict[str, int])'' name an alias, whose __mro_entries__ says what to
+	subclass.  Compared with the alias, such a class was replaced on every
+	rebuild, an install's included, with its stored instances left on the old
+	one (#3858).  Asked here, once, for the reuse and the new class both."
+	parent := aParent.
+	standIn := (aParent isKindOf: Behavior)
+		ifTrue: [nil]
+		ifFalse: [aParent @env1:___standInForSoleBase___].
+	standIn == nil ifFalse: [parent := standIn at: 1].
+	root := self ___subclassRootOf___: parent.
 	"...and never a class something else in this session is rebuilding right
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
@@ -2690,6 +2701,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 				minted add: key.
 				"Reused structure, fresh namespace -- see the comment above."
 				existing @env1:___grailResetClassNamespace___.
+				self ___forgetBasesOf___: existing.
 				"Out of the canonical set until ___canonicalClassRegister___ puts it
 				back at the end of this class statement.  Membership is what makes a
 				class-attribute store session-local (D3), and a decorator runs
@@ -2713,6 +2725,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 				class would vanish from its base's __subclasses__() on the second
 				import.  Idempotent, like the registration itself."
 				self ___registerSubclass___: existing of: root.
+				standIn == nil ifFalse: [aParent @env1:___noteStandIn___: standIn for: existing].
 				^ existing].
 	"A DECLARED BASE CHANGE is refused (docs/Schema_Evolution_Design.md cut 4).
 	Re-minting strands every persisted instance on the old class, silently:
@@ -2740,11 +2753,11 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	therefore fires on an EDIT, in the session of the developer who made it."
 	(((existing isKindOf: Behavior) and: [(minted includes: key) not])
 		and: [existing superclass ~~ root
-		and: [(self ___canonicalClassKnown___: aParent)
-		and: [(self ___remintedThisSession___ includes: aParent) not
+		and: [(self ___canonicalClassKnown___: parent)
+		and: [(self ___remintedThisSession___ includes: parent) not
 		and: [(self ___baseChangeAllowed___: key) not
 		and: [(self ___isMetaclassBuilt___: existing) not
-		and: [(self ___isMetaclassBuilt___: aParent) not]]]]]]) ifTrue: [
+		and: [(self ___isMetaclassBuilt___: parent) not]]]]]]) ifTrue: [
 			"Recorded, so the session that owns a clean transaction -- an
 			install's redeploy -- can find which keys were refused, and rebuild
 			those no stored instance depends on (___grailUninhabitedClassKeys___:)."
@@ -2752,13 +2765,14 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 			^ ImportError @env1:___signal___:
 				'class ' , key , ' changed its bases (' ,
 				(existing superclass isNil ifTrue: ['nil'] ifFalse: [existing superclass name asString]) ,
-				' -> ' , (aParent isNil ifTrue: ['nil'] ifFalse: [aParent name asString]) ,
+				' -> ' , (parent isNil ifTrue: ['nil'] ifFalse: [parent name asString]) ,
 				'), and its instances are stored against the old class: run ' ,
 				'gemdb.schema.rebase(''' , key , ''') under a clean transaction, or restore the base'].
 	"A re-mint that supersedes a LIVE class is recorded, so the subclasses
 	whose class statements follow are not refused for inheriting the change."
 	supersedesLive := (existing isKindOf: Behavior) and: [(minted includes: key) not].
-	existing := aParent @env1:___subclass___: aName instVarNames: ivNames classInstVarNames: civNames.
+	existing := parent @env1:___subclass___: aName instVarNames: ivNames classInstVarNames: civNames.
+	standIn == nil ifFalse: [aParent @env1:___noteStandIn___: standIn for: existing].
 	supersedesLive ifTrue: [self ___remintedThisSession___ add: existing].
 	reg at: key put: existing.
 	minted add: key.
@@ -4681,6 +4695,20 @@ importlib class >> ___foreignTypeAmong___: someBases [
 		((each isKindOf: Behavior) and: [each inheritsFrom: ShimForeignSubclass])
 			ifTrue: [^ ShimForeignSubclass ___foreignBaseOf: each]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___forgetBasesOf___: aClass [
+	"aClass is kept by a rebuild, whose class statement (or call of type()) is
+	about to say what its bases are.  Only a class with SEVERAL bases records
+	them, so nothing would take out what the previous build recorded: edited
+	from ``class C(A, B)'' to ``class C(A)'', C still answered B in __bases__
+	and __mro__, and ``except B:'' still caught it."
+
+	self ___miRegistry___ removeKey: aClass ifAbsent: [nil].
+	(Python at: #BaseException otherwise: nil) ifNotNil: [:be |
+		be ___forgetMiSecondaryBasesOf___: aClass]
 
 ]
 
