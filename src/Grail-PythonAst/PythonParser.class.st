@@ -906,77 +906,6 @@ PythonParser >> ___checkAnnotationTarget___: expr [
 
 ]
 
-{ #category : 'Grail-validation' }
-PythonParser >> ___checkClassBodyComprehension___: node [
-	"PEP 572's fourth restriction, for a comprehension whose enclosing scope is
-	a class body: a walrus in it would bind in the class namespace, which a
-	comprehension cannot write to, so CPython's symbol table refuses it
-	(Python/symtable.c, symtable_extend_namedexpr_scope):
-
-	    class C:
-	        [(j := i) for i in range(5)]
-
-	    SyntaxError: assignment expression within a comprehension cannot be
-	                 used in a class body
-
-	Checked here, over the parsed tree, so compile() raises it as exec() and
-	import do (#2356).  It used to be raised only by codegen
-	(NamedExprAst >> ___checkNotInClassBodyComprehension___), which compile()
-	never reaches for a class body.
-
-	Searched: this comprehension's own parts, past the outermost iterable --
-	which runs in the class body, and which rule 1 has already refused a walrus
-	in -- and a lambda's defaults, which the comprehension evaluates.  Not
-	searched: a lambda's body, its own scope, and a nested comprehension, which
-	___validateComprehensions___:inClassBody: reaches next and checks by its own
-	rules first, as CPython does."
-
-	(self ___classBodyNamedExprIn___: node top: true) ifNotNil: [:offender |
-		^ self ___syntaxError___:
-			'assignment expression within a comprehension cannot be used in a class body'
-			node: offender]
-
-]
-
-{ #category : 'Grail-validation' }
-PythonParser >> ___checkComprehension___: node generators: gens [
-	"The three PEP 572 restrictions, in the order CPython reports them."
-
-	| boundUpTo boundAfter |
-	"Rule 1 -- no assignment expression anywhere in an ITERABLE expression.
-	Checked first, and over the whole subtree, so a walrus nested inside a
-	lambda or a further comprehension in that position is caught here rather
-	than by the inner node's own rules."
-	gens do: [:gen |
-		(self ___firstNamedExprIn___: gen iter) ifNotNil: [:ne |
-			^ self ___syntaxError___:
-				'assignment expression cannot be used in a comprehension iterable expression'
-				node: ne]].
-
-	"Rules 2 and 3 differ only by WHICH for-clause binds the name, so build
-	the two name sets once per position.  boundUpTo/boundAfter are computed
-	per generator index i: names bound at or before i, and names bound after."
-	1 to: gens size do: [:i |
-		boundUpTo := OrderedCollection new.
-		boundAfter := OrderedCollection new.
-		1 to: gens size do: [:j |
-			self ___collectBoundNamesIn___: (gens at: j) target
-				into: (j <= i ifTrue: [boundUpTo] ifFalse: [boundAfter])].
-		(gens at: i) ifs do: [:cond |
-			self ___checkNamedExprsIn___: cond
-				boundUpTo: boundUpTo boundAfter: boundAfter]].
-
-	"The element expression comes last, so EVERY for-clause is 'earlier' for
-	it -- ``{(j := 0) for i in range(5) for j in range(5)}'' is a rebound
-	iteration variable, not an inner-loop rebind."
-	boundUpTo := OrderedCollection new.
-	gens do: [:gen | self ___collectBoundNamesIn___: gen target into: boundUpTo].
-	(self ___comprehensionElementsOf___: node) do: [:elt |
-		self ___checkNamedExprsIn___: elt
-			boundUpTo: boundUpTo boundAfter: OrderedCollection new]
-
-]
-
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___checkedFStringConversionIn___: aFieldText at: anIndex token: aTok fieldAt: aFieldStart [
 	"The conversion the ``!'' at anIndex opens, checked as CPython checks it
@@ -1116,35 +1045,97 @@ PythonParser >> ___checkImportTarget___ [
 ]
 
 { #category : 'Grail-validation' }
-PythonParser >> ___checkNamedExprsIn___: node boundUpTo: earlier boundAfter: later [
-	"Raise for any assignment expression under node whose target collides with
-	a comprehension for-clause target; earlier and later are the names those
-	targets bind, as their NameAsts.  A name bound by an EARLIER (or the same)
-	clause is a rebound iteration variable, over the walrus target; one bound
-	by a LATER clause is the inner-loop case, which CPython words the other
-	way round -- the inner loop rebinds the walrus target, not the reverse --
-	and places over that loop's target."
+PythonParser >> ___checkNamedExprsIn___: node scopes: scopes [
+	"PEP 572's restrictions on assignment expressions in a comprehension, by
+	the walk CPython's symbol table makes (Python/symtable.c,
+	symtable_handle_comprehension and symtable_handle_namedexpr), so the first
+	error it meets is the one raised.
 
-	| found |
-	found := OrderedCollection new.
-	self ___collectNamedExprsIn___: node into: found.
-	found do: [:ne |
-		| target rebinder |
-		target := ne target.
-		(target isKindOf: NameAst) ifTrue: [
-			"Detected on the MANGLED id (what CPython binds), reported with the
-			 WRITTEN spelling (what CPython quotes) -- see NameAst >> writtenId."
-			(earlier detect: [:each | each id = target id] ifNone: [nil]) isNil ifFalse: [
+	scopes holds the scopes node is in, innermost last, each an Array:
+
+	1. #comprehension, #class, or #function for any other;
+	2. a comprehension's names, each with its flags (___noteName___:flag:scope:);
+	3. whether a for-clause's target is being visited (ste_comp_iter_target);
+	4. how many iterables of a comprehension node is in (ste_comp_iter_expr),
+	   which a scope takes on from the one around it.
+
+	A comprehension's outermost iterable is evaluated in the scope around it,
+	and so are a lambda's defaults.  A walrus in a target is met while the
+	target is: ``[a for (b := c)[1] in z]'' (#3725)."
+
+	| scope inner |
+	node isNil ifTrue: [^ self].
+	node isString ifTrue: [^ self].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each | self ___checkNamedExprsIn___: each scopes: scopes].
+		^ self].
+	(node isKindOf: AbstractNode) ifFalse: [^ self].
+	scope := scopes last.
+	(node isKindOf: NameAst) ifTrue: [
+		^ self ___noteName___: node flag: ((node ctx isKindOf: LoadAst) ifTrue: [0] ifFalse: [2]) scope: scope].
+	(node isKindOf: NamedExprAst) ifTrue: [
+		(scope at: 4) > 0 ifTrue: [
+			^ self ___syntaxError___:
+				'assignment expression cannot be used in a comprehension iterable expression'
+				node: node].
+		((scope at: 1) == #comprehension and: [node target isKindOf: NameAst])
+			ifTrue: [self ___checkNamedExprTarget___: node target scopes: scopes].
+		self ___checkNamedExprsIn___: node value scopes: scopes.
+		^ self ___checkNamedExprsIn___: node target scopes: scopes].
+	(node isKindOf: LambdaAst) ifTrue: [
+		self ___checkNamedExprsIn___: node args scopes: scopes.
+		scopes addLast: { #function. nil. false. scope at: 4 }.
+		self ___checkNamedExprsIn___: node body scopes: scopes.
+		scopes removeLast.
+		^ self].
+	(self ___comprehensionGeneratorsOf___: node) ifNotNil: [:gens |
+		scope at: 4 put: (scope at: 4) + 1.
+		self ___checkNamedExprsIn___: gens first iter scopes: scopes.
+		scope at: 4 put: (scope at: 4) - 1.
+		inner := { #comprehension. KeyValueDictionary new. false. scope at: 4 }.
+		scopes addLast: inner.
+		gens doWithIndex: [:gen :index |
+			inner at: 3 put: true.
+			self ___checkNamedExprsIn___: gen target scopes: scopes.
+			inner at: 3 put: false.
+			index = 1 ifFalse: [
+				inner at: 4 put: (inner at: 4) + 1.
+				self ___checkNamedExprsIn___: gen iter scopes: scopes.
+				inner at: 4 put: (inner at: 4) - 1].
+			self ___checkNamedExprsIn___: gen ifs scopes: scopes].
+		(node isKindOf: DictCompAst)
+			ifTrue: [self ___checkNamedExprsIn___: { node value. node key } scopes: scopes]
+			ifFalse: [self ___checkNamedExprsIn___: node elt scopes: scopes].
+		scopes removeLast.
+		^ self].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		nameSym == #parent ifFalse: [
+			self ___checkNamedExprsIn___: (node instVarAt: i) scopes: scopes]]
+
+]
+
+{ #category : 'Grail-validation' }
+PythonParser >> ___checkNamedExprTarget___: aName scopes: scopes [
+	"An assignment expression in a comprehension binds aName in the nearest
+	scope that is none.  Refuse it where a comprehension on the way iterates
+	over that name, or that scope is a class body, and note the name as bound
+	outside the comprehension it is written in
+	(symtable_extend_namedexpr_scope)."
+
+	scopes reverseDo: [:scope |
+		(scope at: 1) == #comprehension ifFalse: [
+			(scope at: 1) == #class ifTrue: [
 				^ self ___syntaxError___:
-					'assignment expression cannot rebind comprehension iteration variable ''' ,
-					target writtenId asString , ''''
-					node: target].
-			rebinder := later detect: [:each | each id = target id] ifNone: [nil].
-			rebinder isNil ifFalse: [
-				^ self ___syntaxError___:
-					'comprehension inner loop cannot rebind assignment expression target ''' ,
-					target writtenId asString , ''''
-					node: rebinder]]]
+					'assignment expression within a comprehension cannot be used in a class body'
+					node: aName].
+			^ self ___noteName___: aName flag: 4 scope: scopes last].
+		"Matched by the MANGLED id, which is what CPython binds, and reported in
+		the WRITTEN spelling, which is what it quotes (NameAst >> writtenId)."
+		(((scope at: 2) at: aName id otherwise: 0) bitAnd: 3) = 3 ifTrue: [
+			^ self ___syntaxError___:
+				'assignment expression cannot rebind comprehension iteration variable '''
+					, aName writtenId asString , ''''
+				node: aName]]
 
 ]
 
@@ -1334,38 +1325,6 @@ PythonParser >> ___claimTypeCommentBefore___: aToken [
 		(each isClaimed not and: [each nextToken == aToken]) ifTrue: [
 			each claim.
 			^ each text]].
-	^ nil
-
-]
-
-{ #category : 'Grail-validation' }
-PythonParser >> ___classBodyNamedExprIn___: node top: isTop [
-	"The first walrus ___checkClassBodyComprehension___: refuses under node, or
-	nil.  isTop is true for the comprehension being checked, whose parts are
-	searched in the order CPython's symbol table visits them: each generator's
-	target, ifs and (past the first) iterable, then the element.  Below it a
-	comprehension is not searched, and a lambda only for its defaults."
-
-	node isNil ifTrue: [^ nil].
-	node isString ifTrue: [^ nil].
-	(node isKindOf: SequenceableCollection) ifTrue: [
-		node do: [:each |
-			(self ___classBodyNamedExprIn___: each top: false) ifNotNil: [:found | ^ found]].
-		^ nil].
-	(node isKindOf: AbstractNode) ifFalse: [^ nil].
-	(node isKindOf: NamedExprAst) ifTrue: [^ node].
-	(self ___comprehensionGeneratorsOf___: node) ifNotNil: [:gens |
-		isTop ifFalse: [^ nil].
-		gens doWithIndex: [:gen :index |
-			(self ___classBodyNamedExprIn___:
-					{ gen target. gen ifs. index = 1 ifTrue: [nil] ifFalse: [gen iter] }
-				top: false) ifNotNil: [:found | ^ found]].
-		^ self ___classBodyNamedExprIn___: (self ___comprehensionElementsOf___: node) top: false].
-	(node isKindOf: LambdaAst) ifTrue: [^ self ___classBodyNamedExprIn___: node args top: false].
-	node class allInstVarNames doWithIndex: [:nameSym :i |
-		nameSym == #parent ifFalse: [
-			(self ___classBodyNamedExprIn___: (node instVarAt: i) top: false)
-				ifNotNil: [:found | ^ found]]].
 	^ nil
 
 ]
@@ -3932,6 +3891,28 @@ PythonParser >> ___noteGeneratorScope___: aGeneratorExp [
 	(futureAnnotations == true and: [unevaluatedAnnotationDepth notNil]) ifFalse: [
 		self ___noteComprehensionScopeReadsOf___: aGeneratorExp bound: IdentitySet new].
 	^ aGeneratorExp
+
+]
+
+{ #category : 'Grail-validation' }
+PythonParser >> ___noteName___: aName flag: anInteger scope: scope [
+	"Note a use of aName in a comprehension's scope, as symtable_add_def_helper
+	does.  Its flags are 1 for a name in a for-clause's target (DEF_COMP_ITER),
+	2 for one bound there (DEF_LOCAL) and 4 for one an assignment expression
+	binds outside (DEF_GLOBAL, DEF_NONLOCAL).  A target that uses a name of
+	the last kind is refused, though it may only read it."
+
+	| flags |
+	(scope at: 1) == #comprehension ifFalse: [^ self].
+	flags := ((scope at: 2) at: aName id otherwise: 0) bitOr: anInteger.
+	(scope at: 3) ifTrue: [
+		(flags bitAnd: 4) = 4 ifTrue: [
+			^ self ___syntaxError___:
+				'comprehension inner loop cannot rebind assignment expression target '''
+					, aName writtenId asString , ''''
+				node: aName].
+		flags := flags bitOr: 1].
+	(scope at: 2) at: aName id put: flags
 
 ]
 
@@ -8447,9 +8428,9 @@ PythonParser >> ___validateComprehensions___: node inClassBody: aBoolean [
 	ModuleAst >> ___validateTypeScope___:within:comprehension: with its own
 	message.
 
-	The class-body walrus is checked AFTER the comprehension's own three rules
-	and before its nested comprehensions, which is the order CPython's symbol
-	table reports them in (___checkClassBodyComprehension___:)."
+	Every rule is about an assignment expression, so an outermost comprehension
+	that holds none is done, and one that holds any is walked once, its nested
+	comprehensions with it (___checkNamedExprsIn___:scopes:)."
 
 	node isNil ifTrue: [^ self].
 	node isString ifTrue: [^ self].
@@ -8457,10 +8438,11 @@ PythonParser >> ___validateComprehensions___: node inClassBody: aBoolean [
 		node do: [:each | self ___validateComprehensions___: each inClassBody: aBoolean].
 		^ self].
 	(node isKindOf: AbstractNode) ifFalse: [^ self].
-	"Check BEFORE recursing -- see the note above on why order matters."
-	(self ___comprehensionGeneratorsOf___: node) ifNotNil: [:gens |
-		self ___checkComprehension___: node generators: gens.
-		aBoolean ifTrue: [self ___checkClassBodyComprehension___: node]].
+	(self ___comprehensionGeneratorsOf___: node) isNil ifFalse: [
+		(self ___firstNamedExprIn___: node) isNil ifFalse: [
+			self ___checkNamedExprsIn___: node scopes: (OrderedCollection
+				with: { aBoolean ifTrue: [#class] ifFalse: [#function]. nil. false. 0 })].
+		^ self].
 	node class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			| child |
