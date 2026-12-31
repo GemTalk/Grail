@@ -209,11 +209,11 @@ RESULTS = r
 
 
 def mismatches():
-    return [(k, r.get(k), v) for k, v in EXPECTED.items() if r.get(k) != v]
+    return ['%s: %r, not %r' % (k, r.get(k), v) for k, v in EXPECTED.items() if r.get(k) != v]
 
 
 def main():
-    bad = {k for k, _, _ in mismatches()}
+    bad = {m.partition(':')[0] for m in mismatches()}
     for k in EXPECTED:
         print(('FAIL  ' if k in bad else 'OK    ') + k + ' -> ' + repr(r.get(k)))
     print(len(EXPECTED), 'checks,', len(bad), 'disagreeing, keys match:', set(r) == set(EXPECTED))
