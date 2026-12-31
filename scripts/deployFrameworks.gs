@@ -14,8 +14,8 @@
 !
 ! The closure's stdlib modules STAY deployed, including the ones the SUnit
 ! suite resets and re-imports expecting re-execution -- dataclasses,
-! threading, itertools and re.  This script used to un-register those four
-! (and their submodules) after the commit, and committed code that uses them
+! threading and re.  This script used to un-register those three and
+! itertools, a Python file then (and their submodules), after the commit, and committed code that uses them
 ! then had no registered instance to bind: a fresh session's first Flask
 ! request rebuilt them, wrote hundreds of objects and was left needing a
 ! commit (#2938).  A test that needs a fresh build un-registers the module in
@@ -52,12 +52,12 @@ names := #('flask' 'werkzeug.test' 'werkzeug.wrappers' 'werkzeug.routing'
            'werkzeug.datastructures' 'werkzeug.http' 'werkzeug.local'
            'werkzeug.utils' 'werkzeug.wsgi' 'werkzeug.urls'
            'werkzeug.exceptions' 'jinja2' 'twilio'
-           "The closure imports these four, so a fresh deploy registers them
+           "The closure imports these three, so a fresh deploy registers them
            anyway, and so does ./install.sh.  They are named so a database
            this script un-registered them in (before #2938) gets them back
            without an install: the flask bind reaches them through its
            committed code, which does not register them."
-           'dataclasses' 'threading' 'itertools' 're'
+           'dataclasses' 'threading' 're'
            "A new app's FIRST REQUEST imports these at call time:
            test_client() imports flask.testing and click.testing (Grail's
            _grail_click.testing); flask.testing imports importlib.metadata,

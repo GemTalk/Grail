@@ -498,8 +498,10 @@ test.test_uuid
 #   pickletools 190t 1F/1E   secrets 11t 1E    range 29t 3F     buffer 95t 6F/4E
 #   numeric_tower 9t 1E      largefile 16t 2E  pprint 45t 6F    str 138t 20F/8E
 #   multibytecodec 36t 5F/1E
+#
+# c_locale_coercion was removed on 2026-12-31: out of scope, and all 8 of its
+# tests skip (docs/Grail_CPython_Scope.md).
 test.test_abstract_numbers
-test.test_c_locale_coercion
 test.test_colorsys
 test.test_errno
 test.test_fnmatch
@@ -1087,7 +1089,8 @@ test.test_codeccallbacks
 #                                  'value'
 #   pep646_syntax     1 doctest F  a SyntaxError the doctest does not expect:
 #                                  var-positional argument cannot have default
-#   math_property     2t, 2 skip   as CPython does without hypothesis installed
+#   math_property     2t, 2 skip   as CPython does without hypothesis installed;
+#                                  removed on 2026-12-31, out of scope
 #
 # A doctest module is one test, so its FAIL does not say how many examples
 # fail.  test_module was a CRASH in 2026-10 (#1233: repr() of the module's
@@ -1101,7 +1104,6 @@ test.test_module
 test.test_genexps
 test.test_metaclass
 test.test_pep646_syntax
-test.test_math_property
 
 # --- test_pyclbr (2026-12-19): one of the parser modules from the #1382
 # re-trial, which imported nothing because Grail had no pyclbr.  It is
@@ -1560,7 +1562,9 @@ test.test_docxmlrpc
 #   codecmaps_cn, _hk, _jp, _kr      9, 3, 15 and 9 tests, all skipped
 #       as test_codecmaps_tw: support.open_urlresource fetches each mapping
 #       file from www.pythontest.net, which needs ``urlfetch'', and that is
-#       not enabled
+#       not enabled.  Since 2026-12-31 CI downloads the tables first and all
+#       42 pass; run scripts/fetch_codecmaps.sh once for the same here,
+#       without it they still skip
 test.test_timeout
 test.test_socketserver
 test.test_urllib2net

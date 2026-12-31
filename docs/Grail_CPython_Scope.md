@@ -28,10 +28,10 @@ Where the in-scope tiers stand:
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
 | P1 | 90 | 0 | 0 | 90 |
-| P2 | 32 | 2 | 0 | 34 |
-| P3 | 54 | 2 | 1 | 57 |
+| P2 | 32 | 1 | 0 | 33 |
+| P3 | 54 | 2 | 0 | 56 |
 | P4 | 68 | 7 | 0 | 75 |
-| **In-scope** | **244** | **11** | **1** | **256** |
+| **In-scope** | **244** | **10** | **0** | **254** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -79,24 +79,24 @@ committed and nothing gates CI.
 
 | Bucket | Modules |
 |--------|--------:|
-| **In-scope — total** | **256** |
+| **In-scope — total** | **254** |
 | &nbsp;&nbsp;P1 — Core language & built-in types | 90 |
-| &nbsp;&nbsp;P2 — Core stdlib (data structures · numbers · algorithms · text) | 34 |
-| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 57 |
+| &nbsp;&nbsp;P2 — Core stdlib (data structures · numbers · algorithms · text) | 33 |
+| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 56 |
 | &nbsp;&nbsp;P4 — Web · async · net · security · advanced protocols | 75 |
-| **Out-of-scope — total** | **178** |
-| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 56 |
+| **Out-of-scope — total** | **180** |
+| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 57 |
 | &nbsp;&nbsp;GUI / terminal-UI / interactive REPL | 15 |
-| &nbsp;&nbsp;C runtime · interpreter internals · bytecode · CPython tooling | 80 |
+| &nbsp;&nbsp;C runtime · interpreter internals · bytecode · CPython tooling | 81 |
 | &nbsp;&nbsp;Refcount/GC timing · weakref · real & free-threading | 9 |
 | &nbsp;&nbsp;Hardware / OS-platform specific | 18 |
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 256 in-scope modules, **255 are wired into the harness** (P1 90 · P2 34 · P3 56 · P4 75) and **244 of those score OK**.
+Of the 254 in-scope modules, **254 are wired into the harness** (P1 90 · P2 33 · P3 56 · P4 75) and **244 of those score OK**.
 <!-- /wired-tally -->
 
-It was 19 wired when this document was written. **66** modules are genuinely
+It was 19 wired when this document was written. **65** modules are genuinely
 arguable — see [Judgment calls](#judgment-calls).
 
 ### How many TESTS, not modules
@@ -142,11 +142,11 @@ keeps it current:
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
 | P1 | 90 | 4753 | 502 | 4251 | 11% |
-| P2 | 58 | 6282 | 730 | 5550 | 12% |
+| P2 | 57 | 6280 | 728 | 5550 | 12% |
 | P3 | 56 | 10179 | 1395 | 8783 | 14% |
 | P4 | 92 | 10013 | 1259 | 8747 | 13% |
-| other | 24 | 1211 | 286 | 925 | 24% |
-| **all** | **320** | **32438** | **4172** | **28256** | **13%** |
+| other | 23 | 1203 | 278 | 925 | 23% |
+| **all** | **318** | **32428** | **4162** | **28256** | **13%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 41 of 57 · `test_sys` 69 of 103 · `test_stat` 14 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 160 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
 <!-- /test-tally -->
@@ -174,11 +174,12 @@ Two ways of counting, and the difference is the point:
   error rather than asserting it.
 
 **Read 39,760 as CPython's denominator, not as Grail's ceiling.** Some of it
-tests a *second implementation* of the same thing: `test_datetime` runs its whole
-suite twice, pure-Python and C accelerator, for 3,608 of the total, and
-`test_xpickle`'s 3,016 cross-version pickle round-trips need other CPython builds
-installed. A burn-down against this number asymptotes below 100%, and that is a
-property of the target rather than of the progress.
+tests a *second implementation* of the same thing: `test_datetime` runs its
+whole suite twice, pure-Python and C accelerator, for 3,608 of the total. It
+also counts `test_xpickle`'s 3,016 cross-version pickle round-trips, which need
+other CPython builds installed; that module left the scope on 2026-12-31. A
+burn-down against this number asymptotes below 100%, and that is a property of
+the target rather than of the progress.
 
 ---
 
@@ -281,7 +282,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_with` | with statement / context managers (language). |
 | ✅ | `test_yield_from` | yield from (language). |
 
-### P2 — Core stdlib (data structures · numbers · algorithms · text)  ·  34 modules
+### P2 — Core stdlib (data structures · numbers · algorithms · text)  ·  33 modules
 
 Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest payoff after the language core; several already pass.
 
@@ -307,7 +308,6 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_itertools` | itertools — core (in harness). |
 | ✅ | `test_keyword` | keyword module — language keyword set. |
 | ✅ | `test_math` | math — core (in harness). |
-| ❗ | `test_math_property` | math invariants — pure. |
 | ✅ | `test_numeric_tower` | Numeric coercion tower (language/numbers). |
 | ✅ | `test_operator` | operator — core (in harness). |
 | ✅ | `test_ordered_dict` | OrderedDict. |
@@ -322,7 +322,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
 
-### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  57 modules
+### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  56 modules
 
 Larger pure-Python stdlib. Mostly implementable; a few need modest runtime support (in-memory io, UCD/tz data tables, light introspection).
 
@@ -383,7 +383,6 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_unicodedata` | unicodedata — large UCD tables (C-backed). *(edge — see below)* |
 | ✅ | `test_univnewlines` | Universal newline handling (text io). |
 | ✅ | `test_warnings` | warnings — pure-Python warning framework. |
-|  | `test_xpickle` | Cross-Python-version pickle compatibility. *(edge — see below)* |
 | ✅ | `test_zoneinfo` | zoneinfo — IANA tz database (needs the tz data files). |
 
 ### P4 — Web · async · net · security · advanced protocols  ·  75 modules
@@ -472,7 +471,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 
 ## Out-of-scope
 
-### OS — process control, syscalls, real filesystem  ·  56 modules
+### OS — process control, syscalls, real filesystem  ·  57 modules
 
 Grail runs inside the GemStone object server; there is no child-process model or general POSIX filesystem to test against.
 
@@ -533,6 +532,7 @@ Grail runs inside the GemStone object server; there is no child-process model or
 | `test_wait3` | wait3() syscall. |
 | `test_wait4` | wait4() syscall. |
 | `test_webbrowser` | webbrowser — launches an external browser. |
+| `test_xpickle` | Starts other CPython versions and exchanges pickles with them; needs those builds installed. CPython's own run skips it unless asked. |
 | `test_zipfile64` | ZIP64 large-file archives. |
 
 ### GUI / terminal-UI / interactive REPL  ·  15 modules
@@ -557,7 +557,7 @@ No display, terminal, or interactive line editor in a server session.
 | `test_ttk_textonly` | Tk ttk (text-only subset). |
 | `test_turtle` | turtle graphics GUI. |
 
-### C runtime · interpreter internals · bytecode · CPython tooling  ·  80 modules
+### C runtime · interpreter internals · bytecode · CPython tooling  ·  81 modules
 
 These assert CPython's own C internals — bytecode, the compiler pipeline, the C-API, debuggers/profilers. Grail is a different implementation, so they are not applicable (the pattern already used in cpython_suite_skips.txt).
 
@@ -605,6 +605,7 @@ These assert CPython's own C internals — bytecode, the compiler pipeline, the 
 | `test_lltrace` | Low-level interpreter tracing. |
 | `test_lzma` | lzma — C compression codec. *(edge — see below)* |
 | `test_marshal` | marshal — bytecode/object serialization (impl format). |
+| `test_math_property` | Property tests written for the third-party `hypothesis` package. Without it both tests skip, under CPython too. |
 | `test_memoryview` | memoryview — buffer protocol (C memory). *(edge — see below)* |
 | `test_monitoring` | sys.monitoring (C hooks). |
 | `test_opcache` | Adaptive opcode cache (C). |
@@ -761,7 +762,6 @@ re-tier. Grouped by the call to make:
 | `test_time` | P3 | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. |
 | `test_traceback` | P3 | traceback — needs frame/tb introspection. |
 | `test_unicodedata` | P3 | unicodedata — large UCD tables (C-backed). |
-| `test_xpickle` | P3 | Cross-Python-version pickle compatibility. |
 | `test___all__` | P4 | Meta-test asserting every stdlib module's __all__; depends on importing the whole library — low-priority hygiene check. |
 | `test_array` | P4 | array.array typed buffers — C-backed in CPython; Grail's `array.py` is a port of `arraymodule.c` over a bytearray. |
 | `test_asyncio` | P4 | asyncio (vendored) — coroutine/task machinery is in-scope; the selector event loop needs a GemStone I/O bridge. |
@@ -804,7 +804,7 @@ re-tier. Grouped by the call to make:
 | `test_zipimport` | P4 | zipimport — importing modules from ZIPs. |
 | `test_zipimport_support` | P4 | zipimport traceback/source support. |
 
-*66 flagged.*
+*65 flagged.*
 
 ---
 
@@ -848,11 +848,9 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**12 of the 320 rows on the committed board are not OK.**
+**10 of the 318 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
-- `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 - `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
 - `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 457 skipped
 - `test.test_codecmaps_cn` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped

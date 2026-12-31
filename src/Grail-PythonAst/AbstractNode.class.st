@@ -258,10 +258,11 @@ AbstractNode >> ___addCompTargetLeafNames___: aTarget into: aCollection [
 
 	aTarget isNil ifTrue: [^ self].
 	(aTarget isKindOf: NameAst) ifTrue: [
-		"``___unused___'' is Grail's spelling of the ``_'' wildcard.  It is an
-		internal name, not one Python code can read back, so it must not appear
-		in a locals() dict."
-		aTarget id asSymbol == #'___unused___' ifTrue: [^ self].
+		"A ``_'' target is here too, under the parser's spelling
+		``___unused___''.  It used to be left out, because a locals() dict
+		keyed it by that spelling; the snapshots key it ``_'' now (#3087), and
+		leaving it out made ``[locals() for _ in s]'' answer no ``_'' and
+		``[eval('_') for _ in s]'' raise NameError."
 		(aCollection includes: aTarget id asSymbol) ifFalse: [
 			aCollection add: aTarget id asSymbol].
 		^ self].
@@ -4262,7 +4263,7 @@ AbstractNode >> ___printCompTargetLocalsOn___: aStream names: compNames [
 	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___buildLocals___: { '.
 	compNames do: [:each |
 		aStream
-			nextPutAll: '{ '''; nextPutAll: each asString;
+			nextPutAll: '{ '''; nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. '; nextPutAll: each asString;
 			nextPutAll: ' }. '].
 	aStream nextPutAll: '})'

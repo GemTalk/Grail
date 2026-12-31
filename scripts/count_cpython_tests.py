@@ -600,10 +600,9 @@ def print_exact(rows):
     print('READ THE DENOMINATOR AS CPYTHON\'S, NOT AS GRAIL\'S CEILING.  Some of')
     print('these tests exist to check a SECOND implementation of the same thing:')
     print('test_datetime runs its whole suite twice (pure-Python and the C')
-    print('accelerator) for 3608 of the total, and test_xpickle\'s 3016 cross-')
-    print('version pickle round-trips need other CPython builds installed.  A')
-    print('burn-down against this number will therefore asymptote below 100%,')
-    print('and that is a property of the target rather than of the progress.')
+    print('accelerator) for 3608 of the total.  A burn-down against this number')
+    print('will therefore asymptote below 100%, and that is a property of the')
+    print('target rather than of the progress.')
 
 
 def main():

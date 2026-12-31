@@ -7,6 +7,11 @@
 # Plus, further down, CPython implementation-detail tests that no
 # non-refcounted / non-CPython VM can satisfy.  A test Grail merely FAILS
 # does NOT belong here: that is the board doing its job.
+#
+# One group is an exception, decided on 2026-12-31: tests of a feature that
+# waits for a GemStone kernel change already requested, where Grail can do
+# nothing until it ships.  Each names the issue that tracks the request, and
+# comes off this list when the kernel has the feature.
 # json's pure-Python decoder makes regex calls at each level.  The
 # RecursionError is raised and caught, but if the stack runs out inside such a
 # call the session is left unusable: later tests fail with error 6011 (#3645).
@@ -160,6 +165,18 @@ test.test_bytes|ByteArrayTest.test_search_methods_reentrancy_raises_buffererror|
 # themselves, because functools has no C partial in Grail.
 test.test_functools|TestPartialPy.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
+
+# --- test_itertools: tuple reuse (@support.impl_detail) ----------------------
+# CPython's itertools and zip hand out the SAME tuple again when nobody else
+# holds the last one, which its reference counts tell it, and these tests check
+# the reuse by id().  CPython marks them as its own detail.  Grail has no
+# reference counts and builds a new tuple each time, so the ids differ.
+test.test_itertools|TestBasicOps.test_combinations_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_combinations_with_replacement_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_permutations_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_zip_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_zip_longest_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
+test.test_itertools|TestBasicOps.test_product_tuple_reuse|CPython detail (support.impl_detail): a result tuple nobody else holds is reused, found by its reference count; Grail has none and builds a new one
 
 # --- test_iter ---------------------------------------------------------------
 # test_reduce_mutating_builtins_iter reproduces a CPython C-level crash
@@ -628,6 +645,16 @@ test.test_inspect|TestSignatureObject.test_signature_on_builtin_class|reads CPyt
 test.test_inspect|TestSignatureDefinitions.test_faulthandler_module_has_signatures|imports faulthandler, which Grail does not have: out of scope (C, signals)
 test.test_inspect|TestSignatureDefinitions.test_symtable_module_has_signatures|imports symtable, which Grail does not have: out of scope (compiler symbol tables)
 test.test_inspect|TestSignatureDefinitions.test_tracemalloc_module_has_signatures|imports tracemalloc, which Grail does not have: out of scope (C allocator instrumentation)
-# test_socket: a refcount, which Grail does not keep.  The rest of the
-# module's failures are the board's (Unix-domain sockets, #3363).
+# test_socket: a refcount, which Grail does not keep.
 test.test_socket|UnbufferedFileObjectClassTestCase.testMakefileCloseSocketDestroy|asserts that closing the makefile() drops sys.getrefcount(sock) by exactly one -- a refcount, which Grail's GC does not keep (its sys.getrefcount answers 1 always, so the drop reads 0).  The release it measures does happen: testMakefileClose, which passes, finds the socket usable after sock.close() until the file closes, and recv() raising OSError after
+# test_socket, Linux only: AF_UNIX sockets in the abstract namespace.  A
+# GemStone socket has no Unix-domain kind, so these wait for the kernel
+# (#3363); delete these six lines when it has one.
+test.test_socket|TestLinuxAbstractNamespace.testAutobind|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testBytearrayName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testLinuxAbstractNamespace|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testMaxName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testNameOverflow|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+test.test_socket|TestLinuxAbstractNamespace.testStrName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
+# test_import: a test that edits the constants of a code object.
+test.test_import|PycRewritingTests.test_foreign_code|reads a compiled module's marshalled code object from its .pyc, puts another function's code object among its constants with code.replace(co_consts=...), and writes it back.  Grail keeps no bytecode and compiles a module to GemStone methods, so there is no constants table to edit

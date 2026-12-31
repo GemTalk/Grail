@@ -59,6 +59,14 @@ FirstExceptionTracebackTestCase >> testAnImplicitFirstExceptionReportsItsCaller 
 ]
 
 { #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testASpentIteratorsFirstExceptionReportsItsCaller [
+	"``next()'' on a spent built-in iterator, as the session's first exception."
+
+	self assertCheckPasses: 'a_spent_iterators_first_exception_reports_its_caller'.
+
+]
+
+{ #category : 'Grail-Tests' }
 FirstExceptionTracebackTestCase >> testNeitherKindOfRaiseIsPrivileged [
 	"Stated as a relation rather than two absolutes: CPython gives an implicit
 	and an explicit raise the same traceback depth, and the whole bug was that

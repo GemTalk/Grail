@@ -100,7 +100,7 @@ zip_iterator >> __next__ [
 	source is never pulled a second time."
 
 	| items |
-	sources @env0:isEmpty ifTrue: [StopIteration ___signal___: nil].
+	sources @env0:isEmpty ifTrue: [StopIteration @env0:___signalEnd___].
 	items := Array @env0:new: sources @env0:size.
 	1 @env0:to: sources @env0:size do: [:i |
 		strict @env0:== true

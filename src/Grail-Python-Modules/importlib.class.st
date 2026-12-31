@@ -2784,10 +2784,14 @@ importlib class >> ___carriesSlots___: b [
 	| decl |
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	decl := [b @env1:___pyAttrLoad___: #'__slots__']
-		on: AbstractException do: [:ex | ex return: nil].
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: nil].
 	decl == nil ifTrue: [^ false].
 	^ [(decl @env1:__len__) > 0]
-		on: AbstractException do: [:ex | ex return: false]
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: false]
 
 ]
 
@@ -4143,9 +4147,22 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	is.
 
 	The removals are the build's, not a program's edit: they go to the module
-	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:)."
+	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:).
 
-	| prev staticBound defs persistent transient stored candidates drop |
+	A global the drop takes out goes from BOTH of a module's homes: its dynamic
+	instVars, and its own dictionary entries, which module >>
+	___globalAt___:otherwise: reads when the first has nothing.  Until #3693 a
+	star import bound each name in both, so in a database built before then
+	``socket'' held ``AF_UNIX'' from ``from _socket import *'' twice over.  The
+	drop took out the instVar, the entry answered every read after it, in every
+	later session, and the body saw it too, which is how
+	``IntEnum._convert_'' made it a member again (#3192).  A name with only an
+	entry left -- its instVar removed some other way -- is dropped by the same
+	rule, when the record names it.  An entry no record names stays: the import
+	system writes that home too (a package's submodules, importlib's
+	``_ModuleSpec''), and it is not this build's to remove."
+
+	| prev staticBound defs persistent transient stored candidates entryOnly drop |
 	prev := self ___canonicalBodyNames___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
 	(prev isNil and: [(self ___grailSharedSource___: pathString) not]) ifTrue: [^ #()].
 	staticBound := self ___bodyBoundNamesOf___: moduleAst functions: #().
@@ -4162,6 +4179,15 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	1 to: stored size by: 2 do: [:i | candidates at: (stored at: i) asSymbol put: (stored at: i + 1)].
 	staleDefs do: [:each |
 		(candidates includesKey: (each at: 4)) ifFalse: [candidates at: (each at: 4) put: nil]].
+	"An entry the record names whose instVar is gone (#3192).  Never one no
+	record names, which the import system may have written."
+	entryOnly := IdentitySet new.
+	prev isNil ifFalse: [
+		aModule keysAndValuesDo: [:k :v | | n |
+			n := k asSymbol.
+			((prev includes: n) and: [(candidates includesKey: n) not]) ifTrue: [
+				entryOnly add: n.
+				candidates at: n put: v]]].
 	drop := IdentitySet new.
 	candidates keysAndValuesDo: [:n :v |
 		((self ___isLeftoverGlobalName___: n value: v in: aModuleName)
@@ -4177,7 +4203,9 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	as a NoneType marker, never as nil, which is the primitive's absent marker."
 	module ___withPersistentGlobalStores___: [
 		drop do: [:n |
-			(candidates at: n) == nil ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil]]].
+			((candidates at: n) == nil or: [entryOnly includes: n])
+				ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil].
+			aModule removeKey: n ifAbsent: []]].
 	staleDefs do: [:each | | side pmd |
 		(drop includes: (each at: 4)) ifTrue: [
 			side := each at: 1.
@@ -7299,12 +7327,17 @@ importlib class >> ___hasBuiltinStorage___: b [
 	    its instances were no BytesIO: BytesIO's read sent ___startOver to
 	    an object without it, and ``CMockUnseekableIO(b'x')'' refused its
 	    argument (test_io's CMockFileIO, CMockUnseekableIO and
-	    CMockCharPseudoDevFileIO)."
+	    CMockCharPseudoDevFileIO).
+
+	  * complex -- its real and imaginary parts, written by its own __new__.
+	    It sits directly under Object as well, so ``class C(Mixin, complex)''
+	    was rooted at the mixin and was no complex: C(1j) was refused with
+	    ``C() takes no arguments'' (#3671)."
 
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	(b inheritsFrom: Collection) ifTrue: [^ true].
 	(b inheritsFrom: Number) ifTrue: [^ true].
-	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO') anySatisfy: [:rootName | | root |
+	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO' #'complex') anySatisfy: [:rootName | | root |
 		root := Python at: rootName otherwise: nil.
 		root ~~ nil and: [(b == root) or: [b inheritsFrom: root]]]
 
@@ -11139,6 +11172,20 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isBuiltinRooted___: b [
+	"Is b a built-in class, or a Python class that descends from one other than
+	object?  In CPython such a class has a C type's instance layout, so it is
+	the solid base beside any class that descends from object alone."
+
+	| w |
+	(b isKindOf: Behavior) ifFalse: [^ false].
+	w := b.
+	[w ~~ nil and: [w @env1:___grailIsPythonClass___]] whileTrue: [w := w superclass].
+	^ w ~~ nil and: [w ~~ Object and: [w ~~ PythonInstance]]
+
+]
+
 { #category : 'Grail-Class Construction' }
 importlib class >> ___isCallableMetaclass___: aMetaclass [
 	"Is aMetaclass, a class statement's ``metaclass='', one CPython's
@@ -11319,6 +11366,8 @@ importlib class >> ___isHiddenBase___: k of: aClass [
 	three are siblings under object, so type(coro).__mro__ is (coroutine,
 	object), and the base is no part of any of their Python ancestries."
 	k == (Python @env0:at: #PyGeneratorBase otherwise: nil) ifTrue: [^ true].
+	"And itertools_iterator, the machinery itertools' types share."
+	k == (Python @env0:at: #'itertools_iterator' otherwise: nil) ifTrue: [^ true].
 	"And PyStructSequence, the machinery struct_time, stat_result and
 	version_info share: each of CPython's derives from tuple directly."
 	k == (Python @env0:at: #PyStructSequence otherwise: nil) ifTrue: [^ true].
@@ -16806,7 +16855,7 @@ importlib class >> ___selectStorageBase___: rawBases [
 	An EMPTY resolution means every base removed itself; that is
 	``class C:'' , which is rooted at PythonInstance."
 
-	| bases layoutBase foreign |
+	| bases layoutBase foreign candidates |
 	bases := self ___resolveMroEntries___: rawBases.
 	"``object'' NAMED AS A BASE is the same root as no base at all.  A class
 	statement maps ``class R(object):'' to PythonInstance, but
@@ -16867,6 +16916,15 @@ importlib class >> ___selectStorageBase___: rawBases [
 	___exceptionLayoutBase___:."
 	layoutBase := self ___exceptionLayoutBase___: bases.
 	layoutBase == nil ifFalse: [^ layoutBase].
+	"ANY OTHER BUILT-IN base is solid too, however few classes it is deep: a
+	partial, a property, a zip, a weakref.ref, a type.  ``class P(Mixin,
+	property)'' tied on depth, was rooted at the mixin, and refused its
+	arguments (``P() takes no arguments''), as did ``class Meta(Mixin, type)''.
+	Not in an enum, for the reason above."
+	candidates := bases.
+	(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [
+		candidates := bases select: [:b | self ___isBuiltinRooted___: b].
+		candidates isEmpty ifTrue: [candidates := bases]].
 	"No built-in storage base.  Prefer the base with the DEEPEST
 	superclass chain: the ``class DateField(DateTimeCheckMixin, Field)''
 	idiom (and Django's exception / descriptor hierarchies) puts a
@@ -16881,9 +16939,9 @@ importlib class >> ___selectStorageBase___: rawBases [
 	runs first: a base that really does carry storage must never be
 	decided by chain length.  See ___hasBuiltinStorage___:."
 	^ [ | best bestDepth |
-	best := bases first.
+	best := candidates first.
 	bestDepth := -1.
-	bases do: [:b |
+	candidates do: [:b |
 		| d w |
 		(b isKindOf: Behavior) ifTrue: [
 			d := 0.
