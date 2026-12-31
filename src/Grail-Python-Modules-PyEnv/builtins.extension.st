@@ -3532,6 +3532,28 @@ builtins >> ___asIterator___: anIterator [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___associationsInBindingOrder___: aScope [
+	"The associations of an exec's scope: first the names its source binds, in
+	the order it binds them (ModuleAst >> ensureModuleScope:), then the others."
+
+	| all order seen |
+	order := aScope @env0:dynamicInstVarAt: #'___grailBindingOrder___'.
+	all := OrderedCollection @env0:new.
+	order @env0:== nil ifTrue: [
+		aScope @env0:associationsDo: [:assoc | all @env0:add: assoc].
+		^ all].
+	seen := IdentitySet @env0:new.
+	order @env0:do: [:key |
+		(aScope @env0:associationAt: key otherwise: nil) @env0:ifNotNil: [:assoc |
+			seen @env0:add: assoc.
+			all @env0:add: assoc]].
+	aScope @env0:associationsDo: [:assoc |
+		(seen @env0:includes: assoc) ifFalse: [all @env0:add: assoc]].
+	^ all
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___astCompileSourceOf___: anObject mode: aMode [
 	"(text, lineMapOrNone) for compiling an ast tree, from the ast module's
 	_grail_source_for -- or nil when anObject is not a tree."
@@ -8140,7 +8162,9 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 	"A name that reached targetDict DURING the exec and was deleted since is a
 	``del'' too, though it was not seeded: ___reflectDeletionsOf___:into:."
 	self ___reflectDeletionsOf___: aScope into: targetDict.
-	aScope @env0:keysAndValuesDo: [:key :value |
+	(self ___associationsInBindingOrder___: aScope) @env0:do: [:assoc | | key value |
+		key := assoc @env0:key.
+		value := assoc @env0:value.
 		"ensureModuleScope: parks a handle on the scope inside itself, so that
 		codegen can name a global-declared slot explicitly where a bare
 		identifier would be captured by an enclosing block temp.  It is
