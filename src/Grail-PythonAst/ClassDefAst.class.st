@@ -5001,10 +5001,17 @@ ClassDefAst >> ___irDoitClassFrameCallReason___ [
 	the call is the text's (CallAst >> ___irCallShape___ refuses it there), so
 	the helper's build refused it after eligibility had admitted the class,
 	and the doit went to the text as a build that raised.  A def of the body
-	is a method, built on its own."
+	is a method, built on its own.
 
-	| found |
+	The parser's mention set for the class scope (``reads'', which takes in
+	every scope nested in it) answers first, so a class that names none of
+	them costs no walk."
+
+	| found reads |
 	body isNil ifTrue: [^ nil].
+	reads := body reads ifNil: [#()].
+	(#('globals' 'locals' 'vars' 'dir' 'eval' 'exec') anySatisfy: [:k |
+		(reads includes: k) or: [reads includes: k asSymbol]]) ifFalse: [^ nil].
 	found := nil.
 	body ___descendantsDo___: [:n |
 		(found isNil
