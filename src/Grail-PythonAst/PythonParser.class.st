@@ -13338,11 +13338,16 @@ PythonParser >> popScope [
 	sets so an inner ``x = expr'' doesn't declare a fresh Smalltalk
 	temp.  parseGlobal additionally registered each name in the module
 	scope (variableStack first), so NameAst codegen resolves it through
-	the module instance's dynamicInstVarAt: storage instead."
-	globals do: [:n |
-		vars remove: n ifAbsent: [].
-		writes remove: n ifAbsent: [].
-	].
+	the module instance's dynamicInstVarAt: storage instead.
+
+	NOT IN THE MODULE SCOPE ITSELF, the last one popped: its names are globals
+	with or without the declaration, and an exec()'s scope gets a slot for each
+	name left here (ModuleAst >> ensureModuleScope:).  Without one, ``global h''
+	and then ``def h(): ...'' did not compile (#3793)."
+	variableStack isEmpty ifFalse: [
+		globals do: [:n |
+			vars remove: n ifAbsent: [].
+			writes remove: n ifAbsent: []]].
 	"The globals set itself is returned so scope builders can record it
 	on the BlockAst (globalNames) -- codegen needs per-scope global
 	declarations to route reads/stores of those names to the module
