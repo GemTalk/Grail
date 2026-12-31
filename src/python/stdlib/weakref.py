@@ -376,11 +376,11 @@ ProxyTypes = (ProxyType, CallableProxyType)
 # --- Containers ------------------------------------------------------------
 
 class WeakSet:
-    __session_local__ = ('data', '_remove')      # GRAIL: see the top
+    __session_local__ = ('data', '_dead')      # GRAIL: see the top
 
     def __init__(self, data=None):
         self.data = set()
-        self._remove = _removals(self)
+        self._dead = _removals(self)
         if data is not None:
             self.update(data)
 
@@ -390,14 +390,14 @@ class WeakSet:
         if name == 'data':
             self.data = set()
             return self.data
-        if name == '_remove':
-            self._remove = _removals(self)
-            return self._remove
+        if name == '_dead':
+            self._dead = _removals(self)
+            return self._dead
         raise AttributeError(f"{type(self).__name__!r} object has no "
                              f"attribute {name!r}", name=name, obj=self)
 
     def _commit_removals(self):
-        dead = self._remove.take()
+        dead = self._dead.take()
         if dead is None:
             dead = [wr for wr in self.data if wr() is None]
         for wr in dead:
@@ -412,7 +412,7 @@ class WeakSet:
                 yield item
 
     def __len__(self):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return len(self.data)
 
@@ -427,9 +427,9 @@ class WeakSet:
         return self.__class__, (list(self),), self.__getstate__()
 
     def add(self, item):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
-        self.data.add(ref(item, self._remove))
+        self.data.add(ref(item, self._dead))
 
     def clear(self):
         self.data.clear()
@@ -487,31 +487,31 @@ class WeakSet:
         return self
 
     def issubset(self, other):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return self.data.issubset(ref(item) for item in other)
     __le__ = issubset
 
     def __lt__(self, other):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return self.data < set(map(ref, other))
 
     def issuperset(self, other):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return self.data.issuperset(ref(item) for item in other)
     __ge__ = issuperset
 
     def __gt__(self, other):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return self.data > set(map(ref, other))
 
     def __eq__(self, other):
         if not isinstance(other, self.__class__):
             return NotImplemented
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return self.data == set(map(ref, other))
 
@@ -527,7 +527,7 @@ class WeakSet:
         if self is other:
             self.data.clear()
         else:
-            self.data.symmetric_difference_update(ref(item, self._remove) for item in other)
+            self.data.symmetric_difference_update(ref(item, self._dead) for item in other)
         return self
 
     def union(self, other):
@@ -538,7 +538,7 @@ class WeakSet:
         return len(self.intersection(other)) == 0
 
     def __repr__(self):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return repr(self.data)
 
@@ -557,10 +557,10 @@ class WeakValueDictionary:
     # objects are unwrapped on the way out, and we always wrap on the
     # way in).
 
-    __session_local__ = ('data', '_remove')      # GRAIL: see the top
+    __session_local__ = ('data', '_dead')      # GRAIL: see the top
 
     def __init__(self, other=(), /, **kw):
-        self._remove = _removals(self)
+        self._dead = _removals(self)
         self.data = {}
         self.update(other, **kw)
 
@@ -570,14 +570,14 @@ class WeakValueDictionary:
         if name == 'data':
             self.data = {}
             return self.data
-        if name == '_remove':
-            self._remove = _removals(self)
-            return self._remove
+        if name == '_dead':
+            self._dead = _removals(self)
+            return self._dead
         raise AttributeError(f"{type(self).__name__!r} object has no "
                              f"attribute {name!r}", name=name, obj=self)
 
     def _commit_removals(self):
-        dead = self._remove.take()
+        dead = self._dead.take()
         if dead is None:
             dead = [wr for wr in self.data.values() if wr() is None]
         for wr in dead:
@@ -594,7 +594,7 @@ class WeakValueDictionary:
         del self.data[key]
 
     def __len__(self):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return len(self.data)
 
@@ -609,9 +609,9 @@ class WeakValueDictionary:
         return "<%s at %#x>" % (self.__class__.__name__, id(self))
 
     def __setitem__(self, key, value):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
-        self.data[key] = _keyed_ref(value, self._remove, key)
+        self.data[key] = _keyed_ref(value, self._dead, key)
 
     def copy(self):
         new = WeakValueDictionary()
@@ -697,29 +697,29 @@ class WeakValueDictionary:
             return o
 
     def setdefault(self, key, default=None):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         try:
             o = self.data[key]()
         except KeyError:
             o = None
         if o is None:
-            self.data[key] = _keyed_ref(default, self._remove, key)
+            self.data[key] = _keyed_ref(default, self._dead, key)
             return default
         else:
             return o
 
     def update(self, other=None, /, **kwargs):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         d = self.data
         if other is not None:
             if not hasattr(other, "items"):
                 other = dict(other)
             for key, o in other.items():
-                d[key] = _keyed_ref(o, self._remove, key)
+                d[key] = _keyed_ref(o, self._dead, key)
         for key, o in kwargs.items():
-            d[key] = _keyed_ref(o, self._remove, key)
+            d[key] = _keyed_ref(o, self._dead, key)
 
     def valuerefs(self):
         """Return a list of weak references to the values.
@@ -809,11 +809,11 @@ class WeakKeyDictionary:
     accesses.
     """
 
-    __session_local__ = ('data', '_remove')      # GRAIL: see the top
+    __session_local__ = ('data', '_dead')      # GRAIL: see the top
 
     def __init__(self, dict=None):
         self.data = {}
-        self._remove = _removals(self)
+        self._dead = _removals(self)
         if dict is not None:
             self.update(dict)
 
@@ -823,14 +823,14 @@ class WeakKeyDictionary:
         if name == 'data':
             self.data = {}
             return self.data
-        if name == '_remove':
-            self._remove = _removals(self)
-            return self._remove
+        if name == '_dead':
+            self._dead = _removals(self)
+            return self._dead
         raise AttributeError(f"{type(self).__name__!r} object has no "
                              f"attribute {name!r}", name=name, obj=self)
 
     def _commit_removals(self):
-        dead = self._remove.take()
+        dead = self._dead.take()
         if dead is None:
             dead = [wr for wr in self.data if wr() is None]
         for wr in dead:
@@ -843,7 +843,7 @@ class WeakKeyDictionary:
         return self.data[ref(key)]
 
     def __len__(self):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         return len(self.data)
 
@@ -851,9 +851,9 @@ class WeakKeyDictionary:
         return "<%s at %#x>" % (self.__class__.__name__, id(self))
 
     def __setitem__(self, key, value):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
-        self.data[ref(key, self._remove)] = value
+        self.data[ref(key, self._dead)] = value
 
     def copy(self):
         new = WeakKeyDictionary()
@@ -926,19 +926,19 @@ class WeakKeyDictionary:
         return self.data.pop(ref(key), *args)
 
     def setdefault(self, key, default=None):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
-        return self.data.setdefault(ref(key, self._remove),default)
+        return self.data.setdefault(ref(key, self._dead),default)
 
     def update(self, dict=None, /, **kwargs):
-        if self._remove.due:
+        if self._dead.due:
             self._commit_removals()
         d = self.data
         if dict is not None:
             if not hasattr(dict, "items"):
                 dict = type({})(dict)
             for key, value in dict.items():
-                d[ref(key, self._remove)] = value
+                d[ref(key, self._dead)] = value
         if len(kwargs):
             self.update(kwargs)
 
