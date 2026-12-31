@@ -14282,8 +14282,10 @@ Object >> ___grailIteratesItsOwnWay___ [
 	"Whether a Python class has given this sequence an __iter__ of its own.  Then
 	unpacking it has to iterate, as CPython's unpack_iterable takes every list
 	or tuple that is not exactly one by its iterator: platform's uname_result
-	is a tuple of five that iterates six values.  An exact list or tuple is
-	answered first, as it is what nearly every unpacking unpacks."
+	is a tuple of five that iterates six values.  So too when it gave one a
+	__getitem__: the values are read by index otherwise, and CPython's iterator
+	does not call it.  An exact list or tuple is answered first, as it is what
+	nearly every unpacking unpacks."
 
 	| sequenceClass owner |
 
@@ -14292,6 +14294,8 @@ Object >> ___grailIteratesItsOwnWay___ [
 		@env0:or: [sequenceClass == tuple @env0:or: [sequenceClass == Array]])
 			@env0:ifTrue: [^ false].
 	owner := sequenceClass @env0:whichClassIncludesSelector: #'__iter__' environmentId: 1.
+	(owner ~~ nil @env0:and: [owner ___grailIsPythonClass___]) @env0:ifTrue: [^ true].
+	owner := sequenceClass @env0:whichClassIncludesSelector: #'__getitem__:' environmentId: 1.
 	^ owner ~~ nil @env0:and: [owner ___grailIsPythonClass___]
 
 ]
