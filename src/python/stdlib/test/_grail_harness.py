@@ -65,6 +65,17 @@ _module_setup_error = ['']
 # here are skipped likewise, where they used to run without their fixture and
 # error on what it would have made (test_largefile, test_robotparser).
 _module_skipped = [False]
+_module_skip_reason = ['']
+
+# Why the test run_one ran last was skipped: one line for each entry of the
+# skipped count it answered, which the runner prints as GRAIL_SKIP lines and
+# scripts/cpython_skip_reasons.py counts.  A skip nobody can explain looks the
+# same on the board as one that is right.
+_skip_reasons = []
+
+
+def skip_reasons():
+    return list(_skip_reasons)
 
 
 def setup_module(mod):
@@ -74,13 +85,15 @@ def setup_module(mod):
     # naming objects the fixture was supposed to have created.
     _module_setup_error[0] = ''
     _module_skipped[0] = False
+    _module_skip_reason[0] = ''
     fixture = getattr(mod, 'setUpModule', None)
     if fixture is None:
         return ''
     try:
         fixture()
-    except unittest.SkipTest:
+    except unittest.SkipTest as e:
         _module_skipped[0] = True
+        _module_skip_reason[0] = _first_line(e)
     except Exception as e:
         _module_setup_error[0] = type(e).__name__ + ': ' + str(e)
     return _module_setup_error[0]
@@ -153,7 +166,9 @@ def run_one(tc):
     # where detail is a one-line summary of the first failure/error --
     # the shell-side scoreboard buckets these to find shared root
     # causes across a module's tail.
+    _skip_reasons[:] = []
     if _module_skipped[0]:
+        _skip_reasons.append(_module_skip_reason[0])
         return (0, 0, 1, '')
     result = unittest.TestResult()
     # Fire class fixtures around the single test.  The per-test bisection
@@ -173,11 +188,12 @@ def run_one(tc):
         try:
             setup()
             did_setup = True
-        except unittest.SkipTest:
+        except unittest.SkipTest as e:
             # Skipped, not failed: see _module_skipped.  tearDownClass is not
             # run, as CPython does not run it after a setUpClass that raised;
             # the class cleanups are, as below.
             _drain_class_cleanups(cls)
+            _skip_reasons.append(_first_line(e))
             return (0, 0, 1, '')
         except Exception as e:
             # Keep the message.  Swallowing it outright is the resilient
@@ -256,4 +272,6 @@ def run_one(tc):
     # new failures in test_pydoc with the same tests failing.
     nerr = 1 if result.errors else 0
     nfail = 1 if result.failures and not result.errors else 0
+    for _test, reason in result.skipped:
+        _skip_reasons.append(_first_line(reason))
     return (nfail, nerr, len(result.skipped), detail)
