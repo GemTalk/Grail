@@ -996,6 +996,32 @@ class _tuplegetter:
                 + repr(self.__doc__) + ')')
 
 
+class _NtFieldOrTupleMethod:
+    # GRAIL: nothing here uses this class.  An earlier Grail put two instances
+    # of it on every namedtuple class, as ``index`` and ``count``, and a
+    # database keeps those classes with whatever is stored against them.  A
+    # deployed module may not stop defining a class that has stored instances,
+    # so without it no install over such a database could rebuild collections.
+    # It answers for those classes as it always has: the field of that name,
+    # or tuple's method.
+
+    def __init__(self, name):
+        self._name = name
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        fields = type(obj)._fields
+        if self._name in fields:
+            return tuple.__getitem__(obj, tuple.index(fields, self._name))
+        if self._name == 'index':
+            return obj._nt_tuple_index
+        return obj._nt_tuple_count
+
+    def __repr__(self):
+        return '<namedtuple field-or-method ' + self._name + '>'
+
+
 def namedtuple(typename, field_names, *, rename=False, defaults=None, module=None):
     """Returns a new subclass of tuple with named fields.
 
