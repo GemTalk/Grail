@@ -1,5 +1,14 @@
 Extension { #name : 'PyTimedelta' }
 
+{ #category : 'Grail-Instance Creation' }
+PyTimedelta class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyTimedelta
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 PyTimedelta class >> ___grailPythonDictNames___ [
 	"CPython 3.14's ``sorted(timedelta.__dict__)''.  Without it the dict

@@ -1,6 +1,15 @@
 Extension { #name : 'map_iterator' }
 
 { #category : 'Grail-Instance Creation' }
+map_iterator class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ map_iterator
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 map_iterator class >> ___construct___: positional kw: kwargs [
 	"An instance of the RECEIVER class -- so ``class M(map)'' builds an M --
 	from map's arguments: a function, one or more iterables, and 3.14's

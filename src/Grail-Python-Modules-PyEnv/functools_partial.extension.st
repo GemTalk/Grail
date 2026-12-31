@@ -37,6 +37,15 @@ functools_partial class >> ___checkKeywordStrings___: kw [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+functools_partial class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ functools_partial
+
+]
+
 { #category : 'Grail-Placeholder' }
 functools_partial class >> ___countPlaceholders___: anArray [
 	| ph n |
@@ -169,7 +178,7 @@ functools_partial >> ___new__: positional kw: keywords [
 
 	| inst fn rest kw ph |
 	(positional == nil or: [positional @env0:isEmpty]) ifTrue: [
-		TypeError ___signal___: 'partial expected at least 1 argument, got 0'].
+		TypeError ___signal___: 'type ''partial'' takes at least one argument'].
 	fn := positional @env0:at: 1.
 	rest := positional @env0:size @env0:> 1
 		ifTrue: [positional @env0:copyFrom: 2 to: positional @env0:size]
