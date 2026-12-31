@@ -6,9 +6,9 @@ a signal sent at once could meet the gem's handler: SIGSTOP was lost, and SIGBUS
 or SIGSEGV printed the gem's fault report instead of killing the child.
 """
 
+import os
 import signal
 import subprocess
-import time
 
 
 def ended_by(name, tries=8):
@@ -27,21 +27,27 @@ def ended_by(name, tries=8):
 
 
 def stopped_at_once(count=6):
-    """Children stopped at once do not finish until they are continued.
+    """Children sent SIGSTOP at once stop, and end once they are continued.
+
+    waitpid reports the stop, so the answer does not depend on how fast the
+    machine is.  A child that lost the signal ends by itself and is counted.
 
     Not /bin/sh: macOS's execs the real shell about a millisecond after it
     starts, and loses a SIGSTOP that arrives then, under CPython too.
     """
-    children = []
+    stopped, ends = 0, []
     for _ in range(count):
-        p = subprocess.Popen(['/bin/sleep', '0.2'])
+        p = subprocess.Popen(['/bin/sleep', '5'])
         p.send_signal(signal.SIGSTOP)
-        children.append(p)
-    time.sleep(0.7)
-    before = [p.poll() for p in children]
-    for p in children:
+        status = os.waitpid(p.pid, os.WUNTRACED)[1]
+        if not os.WIFSTOPPED(status):
+            ends.append('ended')
+            continue
+        stopped += os.WSTOPSIG(status) == signal.SIGSTOP
+        p.send_signal(signal.SIGTERM)       # held until it is continued
         p.send_signal(signal.SIGCONT)
-    return before.count(None), [p.wait(timeout=10) for p in children]
+        ends.append(p.wait(timeout=10))
+    return stopped, ends
 
 
 def not_a_program():
@@ -60,7 +66,7 @@ r = {
     'a file that is not a program': not_a_program(),
 }
 EXPECTED = {
-    'SIGSTOP at once': (6, [0] * 6),
+    'SIGSTOP at once': (6, [-15] * 6),
     'SIGBUS at once': ['SIGBUS'],
     'SIGSEGV at once': ['SIGSEGV'],
     'SIGTERM at once': ['SIGTERM'],
