@@ -1625,6 +1625,12 @@ PyGeneratorBase >> ___signalEscapedException___ [
 	implementation detail of how carriers pick their class."
 	ex := BaseException @env0:___payloadOf___: escapedException.
 	escapedException := nil.
+	"The body's capture is in the stash (_forkBody), and the raise below has to
+	make one of THIS process.  Clear it once more: the body unwound after the
+	stash, and any carrier it handled on the way handed its own copy back
+	(___payloadOf___:).  Then the consumer's frames were never captured, and the
+	traceback had the body's twice (#3657)."
+	(ex @env0:isKindOf: BaseException) ifTrue: [ex @env0:_gsStack: nil].
 	(ex @env0:isKindOf: StopIteration) ifFalse: [^ self ___raiseThrown___: ex].
 	^ self ___replaceEscaped___: ex
 		message: self ___pyKindWords___ @env0:, ' raised StopIteration'
