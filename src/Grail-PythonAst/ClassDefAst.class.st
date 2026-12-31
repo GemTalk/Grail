@@ -4241,8 +4241,7 @@ ClassDefAst >> ___irClassBodyValueDefReason___: aDef bound: boundNames [
 	applied at its own place in the chain (#2987, FunctionDefAst >>
 	___decoratorRealisedByReclass___:); one whose decorator reads
 	its own name (``@x.setter def x'') evaluates its decorators first
-	(FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___:leaf:), both plan
-	P3.7."
+	(FunctionDefAst >> ___emitIRDecoratedFunctionValueOn___:), both plan P3.7."
 
 	(aDef decorator_list ifNil: [#()]) do: [:deco |
 		((deco isKindOf: Symbol) or: [deco isKindOf: ConstantAst]) ifFalse: [

@@ -1968,6 +1968,21 @@ module >> ___unbindDeletedName___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+module >> ___undecoratedDef___: aSymbol [
+	"The function a decorated top-level ``def'' gives its decorators: the method
+	the def compiled to, whatever its name is bound to now.  The name is not
+	bound to it: that waits for what the decorators answer (#3788,
+	___storeDecoratedDef___:value:).  So this is not a read of the name, which
+	would find an earlier value or the marker of an unbound def.
+
+	The handle is the one a read of an undecorated def answers
+	(env 1, ___functionHandleFor___:), but it is not stored in the slot."
+
+	^ BoundMethod @env1:receiver: self selector: aSymbol
+
+]
+
 { #category : 'Grail-Signatures' }
 module >> ___writeFunctionDefaults___: aName value: aValue kw: isKw [
 	"``f.__defaults__ = aValue'' (isKw false) or ``f.__kwdefaults__ = aValue''
