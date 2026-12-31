@@ -112,17 +112,11 @@ OsUtimeTestCase >> testBothTimesAreSetAndReadBack [
 ]
 
 { #category : 'Grail-Tests - errors' }
-OsUtimeTestCase >> testDirFdIsRejectedRatherThanIgnored [
-	"A DOCUMENTED DIVERGENCE, so it is asserted here rather than in the
-	CPython-compared table: CPython honours dir_fd for utime on Linux and
-	macOS, and Grail has no dir_fd anywhere.  Accepting and ignoring it would
-	resolve the path against the wrong directory and stamp the wrong file --
-	a wrong answer rather than a missing feature -- so it says
-	NotImplementedError instead.  dir_fd=None is the default and stays legal."
+OsUtimeTestCase >> testDirFdLeavesAnAbsolutePathAlone [
+	"dir_fd matters only for a relative path, so one that is no descriptor does
+	no harm.  tests/python/os_dir_fd.py has the relative ones."
 
-	| got |
-	got := (testModule @env1:___pyAttrLoad___: #g) @env1:__getitem__: 'dir_fd'.
-	self assert: got asString equals: 'NotImplementedError'.
+	self assertMatchesCPythonAt: 'dir_fd_is_ignored_for_an_absolute_path'.
 	self assertMatchesCPythonAt: 'dir_fd_none_is_accepted'.
 
 ]

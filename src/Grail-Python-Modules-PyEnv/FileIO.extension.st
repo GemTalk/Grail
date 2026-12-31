@@ -497,7 +497,7 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	errName := (fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file].
 	"One stat for both questions.  A NAMED PIPE goes by os.open as well: GsFile
 	would wait for its other end inside the C library, and stop the Python
-	thread about to open that end (os >> ___openNamedPipe___:flags:mode:)."
+	thread about to open that end (os >> ___openNamedPipe___:in:flags:mode:)."
 	fileStat := GsFile @env0:stat: ((os instance) ___primPath___: file) isLstat: false.
 	(fileStat @env0:isKindOf: GsFileStat) ifTrue: [
 		fileStat @env0:isDirectory ifTrue: [
