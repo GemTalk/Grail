@@ -1042,6 +1042,15 @@ sys >> _exit: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+sys >> _get_cpu_count_config [
+	"The processor count given to python with -X cpu_count, or -1.  Grail takes
+	no such option.  os.py asks it where os.sched_getaffinity exists."
+
+	^ -1
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 sys >> _getframe [
 	"_getframe() -> the CALLER's frame.  CPython's default depth is 0, which
 	means the frame of whoever called _getframe, not _getframe's own."
