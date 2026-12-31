@@ -207,6 +207,15 @@ PyDict >> ___setOrder___: anOrderedCollection [
 
 ]
 
+{ #category : 'Grail-Iteration' }
+PyDict >> ___tableKeysAndValuesDo___: aBlock [
+	"Evaluate aBlock with each key and value in the table's order, which hashes
+	no key.  keysAndValuesDo: walks the insertion order and looks each key up."
+
+	super keysAndValuesDo: aBlock
+
+]
+
 { #category : 'Grail-Order' }
 PyDict >> ___version___ [
 	"A monotonic counter bumped by every STRUCTURAL mutation (a key added or

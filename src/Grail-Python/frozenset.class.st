@@ -74,6 +74,23 @@ frozenset class >> withAll: aCollection [
 
 ]
 
+{ #category : 'Grail-Facade Storage' }
+frozenset >> ___elementsAndHashesDo___: aBlock [
+	"Evaluate aBlock with each element and its stored hash, or true for an
+	element whose hash is not stored.  Only a frozenset's is.  Without it the
+	hash of frozensets nested n deep hashes the innermost ones 2**n times;
+	CPython keeps a frozenset's hash in the object, and each element's in the
+	set's table.  A frozenset committed before hashes were stored has true for
+	every element.
+
+	In the table's own order, because a walk in insertion order looks each
+	element up again, by its hash."
+
+	table isNil ifTrue: [^ super do: [:each | aBlock value: each value: true]].
+	table ___tableKeysAndValuesDo___: aBlock
+
+]
+
 { #category : 'Grail-Python Names' }
 frozenset >> ___methodTypeName___ [
 
@@ -99,11 +116,15 @@ frozenset >> add: anElement [
 	Once the frozenset is frozen (immediateInvariant, exact frozensets), mutation
 	is REJECTED: the table object is not itself frozen, so guard explicitly to
 	preserve immutability -- a native frozen Set raised on add: (testFrozensetImmutable).
-	Construction adds BEFORE ___frozenInstance: freezes, so this never blocks it."
+	Construction adds BEFORE ___frozenInstance: freezes, so this never blocks it.
+
+	The table's value for an element that is a frozenset is that element's hash:
+	see ___elementsAndHashesDo___:."
 
 	self isInvariant ifTrue: [^ self error: 'frozenset object is immutable'].
 	table isNil ifTrue: [^ super add: anElement].
-	[table at: anElement put: true]
+	[table at: anElement put:
+			((anElement isKindOf: frozenset) ifTrue: [anElement @env1:__hash__] ifFalse: [true])]
 		on: TypeError
 		do: [:ex | anElement @env1:___requireHashableAsSetElement___. ex pass].
 	^ anElement
