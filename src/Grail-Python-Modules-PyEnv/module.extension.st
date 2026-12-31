@@ -2048,6 +2048,10 @@ module >> __doc__ [
 
 { #category : 'Grail-Accessors' }
 module >> __doc__: aValue [
+	"See __name__:."
+
+	(self @env0:dynamicInstVarAt: #'__doc__') == nil
+		ifFalse: [self @env0:dynamicInstVarAt: #'__doc__' put: aValue].
 	self @env0:at: #__doc__ put: aValue
 
 ]
@@ -2254,6 +2258,11 @@ module >> __name__ [
 
 { #category : 'Grail-Accessors' }
 module >> __name__: aValue [
+	"An exec() of source in the module's ``__dict__'' leaves the name in a dynamic
+	instVar as well, which a read finds first (see __loader__:)."
+
+	(self @env0:dynamicInstVarAt: #'__name__') == nil
+		ifFalse: [self @env0:dynamicInstVarAt: #'__name__' put: aValue].
 	self @env0:at: #__name__ put: aValue
 
 ]
@@ -2294,6 +2303,10 @@ module >> __package__ [
 
 { #category : 'Grail-Accessors' }
 module >> __package__: aValue [
+	"See __name__:."
+
+	(self @env0:dynamicInstVarAt: #'__package__') == nil
+		ifFalse: [self @env0:dynamicInstVarAt: #'__package__' put: aValue].
 	self @env0:at: #__package__ put: aValue
 
 ]

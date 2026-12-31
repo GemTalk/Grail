@@ -750,6 +750,32 @@ module >> ___divertDeletedCalls___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Namespace' }
+module >> ___execNamespace___ [
+	"The PyExecNamespace of a module made by hand that exec() ran in, or nil
+	(PyExecModule)."
+
+	^ super dynamicInstVarAt: #'___grailNamespace___'
+
+]
+
+{ #category : 'Grail-Namespace' }
+module >> ___execNamespaceFollowsClass___ [
+	"This module's class has changed.  A module that is a view of an exec()'s scope
+	(PyExecModule) and is made a types.ModuleType again stays one.  Any other class
+	has no readers for it, so the module takes over what the scope holds and stands
+	alone."
+
+	| ns |
+	ns := self ___execNamespace___.
+	(ns == nil or: [self class == PyExecModule]) ifTrue: [^ self].
+	(self class == module or: [self class == PyManyNamesModule])
+		ifTrue: [^ PyExecModule ___adopt___: self].
+	ns sync.
+	super dynamicInstVarAt: #'___grailNamespace___' put: _remoteNil
+
+]
+
 { #category : 'Grail-Phase A Dynamic InstVars' }
 module >> ___finalIsBound___: aSymbol [
 	"Does a module-level ``name: Final = ...'' find its name already bound in
@@ -1219,6 +1245,38 @@ module >> ___noteRebuildBound___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Namespace' }
+module >> ___ownGlobalAt___: aName [
+	"For PyExecNamespace: the global this module itself holds, or nil."
+
+	| v |
+	v := super dynamicInstVarAt: aName asSymbol.
+	v == nil ifFalse: [^ v].
+	^ self ___spilledGlobalAt___: aName asSymbol
+
+]
+
+{ #category : 'Grail-Namespace' }
+module >> ___ownGlobalAt___: aName put: aValue [
+	"For PyExecNamespace: hold the global in this module itself."
+
+	| current |
+	current := super dynamicInstVarAt: aName asSymbol.
+	^ current == nil
+		ifTrue: [self ___storeNewGlobal___: aName asSymbol put: aValue]
+		ifFalse: [super dynamicInstVarAt: aName asSymbol put: aValue]
+
+]
+
+{ #category : 'Grail-Namespace' }
+module >> ___ownGlobalRemove___: aName [
+	"For PyExecNamespace: forget the global this module itself holds."
+
+	self ___spilledGlobalRemove___: aName asSymbol.
+	super dynamicInstVarAt: aName asSymbol put: _remoteNil
+
+]
+
 { #category : 'Grail-Signatures' }
 module >> ___recordDefaultsAssignment___: aName value: aValue kw: isKw [
 	"Record, COMMITTED, a ``__defaults__'' (isKw false) or ``__kwdefaults__''
@@ -1430,6 +1488,7 @@ module >> ___sessionGlobalsFollowClass___ [
 	later session."
 
 	| rec |
+	self ___execNamespaceFollowsClass___.
 	"The class it has now may lack the readers a module with a spill needs."
 	(super dynamicInstVarAt: #'___grailSpilledGlobals___') == nil
 		ifFalse: [self ___takeSpilledGlobalReaders___].
@@ -1450,6 +1509,34 @@ module >> ___sessionGlobalsFollowClass___ [
 		self ___spilledGlobalRemove___: k.
 		super dynamicInstVarAt: k put: nil].
 	^ self
+
+]
+
+{ #category : 'Grail-Namespace' }
+module >> ___setExecNamespace___: aNamespace [
+	"Keep aNamespace in a dynamic instVar.  When all 255 are taken, the globals
+	stored last make way for it, and for a holder if there is none yet: they go
+	to the front of the holder, so the names stay in first-store order."
+
+	| old h moved |
+	[^ super dynamicInstVarAt: #'___grailNamespace___' put: aNamespace]
+		on: ImproperOperation
+		do: [:ex |
+			ex number == 2484 ifFalse: [ex pass].
+			ex return: nil].
+	old := super dynamicInstVarAt: #'___grailSpilledGlobals___'.
+	moved := super dynamicInstanceVariables reject: [:n | n == #'___grailSpilledGlobals___'].
+	moved := moved copyFrom: moved size - (old == nil ifTrue: [1] ifFalse: [0]) to: moved size.
+	h := GrailClassAttrHolder new.
+	moved do: [:n |
+		h dynamicInstVarAt: n put: (super dynamicInstVarAt: n).
+		super dynamicInstVarAt: n put: _remoteNil].
+	old == nil ifFalse: [ | pairs |
+		pairs := old dynamicInstVarPairs.
+		1 to: pairs size by: 2 do: [:i |
+			h dynamicInstVarAt: (pairs at: i) put: (pairs at: i + 1)]].
+	super dynamicInstVarAt: #'___grailSpilledGlobals___' put: h.
+	^ super dynamicInstVarAt: #'___grailNamespace___' put: aNamespace
 
 ]
 
@@ -1646,7 +1733,9 @@ module >> ___spillGlobal___: aSymbol put: aValue [
 
 	| last lastVal h |
 	self ___takeSpilledGlobalReaders___.
-	last := super dynamicInstanceVariables last.
+	"Not the namespace of an exec()'s scope, which is no global (PyExecModule)."
+	last := (super dynamicInstanceVariables
+		reject: [:n | n == #'___grailNamespace___']) last.
 	lastVal := super dynamicInstVarAt: last.
 	h := GrailClassAttrHolder new.
 	h dynamicInstVarAt: last put: lastVal.

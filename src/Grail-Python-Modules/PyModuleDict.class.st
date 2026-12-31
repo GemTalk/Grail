@@ -114,8 +114,11 @@ PyModuleDict class >> on: aModule [
 			on: AbstractException do: [:ex | ex return: nil].
 		((lender isKindOf: PyModuleDict) and: [lender source == aModule])
 			ifTrue: [^ lender].
-		"A dict exec() ran in is itself the view of its scope."
-		(lender isKindOf: PyExecGlobals) ifTrue: [^ lender]].
+		"A dict exec() ran in is itself the view of its scope, and so is the
+		``__dict__'' of a module made by hand."
+		((lender isKindOf: PyExecGlobals)
+			or: [(lender isKindOf: PyModuleDict) and: [lender source isKindOf: PyExecModule]])
+				ifTrue: [^ lender]].
 	st := SessionTemps current.
 	cache := st at: #'GrailModuleDictViews' otherwise: nil.
 	cache isNil ifTrue: [

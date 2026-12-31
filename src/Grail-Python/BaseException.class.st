@@ -990,8 +990,11 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	given @env0:isNil ifTrue: [^ { view. view }].
-	"A dict the source ran in is a live view of its scope at any time."
-	((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
+	"A dict the source ran in is a live view of its scope at any time, and so is
+	the ``__dict__'' of a module made by hand."
+	(((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
+		@env0:or: [(given @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
+			@env0:and: [given @env0:source @env0:isKindOf: (Python @env0:at: #'PyExecModule')]])
 		@env0:and: [(scope @env0:includesKey: #'___pyGlobalsView___') @env0:not])
 			ifTrue: [^ { given. given }].
 	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
