@@ -344,6 +344,36 @@ builtins >> ___signalEncoding___: anEncoding withBomIn: bytes [
 ]
 
 { #category : 'Grail-Source Encoding' }
+builtins >> ___signalNullByteAt___: anIndex inScript: bytes [
+	"CPython's refusal of the first null byte in the script it is given to
+	run (Parser/lexer/lexer.c:88-92): on the line holding it, with that line
+	as far as the null as its text, and no column.  A module or a string is
+	refused without a place.
+
+	What comes before the null is decoded first, so a byte there that is not
+	UTF-8 is the error, as it is in CPython, which reads a line at a time."
+
+	| text lineNo start size |
+	text := self ___decodedSource___: (bytes copyFrom: 1 to: anIndex - 1).
+	size := text size.
+	lineNo := 1.
+	start := 1.
+	1 to: size do: [:i | | each |
+		each := text at: i.
+		(each = Character lf or: [
+			each = Character cr and: [i = size or: [(text at: i + 1) ~= Character lf]]])
+				ifTrue: [
+					lineNo := lineNo + 1.
+					start := i + 1]].
+	^ SyntaxError @env1:___signalNew___: (Array
+			with: 'source code cannot contain null bytes'
+			with: (tuple withAll: { '<string>'. lineNo. 0.
+				text copyFrom: start to: size. lineNo. 0 }))
+		kw: nil
+
+]
+
+{ #category : 'Grail-Source Encoding' }
 builtins >> ___signalUndecodableSource___: anException [
 	"A source its declared encoding cannot read -- an encoding that does not
 	exist, one that is not a text encoding, a byte it cannot decode -- is a

@@ -8816,6 +8816,11 @@ builtins >> ___sourceTextFor___: source what: aName [
 	(bytes @env0:isKindOf: ByteArray) ifFalse: [
 		^ TypeError ___signal___:
 			aName @env0:, '() arg 1 must be a string, bytes or code object'].
+	"Looked for in the bytes, ahead of any decoding error: CPython refuses a
+	NUL before it reads the source at all (Python/pythonrun.c:1644).  indexOf:
+	refuses an empty collection."
+	(bytes @env0:isEmpty @env0:not @env0:and: [(bytes @env0:indexOf: 0) @env0:> 0]) ifTrue: [
+		^ SyntaxError ___signal___: 'source code string cannot contain null bytes'].
 	str := self @env0:___decodedSource___: bytes.
 	^ self ___rejectNulBytesIn___: str @env0:asString
 
