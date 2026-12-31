@@ -42,6 +42,21 @@ class MyChain(ChainMap):
         return 'none'
 
 
+class Lower(UserDict):
+    """Every way in goes through __setitem__."""
+
+    def __setitem__(self, key, item):
+        super().__setitem__(key.lower(), item)
+
+
+def lowered():
+    d = Lower({'A': 1}, B=2)
+    d.update(C=3)
+    d.setdefault('D', 4)
+    d |= {'e': 5}
+    return sorted(d), sorted(d.copy()), sorted(Lower.fromkeys('XY'))
+
+
 def deleted_factory():
     d = defaultdict(list, a=1)
     del d.default_factory
@@ -112,6 +127,7 @@ r['user_dict'] = (UserDict(a=1).items() == {'a': 1}.items(), UserDict(a=1) == {'
                   outcome(lambda: hash(UserDict())))
 r['user_string'] = list(reversed(UserString('abc'))), UserString('abc').index('c'), UserString('a') in ('a',)
 r['defaultdict_deleted_factory'] = deleted_factory()
+r['user_dict_subclass_setitem'] = lowered()
 r['all'] = sorted(collections.__all__)
 
 EXPECTED = {
@@ -183,6 +199,8 @@ EXPECTED = {
         (['c', 'b', 'a'], 2, True),
     'defaultdict_deleted_factory':
         (None, "KeyError: 'b'"),
+    'user_dict_subclass_setitem':
+        (['a', 'b', 'c', 'd', 'e'], ['a', 'b', 'c', 'd', 'e'], ['x', 'y']),
     'all':
         ['ChainMap', 'Counter', 'OrderedDict', 'UserDict', 'UserList', 'UserString', 'defaultdict', 'deque', 'namedtuple'],
 }

@@ -254,6 +254,9 @@ def make_scaler(k):
 def build():
     """The graph the write phase commits. Each entry is a value an app would keep."""
     acct = Account('alice', 100)
+    # Not Headers(Host='h'): the UserDict before did not send __setitem__ for it.
+    headers = Headers()
+    headers['Host'] = 'h'
     keyed = {}
     for k, v in key_values():
         keyed[k] = v
@@ -285,7 +288,7 @@ def build():
         'userdict': collections.UserDict(a=1, b=2),
         'userlist': collections.UserList([3, 1, 2]),
         'userstring': collections.UserString('Hello'),
-        'headers': Headers(Host='h'),
+        'headers': headers,
         'defaulted': Defaulted(1),
         # Its class moved from Grail's types.py to _types.py in December 2026.
         'namespace': types.SimpleNamespace(city='Portland', tags=[1, 2]),
