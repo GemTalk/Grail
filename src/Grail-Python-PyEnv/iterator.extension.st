@@ -61,6 +61,46 @@ iterator >> ___builtinNamed___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+iterator >> ___reduceOver___: aSource [
+	"``(iter, (aSource,))'', the reduction of an iterator with no index to
+	restore: iter() called on aSource again."
+
+	^ tuple @env0:withAll: {
+		self ___builtinNamed___: #'iter'.
+		tuple @env0:withAll: { aSource } }
+
+]
+
+{ #category : 'Grail-Pickle Support' }
+iterator >> ___reduceOver___: aSource state: aState [
+	"``(iter, (aSource,), aState)'': iter() called on aSource again, and
+	__setstate__ with aState on what it answers."
+
+	^ tuple @env0:withAll: {
+		self ___builtinNamed___: #'iter'.
+		tuple @env0:withAll: { aSource }.
+		aState }
+
+]
+
+{ #category : 'Grail-Pickle Support' }
+iterator >> ___stateIndex___: aState [
+	"The index an iterator's __setstate__ is given, as CPython's
+	PyLong_AsSsize_t reads it: an int, bool or int subclass, and nothing else --
+	it does not ask for __index__."
+
+	| index |
+	((aState @env0:isKindOf: Integer) @env0:or: [(aState @env0:isKindOf: Boolean)
+		@env0:or: [aState @env0:isKindOf: AbstractPyInt]]) ifFalse: [
+			^ TypeError ___signal___: 'an integer is required'].
+	index := aState ___asIndex___.
+	(index @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C ssize_t'].
+	^ index
+
+]
+
 { #category : 'Grail-Private' }
 iterator >> ___strictExhausted___: anIndex sources: srcs name: aName [
 	"CPython's ``check:'' label in zip_next (bltinmodule.c), shared by zip

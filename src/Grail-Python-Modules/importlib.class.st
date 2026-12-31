@@ -7299,12 +7299,17 @@ importlib class >> ___hasBuiltinStorage___: b [
 	    its instances were no BytesIO: BytesIO's read sent ___startOver to
 	    an object without it, and ``CMockUnseekableIO(b'x')'' refused its
 	    argument (test_io's CMockFileIO, CMockUnseekableIO and
-	    CMockCharPseudoDevFileIO)."
+	    CMockCharPseudoDevFileIO).
+
+	  * complex -- its real and imaginary parts, written by its own __new__.
+	    It sits directly under Object as well, so ``class C(Mixin, complex)''
+	    was rooted at the mixin and was no complex: C(1j) was refused with
+	    ``C() takes no arguments'' (#3671)."
 
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	(b inheritsFrom: Collection) ifTrue: [^ true].
 	(b inheritsFrom: Number) ifTrue: [^ true].
-	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO') anySatisfy: [:rootName | | root |
+	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO' #'complex') anySatisfy: [:rootName | | root |
 		root := Python at: rootName otherwise: nil.
 		root ~~ nil and: [(b == root) or: [b inheritsFrom: root]]]
 
@@ -11263,6 +11268,20 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isBuiltinRooted___: b [
+	"Is b a built-in class, or a Python class that descends from one other than
+	object?  In CPython such a class has a C type's instance layout, so it is
+	the solid base beside any class that descends from object alone."
+
+	| w |
+	(b isKindOf: Behavior) ifFalse: [^ false].
+	w := b.
+	[w ~~ nil and: [w @env1:___grailIsPythonClass___]] whileTrue: [w := w superclass].
+	^ w ~~ nil and: [w ~~ Object and: [w ~~ PythonInstance]]
+
+]
+
 { #category : 'Grail-Class Construction' }
 importlib class >> ___isCallableMetaclass___: aMetaclass [
 	"Is aMetaclass, a class statement's ``metaclass='', one CPython's
@@ -11443,6 +11462,8 @@ importlib class >> ___isHiddenBase___: k of: aClass [
 	three are siblings under object, so type(coro).__mro__ is (coroutine,
 	object), and the base is no part of any of their Python ancestries."
 	k == (Python @env0:at: #PyGeneratorBase otherwise: nil) ifTrue: [^ true].
+	"And itertools_iterator, the machinery itertools' types share."
+	k == (Python @env0:at: #'itertools_iterator' otherwise: nil) ifTrue: [^ true].
 	"And PyStructSequence, the machinery struct_time, stat_result and
 	version_info share: each of CPython's derives from tuple directly."
 	k == (Python @env0:at: #PyStructSequence otherwise: nil) ifTrue: [^ true].
@@ -13701,6 +13722,26 @@ importlib class >> ___mroIsStored___: aClass [
 	metaclass mro() to ask?"
 
 	^ (self ___storedMroOf___: aClass) notNil or: [self ___hasMroHook___: aClass]
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___mroLeavesTheChainOf___: aClass [
+	"Can ___mroOf___: aClass name a class that is not on aClass's superclass
+	chain?  Only when a metaclass's mro() wrote it, or a class on the chain has
+	a base other than its superclass: several, or a built-in that another class
+	stands in for.  Else a caller that has walked the chain need not build it."
+
+	| registry c |
+	(self ___mroOverrideRegistry___ at: aClass otherwise: nil) == nil ifFalse: [^ true].
+	registry := self ___miRegistry___.
+	c := aClass.
+	[c == nil] whileFalse: [
+		(registry at: c otherwise: nil) ifNotNil: [:entry | | bases |
+			bases := entry at: 1.
+			(bases size = 1 and: [(bases at: 1) == c superclass]) ifFalse: [^ true]].
+		c := c superclass].
+	^ false
+
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -16910,7 +16951,7 @@ importlib class >> ___selectStorageBase___: rawBases [
 	An EMPTY resolution means every base removed itself; that is
 	``class C:'' , which is rooted at PythonInstance."
 
-	| bases layoutBase foreign |
+	| bases layoutBase foreign candidates |
 	bases := self ___resolveMroEntries___: rawBases.
 	"``object'' NAMED AS A BASE is the same root as no base at all.  A class
 	statement maps ``class R(object):'' to PythonInstance, but
@@ -16971,6 +17012,15 @@ importlib class >> ___selectStorageBase___: rawBases [
 	___exceptionLayoutBase___:."
 	layoutBase := self ___exceptionLayoutBase___: bases.
 	layoutBase == nil ifFalse: [^ layoutBase].
+	"ANY OTHER BUILT-IN base is solid too, however few classes it is deep: a
+	partial, a property, a zip, a weakref.ref, a type.  ``class P(Mixin,
+	property)'' tied on depth, was rooted at the mixin, and refused its
+	arguments (``P() takes no arguments''), as did ``class Meta(Mixin, type)''.
+	Not in an enum, for the reason above."
+	candidates := bases.
+	(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [
+		candidates := bases select: [:b | self ___isBuiltinRooted___: b].
+		candidates isEmpty ifTrue: [candidates := bases]].
 	"No built-in storage base.  Prefer the base with the DEEPEST
 	superclass chain: the ``class DateField(DateTimeCheckMixin, Field)''
 	idiom (and Django's exception / descriptor hierarchies) puts a
@@ -16985,9 +17035,9 @@ importlib class >> ___selectStorageBase___: rawBases [
 	runs first: a base that really does carry storage must never be
 	decided by chain length.  See ___hasBuiltinStorage___:."
 	^ [ | best bestDepth |
-	best := bases first.
+	best := candidates first.
 	bestDepth := -1.
-	bases do: [:b |
+	candidates do: [:b |
 		| d w |
 		(b isKindOf: Behavior) ifTrue: [
 			d := 0.

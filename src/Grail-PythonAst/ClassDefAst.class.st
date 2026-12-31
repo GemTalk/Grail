@@ -653,12 +653,9 @@ ClassDefAst >> ___classBodyCanUnbindModule___ [
 ClassDefAst >> ___classBodyConditionalNames___ [
 	"Every name bound inside a top-level class-body ``if'' (either branch,
 	recursively) or inside a class-body ``try'' / ``for'' / ``while'' /
-	``with''.  NameAst needs the set because such a name is usually in
+	``with'', or by an augmented assignment anywhere.  NameAst needs the set because such a name is usually in
 	the per-class dynamic attr store rather than behind an accessor, and
-	without it the read falls straight through to module scope.  A name that
-	is ALSO bound unconditionally does have an accessor, which is why the
-	read there tries both before giving up -- see NameAst's conditional
-	sibling branch.
+	without it the read falls straight through to module scope.
 
 	All of these are CONDITIONAL in the sense that matters here: whether the
 	binding ran is a runtime fact (the branch may not be taken, the loop may
@@ -733,6 +730,11 @@ ClassDefAst >> ___classBodyConditionalNames___ [
 		nor did it collect ``x'' from ``x, h.slot = pair''."
 		(stmt isKindOf: AssignAst) ifTrue: [
 			stmt targets do: [:t | self ___addTargetNames___: t to: names]].
+		"``n += 1'' binds n on the class too, from the global n if the class has
+		none yet.  Without it a later read, a second ``n += 1'' included, still
+		took the global (#3639)."
+		(stmt isKindOf: AugAssignAst) ifTrue: [
+			self ___addTargetNames___: stmt target to: names].
 		((stmt isKindOf: AnnAssignAst)
 			and: [(stmt target isKindOf: NameAst) and: [stmt value notNil]]) ifTrue: [
 			names add: stmt target id asSymbol].

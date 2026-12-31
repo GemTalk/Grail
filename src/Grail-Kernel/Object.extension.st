@@ -3559,7 +3559,9 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 					(root @env1:___classChainAttrLookup___: pyName @env0:asSymbol)
 						@env0:ifNil: [self @env1:___classAttrOverlayLookup___: root
 							name: pyName @env0:asSymbol]]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+				@env0:on: AbstractException do: [:ex |
+					BaseException @env0:___passStackOverflow___: ex.
+					ex @env0:return: nil]].
 		held @env0:notNil ifTrue: [ | fn |
 			fn := self @env1:___pyAttrLoad___: pyName @env0:asSymbol.
 			^ varargs

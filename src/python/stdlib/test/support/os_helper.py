@@ -96,8 +96,8 @@ class temp_dir:
 
     def __exit__(self, *exc):
         if self._created:
-            import shutil
-            shutil.rmtree(self.path, ignore_errors=True)
+            # As CPython's: this restores permissions a test took away.
+            rmtree(self.path)
         return False
 
 

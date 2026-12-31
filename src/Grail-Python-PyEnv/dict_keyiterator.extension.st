@@ -141,6 +141,14 @@ dict_keyiterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+dict_keyiterator >> __reduce__ [
+	"CPython's dictiter_reduce: iter() over a list of the keys still to come."
+
+	^ self ___reduceOver___: self @env0:___remaining___
+
+]
+
 { #category : 'Grail-Internal' }
 dict_keyiterator >> _getstate [
 	"Answer (dict, position) for pickling -- see pickle.py's iterator tags.

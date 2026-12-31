@@ -162,3 +162,25 @@ RecursionErrorTestCase >> testReprStillCallsReprWhenItsSlotProbeRaises [
 		equals: 'reached __repr__'
 
 ]
+
+{ #category : 'Grail-Tests-RecursionError' }
+RecursionErrorTestCase >> testTheWeakrefSlotProbePassesAStackOverflow [
+	"___grailBasesProvideInstanceSlot___: answered ``no bases'' for whatever
+	reading __bases__ raised, a stack overflow included, so a recursion that made
+	a weak reference on each level ran on until ERROR 2502 ended the session
+	(#3324).  Signalled here directly, so the test does not depend on where a
+	real overflow lands.  Any other failure still answers false."
+
+	| probe |
+	probe := [:aBlock |
+		[(GrailReprLookupSignaller signalling: aBlock)
+			@env1:___grailBasesProvideInstanceSlot___: '__weakref__']
+				on: RecursionError , AlmostOutOfStack , AlmostOutOfStackError
+				do: [:e | e return: #passed]].
+	self
+		assert: (probe value: [AlmostOutOfStack new signal]) equals: #passed;
+		assert: (probe value: [AlmostOutOfStackError new signal]) equals: #passed;
+		assert: (probe value: [RecursionError @env1:___signal___: 'converted']) equals: #passed;
+		assert: (probe value: [AttributeError @env1:___signal___: 'no __bases__']) equals: false
+
+]

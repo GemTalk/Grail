@@ -6504,6 +6504,9 @@ Object class >> ___moduleAttrIdentityTable___ [
 		c_make_encoder."
 		t @env0:at: #'PyJsonScanner' put: #('Scanner' '_json').
 		t @env0:at: #'PyJsonEncoder' put: #('Encoder' '_json').
+		"itertools' types, each a class named after it."
+		#('_grouper' '_tee' '_tee_dataobject' 'accumulate' 'batched' 'chain' 'combinations' 'combinations_with_replacement' 'compress' 'count' 'cycle' 'dropwhile' 'filterfalse' 'groupby' 'islice' 'pairwise' 'permutations' 'product' 'repeat' 'starmap' 'takewhile' 'zip_longest') @env0:do: [:each |
+			t @env0:at: ('itertools_' @env0:, each) @env0:asSymbol put: { each. 'itertools' }].
 		"io.UnsupportedOperation: _iomodule.c sets its __module__ to io."
 		t @env0:at: #'UnsupportedOperation' put: #('UnsupportedOperation' 'io').
 
@@ -11049,7 +11052,8 @@ Object >> ___classDict___ [
 							wrapping: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol)])]].
 		"The class methods only some types have, listed by the type's Python
 		name: __class_getitem__ on the generic containers, __prepare__ on type,
-		and the alternate constructors of datetime's date, datetime and time.
+		and the alternate constructors of datetime's date, datetime and time and
+		of itertools.chain.
 		CPython 3.14 keeps each as a classmethod_descriptor.  Grail writes them
 		on the class side, on the instance side (``set >> __class_getitem__:''),
 		or not at all where Object class's serves.  So the entry was a
@@ -11085,7 +11089,8 @@ Object >> ___classDict___ [
 				'fromtimestamp' 'strptime' 'today')
 			#('datetime.datetime' 'combine' 'fromisoformat' 'fromtimestamp' 'now'
 				'strptime' 'utcfromtimestamp' 'utcnow')
-			#('datetime.time' 'fromisoformat' 'strptime') )
+			#('datetime.time' 'fromisoformat' 'strptime')
+			#('itertools.chain' '__class_getitem__' 'from_iterable') )
 				@env0:detect: [:row | (row @env0:at: 1) @env0:= key] ifNone: [#()].
 		2 @env0:to: names @env0:size do: [:i | | nm owner |
 			nm := names @env0:at: i.
@@ -12485,7 +12490,9 @@ Object >> ___grailBasesProvideInstanceSlot___: aName [
 
 	| bases |
 	bases := [self ___pyAttrLoad___: #'__bases__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: #()].
 	bases @env0:do: [:b |
 		(b ___grailProvidesInstanceSlot___: aName) ifTrue: [^ true]].
 	^ false
@@ -16184,7 +16191,9 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 			or: [self ___grailBasesProvideInstanceSlot___: aName]].
 	((self @env0:== GrailIOBase) or: [self @env0:inheritsFrom: GrailIOBase]) ifTrue: [^ true].
 	nm := [(self ___pyAttrLoad___: #'__name__') @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: ''].
 	(#('type' 'OrderedDict' 'StringIO' 'BytesIO') @env0:includes: nm) ifTrue: [^ true].
 	aName @env0:= '__dict__' ifTrue: [
 		^ (self @env0:== BaseException) or: [self @env0:inheritsFrom: BaseException]].
@@ -19847,7 +19856,9 @@ Object >> ___pyAttrCallGetattr___: s [
 			(metaCls @env0:whichClassIncludesSelector: #'__getattr__' environmentId: 1)
 				notNil ifTrue: [
 					getattrFn := [self @env0:class @env0:perform: #'__getattr__' env: 1]
-						@env0:on: Error do: [:e | nil]]].
+						@env0:on: Error do: [:e |
+							BaseException @env0:___passStackOverflow___: e.
+							nil]]].
 		(getattrFn == nil or: [getattrFn == None]) ifFalse: [
 			^ [(self ___typeAttrBound___: getattrFn) value: { s } value: nil]
 				@env0:on: AttributeError
@@ -22259,7 +22270,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 ]
 
 { #category : 'Grail-Initialization' }
-Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
+Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	"Initialise a built-in subclass instance during Cls(*args, **kw) when the
 	subclass defines no __init__ of its own (the state is inherited from the
 	built-in type's __init__).  ClassDefAst emits this on the general
@@ -22275,11 +22286,16 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 	BOUND METHOD ``real'' rather than 3.0, and anything that then did
 	arithmetic on it died in Smalltalk rather than raising a Python error.
 
-	``hasNew'' = the class overrode __new__.  CPython then makes the
-	inherited __init__ lenient about the leftover constructor args __new__
-	already consumed (test_list test_keywords_in_subclass's subclass_with_new
-	passes newarg=... which __new__ handled); when false, list()'s strict
-	arity applies (at most one positional iterable, no keyword arguments).
+	``ownNew'' = the class body defines __new__, which the compiler can see.
+	An INHERITED one counts just as much -- CPython compares tp_new -- so
+	the class is asked when the flag says no (#3665): ``class G2(G): pass''
+	over a list subclass G whose __new__ takes keywords was refused them, and
+	over a complex subclass it threw away the value G's __new__ made.  With a
+	Python __new__ the inherited __init__ is lenient about the keywords that
+	__new__ already consumed (test_list test_keywords_in_subclass's
+	subclass_with_new passes newarg=...).  list and set still take at most one
+	positional argument, whatever __new__ did (Objects/listobject.c,
+	list___init__; Objects/setobject.c, set_init).
 
 	An __init__ INHERITED from a Python class is the only one CPython runs, and
 	the caller runs it next; the built-in's runs if that one calls it.  Both
@@ -22292,12 +22308,12 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
 		and: [self @env0:class ___grailInheritsPythonInit___]) ifTrue: [^ self].
 	(self @env0:isKindOf: OrderedCollection) ifTrue: [
-		hasNew ifFalse: [
-			(keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not]) ifTrue: [
+		((keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not])
+			and: [ownNew @env0:not and: [self @env0:class ___grailInheritsPythonNew___ @env0:not]]) ifTrue: [
 				TypeError ___signal___: 'list() takes no keyword arguments'].
-			(positional @env0:size @env0:> 1) ifTrue: [
-				TypeError ___signal___: ('list expected at most 1 argument, got '
-					@env0:, positional @env0:size @env0:printString)]].
+		(positional @env0:size @env0:> 1) ifTrue: [
+			TypeError ___signal___: ('list expected at most 1 argument, got '
+				@env0:, positional @env0:size @env0:printString)].
 		positional @env0:isEmpty ifFalse: [
 			self @env1:__init__: (positional @env0:at: 1)]].
 	"A mutable-set subclass (``class S(set)'') is allocated empty by the general
@@ -22311,10 +22327,10 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 		test_keywords_in_subclass's subclass_with_new)."
 		((keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not]) and: [(self @env0:class ___hasUserInit___) @env0:not]) ifTrue: [
 			TypeError ___signal___: 'set() takes no keyword arguments'].
-		hasNew ifFalse: [
-			(positional @env0:size @env0:> 1) ifTrue: [
-				TypeError ___signal___: ('set expected at most 1 argument, got '
-					@env0:, positional @env0:size @env0:printString)]].
+		(positional @env0:size @env0:> 1) ifTrue: [
+			TypeError ___signal___: (self @env0:class ___pyNameOrEmpty___
+				@env0:, ' expected at most 1 argument, got '
+				@env0:, positional @env0:size @env0:printString)].
 		positional @env0:isEmpty ifFalse: [
 			self update: (positional @env0:at: 1)]].
 	"A frozenset subclass is immutable and already populated through __new__;
@@ -22330,7 +22346,9 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 	expects the same call to raise)."
 	(self @env0:isKindOf: frozenset) ifTrue: [
 		((keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not])
-			and: [hasNew @env0:not and: [(self @env0:class ___hasUserInit___) @env0:not]]) ifTrue: [
+			and: [ownNew @env0:not
+			and: [self @env0:class ___grailInheritsPythonNew___ @env0:not
+			and: [(self @env0:class ___hasUserInit___) @env0:not]]]) ifTrue: [
 			TypeError ___signal___: 'frozenset() takes no keyword arguments']].
 
 	"A complex subclass carries its value in the ``real''/``imag'' dynamic
@@ -22353,7 +22371,7 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 		constructor arguments would OVERWRITE what __new__ computed:
 		test_constructor's complex1 doubles its argument in __new__, and
 		complex(complex1(1j)) came back 1j instead of 2j."
-		hasNew ifTrue: [^ self].
+		(ownNew or: [self @env0:class ___grailInheritsPythonNew___]) ifTrue: [^ self].
 		v := complex @env1:_new: positional kw: keywords.
 		self @env1:__init__: (v @env1:real) _: (v @env1:imag)].
 
@@ -22374,8 +22392,8 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 	path, was excluded here while it was a FileIO subclass; it no longer is
 	(#2782)."
 	(self @env0:isKindOf: FileIO) ifTrue: [
-		"An own __new__ has already built whatever it built; do not reopen over it."
-		hasNew ifTrue: [^ self].
+		"A Python __new__ has already built whatever it built; do not reopen over it."
+		(ownNew or: [self @env0:class ___grailInheritsPythonNew___]) ifTrue: [^ self].
 		self @env1:___openInto___: positional kw: keywords].
 	^ self
 

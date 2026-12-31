@@ -99,6 +99,15 @@ set_iterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+set_iterator >> __reduce__ [
+	"CPython's setiter_reduce: iter() over a list of the elements still to come,
+	since a set has no index to resume from."
+
+	^ self ___reduceOver___: self @env0:___remaining___
+
+]
+
 { #category : 'Grail-String Representation' }
 set_iterator >> __repr__ [
 	"Return a string representation of the set iterator"

@@ -62,6 +62,18 @@ callable_iterator >> __next__ [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+callable_iterator >> __reduce__ [
+	"CPython's calliter_reduce: ``(iter, (callable, sentinel))'', or an empty
+	iterator once spent."
+
+	exhausted ifTrue: [^ self ___reduceOver___: tuple @env0:new].
+	^ tuple @env0:withAll: {
+		self ___builtinNamed___: #'iter'.
+		tuple @env0:withAll: { callable. sentinel } }
+
+]
+
 { #category : 'Grail-Pickle Protocol' }
 callable_iterator >> _getstate [
 	"Answer (callable, sentinel) for pickling.  CPython's calliter_reduce is

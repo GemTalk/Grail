@@ -43,6 +43,25 @@ Enum class >> ___grailAllNamedMembers: cls [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailBits: anInteger width: width [
+	"enum.bin(anInteger, width): the sign bit, then the rest in two's
+	complement, padded with the sign -- ``0b1 11101'' for -3 in 5 bits."
+
+	| length digits sign |
+	length := anInteger @env0:abs @env0:highBit.
+	sign := anInteger @env0:< 0 ifTrue: ['1'] ifFalse: ['0'].
+	digits := length @env0:= 0
+		ifTrue: ['']
+		ifFalse: [(anInteger @env0:< 0
+			ifTrue: [(1 @env0:bitShift: length) @env0:+ anInteger]
+			ifFalse: [anInteger]) @env0:printStringRadix: 2].
+	[digits @env0:size @env0:< length] @env0:whileTrue: [digits := '0' @env0:, digits].
+	[digits @env0:size @env0:< width] @env0:whileTrue: [digits := sign @env0:, digits].
+	^ '0b' @env0:, sign @env0:, ' ' @env0:, digits
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailBoundaryMap [
 	"Per-SESSION map: flag class -> its explicit FlagBoundary override symbol,
 	recorded when the class was defined with a ``boundary='' keyword
@@ -1681,6 +1700,34 @@ Enum class >> ___grailDropIgnoredNames: cls from: allNames [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailEnum: cls contains: aValue [
+	"``aValue in cls'' as CPython's EnumType.__contains__ answers it: true for a
+	member of cls, and (3.12) for a value a member wraps.  For a flag class an
+	int is also in when the class makes a member of it, which CPython asks
+	_missing_: ``5 in Perm'' with R=1/W=2/X=4, ``-2 in Perm'', and any int at
+	all under the KEEP boundary (``1 << 20 in re.RegexFlag'')."
+
+	| rec |
+	"Any instance of cls, Flag composites and aliases included, which are not in
+	the canonical members list."
+	(aValue isKindOf: cls) ifTrue: [^ true].
+	rec := self ___grailRecordFor: cls.
+	rec @env0:isNil ifTrue: [^ false].
+	((rec @env0:at: 3) @env0:includesIdentical: aValue) ifTrue: [^ true].
+	((rec @env0:at: 1) @env0:includesKey: aValue) ifTrue: [^ true].
+	(self ___grailIsFlagClass: cls) ifFalse: [^ false].
+	^ [ | found |
+		found := (self ___grailHasUserMissing: cls)
+			ifTrue: [(cls ___pyAttrLoad___: #'_missing_') ___pyCallValue___: { aValue } kw: nil]
+			ifFalse: [(aValue isKindOf: Integer)
+				ifTrue: [self ___grailFlagMissing: cls value: aValue foreign: nil]
+				ifFalse: [nil]].
+		found isKindOf: cls]
+			@env0:on: ValueError do: [:ex | ex @env0:return: false]
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailEnumRecordSlot [
 	^ grailEnumRecord
 
@@ -2088,6 +2135,8 @@ Enum class >> ___grailFlagDecomposePieces: m [
 	receiver's own -- CPython calls cls._numeric_repr_(unknown), so a Simple
 	that set _numeric_repr_ = hex still decides the spelling; only the ARGUMENT
 	comes from the other enum."
+	"With no named member in it at all a value has no name: <F: 8>, not <F.8: 8>."
+	parts @env0:isEmpty ifTrue: [^ parts].
 	(v @env0:bitXor: covered) @env0:~= 0 ifTrue: [
 		| leftover |
 		leftover := v @env0:bitXor: covered.
@@ -2095,6 +2144,24 @@ Enum class >> ___grailFlagDecomposePieces: m [
 			___grailNumericRepr: (Enum ___grailLeftoverArg: leftover for: m)
 			for: m @env0:class)].
 	^ parts
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFlagInverse: aMember [
+	"``~aMember'' (Flag.__invert__).  A KEEP or EJECT flag is asked for the
+	inverted int, unnamed bits and all; STRICT and CONFORM for the other
+	single-bit members, so with A=1, B=2 and MASK=255, ~A is B."
+
+	| cls v singles boundary |
+	cls := aMember @env0:class.
+	v := aMember @env0:dynamicInstVarAt: #value.
+	boundary := self ___grailFlagBoundaryOf: cls.
+	(boundary @env0:= #'KEEP' or: [boundary @env0:= #'EJECT']) ifTrue: [
+		^ self ___grailLookupValue: cls value: v @env0:bitInvert].
+	singles := self ___grailFlagSingleBitMask: cls.
+	^ self ___grailLookupValue: cls
+		value: (singles @env0:bitXor: (singles @env0:bitAnd: v))
 
 ]
 
@@ -2139,6 +2206,54 @@ Enum class >> ___grailFlagMaskAttr: cls named: aName [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFlagMissing: cls value: aValue foreign: foreignCls [
+	"What the flag class cls makes of an int that is none of its members' values:
+	CPython's Flag._missing_, step for step.  Answers the pseudo-member, or the
+	int itself when the boundary is EJECT, or nil where a _missing_ the class
+	defines is to decide.
+
+	An int is out of range when it needs more bits than the members use, or has
+	a bit set that no member has.  The boundary says what happens then: STRICT
+	refuses it, CONFORM drops the bits, EJECT answers the int, and KEEP keeps
+	them, reading a negative int as the bits it leaves unset -- so ``~F.A'' has
+	every bit but A's, the unnamed ones included (``~re.I'' ends in ``|0x1'').
+
+	A negative int that is in range counts back from the top the same way, and
+	is remembered under both values, so F(-2) is ~F.A."
+
+	| mask allBits value negative member |
+	value := aValue.
+	mask := self ___grailFlagNamedMask: cls.
+	allBits := (1 @env0:bitShift: mask @env0:highBit) @env0:- 1.
+	((value @env0:between: -1 @env0:- allBits and: allBits)
+		and: [(value ___pyBitAnd___: (allBits @env0:bitXor: mask)) @env0:= 0]) ifFalse: [
+			| boundary |
+			boundary := self ___grailFlagBoundaryOf: cls.
+			boundary @env0:= #'EJECT' ifTrue: [^ value].
+			boundary @env0:= #'STRICT' ifTrue: [
+				(self ___grailHasUserMissing: cls) ifTrue: [^ nil].
+				^ self ___grailFlagRefuse: value for: cls mask: mask].
+			boundary @env0:= #'CONFORM' ifTrue: [value := value ___pyBitAnd___: mask].
+			(boundary @env0:= #'KEEP' and: [value @env0:< 0]) ifTrue: [
+				value := (allBits @env0:+ 1
+					@env0:max: (1 @env0:bitShift: value @env0:abs @env0:highBit)) @env0:+ value]].
+	value @env0:< 0 ifTrue: [
+		negative := value.
+		value := allBits @env0:+ 1 @env0:+ value].
+	(self ___grailFlagBoundaryOf: cls) @env0:= #'STRICT' ifTrue: [
+		| unnamed |
+		unnamed := self ___grailFlagUnnamedBits: value for: cls.
+		(unnamed @env0:~= 0 and: [unnamed @env0:~= value]) ifTrue: [
+			^ ValueError ___signal___: (Enum ___grailEnumTagFor: cls)
+				@env0:, ': no members with value ' @env0:, unnamed @env0:printString]].
+	member := self ___grailIntFlagValue: cls value: value foreign: foreignCls.
+	negative @env0:notNil ifTrue: [
+		((self ___grailRecordFor: cls) @env0:at: 1) @env0:at: negative put: member].
+	^ member
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailFlagNamedMask: cls [
 	"OR of every NAMED member's int value -- canonical single-bit members PLUS
 	explicit multi-bit ones (a mask member like ``MASK = 255'', which #199 makes
@@ -2156,6 +2271,21 @@ Enum class >> ___grailFlagNamedMask: cls [
 		mv := m @env0:dynamicInstVarAt: #value.
 		(mv isKindOf: Integer) ifTrue: [mask := mask @env0:bitOr: mv]].
 	^ mask
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFlagRefuse: aValue for: cls mask: aMask [
+	"CPython's ValueError for an int outside a STRICT flag, with the bits given
+	and the bits allowed (Flag._missing_)."
+
+	| width lf |
+	width := aValue @env0:abs @env0:highBit @env0:max: aMask @env0:highBit.
+	lf := String @env0:with: Character @env0:lf.
+	^ ValueError ___signal___: (Enum ___grailEnumTagFor: cls)
+		@env0:, ' invalid value ' @env0:, aValue @env0:printString
+		@env0:, lf @env0:, '    given ' @env0:, (self ___grailBits: aValue width: width)
+		@env0:, lf @env0:, '  allowed ' @env0:, (self ___grailBits: aMask width: width)
 
 ]
 
@@ -2182,6 +2312,35 @@ Enum class >> ___grailFlagSingleBitMask: cls [
 			and: [(mv @env0:bitAnd: (mv @env0:- 1)) @env0:= 0]])
 				ifTrue: [mask := mask @env0:bitOr: mv]].
 	^ mask
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFlagUnnamedBits: aValue for: cls [
+	"The bits of aValue that none of cls's members within it covers."
+
+	| covered |
+	covered := 0.
+	((self ___grailRecordFor: cls) @env0:at: 2) @env0:do: [:m | | mv |
+		mv := m @env0:dynamicInstVarAt: #value.
+		((mv isKindOf: Integer) and: [(aValue @env0:bitAnd: mv) @env0:= mv])
+			ifTrue: [covered := covered @env0:bitOr: mv]].
+	^ aValue @env0:bitXor: covered
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFlagValue: cls value: aValue foreign: foreignCls [
+	"What an IntFlag operator answers for the bits aValue: cls(aValue), as
+	CPython's operators call.  foreignCls as in
+	___grailIntFlagValue:value:foreign:."
+
+	| byValue |
+	foreignCls @env0:isNil ifTrue: [^ self ___grailLookupValue: cls value: aValue].
+	byValue := (self ___grailRecordFor: cls) @env0:at: 1.
+	(byValue @env0:includesKey: aValue) ifTrue: [^ byValue @env0:at: aValue].
+	^ (self ___grailFlagMissing: cls value: aValue foreign: foreignCls)
+		@env0:ifNil: [self ___grailLookupValue: cls value: aValue]
 
 ]
 
@@ -2908,7 +3067,7 @@ Enum class >> ___grailInstallClassProtocol: cls [
 		#'___grailSetClassBoundary___:'
 		"_missing_: pydantic's enum schema reads ``enum_type._missing_'' for
 		every enum annotation, and a str- or int-mixed one had none."
-		#'_missing_:')
+		#'_missing_:' #'__contains__:')
 		@env0:do: [:sel |
 			| prov provCat |
 			prov := mc @env0:whichClassIncludesSelector: sel environmentId: 1.
@@ -3601,42 +3760,11 @@ Enum class >> ___grailLookupValue: cls value: aValue [
 	(aValue isKindOf: cls) ifTrue: [^ aValue].
 	((aValue isKindOf: Integer)
 		and: [self ___grailIsFlagClass: cls]) ifTrue: [
-		"Boundary-aware construction of an unknown int value, routed by the class's
-		effective FlagBoundary (family default, or a ``boundary='' override).  All
-		branches require the class to HAVE members -- an empty flag class call still
-		raises ``has no members'' below (test_empty_enum_has_no_values)."
+		"An empty flag class still raises ``has no members'' below
+		(test_empty_enum_has_no_values)."
 		(rec @env0:notNil and: [(rec @env0:at: 3) @env0:notEmpty]) ifTrue: [
-			| boundary mask inRange |
-			boundary := self ___grailFlagBoundaryOf: cls.
-			"KEEP (IntFlag's default): retain uncovered bits -- OpenAB(254) is a live
-			composite, never a ValueError."
-			boundary @env0:= #'KEEP'
-				ifTrue: [^ self ___grailIntFlagValue: cls value: aValue].
-			"``in range'' == every set bit lies within the class's FULL named mask --
-			its single-bit members AND any multi-bit ones (a ``MASK = 0x0f'' member).
-			Member|member ORs land here (both operands' bits are named), so a STRICT
-			flag never rejects them; only a genuinely foreign bit is out of range."
-			mask := self ___grailFlagNamedMask: cls.
-			inRange := (aValue @env0:bitAnd: mask) @env0:= aValue.
-			"CONFORM: mask the value into the class's bit space, then build the
-			surviving composite (Iron(7) is ONE|TWO; HeadlightsC(13) is
-			LOW_BEAM_C|FOG_C; HeadlightsC(8) masks to 0 -> OFF_C)."
-			boundary @env0:= #'CONFORM'
-				ifTrue: [^ self ___grailIntFlagValue: cls value: (aValue @env0:bitAnd: mask)].
-			"EJECT: an in-range value resolves to its composite; anything with a
-			foreign bit is ejected as a plain int (Space(7) is the int 7)."
-			boundary @env0:= #'EJECT'
-				ifTrue: [^ inRange
-					ifTrue: [self ___grailIntFlagValue: cls value: aValue]
-					ifFalse: [aValue]].
-			"STRICT (plain Flag's default): an in-range value builds its composite; an
-			out-of-range value raises ``<flag 'X'> invalid value N'' -- UNLESS the class
-			defines a USER _missing_, which (CPython) replaces the boundary handler, so
-			fall through to the _missing_ dispatch below."
-			inRange ifTrue: [^ self ___grailIntFlagValue: cls value: aValue].
-			(self ___grailHasUserMissing: cls)
-				ifFalse: [^ ValueError ___signal___: (Enum ___grailEnumTagFor: cls)
-					@env0:, ' invalid value ' @env0:, aValue @env0:printString]]].
+			(self ___grailFlagMissing: cls value: aValue foreign: nil)
+				@env0:ifNotNil: [:found | ^ found]]].
 	"A member-less enum class cannot be CALLED at all -- CPython raises
 	TypeError ``<enum 'X'> has no members'' (a ValueError here would let
 	assertRaises(TypeError) tests fail; test_empty_enum_has_no_values)."
@@ -3829,12 +3957,11 @@ Enum class >> ___grailMemberStr: m [
 	| cls |
 	cls := m @env0:class.
 	(Enum ___grailIsFlagClass: cls) ifTrue: [
-		| v nm |
-		v := m @env0:dynamicInstVarAt: #value.
+		| nm |
 		nm := m @env0:dynamicInstVarAt: #name.
-		((nm @env0:isNil or: [nm == None])
-			and: [(v isKindOf: Integer) and: [v @env0:= 0]]) ifTrue: [
-			^ cls @env0:name @env0:asString @env0:, '(0)'].
+		(nm @env0:isNil or: [nm == None]) ifTrue: [
+			^ cls @env0:name @env0:asString
+				@env0:, '(' @env0:, (m @env0:dynamicInstVarAt: #value) @env0:printString @env0:, ')'].
 		^ cls @env0:name @env0:asString @env0:, '.' @env0:, (Enum ___grailCompositeNameFor: m)].
 	^ cls @env0:name @env0:asString @env0:, '.' @env0:, (m @env0:dynamicInstVarAt: #name) @env0:asString
 
@@ -5216,26 +5343,9 @@ Enum class >> __bool__ [
 
 { #category : 'Grail-Enum Metaclass' }
 Enum class >> __contains__: aValue [
-	"``x in Color'': true for a member of this enum, or (3.12
-	semantics) a raw value some member wraps.  For Flag classes an int
-	whose bits the named members cover is also in (``7 in Perm'' with
-	R=1/W=2/X=4)."
+	"``x in Color'': see ___grailEnum:contains:."
 
-	| rec |
-	"Any instance of this enum class -- including Flag composites and
-	aliases, which are not in the canonical members list -- is in
-	(membership by instance, CPython 3.12)."
-	(aValue isKindOf: self) ifTrue: [^ true].
-	rec := Enum ___grailRecordFor: self.
-	rec @env0:isNil ifTrue: [^ false].
-	((rec @env0:at: 3) @env0:includesIdentical: aValue) ifTrue: [^ true].
-	((rec @env0:at: 1) @env0:includesKey: aValue) ifTrue: [^ true].
-	((aValue isKindOf: Integer)
-		and: [Enum ___grailIsFlagClass: self]) ifTrue: [
-		| mask |
-		mask := Enum ___grailFlagMask: self.
-		^ (aValue @env0:bitAnd: mask) @env0:= aValue].
-	^ false
+	^ Enum ___grailEnum: self contains: aValue
 
 ]
 

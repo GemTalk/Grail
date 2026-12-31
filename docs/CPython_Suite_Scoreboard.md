@@ -147,7 +147,6 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_shlex | OK | 45 | 0 | 0 | 1 |  |
 | test.test_uuid | OK | 120 | 0 | 0 | 73 |  |
 | test.test_abstract_numbers | OK | 7 | 0 | 0 | 0 |  |
-| test.test_c_locale_coercion | SKIP | 8 | 0 | 0 | 8 |  |
 | test.test_colorsys | OK | 8 | 0 | 0 | 0 |  |
 | test.test_errno | OK | 3 | 0 | 0 | 0 |  |
 | test.test_fnmatch | OK | 24 | 0 | 0 | 0 |  |
@@ -253,7 +252,6 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_genexps | OK | 1 | 0 | 0 | 0 |  |
 | test.test_metaclass | OK | 1 | 0 | 0 | 0 |  |
 | test.test_pep646_syntax | OK | 1 | 0 | 0 | 0 |  |
-| test.test_math_property | SKIP | 2 | 0 | 0 | 2 |  |
 | test.test_pyclbr | OK | 6 | 0 | 0 | 0 |  |
 | test.test_strftime | OK | 4 | 0 | 0 | 0 |  |
 | test.test_strptime | OK | 57 | 0 | 0 | 94 |  |

@@ -1457,6 +1457,21 @@ ModuleAst class >> compilingDoitScope [
 
 ]
 
+{ #category : 'Grail-IR doit' }
+ModuleAst class >> compilingDoitShadowsAssociation [
+	"The association of ``___pyShadows___'' in the scope of the doit being
+	compiled, or nil: only the scope of an exec's own namespace has it
+	(PyExecNamespace)."
+
+	| scope |
+	scope := self compilingDoitScope.
+	scope isNil ifTrue: [^ nil].
+	(scope isKindOf: SymbolDictionary)
+		ifTrue: [^ scope associationAt: #'___pyShadows___' otherwise: nil].
+	^ scope resolveSymbol: #'___pyShadows___'
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst class >> evaluate: sourceString withScope: aSymbolList [
 	"Evaluate sourceString in a persistent scope for REPL usage."
@@ -2990,6 +3005,10 @@ ModuleAst >> ensureModuleScope: aSymbolDictionary [
 		NameAst doitScopeNameFor: each].
 	names do: [:each | aSymbolDictionary at: each ifAbsentPut: [nil]].
 	aSymbolDictionary dynamicInstVarAt: #'___grailBindingOrder___' put: names.
+	"Code compiled before may use a builtin this source hides (#3794)."
+	(aSymbolDictionary dynamicInstVarAt: #'___grailNamespace___') ifNotNil: [:ns |
+		names do: [:each |
+			ns ___noteBound___: (NameAst doitScopeNameToPythonName: each) asSymbol]].
 	"A handle on the scope itself, for the one case a bare identifier cannot
 	reach it: a name declared ``global'' and read or written from inside a
 	nested def whose ENCLOSING def has a same-named local.  The local is a
