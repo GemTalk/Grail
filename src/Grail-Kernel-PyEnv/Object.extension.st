@@ -21933,6 +21933,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		___grailModuleStoreDropsFirstLineno___."
 		(aName @env0:asString @env0:= '__module__')
 			ifTrue: [self ___grailModuleStoreDropsFirstLineno___].
+		"A metaclass's check decides again for every ABC, and answers kept for
+		them were ABCMeta's (builtins >> ___abcAnswer___:for:)."
+		((aName @env0:asString @env0:= '__instancecheck__')
+			or: [aName @env0:asString @env0:= '__subclasscheck__'])
+				ifTrue: [SessionTemps @env0:current @env0:removeKey: #'GrailAbcAnswers' ifAbsent: []].
 		"(Enum member-reassignment is guarded in __setattr__:_:, the single
 		store entry point, BEFORE the accessor-setter dispatch.)"
 		"``C.m = f'' HAS TO REACH ``self.m()'' in C's own methods, and a self-send
