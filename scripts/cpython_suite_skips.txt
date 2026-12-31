@@ -121,16 +121,6 @@ test.test_set|TestFrozenSetSubclass.test_do_not_rehash_dict_keys|CPython dict-ke
 # non-deterministic -- a fundamental runtime difference (PyPy skips these
 # too).
 test.test_dict|DictTest.test_oob_indexing_dictiter_iternextitem|requires refcount-based deterministic __del__ (no refcounting on GemStone)
-# bytes/bytearray find over MEGABYTE inputs: these assume CPython's O(n+m)
-# two-way string search; Grail's bytes.find is naive O(n*m), so a 2.5M-char
-# haystack hangs the session (minutes). A perf deviation, not a correctness
-# gap (smaller find/rfind/count cases pass). Revisit if find is optimized.
-test.test_bytes|ByteArrayAsStringTest.test_find_many_lengths|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|BytesAsStringTest.test_find_many_lengths|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|ByteArrayAsStringTest.test_adaptive_find|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|BytesAsStringTest.test_adaptive_find|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|ByteArrayAsStringTest.test_find_with_memory|naive O(n*m) find hangs on 30K-char needles (CPython two-way O(n+m))
-test.test_bytes|BytesAsStringTest.test_find_with_memory|naive O(n*m) find hangs on 30K-char needles (CPython two-way O(n+m))
 # CPython buffer-protocol UAF guard: expects BufferError when sep.__len__
 # re-entrantly clears the bytearray mid-hex. Grail has no buffer export / UAF
 # machinery and reads the sep length via Smalltalk size (no reentrant __len__),
