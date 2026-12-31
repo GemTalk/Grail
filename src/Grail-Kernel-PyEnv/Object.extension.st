@@ -6907,6 +6907,13 @@ Object class >> ___pyClassDefined___: attrNames [
 	self ___grailInstallPropertyCallForwarders___.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	self @env0:___grailMarkDataDescriptors___.
+	"``o.m(x)'' is a send, which reads no attribute, so a class that defines
+	__getattribute__ in Python, or inherits one, needs its calls sent there as
+	its reads are (___grailBeginClassBuild___).  Here and not there: the class
+	records which of its methods are properties in between, and those are no
+	call to divert."
+	self @env0:___grailTakesOverAttributeReads___
+		ifTrue: [self ___grailTryDivertCallsToGetattribute___].
 	^ self ___invokeSetNameHooks___: attrNames
 
 ]
@@ -13655,6 +13662,28 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailGetattributeOverrideFor___: aSym [
+	"What a call of aSym on the receiver, whose class defines __getattribute__,
+	has to call, as object >> ___grailSelfSendOverrideFor___: answers it; nil
+	when that is the method the send has already found.
+
+	CPython reads the attribute first, through __getattribute__ and then
+	__getattr__, and calls what comes back.  A hook that lets the name through
+	answers the receiver's own bound method, and running the method itself is
+	what calling that means."
+
+	| v |
+	v := self ___pyAttrLoad___: aSym.
+	(v @env0:class == BoundMethod
+		and: [(v @env0:receiver) == self
+		and: [v @env0:selector ~~ nil
+		and: [object @env0:___grailSelectorMatchesPythonName___: v @env0:selector name: aSym]]])
+			ifTrue: [^ nil].
+	^ { false. v }
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailGetSetDescriptor___: aName [
 	"The ``getset_descriptor'' this class's __dict__ lists under aName, built
@@ -13978,6 +14007,9 @@ Object >> ___grailInstallAssignedGetattributeHookAsSessionMethods: isSession [
 						ifTrue: [k ___compileSessionMethod: src category: 'Grail-Assigned Getattribute']
 						ifFalse: [k @env1:___compileMethod: src category: 'Grail-Assigned Getattribute']]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			"Calls as well as reads, and in a subclass with defs of its own."
+			k @env0:___grailTakesOverAttributeReads___
+				ifTrue: [k ___grailTryDivertCallsToGetattribute___].
 			todo @env0:addAll: (il @env0:___pythonSubclassesOf___: k)]].
 	^ self
 ]
@@ -17523,6 +17555,18 @@ Object >> ___grailSynthesizedDunderSelectors___: aString [
 			^ #( #'__delitem__:' #'___delitem__:kw:' )].
 		^ nil].
 	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailTryDivertCallsToGetattribute___ [
+	"object class >> ___grailDivertCallsToGetattribute___, guarded as the read
+	hook beside it is: a compile that refuses must not turn a class definition
+	into an error, and costs only that calls skip the hook."
+
+	[self @env0:___grailDivertCallsToGetattribute___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ self
 
 ]
 
@@ -25411,7 +25455,14 @@ Object >> __getattribute__: name [
 	the name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
 	sym := name @env0:asString @env0:asSymbol.
-	method := object @env0:compiledMethodAt: #'___pyAttrLoad___:' environmentId: 1.
+	"An instance of an int or float SUBCLASS wraps its number, whose methods
+	only the wrapper's own lookup finds: ``int.__getattribute__(d,
+	'bit_length')'' raised AttributeError where ``d.bit_length'' did not."
+	method := ((self @env0:isKindOf: AbstractPyInt)
+		ifTrue: [AbstractPyInt]
+		ifFalse: [(self @env0:isKindOf: AbstractPyFloat)
+			ifTrue: [AbstractPyFloat]
+			ifFalse: [object]]) @env0:compiledMethodAt: #'___pyAttrLoad___:' environmentId: 1.
 	self ___pyAttrHasGetattr___ ifFalse: [^ self @env0:with: sym @env0:performMethod: method].
 	marks := SessionTemps @env0:current @env0:at: #'GrailLookupsWithoutGetattr' otherwise: nil.
 	marks == nil ifTrue: [
