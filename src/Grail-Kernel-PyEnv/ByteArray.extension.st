@@ -1142,8 +1142,18 @@ ByteArray >> ___bytesDecode___: encoding _: errors [
 	name := TypeError @env0:___requireStr___: encoding argument: 'encoding' of: 'decode'.
 	policy := TypeError @env0:___requireStr___: errors argument: 'errors' of: 'decode'.
 	(name == encoding and: [policy == errors]) ifFalse: [^ self ___bytesDecode___: name _: policy].
+	"``strict'' is what the one-argument form does.  The registry below would
+	give the same answer, at 40 times the cost (#3750)."
+	policy @env0:= 'strict' ifTrue: [^ self ___bytesDecode___: encoding].
 	enc := (encoding @env0:asLowercase)
 		@env0:collect: [:c | (c @env0:= $_) ifTrue: [$-] ifFalse: [c]].
+	"The policy matters only where a byte cannot be decoded, so in the codecs
+	most used, try without it first."
+	(#('utf-8' 'utf8' 'ascii' 'us-ascii' 'latin-1' 'latin1' 'iso-8859-1' 'iso8859-1')
+		@env0:includes: enc) ifTrue: [ | decoded |
+			decoded := [self ___bytesDecode___: enc]
+				@env0:on: UnicodeDecodeError do: [:ex | ex @env0:return: nil].
+			decoded == nil ifFalse: [^ decoded]].
 	"A handler codecs.register_error registered is called at each error, and
 	the decode resumes where it says, as CPython's does.  _codecs answers None
 	for a codec it leaves to the rest of this method."
