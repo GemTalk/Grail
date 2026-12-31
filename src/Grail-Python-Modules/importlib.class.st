@@ -1621,6 +1621,27 @@ importlib class >> ___builtinIndexOf___: aClass in: anMro [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___builtinNamesInNativeModule___: aModuleName [
+	"The builtins' names that a native module has too: posix's open, math's pow.
+
+	A star import of that module binds them when it runs, over the builtins.
+	The compiler reads the builtin for such a name unless the module being
+	compiled declares it (NameAst >> isFastPathBuiltinName), so
+	expandStarImports: declares these.  Python then finds the module's own
+	binding first, and the builtin where there is none."
+
+	| cls |
+	cls := System myUserProfile symbolList objectNamed:
+		(aModuleName asString = 'posix' ifTrue: [#os] ifFalse: [aModuleName asSymbol]).
+	((cls isKindOf: Behavior) and: [cls inheritsFrom: module]) ifFalse: [^ #()].
+	^ builtins ___builtinNamespaceNames___ select: [:each |
+		(each at: 1) ~= $_ and: [
+			(NameAst isFastPathBuiltinName: each on: cls)
+				or: [(cls methodDictForEnv: 1) includesKey: each]]]
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___builtinsModuleOrNil___ [
 	"The builtins MODULE instance from sys.modules, or nil before it is
@@ -18545,7 +18566,10 @@ importlib class >> expandStarImports: aModuleAst [
 			`*` alias.  The runtime merge step is the only thing
 			that runs for this case, and per-name codegen for `*`
 			would emit invalid Smalltalk."
-			stmt names: #()
+			stmt names: #().
+			absName isNil ifFalse: [
+				(self ___builtinNamesInNativeModule___: absName) do: [:n |
+					body declareVariable: n]]
 		]
 	]
 
