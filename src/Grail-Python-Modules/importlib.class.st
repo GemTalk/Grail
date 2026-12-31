@@ -13034,9 +13034,13 @@ importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedIn
 	and on the parent in place of committedInstance, as the body did.  For
 	decimal that is the body's own ``import _pydecimal'' and
 	``sys.modules[__name__] = _pydecimal''; whatever else it did to _pydecimal
-	is in the committed _pydecimal it binds."
+	is in the committed _pydecimal it binds.
+
+	os.py's body puts os.path in sys.modules, and posixpath and genericpath by
+	importing them (#3388); its warm bind does so here."
 
 	| target replacement |
+	moduleName asString = 'os' ifTrue: [os @env1:instance @env1:___registerPathModule___].
 	target := self ___canonicalModuleRedirects___ ifNotNil: [:reg |
 		reg at: moduleName asString otherwise: nil].
 	target isNil ifTrue: [^ committedInstance].

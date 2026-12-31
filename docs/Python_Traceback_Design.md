@@ -2906,10 +2906,9 @@ method simply runs.
 **The fix has precedent in the codebase, in the opposite direction.** Grail
 already emits a varargs COMPANION for simple-positional defs so keyword call
 sites bind (`FunctionDefAst>>needsVarargsForwarder`: "a fixed-arity selector
-encodes only arity, so a keyword call ... would DNU"), and it already emits a
-fixed-arity companion for one special case
-(`generateBigmemtestUnaryForwarderSource`, which "restores the plain `name`
-entry" so `dir()`-based test discovery finds it). What is missing is the general
+encodes only arity, so a keyword call ... would DNU"), and it once emitted a
+fixed-arity companion for one special case (a `@bigmemtest` test method, since
+removed). What is missing is the general
 reverse direction: a def that compiles as varargs gets no fixed-arity entry
 points, so it cannot override one.
 
