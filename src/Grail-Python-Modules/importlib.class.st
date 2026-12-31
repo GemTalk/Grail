@@ -4111,23 +4111,22 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	The removals are the build's, not a program's edit: they go to the module
 	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:).
 
-	A global has a SECOND home, the module's own dictionary entries (module
-	>> ___globalAt___:otherwise: reads them last), and a build used to write
-	there too: until #3693 a star import bound each name in both homes.  So a
-	database built before then held socket's ``AF_UNIX'' from ``from _socket
-	import *'' in both, the drop took out only the dynamic one, and the entry
-	answered every read after it, in every later session (#3192).  The body
-	saw it too, which is how ``IntEnum._convert_'' made it a member again.
-	Nothing but the import system writes that home in a module built from
-	source -- a Python store, setattr() and globals() all go to the dynamic
-	instVars -- and the entries the import system still writes are the ones
-	kept here: its dunders and a package's submodules.  Any other entry is
-	what some earlier build put there, whether or not a record names it, so
-	it goes whenever this build does not bind the name, and with the
-	dynamic global when that is dropped."
+	A global the drop takes out goes from BOTH of a module's homes: its dynamic
+	instVars, and its own dictionary entries, which module >>
+	___globalAt___:otherwise: reads when the first has nothing.  Until #3693 a
+	star import bound each name in both, so in a database built before then
+	``socket'' held ``AF_UNIX'' from ``from _socket import *'' twice over.  The
+	drop took out the instVar, the entry answered every read after it, in every
+	later session, and the body saw it too, which is how
+	``IntEnum._convert_'' made it a member again (#3192).  A name with only an
+	entry left -- its instVar removed some other way -- is dropped by the same
+	rule, when the record names it.  An entry no record names stays: the import
+	system writes that home too (a package's submodules, importlib's
+	``_ModuleSpec''), and it is not this build's to remove."
 
-	| prev staticBound defs persistent transient stored candidates drop bound entries gone |
+	| prev staticBound defs persistent transient stored candidates entryOnly drop |
 	prev := self ___canonicalBodyNames___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	(prev isNil and: [(self ___grailSharedSource___: pathString) not]) ifTrue: [^ #()].
 	staticBound := self ___bodyBoundNamesOf___: moduleAst functions: #().
 	defs := IdentitySet new.
 	moduleAst body body do: [:stmt |
@@ -4137,52 +4136,45 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 		ifTrue: [persistent asArray collect: [:e | e asString asSymbol]]
 		ifFalse: [#()].
 	transient := self ___transientNamesIn___: moduleAst.
-	"Whether this run binds n: a statement of the new source other than a def
-	(see above), a store the body made, or a declaration."
-	bound := [:n |
-		((staticBound includes: n) and: [(defs includes: n) not])
-			or: [(rebound includes: n)
-			or: [(persistent includes: n)
-			or: [transient includes: n]]]].
 	stored := aModule ___storedGlobalPairs___.
 	candidates := IdentityKeyValueDictionary new.
 	1 to: stored size by: 2 do: [:i | candidates at: (stored at: i) asSymbol put: (stored at: i + 1)].
-	"The dictionary entries an earlier build left (#3192), named before any
-	is removed."
-	entries := IdentitySet new.
-	aModule keysAndValuesDo: [:k :v | | n |
-		n := k asSymbol.
-		((self ___isDunderName___: n) not
-			and: [(self ___isLeftoverGlobalName___: n value: v in: aModuleName)
-			and: [(bound value: n) not]]) ifTrue: [entries add: n]].
+	staleDefs do: [:each |
+		(candidates includesKey: (each at: 4)) ifFalse: [candidates at: (each at: 4) put: nil]].
+	"An entry the record names whose instVar is gone (#3192).  Never one no
+	record names, which the import system may have written."
+	entryOnly := IdentitySet new.
+	prev isNil ifFalse: [
+		aModule keysAndValuesDo: [:k :v | | n |
+			n := k asSymbol.
+			((prev includes: n) and: [(candidates includesKey: n) not]) ifTrue: [
+				entryOnly add: n.
+				candidates at: n put: v]]].
 	drop := IdentitySet new.
-	(prev isNil and: [(self ___grailSharedSource___: pathString) not]) ifFalse: [
-		staleDefs do: [:each |
-			(candidates includesKey: (each at: 4)) ifFalse: [candidates at: (each at: 4) put: nil]].
-		candidates keysAndValuesDo: [:n :v |
-			((self ___isLeftoverGlobalName___: n value: v in: aModuleName)
-				and: [(bound value: n) not
-				and: [prev isNil
-					ifTrue: [(self ___isDunderName___: n) not]
-					ifFalse: [prev includes: n]]]) ifTrue: [drop add: n]]].
-	(drop isEmpty and: [entries isEmpty]) ifTrue: [^ #()].
+	candidates keysAndValuesDo: [:n :v |
+		((self ___isLeftoverGlobalName___: n value: v in: aModuleName)
+			and: [((staticBound includes: n) not or: [defs includes: n])
+			and: [(rebound includes: n) not
+			and: [(persistent includes: n) not
+			and: [(transient includes: n) not
+			and: [prev isNil
+				ifTrue: [(self ___isDunderName___: n) not]
+				ifFalse: [prev includes: n]]]]]]) ifTrue: [drop add: n]].
+	drop isEmpty ifTrue: [^ #()].
 	"nil here means a stale def with no slot: a global holding None is stored
 	as a NoneType marker, never as nil, which is the primitive's absent marker."
 	module ___withPersistentGlobalStores___: [
 		drop do: [:n |
-			(candidates at: n) == nil ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil]].
-		entries do: [:n | aModule removeKey: n ifAbsent: []]].
+			((candidates at: n) == nil or: [entryOnly includes: n])
+				ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil].
+			aModule removeKey: n ifAbsent: []]].
 	staleDefs do: [:each | | side pmd |
 		(drop includes: (each at: 4)) ifTrue: [
 			side := each at: 1.
 			pmd := side persistentMethodDictForEnv: 1.
 			(pmd ~~ nil and: [(pmd at: (each at: 2) otherwise: nil) == (each at: 3)])
 				ifTrue: [side @env1:___removeSelector: (each at: 2) environmentId: 1]]].
-	"The names now gone: an entry whose name still has a dynamic global (one
-	stored from outside) is not."
-	gone := drop copy.
-	entries do: [:n | ((candidates includesKey: n) and: [(drop includes: n) not]) ifFalse: [gone add: n]].
-	^ gone asArray
+	^ drop asArray
 
 ]
 

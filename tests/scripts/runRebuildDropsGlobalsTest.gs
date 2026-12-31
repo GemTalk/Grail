@@ -16,8 +16,9 @@ output pushnew runRebuildDropsGlobalsTest.out
 ! A database built before #3693 holds a star import's names in the module's
 ! dictionary entries as well as its globals, and the drop has to take out both
 ! homes (#3192): the entry answered every read after the global was dropped,
-! so socket.AF_UNIX outlived _socket's.  An entry no record names -- one an
-! earlier rebuild left when it dropped only the global -- goes too.
+! so socket.AF_UNIX outlived _socket's.  An entry the record names goes even
+! when its global is already gone; one no record names stays, as the import
+! system writes that home too.
 !
 ! A class the rebuild reuses loses the attribute-shadow forwarders its old
 ! body asked for and its new body does not (#3471): one stood in front of the
@@ -119,6 +120,7 @@ SA = 1
 SB = 2
 '.
 write value: 'grail_rebuild_drop_star.py' value: 'from grail_rebuild_drop_star_src import *
+SC = 3
 '.
 write value: 'grail_rebuild_drop_cls.py' value: 'class Base:
     @property
@@ -155,11 +157,14 @@ m.swapped()'.
 repr((s.SA, s.SB, c.K().size, c.K().run()))'.
   check value: 'A: rev 1 star import and class: got ' , answer value: answer = '(1, 2, 2048, ''sub'')'.
   "What a build before #3693 left (#3192): SB in the dictionary entries as
-  well as the globals, which is how its star import stored a name, and ORPHAN
-  in the entries alone, as after a rebuild that dropped only its global."
+  well as the globals, which is how its star import stored a name; SC, which
+  the record names, in the entries alone, its global gone; and KEPT_ENTRY in
+  the entries alone with no record naming it, as the import system writes."
   [:star |
     star at: #SB put: (star dynamicInstVarAt: #SB).
-    star at: #ORPHAN put: 9]
+    star removeDynamicInstVar: #SC.
+    star at: #SC put: 3.
+    star at: #'KEPT_ENTRY' put: 9]
       value: (importlib @env1:lookupModule: 'grail_rebuild_drop_star').
 ] on: AbstractException do: [:exception |
   failures add: 'A: raised ' , exception class name asString , ': ' ,
@@ -232,7 +237,7 @@ A = 2
 write value: 'grail_rebuild_drop_star_src.py' value: '__all__ = [''SA'']
 SA = 1
 '.
-write value: 'grail_rebuild_drop_star.py' value: 'SEEN = [n for n in (''SB'', ''ORPHAN'') if n in globals()]
+write value: 'grail_rebuild_drop_star.py' value: 'SEEN = [n for n in (''SB'', ''SC'') if n in globals()]
 from grail_rebuild_drop_star_src import *
 '.
 write value: 'grail_rebuild_drop_cls.py' value: 'class Base:
@@ -284,9 +289,9 @@ repr((m.swapped(), m.swapped.__module__))'.
   check value: 'B: an imported name the new source defines answers the def (#3047): got ' , answer
     value: answer = '(''def swapped'', ''grail_rebuild_drop_mod'')'.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_star as s
-repr((hasattr(s, ''SA''), hasattr(s, ''SB''), hasattr(s, ''ORPHAN''), s.SEEN))'.
-  check value: 'B: a star import''s old names are gone from both homes, and the body saw neither (#3192): got ' , answer
-    value: answer = '(True, False, False, [])'.
+repr((hasattr(s, ''SA''), hasattr(s, ''SB''), hasattr(s, ''SC''), s.SEEN, s.KEPT_ENTRY))'.
+  check value: 'B: the old names are gone from both homes, the body saw neither, and an entry no record names stays (#3192): got ' , answer
+    value: answer = '(True, False, False, [], 9)'.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_cls as c
 repr((c.K().size, ''size'' in c.K.__dict__, c.K().meth(), c.K().run()))'.
   check value: 'B: the reused class lost the forwarders its new body does not ask for (#3471): got ' , answer
@@ -338,7 +343,7 @@ m.swapped()'.
   check value: 'C: a warm bind answers the def too (#3047): got ' , answer
     value: answer = 'def swapped'.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_star as s, grail_rebuild_drop_cls as c
-repr((hasattr(s, ''SB''), hasattr(s, ''ORPHAN''), c.K().size, ''size'' in c.K.__dict__, c.K().run()))'.
+repr((hasattr(s, ''SB''), hasattr(s, ''SC''), c.K().size, ''size'' in c.K.__dict__, c.K().run()))'.
   check value: 'C: a warm bind answers what the rebuild committed for the star import and the class: got ' , answer
     value: answer = '(False, False, 2048, False, ''base'')'.
   check value: 'C: ...and binding them left nothing to commit' value: System needsCommit not.
