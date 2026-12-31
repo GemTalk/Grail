@@ -264,13 +264,14 @@ BoundMethod class >> ___grailPinSelector___: aSelector in: aClass [
 		byClass := IdentityKeyValueDictionary @env0:new.
 		pins @env0:at: aSelector @env0:asSymbol put: byClass].
 	byClass @env0:at: aClass put: gen.
-	"EVICT THE INTERNED UNBOUND HANDLES for this selector.  ``Cls.m'' is
+	"EVICT THE INTERNED UNBOUND HANDLES for this selector, aClass's and its
+	subclasses'.  ``Cls.m'' is
 	interned per (class, selector), so without this there is only ever ONE
 	handle and the generation stamp cannot separate a capture taken before the
 	change from a lookup made after it -- the pre-change object would simply be
 	handed back, still carrying its old stamp, and a fresh ``Cls.m'' would
 	wrongly resolve to the shadow."
-	UnboundMethod ___grailForgetInterned___: aSelector @env0:asSymbol.
+	UnboundMethod ___grailForgetInterned___: aSelector @env0:asSymbol in: aClass.
 	^ aSelector
 
 ]
