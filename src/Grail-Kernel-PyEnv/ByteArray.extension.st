@@ -49,16 +49,7 @@ ByteArray class >> ___coerceByteValue___: obj [
 	anything else is a TypeError; an out-of-range result is a ValueError."
 
 	| v |
-	v := (obj isKindOf: Integer)
-		ifTrue: [obj]
-		ifFalse: [
-			(obj ___hasIndexDunder___)
-				ifTrue: [obj __index__]
-				ifFalse: [TypeError ___signal___:
-					('''' @env0:, obj @env0:class @env0:name @env0:,
-					''' object cannot be interpreted as an integer')]].
-	(v isKindOf: Integer) ifFalse: [
-		TypeError ___signal___: '__index__ returned non-int'].
+	v := (obj isKindOf: Integer) ifTrue: [obj] ifFalse: [obj ___asIndex___].
 	((v @env0:< 0) or: [v @env0:> 255]) ifTrue: [
 		ValueError ___signal___: 'bytes must be in range(0, 256)'].
 	^ v
