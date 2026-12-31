@@ -43,9 +43,12 @@ dict_valueiterator >> ___dict: aDict [
 
 { #category : 'Grail-Iterator Protocol' }
 dict_valueiterator >> ___next___: anEndClass [
-	"Return the next value from the dictionary"
+	"Return the next value from the dictionary.  At the end, drop the
+	dictionary as CPython does: a spent iterator does not keep it alive
+	(#3694), and does not mind it changing."
 
 	| size nextValue |
+	dict @env0:== nil ifTrue: [anEndClass @env0:___signalEnd___].
 	((dict @env0:size) @env0:= (values @env0:size)) ifFalse: [
 		RuntimeError ___signal___: 'dictionary changed size during iteration'].
 	(startVersion @env0:notNil @env0:and: [((dict @env0:___version___) @env0:= startVersion) @env0:not]) ifTrue: [
@@ -54,6 +57,7 @@ dict_valueiterator >> ___next___: anEndClass [
 	position := position @env0:+ 1.
 	
 	(position @env0:> size) ifTrue: [
+		dict := values := nil.
 		anEndClass @env0:___signalEnd___
 	].
 	
@@ -104,6 +108,7 @@ dict_valueiterator >> __length_hint__ [
 	dict_keyiterator>>__length_hint__ for why a size change zeroes it
 	permanently and why the same-size version guard is not consulted."
 
+	dict @env0:== nil ifTrue: [^ 0].
 	((dict @env0:size) @env0:= (values @env0:size)) ifFalse: [^ 0].
 	^ ((values @env0:size) @env0:- position) @env0:max: 0
 
@@ -122,6 +127,8 @@ dict_valueiterator >> _getstate [
 	"Answer (dict, position) for pickling -- see pickle.py's iterator tags.
 	A single-underscore (Python-visible) name so pickle.py can call it."
 
+	dict @env0:== nil ifTrue: [
+		^ tuple @env0:withAll: { PyDict ___new___. 0 }].
 	^ tuple @env0:withAll: { dict. position }
 
 ]

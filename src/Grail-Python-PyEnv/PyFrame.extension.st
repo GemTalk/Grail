@@ -372,7 +372,7 @@ PyFrame >> ___liveLocalsFromLevels___ [
 	nil when its level cannot be found and confirmed.  ___liveLevelRun___ finds
 	the levels and says how."
 
-	| list |
+	| list locals |
 	list := self ___liveLevelRun___.
 	list isNil ifTrue: [^ nil].
 	"AN EMPTY DICT AND NOT NIL once the level is confirmed: the frame is on the
@@ -380,8 +380,12 @@ PyFrame >> ___liveLocalsFromLevels___ [
 	could not find it'', and the caller reads the two differently -- see
 	___liveLocalsAtOuterIndex___ for the case that made the distinction
 	load-bearing."
-	^ (PyFrame @env0:___pyLocalsFromFrameContentsList___: list @env0:asArray)
-		ifNil: [PyFrame @env0:___pyDictFrom___: Dictionary @env0:new]
+	locals := (PyFrame @env0:___pyLocalsFromFrameContentsList___: list @env0:asArray)
+		ifNil: [PyFrame @env0:___pyDictFrom___: Dictionary @env0:new].
+	^ PyFrame @env0:___addGeneratorLocalsTo___: locals
+		method: (self @env0:dynamicInstVarAt: #'___liveLevelMethod___')
+		process: ([self @env0:dynamicInstVarAt: #'___liveProcess___']
+			@env0:on: AbstractException do: [:e | e @env0:return: nil])
 
 ]
 
