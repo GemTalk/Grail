@@ -48,6 +48,7 @@ Class {
 		'specFieldStarts',
 		'fstringNesting',
 		'lastCompoundStmt',
+		'lastTypeParamScope',
 		'numberRefusal',
 		'unclosedBrackets',
 		'defersUnclosedBracket',
@@ -10704,7 +10705,7 @@ PythonParser >> parseExpressionOrAssignment [
 		value ifNil: [value := targets removeLast].
 		^AssignAst new
 			targets: targets;
-			value: value;
+			value: (GenericClassAst valueOf: value for: targets scope: lastTypeParamScope);
 			type_comment: (self ___claimTypeCommentBefore___: self peek);
 			from: startTok to: self lastToken ; yourself
 	].
@@ -13027,7 +13028,11 @@ PythonParser >> parseStatement [
 	(tok isKeyword: 'if') ifTrue: [^self ___registerCompound___: self parseIf].
 	(tok isKeyword: 'while') ifTrue: [^self ___registerCompound___: self parseWhile].
 	(tok isKeyword: 'for') ifTrue: [^self ___registerCompound___: self parseFor].
-	(tok isKeyword: 'def') ifTrue: [^self ___registerCompound___: self parseFunctionDef].
+	(tok isKeyword: 'def') ifTrue: [ | def |
+		def := self parseFunctionDef.
+		"For the statement after it, which binds what the function answers."
+		(CallAst ___isTypeParamScope___: def) ifTrue: [lastTypeParamScope := def].
+		^self ___registerCompound___: def].
 	(tok isKeyword: 'class') ifTrue: [^self ___registerCompound___: self parseClassDef].
 	(tok isKeyword: 'try') ifTrue: [^self ___registerCompound___: self parseTry].
 	(tok isKeyword: 'with') ifTrue: [^self ___registerCompound___: self parseWith].
