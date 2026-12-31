@@ -192,7 +192,7 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 						and _HeaderLimitError that Grail's did.  An instance that only
 						the refused module's own globals hold, by a name the rebuild
 						drops or re-binds, is released first, in a commit of its own
-						(importlib ___grailReleaseInstances___:heldBy:): zipimport's
+						(importlib ___grailReleaseInstances___:heldBy:vanishing:): zipimport's
 						_bootstrap = _FrozenNames(...)."
 						[:allowed | | attempt done |
 						 attempt := 0. done := false.
