@@ -371,7 +371,11 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	fsPath := fileArg.
 	fd := nil.
 	(file isKindOf: CharacterCollection) ifFalse: [
-		(file isKindOf: Integer)
+		"A bool is a descriptor too, with a warning."
+		(file isKindOf: Boolean) ifTrue: [
+			file := (os instance) ___fileDescriptorArgument___: file].
+		"One that no C int holds is not a descriptor, nor a path."
+		((file isKindOf: Integer) @env0:and: [file @env0:between: -2147483648 and: 2147483647])
 			ifTrue: [fd := file]
 			ifFalse: [
 				"The path converter CPython's open() uses (PEP 519): a str, a

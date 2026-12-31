@@ -8,9 +8,7 @@ have been a two-line generator, and every ``with' over it would have failed
 with an AttributeError on __enter__.
 
 The entries are read EAGERLY, at scandir() time.  CPython's reads the directory
-in blocks as you iterate; Grail's cannot, because GsFile answers a whole
-directory listing in one call and there is no partial-read primitive under it.
-So close() and __exit__ release the held list rather than a directory handle,
+in blocks as you iterate; Grail's lists it all and closes it.  So close() and __exit__ release the held list rather than a directory handle,
 and an iterator left unclosed leaks nothing -- which is why no ResourceWarning
 is emitted where CPython emits one.
 

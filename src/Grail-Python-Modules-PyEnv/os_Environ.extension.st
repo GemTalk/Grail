@@ -115,6 +115,18 @@ os_Environ >> ___seedKnownNames___ [
 
 ]
 
+{ #category : 'Grail-Access Methods' }
+os_Environ >> ___signalUnset___: key [
+	"``raise KeyError(key) from None'', as CPython's os.py raises it."
+
+	| error |
+	error := KeyError ___new___.
+	error ___args___: { key }.
+	error ___setCause___: nil context: nil.
+	^ error ___signal___: key
+
+]
+
 { #category : 'Grail-Private' }
 os_Environ >> ___updateFrom___: aDict [
 	"Write every entry of aDict through putenv."
@@ -142,7 +154,7 @@ os_Environ >> __delitem__: key [
 	| present |
 	present := (os_Environ @env0:___envRawGet___: (self ___keyOf___: key)) ~~ nil.
 	os_Environ @env0:___envRawRemove___: key.
-	present ifFalse: [ KeyError ___signal___: key ].
+	present ifFalse: [ self ___signalUnset___: key ].
 	^ None
 
 ]
@@ -166,7 +178,7 @@ os_Environ >> __getitem__: key [
 
 	| v |
 	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
-	v == nil ifTrue: [ KeyError ___signal___: key ].
+	v == nil ifTrue: [ self ___signalUnset___: key ].
 	self ___note___: key.
 	^ v
 
@@ -315,7 +327,7 @@ os_Environ >> pop: key [
 
 	| v |
 	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
-	v == nil ifTrue: [ KeyError ___signal___: key ].
+	v == nil ifTrue: [ self ___signalUnset___: key ].
 	self __delitem__: key.
 	^ v
 
