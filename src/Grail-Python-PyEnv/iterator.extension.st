@@ -131,7 +131,7 @@ iterator >> ___strictExhausted___: anIndex sources: srcs name: aName [
 		stopped ifFalse: [
 			ValueError ___signal___:
 				(self ___strictMessage___: aName argument: j relation: 'longer')]].
-	StopIteration ___signal___: nil
+	StopIteration @env0:___signalEnd___
 
 ]
 

@@ -52,6 +52,17 @@ def _explicit_frames():
     return None
 
 
+def _spent_iterator_frames():
+    """The same shape, raised by a built-in iterator that has ended."""
+    def inner():
+        next(iter([]))
+    try:
+        inner()
+    except StopIteration as e:
+        return [f.name for f in traceback.extract_tb(e.__traceback__)]
+    return None
+
+
 def an_implicit_first_exception_reports_its_caller():
     """The regression itself: this is the one that answered ['_implicit_frames'].
 
@@ -61,6 +72,14 @@ def an_implicit_first_exception_reports_its_caller():
     got = _implicit_frames()
     want = ['_implicit_frames', 'inner']
     return True if got == want else 'implicit gave %r, want %r' % (got, want)
+
+
+def a_spent_iterators_first_exception_reports_its_caller():
+    """A built-in iterator signalled its StopIteration without going through
+    the path that turns the capture on, and this answered []."""
+    got = _spent_iterator_frames()
+    want = ['_spent_iterator_frames', 'inner']
+    return True if got == want else 'spent iterator gave %r, want %r' % (got, want)
 
 
 def an_explicit_first_exception_reports_its_caller():
@@ -85,6 +104,7 @@ def both_kinds_agree():
 if __name__ == '__main__':
     checks = [
         an_implicit_first_exception_reports_its_caller,
+        a_spent_iterators_first_exception_reports_its_caller,
         an_explicit_first_exception_reports_its_caller,
         both_kinds_agree,
     ]
