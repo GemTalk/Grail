@@ -341,6 +341,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 		'posix.times_result'
 		'posix.uname_result'
 		'posix.waitid_result'
+		'posix.waitid_result'
 		'pwd.struct_passwd'
 		'pyexpat.xmlparser'
 		're.Match'
@@ -6468,6 +6469,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyTimesResult' put: #('times_result' 'posix').
 		t @env0:at: #'PyUnameResult' put: #('uname_result' 'posix').
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
+		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
