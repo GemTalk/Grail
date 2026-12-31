@@ -29,6 +29,14 @@ Class {
 	#category : 'Grail-Weak'
 }
 
+{ #category : 'Grail-Attribute Access' }
+WeakRemovals class >> ___pythonValueAttrs___ [
+	"``due'' is read, not called."
+
+	^ #(#'due')
+
+]
+
 { #category : 'Grail-Weak-constructors' }
 WeakRemovals class >> on: aContainer [
 

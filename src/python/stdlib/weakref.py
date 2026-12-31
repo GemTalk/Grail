@@ -611,7 +611,7 @@ class WeakValueDictionary:
     def __setitem__(self, key, value):
         if self._remove.due:
             self._commit_removals()
-        self.data[key] = KeyedRef(value, self._remove, key)
+        self.data[key] = _keyed_ref(value, self._remove, key)
 
     def copy(self):
         new = WeakValueDictionary()
@@ -704,7 +704,7 @@ class WeakValueDictionary:
         except KeyError:
             o = None
         if o is None:
-            self.data[key] = KeyedRef(default, self._remove, key)
+            self.data[key] = _keyed_ref(default, self._remove, key)
             return default
         else:
             return o
@@ -717,9 +717,9 @@ class WeakValueDictionary:
             if not hasattr(other, "items"):
                 other = dict(other)
             for key, o in other.items():
-                d[key] = KeyedRef(o, self._remove, key)
+                d[key] = _keyed_ref(o, self._remove, key)
         for key, o in kwargs.items():
-            d[key] = KeyedRef(o, self._remove, key)
+            d[key] = _keyed_ref(o, self._remove, key)
 
     def valuerefs(self):
         """Return a list of weak references to the values.
@@ -764,6 +764,17 @@ class WeakValueDictionary:
 
     def clear(self):
         self.data.clear()
+
+
+# GRAIL: KeyedRef(ob, callback, key) by the shorter way, without the general
+# construction of a class that defines __new__ and __init__.
+_new_ref = ref.__new__
+
+
+def _keyed_ref(ob, callback, key):
+    wr = _new_ref(KeyedRef, ob, callback)
+    wr.key = key
+    return wr
 
 
 class KeyedRef(ref):
@@ -1086,21 +1097,25 @@ class finalize:
         __slots__ = ("weakref", "func", "args", "kwargs", "atexit", "index")
 
     def __init__(self, obj, func, /, *args, **kwargs):
-        if not self._session.get('registered_with_atexit'):
+        # GRAIL: ``Info'' and ``session'' are read once: self._Info() is slow,
+        # and so is each access to a SessionDict.
+        Info = self._Info
+        session = self._session._dict()
+        if not session.get('registered_with_atexit'):
             # We may register the exit function more than once because
             # of a thread race, but that is harmless
             import atexit
             atexit.register(self._exitfunc)
-            self._session['registered_with_atexit'] = True
-        info = self._Info()
+            session['registered_with_atexit'] = True
+        info = Info()
         info.weakref = ref(obj, self)
         info.func = func
         info.args = args
         info.kwargs = kwargs or None
         info.atexit = True
-        info.index = self._session['index'] = self._session.get('index', 0) + 1
+        info.index = session['index'] = session.get('index', 0) + 1
         self._registry[self] = info
-        self._session['dirty'] = True
+        session['dirty'] = True
 
     def __call__(self, _=None):
         """If alive then mark as dead and return func(*args, **kwargs);
