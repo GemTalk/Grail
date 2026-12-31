@@ -25,7 +25,7 @@ see the deviation notes in the next section for what "partial" means.
 | Functional Programming | itertools, functools, operator | — |
 | File & Directory Access | pathlib (partial), os.path, stat, tempfile, glob, fnmatch, shutil | filecmp, linecache |
 | Data Persistence | pickle (partial), copyreg, marshal (partial) | shelve, dbm, sqlite3 |
-| Compression & Archiving | zlib (one-shot + streaming inflate), gzip (stream-only), zipfile (read), tarfile (read) | compression.zstd, bz2, lzma, zipfile/tarfile WRITE |
+| Compression & Archiving | zlib, gzip, zipfile, tarfile | compression.zstd, bz2, lzma |
 | File Formats | csv, configparser, tomllib | netrc, plistlib |
 | Cryptographic Services | hashlib, hmac, secrets | — |
 | Generic OS Services | os, io (full file objects), time, logging (CPython's package, with config and handlers), platform, errno, ctypes (C data types only: CDLL raises OSError) | ctypes FFI |
@@ -129,29 +129,12 @@ the same name):
   deflate, 24..31 gzip, 40..47 auto-detect), with `eof`,
   `unused_data`, `unconsumed_tail` and the `max_length` cap.
   `decompress()` is implemented on top of it, so the one-shot and
-  streaming paths share one code path.  COMPRESSION is still one-shot
-  only: `compressobj()` raises NotImplementedError (it needs the
-  matching `deflateInit2_` half), which is also why zipfile/tarfile are
-  read-only.  An abandoned decompressobj leaks libz's window until the
+  streaming paths share one code path.  `compressobj()` streams the
+  other way.  An abandoned decompressobj leaks libz's window until the
   gem exits — Grail has no finalizers to hang `inflateEnd` on.
-- **zipfile** — READ side only, and complete for the two methods that
-  occur in practice: stored (0) and deflated (8), including ZIP64
-  archives, entry streaming through `ZipFile.open`, `extract`/
-  `extractall`, and CRC verification.  Writing raises
-  NotImplementedError; so do encrypted entries and bzip2/lzma members.
-  `extract` does not restore permissions (no `os.chmod`).
-- **tarfile** — READ side only: `open` for `r`, `r:` and `r:gz` (mode
-  `r` sniffs the magic bytes rather than the extension), `getmembers`,
-  `getnames`, `getmember`, `extractfile`, `extract`, `extractall` and
-  iteration, over ustar, GNU-long-name and PAX archives.  `r:gz`
-  inflates into a TEMP FILE rather than memory, because tar needs
-  random access and a model tarball is exactly where the in-memory
-  shortcut would hurt; `close()` removes it.  bz2/xz raise
-  CompressionError; writing raises NotImplementedError; symlinks and
-  hardlinks are recorded on the TarInfo but not recreated on extract;
-  mode/owner/mtime are not restored.
-- **gzip** — file objects are stream-only (no seek/tell); GzipFile is
-  a factory function; fileobj= unsupported; compresslevel ignored.
+- **zipfile**, **tarfile**, **gzip** — CPython's own files, reading and
+  writing.  bz2, xz and zstd are refused, as in a CPython built without
+  them.
 - **mock** (`MockTestCase`) — no spec/autospec/wraps; MagicMock is
   Mock (no dunder magic); patch is context-manager-only; call sites
   Grail compiled as direct module sends bypass patched module
@@ -180,13 +163,8 @@ the same name):
 
 ## Remaining gaps, prioritized
 
-1. **Archive WRITING (zipfile/tarfile) + `zlib.compressobj`** — the
-   read side landed with the streaming inflater; the write side needs
-   the matching `deflateInit2_`/`deflate`/`deflateEnd` half of the
-   `z_stream` API, after which `ZipFile(mode='w')` and
-   `tarfile.open(mode='w:gz')` are mostly bookkeeping.  Note that a
-   zip can already be *read* without it, which is what the kaggle
-   download path actually needs.
+1. ~~**Archive writing (zipfile/tarfile)**~~ — done: both are CPython
+   3.14.8's (#3746).
 2. **sqlite3** — open design question: CCallout to libsqlite3 is
    feasible, but the killer demo is GemStone-as-the-database, so a
    DB-API shim over GemStone objects may be the better investment.

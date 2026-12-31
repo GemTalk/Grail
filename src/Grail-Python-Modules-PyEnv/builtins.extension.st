@@ -3884,6 +3884,36 @@ builtins >> ___builtinsOverrideIn___: globalsDict [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___builtinTypeAnswers___ [
+	"What isinstance() answers between built-in types, as this session finds out:
+	a type -> { the class of an object -> true, false, or #unknown }.
+
+	Only for the classes named here.  Nothing a program does changes an answer
+	between two of them: they take no metaclass, no new bases and no __class__
+	of their own.  An instance of a class written in Python is not among them,
+	whatever it inherits, because all three can change for it."
+
+	| temps answers |
+	temps := SessionTemps @env0:current.
+	^ (temps @env0:at: #'GrailBuiltinTypeAnswers' otherwise: nil) @env0:ifNil: [
+		answers := IdentityKeyValueDictionary @env0:new.
+		#( #str #int #float #bool #bytes #bytearray #list #tuple #dict #set #frozenset
+			#complex #NoneType #range #slice ) @env0:do: [:name | | of |
+				of := IdentityKeyValueDictionary @env0:new.
+				{ Unicode7. Unicode16. Unicode32. SmallInteger. LargeInteger. SmallDouble.
+					Float. Boolean. ByteArray. OrderedCollection. NoneType. Interval.
+					(Python @env0:at: #bytearray). (Python @env0:at: #tuple).
+					(Python @env0:at: #PyDict). (Python @env0:at: #set).
+					(Python @env0:at: #frozenset). (Python @env0:at: #complex).
+					(Python @env0:at: #slice) } @env0:do: [:each |
+						of @env0:at: each put: #unknown].
+				answers @env0:at: (Python @env0:at: name) put: of].
+		temps @env0:at: #'GrailBuiltinTypeAnswers' put: answers.
+		answers]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___callerFrameOutsideBuiltins___ [
 	"The innermost live Python frame that is not this module's own, or nil: the
 	frame whose names a builtin called with no namespace reads.
@@ -4565,7 +4595,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	snapshot := (link @env0:size @env0:>= 3) ifTrue: [link @env0:at: 3] ifFalse: [nil].
 	scope @env0:keysAndValuesDo: [:key :value |
 		((value @env0:~~ nil)
-			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+			@env0:and: [(NameAst @env0:___isDoitHandle___: key) @env0:not])
 				@env0:ifTrue: [
 					((snapshot @env0:notNil) @env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:== value])
 						@env0:ifFalse: [ | pyName |
@@ -5068,7 +5098,7 @@ builtins >> ___execScopeFor___: aDict [
 					((value @env0:~~ nil)
 						@env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:~~ value])
 							@env0:ifTrue: [
-								((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___'])
+								(NameAst @env0:___isDoitHandle___: key)
 									@env0:ifFalse: [
 										self ___storeReflected___: value
 											at: (NameAst @env0:doitScopeNameToPythonName: key)
@@ -5079,7 +5109,7 @@ builtins >> ___execScopeFor___: aDict [
 			stale := OrderedCollection @env0:new.
 			scope @env0:keysAndValuesDo: [:key :value |
 				((value @env0:~~ nil)
-					@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+					@env0:and: [(NameAst @env0:___isDoitHandle___: key) @env0:not])
 						@env0:ifTrue: [
 							([aDict @env1:__contains__: (NameAst @env0:doitScopeNameToPythonName: key) @env0:asString]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: true]) ___isTruthy___
@@ -6523,9 +6553,17 @@ builtins >> ___isInstance___: anObject of: aClassOrTuple depth: aDepth [
 	UNCATCHABLE AlmostOutOfStack instead.  The cap is far above any real
 	classinfo -- nesting beyond one level is already pathological -- and well
 	under the Smalltalk stack, which is what keeps the failure a catchable
-	Python RecursionError."
+	Python RecursionError.
 
-	| cls |
+	Between two built-in types the answer is remembered (#3823).  Working out a
+	False asks a dozen questions, and code that tells types apart with a chain of
+	isinstance calls gets one at nearly every step."
+
+	| cls known |
+	(anObject @env0:class == aClassOrTuple) ifTrue: [^ true].
+	known := (self ___builtinTypeAnswers___ @env0:at: aClassOrTuple otherwise: nil)
+		@env0:ifNotNil: [:answers | answers @env0:at: anObject @env0:class otherwise: nil].
+	(known == true or: [known == false]) ifTrue: [^ known].
 	aDepth @env0:> 50 ifTrue: [
 		RecursionError ___signal___:
 			'maximum recursion depth exceeded in __instancecheck__'].
@@ -6550,8 +6588,12 @@ builtins >> ___isInstance___: anObject of: aClassOrTuple depth: aDepth [
 					ifTrue: [^ true]].
 		^ false
 	].
-	(self ___isInstanceSingle___: anObject of: cls) ifTrue: [^ true].
-	^ self ___isInstanceViaDunderClass___: anObject of: cls
+	cls := (self ___isInstanceSingle___: anObject of: cls)
+		or: [self ___isInstanceViaDunderClass___: anObject of: cls].
+	known == nil ifFalse: [
+		(self ___builtinTypeAnswers___ @env0:at: aClassOrTuple)
+			@env0:at: anObject @env0:class put: cls].
+	^ cls
 
 ]
 
@@ -6737,7 +6779,7 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		C3 MRO."
 		| il |
 		il := Python @env0:at: #importlib otherwise: nil.
-		il == nil ifFalse: [
+		(il ~~ nil and: [il @env0:___mroLeavesTheChainOf___: anObject @env0:class]) ifTrue: [
 			result := (il @env0:___mroOf___: anObject @env0:class) @env0:includes: aClass]].
 	"The built-ins a C type inherits, for an instance of a Python class built on
 	one: ``class F(numpy.float64)'' is a float."
@@ -6815,11 +6857,11 @@ builtins >> ___isInstanceViaDunderClass___: anObject of: cls [
 	(anObject @env0:isKindOf: Behavior) ifTrue: [^ false].
 	(cls @env0:isKindOf: Behavior) ifFalse: [^ false].
 	real := anObject @env0:class.
-	real ___grailIsPythonClass___ ifFalse: [^ false].
 	owner := real @env0:whichClassIncludesSelector: #'__class__' environmentId: 1.
 	(owner ~~ nil and: [owner ___grailIsPythonClass___]) ifFalse: [
 		owner := real @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1.
 		(owner ~~ nil and: [owner ___grailIsPythonClass___]) ifFalse: [^ false]].
+	real ___grailIsPythonClass___ ifFalse: [^ false].
 	dc := [anObject ___pyAttrLoad___: #'__class__']
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
@@ -8149,8 +8191,7 @@ builtins >> ___reflectDoitLocalsNow___: aScope record: aRecord [
 	self ___reflectDoitScope___: aScope seeded: seeded into: (aRecord @env0:at: 1)
 		globalNames: (aRecord @env0:at: 3) globals: (aRecord @env0:at: 4).
 	aScope @env0:keysAndValuesDo: [:key :value |
-		((key @env0:== #'___pyGlobals___')
-			@env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:ifFalse: [
+		(NameAst @env0:___isDoitHandle___: key) @env0:ifFalse: [
 				value @env0:== nil
 					ifTrue: [seeded @env0:removeKey: key ifAbsent: [nil]]
 					ifFalse: [seeded @env0:at: key put: value]]].
@@ -8207,8 +8248,7 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 		identifier would be captured by an enclosing block temp.  It is
 		machinery, not a binding the source produced, and must not surface in
 		the caller's namespace."
-		((key @env0:== #'___pyGlobals___')
-			@env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:ifFalse: [
+		(NameAst @env0:___isDoitHandle___: key) @env0:ifFalse: [
 		"A slot the source never BOUND is not a binding either: nil, and not
 		in the caller's mapping to begin with.  A doit's star import declares
 		every name the module might export, so that a later read in the same

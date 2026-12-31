@@ -361,10 +361,13 @@ AbstractPropertyDescriptor >> __set__: instance _: value [
 { #category : 'Grail-Reflection' }
 AbstractPropertyDescriptor >> __set_name__: owner _: aName [
 	"Fixed 2-arg form the class-creation walk (object>>___runSetNameHooks___)
-	sends when a property is a class-body value.  Explicit Python calls reach
-	the arg-count-validating varargs form below."
+	sends when a property is a class-body value.  A wrong argument count
+	reaches the varargs form above.  It stores the name itself: a send of that
+	form would run a subclass's own ``def __set_name__'', whose
+	``super().__set_name__(owner, name)'' made this very call, without end."
 
-	^ self ___set_name__: { owner. aName } kw: nil
+	self ___pyAttrStore___: #'__name__' put: aName.
+	^ None
 
 ]
 

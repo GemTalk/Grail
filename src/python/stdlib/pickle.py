@@ -42,7 +42,7 @@ Misc variables:
 #     NotImplemented, so what CPython's C object.__reduce_ex__ computes is
 #     computed here (_Pickler._grail_reduce), together with the reductions
 #     CPython's C types supply for themselves and Grail's lack (range, slice,
-#     the builtin iterators, OrderedDict, defaultdict).
+#     OrderedDict, defaultdict).
 #   * FUNCTIONS.  Grail's functions are not types.FunctionType, so the
 #     ``dispatch[FunctionType] = save_global'' entry never fires; a function
 #     reaches save_global from _grail_reduce instead.
@@ -734,107 +734,6 @@ def newobj(cls):
 
 
 # ---------------------------------------------------------------------------
-# GRAIL: builtin iterators
-# ---------------------------------------------------------------------------
-# CPython reduces EVERY builtin iterator to the same shape --
-# ``(iter, (collection,), position)'', with the position applied by BUILD --
-# but Grail's iterators expose _getstate() rather than __reduce__ (list's is
-# the exception), so the shape is assembled here.  The wire bytes are
-# CPython's.  The types are captured by probing: Grail exposes no names for
-# them.
-
-class _SeqIterProbe:
-    def __getitem__(self, i):
-        raise IndexError
-
-
-_LIST_ITER = type(iter([]))
-_TUPLE_ITER = type(iter(()))
-_DICT_KEYITER = type(iter({}))
-_DICT_VALUEITER = type(iter({}.values()))
-_DICT_ITEMITER = type(iter({}.items()))
-_SET_ITER = type(iter(set()))
-_RANGE_ITER = type(iter(range(0)))
-_STR_ITER = type(iter(''))
-_BYTES_ITER = type(iter(b''))
-_SEQ_ITER = type(iter(_SeqIterProbe()))
-# iter(callable, sentinel): int() -> 0 is never == 1, so this constructs a
-# callable_iterator purely to capture its type (it is never iterated).
-_CALLABLE_ITER = type(iter(int, 1))
-
-# type -> how CPython pickles it.  'positional' = original collection plus an
-# index; the snapshot kinds = a LIST of what is still to come, because a dict
-# or set view has no stable index to resume from, and the kind says WHICH view
-# to snapshot.  'callable' = (iter, (callable, sentinel)), no index.
-_ITER_TYPES = {}
-for _t in (_TUPLE_ITER, _RANGE_ITER, _SEQ_ITER, _STR_ITER, _BYTES_ITER):
-    _ITER_TYPES[_t] = 'positional'
-_ITER_TYPES[_DICT_KEYITER] = 'keys'
-_ITER_TYPES[_DICT_VALUEITER] = 'values'
-_ITER_TYPES[_DICT_ITEMITER] = 'items'
-_ITER_TYPES[_SET_ITER] = 'elements'
-_ITER_TYPES[_CALLABLE_ITER] = 'callable'
-del _t
-
-
-def _reduce_iterator(obj, kind):
-    getstate = getattr(obj, '_getstate', None)
-    if getstate is None:
-        # Not every Grail iterator carries _getstate (str_iterator does not),
-        # and there is no way to read its position without consuming it.
-        raise TypeError(f"cannot pickle {type(obj).__name__!r} object")
-    state = getstate()
-    if kind in ('keys', 'values', 'items', 'elements'):
-        collection, pos = state[0], state[1]
-        if kind == 'values':
-            remaining = list(collection.values())[pos:]
-        elif kind == 'items':
-            remaining = list(collection.items())[pos:]
-        else:
-            remaining = list(collection)[pos:]
-        return iter, (remaining,)
-    if type(obj) is _RANGE_ITER:
-        start, stop, step, pos = state
-        return iter, (range(start, stop, step),), pos
-    if kind == 'callable':
-        return iter, (state[0], state[1])
-    # tuple_iterator, seq_iterator, str/bytes iterators: (source, index)
-    return iter, (state[0],), state[1]
-
-
-def _seek_iterator(it, state):
-    """BUILD for a Grail iterator, which has no __setstate__: advance a freshly
-    rebuilt iterator to the resume INDEX its reduction carried.
-
-    The layout of _getstate() differs PER TYPE, so this dispatches on the type
-    rather than guessing from slot positions: a list_iterator is (coll, pos,
-    reversed, exhausted) while a range_iterator is (start, stop, step, pos)."""
-    getstate = getattr(it, '_getstate', None)
-    cur = None
-    if getstate is not None:
-        try:
-            cur = getstate()
-        except Exception:
-            cur = None
-    t = type(it)
-    if cur is None:
-        advance = state
-    elif t is _RANGE_ITER:
-        advance = state - cur[3]
-    elif t is _LIST_ITER and len(cur) >= 3 and cur[2]:
-        advance = cur[1] - state          # reversed: index counts down
-    elif len(cur) >= 2:
-        advance = state - cur[1]
-    else:
-        advance = state
-    for _ in range(max(advance, 0)):
-        try:
-            next(it)
-        except StopIteration:
-            break
-
-
-# ---------------------------------------------------------------------------
 # GRAIL: object.__reduce_ex__, which Grail's object answers NotImplemented to
 # ---------------------------------------------------------------------------
 
@@ -1281,9 +1180,6 @@ class _Pickler:
             if rv is not NotImplemented:
                 return rv
         t = type(obj)
-        kind = _ITER_TYPES.get(t)
-        if kind is not None:
-            return _reduce_iterator(obj, kind)
         reducer = _grail_type_reducer(t)
         if reducer is not None:
             return reducer(obj, self.proto)
@@ -2551,11 +2447,6 @@ class _Unpickler:
         setstate = getattr(inst, "__setstate__", _NoValue)
         if setstate is not _NoValue:
             setstate(state)
-            return
-        # GRAIL: a builtin iterator's state is its resume index, and Grail's
-        # iterators have no __setstate__ to seek there -- see _seek_iterator.
-        if isinstance(state, int) and hasattr(inst, '__next__'):
-            _seek_iterator(inst, state)
             return
         slotstate = None
         if isinstance(state, tuple) and len(state) == 2:

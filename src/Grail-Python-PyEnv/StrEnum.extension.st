@@ -69,13 +69,9 @@ StrEnum class >> __bool__ [
 
 { #category : 'Grail-Enum Metaclass' }
 StrEnum class >> __contains__: aValue [
-	| rec |
-	(aValue isKindOf: self) ifTrue: [^ true].
-	rec := Enum ___grailRecordFor: self.
-	rec @env0:isNil ifTrue: [^ false].
-	((rec @env0:at: 3) @env0:includesIdentical: aValue) ifTrue: [^ true].
-	((rec @env0:at: 1) @env0:includesKey: aValue) ifTrue: [^ true].
-	^ false
+	"As Enum class's, which this metaclass does not inherit."
+
+	^ Enum ___grailEnum: self contains: aValue
 
 ]
 

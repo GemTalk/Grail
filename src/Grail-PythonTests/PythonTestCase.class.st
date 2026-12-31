@@ -245,7 +245,7 @@ PythonTestCase >> ___unregisterDeployedModule___: aModuleName [
 	submodules IN THIS SESSION ONLY, and drop them from sys.modules, so the
 	test's next import of it re-executes the body -- for a test that resets a
 	stdlib module the framework deploy keeps deployed (re, dataclasses,
-	threading, itertools) and wants a fresh build.
+	threading, reprlib) and wants a fresh build.
 
 	The instance and source-hash entries go, which is all the par.10.5
 	guard and the warm bind read; the module's classes stay registered, so

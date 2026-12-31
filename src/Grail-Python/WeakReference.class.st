@@ -56,6 +56,9 @@ WeakReference class >> _on: anObject callback: aBlockOrNil [
 	h := WeakReferenceHolder new _setEphemeron: ep callback: wrap.
 	ep _setReferent: anObject holder: h.
 	[ep beEphemeron: true] on: Error do: [:ex |
+		"A stack overflow here is not a refusal: swallowed, it left the referent
+		 held for good (test_recursion_error_cleanup, #3324)."
+		BaseException ___passStackOverflow___: ex.
 		"target ineligible (e.g. byte object); leave as a permanent strong ref"].
 	wr _setHolder: h hashCache: anObject hash.
 	^wr
