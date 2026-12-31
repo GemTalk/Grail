@@ -1804,7 +1804,13 @@ class ChainMap(MutableMapping):
         return self.__class__(m)
 
 
-class UserList(MutableSequence):
+# GRAIL: CPython's UserList, UserDict and UserString derive from the abstract
+# classes.  Here they are registered with them, below, and the few methods they
+# would inherit are written out at the end of each.  An earlier Grail's had no
+# base, and a class whose bases change is a new class: a database that holds an
+# instance would have to migrate it before it could load collections again.
+
+class UserList:
     """A more or less complete user-defined wrapper around list objects."""
 
     def __init__(self, initlist=None):
@@ -1932,8 +1938,26 @@ class UserList(MutableSequence):
         else:
             self.data.extend(other)
 
+    # GRAIL: from Sequence and MutableSequence.
 
-class UserDict(MutableMapping):
+    def __iter__(self):
+        i = 0
+        try:
+            while True:
+                v = self[i]
+                yield v
+                i += 1
+        except IndexError:
+            return
+
+    def __reversed__(self):
+        for i in reversed(range(len(self))):
+            yield self[i]
+
+    __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
+
+
+class UserDict:
 
     # Start by filling-out the abstract methods
     def __init__(self, dict=None, /, **kwargs):
@@ -2025,8 +2049,93 @@ class UserDict(MutableMapping):
             d[key] = value
         return d
 
+    # GRAIL: from Mapping and MutableMapping.
 
-class UserString(Sequence):
+    def keys(self):
+        "D.keys() -> a set-like object providing a view on D's keys"
+        return _KeysView(self)
+
+    def items(self):
+        "D.items() -> a set-like object providing a view on D's items"
+        return _ItemsView(self)
+
+    def values(self):
+        "D.values() -> an object providing a view on D's values"
+        return _ValuesView(self)
+
+    def __eq__(self, other):
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return dict(self.items()) == dict(other.items())
+
+    __reversed__ = None
+
+    __marker = object()
+
+    def pop(self, key, default=__marker):
+        '''D.pop(k[,d]) -> v, remove specified key and return the corresponding value.
+          If key is not found, d is returned if given, otherwise KeyError is raised.
+        '''
+        try:
+            value = self[key]
+        except KeyError:
+            if default is self.__marker:
+                raise
+            return default
+        else:
+            del self[key]
+            return value
+
+    def popitem(self):
+        '''D.popitem() -> (k, v), remove and return some (key, value) pair
+           as a 2-tuple; but raise KeyError if D is empty.
+        '''
+        try:
+            key = next(iter(self))
+        except StopIteration:
+            raise KeyError from None
+        value = self[key]
+        del self[key]
+        return key, value
+
+    def clear(self):
+        'D.clear() -> None.  Remove all items from D.'
+        try:
+            while True:
+                self.popitem()
+        except KeyError:
+            pass
+
+    def update(self, other=(), /, **kwds):
+        ''' D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F.
+            If E present and has a .keys() method, does:     for k in E.keys(): D[k] = E[k]
+            If E present and lacks .keys() method, does:     for (k, v) in E: D[k] = v
+            In either case, this is followed by: for k, v in F.items(): D[k] = v
+        '''
+        if isinstance(other, Mapping):
+            for key in other:
+                self[key] = other[key]
+        elif hasattr(other, "keys"):
+            for key in other.keys():
+                self[key] = other[key]
+        else:
+            for key, value in other:
+                self[key] = value
+        for key, value in kwds.items():
+            self[key] = value
+
+    def setdefault(self, key, default=None):
+        'D.setdefault(k[,d]) -> D.get(k,d), also set D[k]=d if k not in D'
+        try:
+            return self[key]
+        except KeyError:
+            self[key] = default
+        return default
+
+    __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
+
+
+class UserString:
 
     def __init__(self, seq):
         if isinstance(seq, str):
@@ -2277,6 +2386,28 @@ class UserString(Sequence):
     def zfill(self, width):
         return self.__class__(self.data.zfill(width))
 
+    # GRAIL: from Sequence.
+
+    def __iter__(self):
+        i = 0
+        try:
+            while True:
+                v = self[i]
+                yield v
+                i += 1
+        except IndexError:
+            return
+
+    def __reversed__(self):
+        for i in reversed(range(len(self))):
+            yield self[i]
+
+    __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
+
 
 # CPython registers deque with MutableSequence (Lib/collections/__init__.py:49).
 MutableSequence.register(deque)
+# GRAIL: CPython's derive from these; see UserList.
+MutableSequence.register(UserList)
+MutableMapping.register(UserDict)
+Sequence.register(UserString)
