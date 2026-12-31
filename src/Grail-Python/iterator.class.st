@@ -16,3 +16,21 @@ Class {
 	#superclass : 'object',
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+iterator >> ___remaining___ [
+	"A Python list of what this iterator has still to give, read from a copy of
+	it so that this one stays where it is -- how CPython reduces a dict's and a
+	set's iterator (dictiter_reduce, setiter_reduce).  The copy checks the
+	collection as this one would, so a dict that has grown raises here too.
+
+	In environment 0 for the reason Object >> ___nextOrDrained___ gives."
+
+	| copy result |
+	copy := self shallowCopy.
+	result := list @env1:___new___.
+	[[true] whileTrue: [result add: copy ___nextOrDrained___]]
+		on: PythonLoopDrained do: [:ex | ex return: nil].
+	^ result
+
+]
