@@ -1148,6 +1148,9 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 				nextPutAll: 'set compile_env: 1'; lf; lf.
 		].
 
+		self ___compileOwnBuiltinNames___: (functionNames asArray , variables asArray)
+			on: moduleClass.
+
 		"Compile real methods for each top-level def.
 		Resume CompileWarning because function params may shadow module-
 		level instVars (e.g. `def f(x)` where `x` is also a module var).
@@ -3424,6 +3427,24 @@ importlib class >> ___compilationSymbolList___ [
 	calls emitted by ClassDefAst codegen."
 
 	^ self ___grailCompileSymbolList___
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___compileOwnBuiltinNames___: someNames on: aModuleClass [
+	"Tell aModuleClass which of someNames, the globals its source binds, are
+	builtins' names (module class >> ___ownBuiltinNames___)."
+
+	| known src |
+	known := builtins ___builtinNamespaceNames___.
+	src := WriteStream on: String new.
+	src nextPutAll: '___ownBuiltinNames___'; lf; nextPutAll: '	^ #('.
+	someNames do: [:n |
+		(known includes: n asSymbol) ifTrue: [
+			src nextPutAll: ' #'''; nextPutAll: n asString; nextPut: $']].
+	src nextPutAll: ' )'.
+	self ___compileUnstamped___: src contents on: aModuleClass class
+		category: 'Grail-Shadowed Builtins'
 
 ]
 
