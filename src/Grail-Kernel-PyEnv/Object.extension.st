@@ -12551,6 +12551,11 @@ Object >> ___grailBeginClassBuild___ [
 	__getattribute__.  See object>>___pyAttrLoadViaHook___:."
 	^ self ___pyAttrLoadViaHook___: aSym' category: 'Grail-Attribute Access']
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	"And the calls: ``o.m(x)'' is a send, which reads no attribute.  For a
+	class that inherits the hook too, whose own defs would hide the
+	dispatchers above them."
+	self @env0:___grailTakesOverAttributeReads___
+		ifTrue: [self ___grailTryDivertCallsToGetattribute___].
 	^ self
 
 ]
@@ -13606,6 +13611,28 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailGetattributeOverrideFor___: aSym [
+	"What a call of aSym on the receiver, whose class defines __getattribute__,
+	has to call, as object >> ___grailSelfSendOverrideFor___: answers it; nil
+	when that is the method the send has already found.
+
+	CPython reads the attribute first, through __getattribute__ and then
+	__getattr__, and calls what comes back.  A hook that lets the name through
+	answers the receiver's own bound method, and running the method itself is
+	what calling that means."
+
+	| v |
+	v := self ___pyAttrLoad___: aSym.
+	(v @env0:class == BoundMethod
+		and: [(v @env0:receiver) == self
+		and: [v @env0:selector ~~ nil
+		and: [object @env0:___grailSelectorMatchesPythonName___: v @env0:selector name: aSym]]])
+			ifTrue: [^ nil].
+	^ { false. v }
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailGetSetDescriptor___: aName [
 	"The ``getset_descriptor'' this class's __dict__ lists under aName, built
@@ -13929,6 +13956,9 @@ Object >> ___grailInstallAssignedGetattributeHookAsSessionMethods: isSession [
 						ifTrue: [k ___compileSessionMethod: src category: 'Grail-Assigned Getattribute']
 						ifFalse: [k @env1:___compileMethod: src category: 'Grail-Assigned Getattribute']]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			"Calls as well as reads, and in a subclass with defs of its own."
+			k @env0:___grailTakesOverAttributeReads___
+				ifTrue: [k ___grailTryDivertCallsToGetattribute___].
 			todo @env0:addAll: (il @env0:___pythonSubclassesOf___: k)]].
 	^ self
 ]
@@ -17468,6 +17498,18 @@ Object >> ___grailSynthesizedDunderSelectors___: aString [
 			^ #( #'__delitem__:' #'___delitem__:kw:' )].
 		^ nil].
 	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailTryDivertCallsToGetattribute___ [
+	"object class >> ___grailDivertCallsToGetattribute___, guarded as the read
+	hook beside it is: a compile that refuses must not turn a class definition
+	into an error, and costs only that calls skip the hook."
+
+	[self @env0:___grailDivertCallsToGetattribute___]
+		@env0:on: Error, TypeError do: [:ex | ex @env0:return: nil].
+	^ self
 
 ]
 
