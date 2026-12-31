@@ -440,12 +440,5 @@ class CommonTest(unittest.TestCase):
             self.assertNotEqual(id(lst2), id(lst))
 
     def test_free_after_iterating(self):
-        # Grail: check_free_after_iterating calls gc_collect() before it
-        # asserts, and __del__ runs there since #2755.  But its __del__ closes
-        # over the iterator, which holds the instance, so the instance is
-        # reachable through a class defined in a function, and Grail never
-        # collects such a class (#3308).
-        self.skipTest("Grail: a class defined in a function is never "
-                      "collected, nor what its methods' closures reach (#3308)")
         support.check_free_after_iterating(self, iter, self.type2test)
         support.check_free_after_iterating(self, reversed, self.type2test)

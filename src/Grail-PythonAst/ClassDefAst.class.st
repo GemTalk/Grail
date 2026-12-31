@@ -12341,7 +12341,9 @@ ClassDefAst >> slotNames [
 	``__dict__'' and ``__weakref__'' are Python directives (they request a
 	dict / weakref slot), not real attribute slots, so they are dropped
 	from the instVar set.  A non-constant or non-string element (a
-	computed __slots__) can't map to a static instVar and is skipped.
+	computed __slots__) can't map to a static instVar and is skipped; the
+	class statement lays those slots out when it runs (object class >>
+	___grailLayOutSlots___:bases:, #2722).
 	Returns an empty collection when the class declares no __slots__."
 
 	| valueAst names addName |
@@ -12412,8 +12414,9 @@ ClassDefAst >> slotsDeclaredStrict [
 	(string, or tuple/list of constant strings) that does NOT include a
 	``__dict__'' member.  Such a class forbids non-slot attributes and
 	has no per-instance __dict__ (strict CPython __slots__).  A computed /
-	unrecognized __slots__ value returns false — a lenient fallback, since
-	Grail can't enforce a slot set it can't read at compile time."
+	unrecognized __slots__ value returns false: what it names, and so whether
+	the class is strict, is settled when the class statement runs (object
+	class >> ___grailLayOutSlots___:bases:, #2722)."
 
 	| valueAst hasDict |
 	valueAst := self slotsValueAst.

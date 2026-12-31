@@ -586,6 +586,19 @@ BoundMethod >> _setStaticExceptionNewOn: aClass [
 
 ]
 
+{ #category : 'Grail-Private' }
+BoundMethod >> _setStaticNew [
+	"``X.__new__'' read off a built-in value type.  A call with only the class
+	-- ``str.__new__(cls)'' -- would otherwise send the same ``__new__:'' as
+	``str(cls)'', which converts its argument.  Every other argument count is
+	unambiguous and keeps its selector, so ``tuple.__new__(cls, it)'' costs
+	what it did."
+
+	sel0 := #'___staticNewWithoutClass___'.
+	sel1 := #'___staticNewOf___:'
+
+]
+
 { #category : 'Grail-Comparison' }
 BoundMethod >> = other [
 	"Smalltalk equality mirrors the Python __eq__ (receiver identity +

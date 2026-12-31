@@ -22,20 +22,17 @@ NOT supported, and each raises rather than lying:
   * stdin=/stdout=/stderr= as an arbitrary file object or fd.  A path-backed
     stream would map onto GsHostProcess's stdoutPath:, but a Python file object
     has no descriptor the child could inherit.
-  * bufsize, close_fds (fds are never inherited), restore_signals.
+  * close_fds (fds are never inherited), restore_signals.
 
-Two behaviours worth knowing, both inherited from the pipe model rather than
-chosen here:
-
-  * ``.stdout``/``.stderr`` are drained, not streamed.  Reading them yields
-    what has arrived so far; the complete, deadlock-free read is
-    ``communicate()``, exactly as CPython advises.
-  * ``wait()`` with live pipes is a documented deadlock in CPython too.  Here
-    it does NOT deadlock -- it drains while it waits -- but the drained bytes
-    are then only reachable through ``.stdout``/``.stderr`` buffers.
+``stdin``, ``stdout`` and ``stderr`` are file objects over the pipes, as
+CPython's are: a read waits for the child, a write to stdin is buffered until
+flush() or close(), and wait() deadlocks when the child fills a pipe nobody
+reads.  Waiting on a pipe lets the session's other Python threads run.
 """
 
+import io
 import os
+from time import monotonic as _time
 
 PIPE = -1
 STDOUT = -2
@@ -70,7 +67,16 @@ class TimeoutExpired(SubprocessError):
         self.stderr = stderr
 
     def __str__(self):
-        return "Command %s timed out after %s seconds" % (repr(self.cmd), self.timeout)
+        return ("Command '%s' timed out after %s seconds" %
+                (self.cmd, self.timeout))
+
+    @property
+    def stdout(self):
+        return self.output
+
+    @stdout.setter
+    def stdout(self, value):
+        self.output = value
 
 
 class CalledProcessError(SubprocessError):
@@ -83,6 +89,10 @@ class CalledProcessError(SubprocessError):
     @property
     def stdout(self):
         return self.output
+
+    @stdout.setter
+    def stdout(self, value):
+        self.output = value
 
     def __str__(self):
         # CPython 3.14.8's text.  A returncode that is not an int (None, a
@@ -148,114 +158,6 @@ def _norm_stream(value, name):
         "(a file object or fd cannot be handed to the child)" % (name, value))
 
 
-class _PipeBuffer:
-    """The object behind ``proc.stdout`` / ``proc.stderr``.
-
-    A drain-on-read buffer over the pipe rather than a real stream: each read
-    pulls whatever has arrived and appends it to what was pulled before, so a
-    caller that alternates between this and communicate() still sees every
-    byte exactly once.
-    """
-
-    def __init__(self, proc, which, text, encoding, errors):
-        self._proc = proc
-        self._which = which
-        self._text = text
-        self._encoding = encoding
-        self._errors = errors
-        self._buf = b""
-        self._closed = False
-
-    def _pull(self):
-        if self._closed or self._proc is None:
-            return
-        chunk = self._proc._handle.___readAvailable___(self._which)
-        if chunk:
-            self._buf = self._buf + chunk
-
-    def _take(self, n=-1):
-        self._pull()
-        if n is None or n < 0:
-            out, self._buf = self._buf, b""
-        else:
-            out, self._buf = self._buf[:n], self._buf[n:]
-        return self._decode(out)
-
-    def _decode(self, data):
-        if not self._text:
-            return data
-        return data.decode(self._encoding or "utf-8", self._errors or "strict")
-
-    def read(self, n=-1):
-        return self._take(n)
-
-    def readline(self):
-        self._pull()
-        idx = self._buf.find(b"\n")
-        if idx < 0:
-            return self._take(-1)
-        line, self._buf = self._buf[:idx + 1], self._buf[idx + 1:]
-        return self._decode(line)
-
-    def readlines(self):
-        data = self._take(-1)
-        if not data:
-            return []
-        sep = "\n" if self._text else b"\n"
-        parts = data.split(sep)
-        if parts and not parts[-1]:
-            parts.pop()
-        return [p + sep for p in parts]
-
-    def __iter__(self):
-        while True:
-            line = self.readline()
-            if not line:
-                return
-            yield line
-
-    def close(self):
-        self._closed = True
-
-    @property
-    def closed(self):
-        return self._closed
-
-
-class _PipeWriter:
-    """The object behind ``proc.stdin``."""
-
-    def __init__(self, proc, text, encoding, errors):
-        self._proc = proc
-        self._text = text
-        self._encoding = encoding
-        self._errors = errors
-        self._closed = False
-
-    def write(self, data):
-        if self._closed:
-            raise ValueError("write to a closed stdin")
-        if isinstance(data, str):
-            data = data.encode(self._encoding or "utf-8", self._errors or "strict")
-        return self._proc._handle.___writeStdin___(data)
-
-    def writelines(self, lines):
-        for line in lines:
-            self.write(line)
-
-    def flush(self):
-        return None
-
-    def close(self):
-        if not self._closed:
-            self._closed = True
-            self._proc._handle.___closeStdin___()
-
-    @property
-    def closed(self):
-        return self._closed
-
-
 # The handles of Popen objects that were collected with the child still running,
 # as CPython's _active: the next Popen reaps those that have ended since.
 _active = []
@@ -293,24 +195,26 @@ class Popen:
 
         self.args = args
         self.returncode = None
-        self._communicated = False
+        self._communication_started = False
 
-        if text is None:
-            text = bool(universal_newlines)
-        self._text = bool(text or encoding or errors)
-        self._encoding = encoding
-        self._errors = errors
+        if bufsize is None:
+            bufsize = -1
+        if not isinstance(bufsize, int):
+            raise TypeError("bufsize must be an integer")
+        self.text_mode = encoding or errors or text or universal_newlines
+        self.encoding = encoding
+        self.errors = errors
+        line_buffering = bool(self.text_mode) and bufsize == 1
+        if line_buffering:
+            # Line buffering is TextIOWrapper's; the binary layer under it is
+            # buffered as usual.
+            bufsize = -1
 
         argv = self._build_argv(args, shell, executable)
 
         in_mode = _norm_stream(stdin, "stdin")
         out_mode = _norm_stream(stdout, "stdout")
         err_mode = _norm_stream(stderr, "stderr")
-        # stderr=STDOUT with a stdout pipe is merged on this side: the kernel's
-        # redirectStderrToStdout needs stdout to be a FILE, not a pipe.
-        self._merge_err = (err_mode == _M_STDOUT and out_mode == _M_PIPE)
-        if self._merge_err:
-            err_mode = _M_PIPE
 
         # A path-like or bytes cwd, as CPython's Popen takes: the backend
         # wants text, and a pathlib.Path reached the shell as its Smalltalk
@@ -330,17 +234,28 @@ class Popen:
         # Asked for now: the handle forgets it once the child is reaped.
         self.pid = self._handle.___pid___()
 
-        self.stdin = _PipeWriter(self, self._text, encoding, errors) \
-            if in_mode == _M_PIPE else None
-        self.stdout = _PipeBuffer(self, 1, self._text, encoding, errors) \
-            if out_mode == _M_PIPE else None
-        self.stderr = _PipeBuffer(self, 2, self._text, encoding, errors) \
-            if (err_mode == _M_PIPE and not self._merge_err) else None
+        self.stdin = self._stream(0, "wb", bufsize, line_buffering)
+        self.stdout = self._stream(1, "rb", bufsize)
+        self.stderr = self._stream(2, "rb", bufsize)
+        self._handle.___keep___((self.stdin, self.stdout, self.stderr))
+
+    def _stream(self, which, mode, bufsize, line_buffering=False):
+        fd = self._handle.___takePipe___(which)
+        if fd is None:
+            return None
+        stream = io.open(fd, mode, bufsize)
+        if self.text_mode:
+            if which == 0:
+                return io.TextIOWrapper(stream, write_through=True,
+                                        line_buffering=line_buffering,
+                                        encoding=self.encoding, errors=self.errors)
+            return io.TextIOWrapper(stream, encoding=self.encoding, errors=self.errors)
+        return stream
 
     def _build_argv(self, args, shell, executable):
         if shell:
-            cmd = args if isinstance(args, str) else " ".join(args)
-            argv = ["/bin/sh", "-c", cmd]
+            argv = ["/bin/sh", "-c"]
+            argv += [args] if isinstance(args, str) else [str(a) for a in args]
         elif isinstance(args, str):
             # CPython without shell= treats a string as the program itself.
             argv = [args]
@@ -367,40 +282,115 @@ class Popen:
         return rc
 
     def communicate(self, input=None, timeout=None):
-        if self._communicated and input is not None:
-            raise ValueError("communicate() with input called twice")
-        self._communicated = True
+        """Send input, read stdout and stderr to their end, and wait.
 
-        if input is not None and isinstance(input, str):
-            input = input.encode(self._encoding or "utf-8",
-                                 self._errors or "strict")
+        Answers (stdout, stderr), None for one that is not a pipe.  After a
+        TimeoutExpired it can be called again, and nothing is lost.
+        """
+        if self._communication_started and input:
+            raise ValueError("Cannot send input after starting communication")
 
-        ms = None if timeout is None else int(timeout * 1000)
-        out, err, timed_out = self._handle.___communicate___(input, ms)
+        if (timeout is None and not self._communication_started and
+                [self.stdin, self.stdout, self.stderr].count(None) >= 2):
+            # One pipe at most: nothing can deadlock.
+            stdout = None
+            stderr = None
+            if self.stdin:
+                self._stdin_write(input)
+            elif self.stdout:
+                stdout = self.stdout.read()
+                self.stdout.close()
+            elif self.stderr:
+                stderr = self.stderr.read()
+                self.stderr.close()
+            self.wait()
+            return (stdout, stderr)
 
-        out = self._finish(out, self.stdout)
-        err = self._finish(err, self.stderr)
+        endtime = None if timeout is None else _time() + timeout
+        try:
+            return self._communicate(input, endtime, timeout)
+        finally:
+            self._communication_started = True
 
-        if timed_out:
-            raise TimeoutExpired(self.args, timeout, output=out, stderr=err)
+    def _stdin_write(self, input):
+        if input:
+            try:
+                self.stdin.write(input)
+            except BrokenPipeError:
+                pass  # communicate() must ignore broken pipe errors.
+        try:
+            self.stdin.close()
+        except BrokenPipeError:
+            pass
 
-        self.poll()
-        if self._merge_err and err:
-            out = (out or (b"" if not self._text else "")) + err
-            err = None
-        return (out, err)
+    def _communicate(self, input, endtime, orig_timeout):
+        if self.stdin and not self._communication_started:
+            # Flush what write() left, and close when there is nothing to send.
+            try:
+                self.stdin.flush()
+            except BrokenPipeError:
+                pass
+            except ValueError:
+                if not self.stdin.closed:
+                    raise
+            if not input:
+                try:
+                    self.stdin.close()
+                except BrokenPipeError:
+                    pass
+        if not self._communication_started:
+            self._output = ([], [])
+            self._input_offset = 0
+            if input is not None and self.text_mode:
+                input = input.encode(self.stdin.encoding, self.stdin.errors)
+            self._input = bytes(input) if input else b""
 
-    def _finish(self, data, stream):
-        """Prepend anything a caller already drained through .stdout/.stderr."""
-        if data is None:
+        while True:
+            timeout = self._remaining_time(endtime)
+            fds = [None if s is None or s.closed else s.fileno()
+                   for s in (self.stdin, self.stdout, self.stderr)]
+            out, err, self._input_offset, state = self._handle.___exchange___(
+                fds[0], self._input, self._input_offset, fds[1], fds[2],
+                None if timeout is None else max(0, int(timeout * 1000)))
+            if out:
+                self._output[0].append(out)
+            if err:
+                self._output[1].append(err)
+            if state == 1:
+                raise TimeoutExpired(
+                    self.args, orig_timeout,
+                    output=b"".join(self._output[0]) if self._output[0] else None,
+                    stderr=b"".join(self._output[1]) if self._output[1] else None)
+            if state == 0:
+                break
+            # The input is all written.
+            try:
+                self.stdin.close()
+            except BrokenPipeError:
+                pass
+
+        for stream in (self.stdout, self.stderr):
+            if stream:
+                stream.close()
+        try:
+            self.wait(timeout=self._remaining_time(endtime))
+        except TimeoutExpired as exc:
+            exc.timeout = orig_timeout
+            raise
+        return (self._finish(self._output[0], self.stdout),
+                self._finish(self._output[1], self.stderr))
+
+    def _finish(self, chunks, stream):
+        if stream is None:
             return None
-        if stream is not None and stream._buf:
-            data = stream._buf + data
-            stream._buf = b""
-        if self._text:
-            return data.decode(self._encoding or "utf-8",
-                               self._errors or "strict")
+        data = b"".join(chunks)
+        if self.text_mode:
+            data = data.decode(stream.encoding, stream.errors)
+            return data.replace("\r\n", "\n").replace("\r", "\n")
         return data
+
+    def _remaining_time(self, endtime):
+        return None if endtime is None else endtime - _time()
 
     def send_signal(self, sig):
         self._handle.___signal___(int(sig))
@@ -425,14 +415,15 @@ class Popen:
         return self
 
     def __exit__(self, exc_type, exc_value, tb):
-        if self.stdin is not None:
-            self.stdin.close()
-        try:
+        if self.stdout:
+            self.stdout.close()
+        if self.stderr:
+            self.stderr.close()
+        try:  # Flushing a BufferedWriter may raise an error
+            if self.stdin:
+                self.stdin.close()
+        finally:
             self.wait()
-        except TimeoutExpired:
-            pass
-        self._handle.___closePipes___()
-        return False
 
 
 def run(args, stdin=None, input=None, stdout=None, stderr=None,
@@ -450,18 +441,15 @@ def run(args, stdin=None, input=None, stdout=None, stderr=None,
             raise ValueError("stdin and input arguments may not both be used")
         stdin = PIPE
 
-    proc = Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, shell=shell,
-                 cwd=cwd, env=env, encoding=encoding, errors=errors, text=text,
-                 universal_newlines=universal_newlines, **kwargs)
-    try:
-        out, err = proc.communicate(input, timeout=timeout)
-    except TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        raise
-    rc = proc.poll()
-    if rc is None:
-        rc = proc.wait()
+    with Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, shell=shell,
+               cwd=cwd, env=env, encoding=encoding, errors=errors, text=text,
+               universal_newlines=universal_newlines, **kwargs) as proc:
+        try:
+            out, err = proc.communicate(input, timeout=timeout)
+        except:  # Including KeyboardInterrupt; __exit__ waits.
+            proc.kill()
+            raise
+        rc = proc.poll()
     result = CompletedProcess(args, rc, out, err)
     if check:
         result.check_returncode()

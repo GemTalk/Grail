@@ -227,10 +227,7 @@ class Combining(enum.Flag):
 
 r['auto_at_assignment'] = repr(Combining.ALL)
 
-# An INHERITED metaclass is not asked, because Grail does not install a Python
-# metaclass as the Smalltalk metaclass -- a subclass has nothing here to ask.
-# That is a pre-existing modelling gap rather than one this stage introduces,
-# and it is what confines the change to class statements naming a metaclass.
+# An INHERITED metaclass is asked too (#2745); inherited_prepare.py has the rest.
 
 del seen[:]
 
@@ -239,4 +236,4 @@ class Inherits(Covered):
     y = 1
 
 
-r['inherited_metaclass_a_known_gap'] = repr(seen)
+r['inherited_metaclass'] = repr(seen)

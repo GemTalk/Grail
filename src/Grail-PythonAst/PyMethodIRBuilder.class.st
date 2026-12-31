@@ -531,6 +531,31 @@ PyMethodIRBuilder >> ___irRegenerateOn___: aClass definer: aDefiner [
 ]
 
 { #category : 'generation' }
+PyMethodIRBuilder >> ___irReleaseClass___ [
+	"Let go of the class this builder last generated a method for, when the
+	session made it and has not committed it, so that gc.collect() can free it
+	(ClassRecordEphemeron).  Every generation names its class first
+	(___irRegenerateOn___:definer:, ___irGenerateFor___:definer:) and binds the
+	defining-class leaf to it (___bindDefiningClass___), so nothing is lost.
+	The builders of its class-statement helpers let go too."
+
+	(targetClass ~~ nil and: [targetClass isCommitted not]) ifTrue: [
+		targetClass := nil.
+		methNode class: nil].
+	(definingClass ~~ nil and: [definingClass isCommitted not]) ifTrue: [
+		definingClass := nil].
+	instVarsResolvedFor := nil.
+	classHelpersInstalledFor := nil.
+	(targetClass == nil and: [definingClassLeaf ~~ nil]) ifTrue: [
+		definingClassLeaf literalVariable:
+			(SymbolAssociation newWithKey: self class definingClassName value: nil)].
+	{ classHelpers. deferredClassHelpers } do: [:helpers |
+		helpers == nil ifFalse: [
+			helpers do: [:each | (each at: 2) ___irReleaseClass___]]]
+
+]
+
+{ #category : 'generation' }
 PyMethodIRBuilder >> ___irWithHelperSend___: aSendNode performing: aMethod do: aBlock [
 	"Evaluate aBlock -- a generation -- with aSendNode, a send of a class-
 	statement helper to self, turned into ``self with: ... performMethod:

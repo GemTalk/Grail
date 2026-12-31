@@ -108,8 +108,7 @@ mkdir -p "$OUT"
 # gate binds warm, every class here binds warm too.  That is committed state,
 # the same for every session -- not an order dependence.
 if [ -z "${GRAIL_TEST_COLD:-}" ]; then
-    GRAIL_DIR="$PROJECT_ROOT" LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S scripts/deployFrameworks.gs < /dev/null \
-        | grep -E "deployFrameworks|skipped" || { echo "framework deploy FAILED" >&2; exit 1; }
+    "$PROJECT_ROOT/scripts/deploy_frameworks.sh" "$OUT/deployFrameworks.log" "$TOPAZ_CFG" || exit 1
 fi
 
 # --- which classes ----------------------------------------------------------

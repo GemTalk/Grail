@@ -570,6 +570,16 @@ Object class >> ___dropAnnotateFunctions___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___emptyInstanceOf___: aSubclass [
+	"An empty instance of aSubclass, a Python subclass of this built-in value
+	type (___staticNewOf___:).  str and float answer their own: their
+	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver."
+
+	^ aSubclass __new__
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object class >> ___grailAbcMetaclassInChain___ [
 	"True when this class's metaclass is abc.ABCMeta or a subclass of it --
@@ -3735,6 +3745,67 @@ Object class >> ___grailKwargsAfterMetaclass___: aKwargs [
 ]
 
 { #category : 'Grail-Slots' }
+Object class >> ___grailLayOutSlots___: slotNames bases: bases [
+	"Lay out the slots a __slots__ value named, as read when the class was
+	made: slotNames is the value's items (builtins >>
+	___validateSlots___:bases: answers them, having read the value once -- it
+	may be a generator).
+
+	For type(), and for a class statement whose __slots__ the compiler could
+	not read: a name, a call, a comprehension, a ``*'' (#2722).  ClassDefAst
+	compiles the same markers for a literal, and then this finds them and
+	compiles nothing.  In its order: the value-visibility marker and the slot
+	index table, the declaration marker and its names, whether __dict__ is
+	among them, strictness, and the accessors with their storage."
+
+	| declared namesDict allowed |
+	declared := OrderedCollection @env0:new.
+	namesDict := false.
+	slotNames @env0:do: [:each | | nm |
+		nm := each @env0:asString.
+		nm @env0:= '__dict__'
+			ifTrue: [namesDict := true]
+			ifFalse: [nm @env0:= '__weakref__' ifFalse: [
+				nm := (self ___slotNameMangled___: nm in: self) @env0:asSymbol.
+				(declared @env0:includes: nm) ifFalse: [declared @env0:add: nm]]]].
+	allowed := namesDict @env0:not
+		and: [self ___pyStrictSlotsAllowedOver___: (Array @env0:withAll: bases)].
+	"Compiled already, strictness included: ``('a', *rest)'' may have the names
+	the compiler read and still be strict, which it could not tell."
+	((self @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+		and: [(self ___pyDeclaredSlotNames___ @env0:asArray @env0:= declared @env0:asArray)
+		and: [self ___pyDeclaresDictSlot___ @env0:= namesDict
+		and: [(self @env0:includesSelector: #'___pySlotsStrict___' environmentId: 1)
+			or: [(allowed or: [self ___pyInheritsStrictSlots___]) @env0:not]]]])
+				ifTrue: [^ self].
+	self ___compileMethod: '___pyHasSlots___
+	^ true' category: 'Grail-Slots'.
+	self ___grailCompileSlotIndexTable___.
+	self ___compileMethod: '___pyDeclaresSlots___
+	^ true' category: 'Grail-Slots'.
+	self @env0:class ___compileMethod: (declared @env0:inject: '___pyDeclaredSlotNames___
+	^ #(' into: [:src :n | src @env0:, ' #''' @env0:, n @env0:asString @env0:, '''']) @env0:, ' )'
+		category: 'Grail-Slots'.
+	namesDict ifTrue: [
+		self @env0:class ___compileMethod: '___pyDictSlotDeclared___
+	^ true' category: 'Grail-Slots'].
+	allowed
+		ifTrue: [self ___compileMethod: '___pySlotsStrict___
+	^ true' category: 'Grail-Slots']
+		ifFalse: [
+			"A __dict__ of its own, or a plain base's: not the strict marker of
+			a slotted base."
+			self ___pyInheritsStrictSlots___ ifTrue: [
+				self ___compileMethod: '___pySlotsStrict___
+	^ false' category: 'Grail-Slots']].
+	declared @env0:isEmpty ifFalse: [
+		self ___grailInstallInferredSlots___: #() declared: declared @env0:asArray
+			properties: #() indexed: false].
+	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
 Object class >> ___grailMergedSlotLayout___: inferredNames [
 	"This class's slot LAYOUT -- the Symbols whose values live in the indexed
 	part of its instances, by position -- after merging inferredNames into it,
@@ -3994,6 +4065,23 @@ Object class >> ___grailMetaclassOverridesMro___: aMetaclass [
 	(aMetaclass @env0:inheritsFrom: ty) ifFalse: [^ false].
 	owner := aMetaclass @env0:whichClassIncludesSelector: #'mro' environmentId: 1.
 	^ owner @env0:notNil @env0:and: [owner @env0:inheritsFrom: ty]
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object class >> ___grailMetaclassWritesPrepare___: aMetaclass [
+	"Does a Python metaclass, or a Python class it inherits from, supply a
+	__prepare__ of its own rather than type's?  An error reading it is the
+	class statement's to raise, so that answers true."
+
+	| prep |
+	(aMetaclass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	(aMetaclass ~~ type and: [aMetaclass @env0:inheritsFrom: type]) ifFalse: [^ false].
+	prep := [aMetaclass ___pyAttrLoad___: #'__prepare__']
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: ((ex @env0:isKindOf: AttributeError) ifTrue: [nil] ifFalse: [true])].
+	^ prep ~~ nil and: [prep == true or: [(self ___grailIsTypesOwnPrepare___: prep) @env0:not]]
 
 ]
 
@@ -4841,7 +4929,9 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 
 		___grailMetaclassConstructs___: is what keeps this from firing across
 		the corpus: a metaclass that overrides neither __new__ nor __init__ --
-		ABCMeta, and most of the rest -- still allocates nothing."
+		ABCMeta, and most of the rest -- still allocates nothing.  Nor does it
+		write a __prepare__; one that does is asked for its namespace as well
+		(#2745)."
 		inherited := self ___grailMetaclass___.
 		"...or through a base OTHER than the primary one.  The superclass walk
 		sees only the first base, and the MI record that names the others is
@@ -4863,7 +4953,8 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 				self ___grailSetMetaclass___: derived]] value.
 		((inherited notNil)
 			and: [(inherited isKindOf: Behavior)
-			and: [self ___grailMetaclassConstructs___: inherited]])
+			and: [(self ___grailMetaclassConstructs___: inherited)
+				or: [self ___grailMetaclassWritesPrepare___: inherited]]])
 				ifTrue: [^ self ___grailPrepareNamespace___: inherited
 					bases: basesArray keywords: kwargs].
 		"Grail's own metaclasses are SMALLTALK -- an enum's namespace comes from
@@ -6089,9 +6180,12 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	BaseModel's ``__pydantic_fields_set__ = NoInitField(...)'' defaults before
 	type.__new__ sees the slots of the same names, so checking the body's
 	bindings here refused ``import pydantic'' altogether.  type >>
-	__new__:_:_:_: checks them there instead."
+	__new__:_:_:_: checks them there instead.
 
-	| slots ns meta |
+	The slots are then laid out, unless the compiler could read the value and
+	has done it (___grailLayOutSlots___:bases:, #2722)."
+
+	| slots ns meta bases |
 	slots := self ___classBodyValueAt___: #'__slots__'.
 	slots == nil ifTrue: [^ self].
 	ns := dict @env0:new.
@@ -6100,8 +6194,11 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 			and: [self ___grailMetaclassConstructs___: meta]) ifFalse: [
 		boundNames @env0:do: [:n | ns @env1:__setitem__: n @env0:asString _: None]].
 	ns @env1:__setitem__: '__slots__' _: slots.
-	((Python @env0:at: #builtins) @env0:___instance___)
-		___validateSlots___: ns bases: (self ___pyAttrLoad___: #'__bases__').
+	bases := self ___pyAttrLoad___: #'__bases__'.
+	self
+		___grailLayOutSlots___: (((Python @env0:at: #builtins) @env0:___instance___)
+			___validateSlots___: ns bases: bases)
+		bases: bases.
 	^ self
 
 ]
@@ -7669,6 +7766,46 @@ Object class >> ___stampPythonIdentityAccessor___: aName value: aValue [
 		category: 'Grail-Class Attrs']
 			@env0:on: AbstractException do: [:e | nil].
 	^ self
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls [
+	"``X.__new__(cls)'' for a built-in value type X, called with nothing but the
+	class: an empty cls -- '' for str, 0.0 for float, an empty list.
+
+	The class-side ``__new__:'' cannot serve this call.  It is the constructor
+	``X(value)'' compiles to, so it read the class as the value:
+	``set.__new__(C)'' iterated it and ``str.__new__(C)'' answered the text of
+	its repr.  Nor can it guess from the argument, because ``str(C)'' is a call
+	of its own with a different answer (#2831).
+
+	Reached from the __new__ that reading it from X answers (BoundMethod >>
+	_setStaticNew) and from ``super().__new__(cls)'' (SuperBoundMethod >>
+	value:value:).  A subtype is judged by the MRO, not by inheritsFrom::
+	bytearray inherits from bytes here but not in Python, and a str subclass
+	is built on Unicode32, not on str."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
+		n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
+		ifFalse: [ | n c |
+			n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+			c := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
+			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
+				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewWithoutClass___ [
+	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
+
+	^ TypeError ___signal___: (self ___pyAttrLoad___: #'__name__') @env0:asString
+		@env0:, '.__new__(): not enough arguments'
 
 ]
 

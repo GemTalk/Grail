@@ -44,10 +44,12 @@ tuple_iterator >> ___next___: anEndClass [
 	If there are no further items, raise StopIteration."
 
 	| size item |
+	collection @env0:== nil ifTrue: [anEndClass @env0:___signalEnd___].
 	size := collection @env0:size.
 
-	"Check if we've reached the end"
+	"At the end, drop the sequence as CPython does (#3694)"
 	(position @env0:>= size) ifTrue: [
+		collection := nil.
 		anEndClass @env0:___signalEnd___
 	].
 
@@ -75,6 +77,7 @@ tuple_iterator >> __length_hint__ [
 	"Items not yet produced -- CPython's tupleiter_len.  A tuple is immutable,
 	so the count is exact (test_iterlen TestTuple test_invariant)."
 
+	collection @env0:== nil ifTrue: [^ 0].
 	^ (collection @env0:size @env0:- position) @env0:max: 0
 
 ]
@@ -94,6 +97,7 @@ tuple_iterator >> _getstate [
 	immutable, so (unlike list_iterator) there is no reverse/exhausted flag.
 	A plain Python-visible method (no ``___'' prefix) so pickle.py can call it."
 
+	collection @env0:== nil ifTrue: [^ tuple @env0:withAll: { tuple @env0:new. 0 }].
 	^ tuple @env0:withAll: { collection. position }
 
 ]
