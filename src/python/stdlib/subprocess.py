@@ -8,7 +8,7 @@ Smalltalk wrapper is ``_subprocess`` / ``PyHostProcess``
 (src/smalltalk/Python/subprocess_module.gs); everything here is ordinary
 Python on top of it.
 
-Supported: Popen with args as a list or string, shell=, cwd=, env=,
+Supported: Popen with args as a list or string, shell=, cwd=, env=, umask=,
 stdin/stdout/stderr as PIPE/DEVNULL/STDOUT/None, text= (aka
 universal_newlines=) and encoding=/errors=, communicate(input=, timeout=),
 poll(), wait(timeout=), returncode with CPython's negative-for-signal
@@ -17,12 +17,17 @@ and run/call/check_call/check_output/getoutput/getstatusoutput.
 
 NOT supported, and each raises rather than lying:
 
-  * preexec_fn, pass_fds, start_new_session, process groups, umask -- the fork
-    primitive takes an argv array and nothing else.
+  * preexec_fn, pass_fds, start_new_session, process_group, user, group and
+    extra_groups -- the fork primitive takes an argv array and nothing else.
+    (umask, cwd and env are set by a /bin/sh that then runs the program.)
   * stdin=/stdout=/stderr= as an arbitrary file object or fd.  A path-backed
     stream would map onto GsHostProcess's stdoutPath:, but a Python file object
     has no descriptor the child could inherit.
-  * close_fds (fds are never inherited), restore_signals.
+
+Accepted and without effect: close_fds (a child inherits a few descriptors of
+the session's, #3904), restore_signals, and pipesize, which CPython too ignores
+where the system has no way to set it.  With executable=, the child's argv[0] is
+the executable and not args[0].
 
 ``stdin``, ``stdout`` and ``stderr`` are file objects over the pipes, as
 CPython's are: a read waits for the child, a write to stdin is buffered until
@@ -30,7 +35,9 @@ flush() or close(), and wait() deadlocks when the child fills a pipe nobody
 reads.  Waiting on a pipe lets the session's other Python threads run.
 """
 
+import errno
 import io
+import operator
 import os
 from time import monotonic as _time
 
@@ -141,6 +148,25 @@ def _unsupported(name):
         "and no per-child fd or signal control" % name)
 
 
+def _child_bytes(value):
+    """value as execve takes it.  A str, bytes or path, or a TypeError."""
+    value = os.fsencode(value)
+    if b'\0' in value:
+        # The child would get what comes before it.
+        raise ValueError("embedded null byte")
+    return value
+
+
+def _check_cwd(cwd):
+    """Raise what chdir(cwd) would: the child changes directory in a shell, whose
+    failure looks like the program's own."""
+    import stat
+    if not stat.S_ISDIR(os.stat(cwd).st_mode):
+        raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), cwd)
+    if not os.access(cwd, os.X_OK):
+        raise OSError(errno.EACCES, os.strerror(errno.EACCES), cwd)
+
+
 def _norm_stream(value, name):
     """Map a stdin/stdout/stderr argument onto a backend mode int."""
     if value is None:
@@ -182,10 +208,26 @@ class Popen:
                  preexec_fn=None, close_fds=True, shell=False,
                  cwd=None, env=None, universal_newlines=None,
                  startupinfo=None, creationflags=0, restore_signals=True,
-                 start_new_session=False, pass_fds=(), text=None,
-                 encoding=None, errors=None, timeout=None, **kwargs):
+                 start_new_session=False, pass_fds=(), *,
+                 user=None, group=None, extra_groups=None,
+                 encoding=None, errors=None, text=None, umask=-1, pipesize=-1,
+                 process_group=None):
         if preexec_fn is not None:
             _unsupported("preexec_fn")
+        # Refused, never ignored: a program passes these to run the child with
+        # fewer rights than its own.
+        if user is not None:
+            _unsupported("user")
+        if group is not None:
+            _unsupported("group")
+        if extra_groups is not None:
+            _unsupported("extra_groups")
+        if process_group is not None and process_group != -1:
+            _unsupported("process_group")
+        if startupinfo is not None:
+            raise ValueError("startupinfo is only supported on Windows platforms")
+        if creationflags != 0:
+            raise ValueError("creationflags is only supported on Windows platforms")
         if pass_fds:
             _unsupported("pass_fds")
         if start_new_session:
@@ -201,6 +243,9 @@ class Popen:
             bufsize = -1
         if not isinstance(bufsize, int):
             raise TypeError("bufsize must be an integer")
+        if pipesize is not None and not isinstance(pipesize, int):
+            raise TypeError("pipesize must be an integer")
+        umask = operator.index(umask)
         self.text_mode = encoding or errors or text or universal_newlines
         self.encoding = encoding
         self.errors = errors
@@ -216,21 +261,25 @@ class Popen:
         out_mode = _norm_stream(stdout, "stdout")
         err_mode = _norm_stream(stderr, "stderr")
 
-        # A path-like or bytes cwd, as CPython's Popen takes: the backend
-        # wants text, and a pathlib.Path reached the shell as its Smalltalk
-        # print string -- ``cd: aPosixPath: No such file or directory'' for
-        # every ``subprocess.run(..., cwd=tmp_path)'' (FastAPI's test_translate).
-        if cwd is not None:
-            cwd = os.fspath(cwd)
-            if isinstance(cwd, bytes):
-                cwd = os.fsdecode(cwd)
-
+        # Everything goes to the backend as bytes, which is what execve takes.
         env_pairs = None
         if env is not None:
-            env_pairs = ["%s=%s" % (k, v) for k, v in env.items()]
+            env_pairs = []
+            for k, v in env.items():
+                k = os.fsencode(k)
+                if b'=' in k:
+                    raise ValueError("illegal environment variable name")
+                env_pairs.append(_child_bytes(k + b'=' + os.fsencode(v)))
+        program = argv[0]
+        argv = [_child_bytes(a) for a in argv]
+        cwd_bytes = None
+        if cwd is not None:
+            cwd_bytes = _child_bytes(cwd)
+            _check_cwd(cwd)
 
-        self._handle = _backend().spawn(argv, cwd, env_pairs,
-                                        [in_mode, out_mode, err_mode])
+        self._handle = _backend().spawn(argv, cwd_bytes, env_pairs,
+                                        [in_mode, out_mode, err_mode,
+                                         umask if umask >= 0 else None, program])
         # Asked for now: the handle forgets it once the child is reaped.
         self.pid = self._handle.___pid___()
 
@@ -253,19 +302,21 @@ class Popen:
         return stream
 
     def _build_argv(self, args, shell, executable):
-        if shell:
-            argv = ["/bin/sh", "-c"]
-            argv += [args] if isinstance(args, str) else [str(a) for a in args]
-        elif isinstance(args, str):
-            # CPython without shell= treats a string as the program itself.
+        if isinstance(args, (str, bytes)):
+            # Without shell= this is the program itself.
+            argv = [args]
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
             argv = [args]
         else:
-            argv = [str(a) for a in args]
-        if not argv:
-            raise ValueError("args must not be empty")
-        if executable is not None:
-            argv = [executable] + argv[1:]
-        return argv
+            argv = list(args)
+        if shell:
+            argv = ["/bin/sh", "-c"] + argv
+        if executable is None:
+            executable = argv[0]
+        return [executable] + argv[1:]
 
     def poll(self):
         rc = self._handle.___poll___()
@@ -426,59 +477,121 @@ class Popen:
             self.wait()
 
 
-def run(args, stdin=None, input=None, stdout=None, stderr=None,
-        capture_output=False, shell=False, cwd=None, timeout=None,
-        check=False, encoding=None, errors=None, text=None, env=None,
-        universal_newlines=None, **kwargs):
-    if capture_output:
-        if stdout is not None or stderr is not None:
-            raise ValueError(
-                "stdout and stderr arguments may not be used with capture_output")
-        stdout = PIPE
-        stderr = PIPE
+def run(*popenargs,
+        input=None, capture_output=False, timeout=None, check=False, **kwargs):
+    """Run command with arguments and return a CompletedProcess instance.
+
+    The returned instance will have attributes args, returncode, stdout and
+    stderr. By default, stdout and stderr are not captured, and those attributes
+    will be None. Pass stdout=PIPE and/or stderr=PIPE in order to capture them,
+    or pass capture_output=True to capture both.
+
+    If check is True and the exit code was non-zero, it raises a
+    CalledProcessError. The CalledProcessError object will have the return code
+    in the returncode attribute, and output & stderr attributes if those streams
+    were captured.
+
+    If timeout (seconds) is given and the process takes too long,
+     a TimeoutExpired exception will be raised.
+
+    There is an optional argument "input", allowing you to
+    pass bytes or a string to the subprocess's stdin.  If you use this argument
+    you may not also use the Popen constructor's "stdin" argument, as
+    it will be used internally.
+
+    By default, all communication is in bytes, and therefore any "input" should
+    be bytes, and the stdout and stderr will be bytes. If in text mode, any
+    "input" should be a string, and stdout and stderr will be strings decoded
+    according to locale encoding, or by "encoding" if set. Text mode is
+    triggered by setting any of text, encoding, errors or universal_newlines.
+
+    The other arguments are the same as for the Popen constructor.
+    """
     if input is not None:
-        if stdin is not None:
-            raise ValueError("stdin and input arguments may not both be used")
-        stdin = PIPE
+        if kwargs.get('stdin') is not None:
+            raise ValueError('stdin and input arguments may not both be used.')
+        kwargs['stdin'] = PIPE
 
-    with Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, shell=shell,
-               cwd=cwd, env=env, encoding=encoding, errors=errors, text=text,
-               universal_newlines=universal_newlines, **kwargs) as proc:
+    if capture_output:
+        if kwargs.get('stdout') is not None or kwargs.get('stderr') is not None:
+            raise ValueError('stdout and stderr arguments may not be used '
+                             'with capture_output.')
+        kwargs['stdout'] = PIPE
+        kwargs['stderr'] = PIPE
+
+    with Popen(*popenargs, **kwargs) as process:
         try:
-            out, err = proc.communicate(input, timeout=timeout)
-        except:  # Including KeyboardInterrupt; __exit__ waits.
-            proc.kill()
-            raise
-        rc = proc.poll()
-    result = CompletedProcess(args, rc, out, err)
-    if check:
-        result.check_returncode()
-    return result
-
-
-def call(args, timeout=None, **kwargs):
-    with Popen(args, **kwargs) as proc:
-        try:
-            return proc.wait(timeout=timeout)
+            stdout, stderr = process.communicate(input, timeout=timeout)
         except TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            process.kill()
+            # POSIX _communicate already populated the output so
+            # far into the TimeoutExpired exception.
+            process.wait()
+            raise
+        except:  # Including KeyboardInterrupt, communicate handled that.
+            process.kill()
+            # We don't call process.wait() as .__exit__ does that for us.
+            raise
+        retcode = process.poll()
+        if check and retcode:
+            raise CalledProcessError(retcode, process.args,
+                                     output=stdout, stderr=stderr)
+    return CompletedProcess(process.args, retcode, stdout, stderr)
+
+
+def call(*popenargs, timeout=None, **kwargs):
+    """Run command with arguments.  Wait for command to complete or
+    for timeout seconds, then return the returncode attribute.
+
+    The arguments are the same as for the Popen constructor.  Example:
+
+    retcode = call(["ls", "-l"])
+    """
+    with Popen(*popenargs, **kwargs) as p:
+        try:
+            return p.wait(timeout=timeout)
+        except:  # Including KeyboardInterrupt, wait handled that.
+            p.kill()
+            # We don't call p.wait() again as p.__exit__ does that for us.
             raise
 
 
-def check_call(args, timeout=None, **kwargs):
-    rc = call(args, timeout=timeout, **kwargs)
-    if rc:
-        raise CalledProcessError(rc, args)
+def check_call(*popenargs, **kwargs):
+    """Run command with arguments.  Wait for command to complete.  If
+    the exit code was zero then return, otherwise raise
+    CalledProcessError.  The CalledProcessError object will have the
+    return code in the returncode attribute.
+
+    The arguments are the same as for the call function.  Example:
+
+    check_call(["ls", "-l"])
+    """
+    retcode = call(*popenargs, **kwargs)
+    if retcode:
+        cmd = kwargs.get("args")
+        if cmd is None:
+            cmd = popenargs[0]
+        raise CalledProcessError(retcode, cmd)
     return 0
 
 
-def check_output(args, timeout=None, input=None, **kwargs):
-    if "stdout" in kwargs:
-        raise ValueError("stdout argument not allowed, it will be overridden")
-    result = run(args, stdout=PIPE, timeout=timeout, input=input,
-                 check=True, **kwargs)
-    return result.stdout
+def check_output(*popenargs, timeout=None, **kwargs):
+    for kw in ('stdout', 'check'):
+        if kw in kwargs:
+            raise ValueError(f'{kw} argument not allowed, it will be overridden.')
+
+    if 'input' in kwargs and kwargs['input'] is None:
+        # Explicitly passing input=None was previously equivalent to passing an
+        # empty string. That is maintained here for backwards compatibility.
+        if kwargs.get('universal_newlines') or kwargs.get('text') or kwargs.get('encoding') \
+                or kwargs.get('errors'):
+            empty = ''
+        else:
+            empty = b''
+        kwargs['input'] = empty
+
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+               **kwargs).stdout
 
 
 def getstatusoutput(cmd, encoding=None, errors=None):
