@@ -351,7 +351,8 @@ class OverStored(Stored):
 
 r['stored_new'] = str((
     type(Stored.__new__).__name__, type(OverStored.__new__).__name__,
-    type(FromDef.__new__).__name__, tuple(Stored(1, 2)), tuple(OverStored(1, 2))))
+    type(FromDef.__new__).__name__, tuple(Stored.__new__(Stored, 1, 2)),
+    tuple(OverStored.__new__(OverStored, 1, 2))))
 
 
 EXPECTED = {
