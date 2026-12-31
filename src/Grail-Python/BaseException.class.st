@@ -4825,6 +4825,22 @@ BaseException class >> ___parsePositionLiteral___: aString from: anIndex [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___passStackOverflow___: anException [
+	"For a handler that answers a default for whatever its block raises: pass
+	anException on if the stack ran out, and return if it is anything else.
+
+	The VM reports an overflow once.  A handler that answers a default for it
+	uses that report up, and the recursion runs on until ERROR 2502 ends the
+	session (#3324).  A RecursionError is the same overflow, already converted."
+
+	((anException isKindOf: AlmostOutOfStackError)
+		or: [(anException isKindOf: AlmostOutOfStack)
+		or: [anException isKindOf: RecursionError]])
+			ifTrue: [anException pass]
+
+]
+
 { #category : 'Grail-Carrier' }
 BaseException class >> ___payloadOf___: anException [
 	"The Python exception anException stands for: itself, unless it is a

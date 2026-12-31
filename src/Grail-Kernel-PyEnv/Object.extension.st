@@ -12485,7 +12485,9 @@ Object >> ___grailBasesProvideInstanceSlot___: aName [
 
 	| bases |
 	bases := [self ___pyAttrLoad___: #'__bases__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: #()].
 	bases @env0:do: [:b |
 		(b ___grailProvidesInstanceSlot___: aName) ifTrue: [^ true]].
 	^ false
@@ -16184,7 +16186,9 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 			or: [self ___grailBasesProvideInstanceSlot___: aName]].
 	((self @env0:== GrailIOBase) or: [self @env0:inheritsFrom: GrailIOBase]) ifTrue: [^ true].
 	nm := [(self ___pyAttrLoad___: #'__name__') @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: ''].
 	(#('type' 'OrderedDict' 'StringIO' 'BytesIO') @env0:includes: nm) ifTrue: [^ true].
 	aName @env0:= '__dict__' ifTrue: [
 		^ (self @env0:== BaseException) or: [self @env0:inheritsFrom: BaseException]].
@@ -19847,7 +19851,9 @@ Object >> ___pyAttrCallGetattr___: s [
 			(metaCls @env0:whichClassIncludesSelector: #'__getattr__' environmentId: 1)
 				notNil ifTrue: [
 					getattrFn := [self @env0:class @env0:perform: #'__getattr__' env: 1]
-						@env0:on: Error do: [:e | nil]]].
+						@env0:on: Error do: [:e |
+							BaseException @env0:___passStackOverflow___: e.
+							nil]]].
 		(getattrFn == nil or: [getattrFn == None]) ifFalse: [
 			^ [(self ___typeAttrBound___: getattrFn) value: { s } value: nil]
 				@env0:on: AttributeError

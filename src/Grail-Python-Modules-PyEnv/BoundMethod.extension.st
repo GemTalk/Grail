@@ -1535,7 +1535,9 @@ BoundMethod >> ___pyAttrLoad___: aSym [
 		do: [:ex |
 			((receiver @env0:isKindOf: Behavior) or: [self ___isPythonBoundMethod___])
 				ifTrue: [
-					fn := [self __func__] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+					fn := [self __func__] @env0:on: AbstractException do: [:e |
+						BaseException @env0:___passStackOverflow___: e.
+						e @env0:return: nil].
 					(fn @env0:notNil and: [fn ~~ self]) ifTrue: [
 						val := [fn @env1:___pyAttrLoad___: aSym]
 							@env0:on: AttributeError

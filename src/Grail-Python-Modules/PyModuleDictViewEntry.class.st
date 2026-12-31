@@ -41,7 +41,9 @@ PyModuleDictViewEntry class >> module: aModule view: aView [
 
 	| entry |
 	entry := self new ___setModule: aModule view: aView.
-	[entry beEphemeron: true] on: Error do: [:ex | ex return: nil].
+	[entry beEphemeron: true] on: Error do: [:ex |
+		BaseException ___passStackOverflow___: ex.
+		ex return: nil].
 	^ entry
 
 ]

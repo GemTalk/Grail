@@ -2075,7 +2075,9 @@ module >> doesNotUnderstand: aSelector args: anArray envId: envId [
 		((sel at: 1) == $_ and: [sel endsWith: ':kw:']) ifTrue: [
 			base := sel copyFrom: 2 to: sel size - 4.
 			attr := [self @env1:___pyAttrLoad___: base asSymbol]
-				on: AbstractException do: [:ex | ex return: nil].
+				on: AbstractException do: [:ex |
+					BaseException ___passStackOverflow___: ex.
+					ex return: nil].
 			attr notNil ifTrue: [
 				^ attr @env1:value: (anArray at: 1) value: (anArray at: 2)]]].
 	"The SAME fallback for the plain ``name:'' shape, which the block above does
@@ -2107,7 +2109,9 @@ module >> doesNotUnderstand: aSelector args: anArray envId: envId [
 			| attr |
 			attr := [self @env1:___pyAttrLoad___:
 					(sel copyFrom: 1 to: (sel indexOf: $:) - 1) asSymbol]
-				on: AbstractException do: [:ex | ex return: nil].
+				on: AbstractException do: [:ex |
+					BaseException ___passStackOverflow___: ex.
+					ex return: nil].
 			attr notNil ifTrue: [
 				^ attr @env1:___pyCallValue___: anArray asArray kw: nil]]].
 	"...but not a protocol DUNDER the module lacks.  ``-mod'' sends __neg__ and
