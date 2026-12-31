@@ -113,7 +113,9 @@ PyModuleDict class >> on: aModule [
 		lender := [aModule dynamicInstVarAt: #'___grailExecGlobals___']
 			on: AbstractException do: [:ex | ex return: nil].
 		((lender isKindOf: PyModuleDict) and: [lender source == aModule])
-			ifTrue: [^ lender]].
+			ifTrue: [^ lender].
+		"A dict exec() ran in is itself the view of its scope."
+		(lender isKindOf: PyExecGlobals) ifTrue: [^ lender]].
 	st := SessionTemps current.
 	cache := st at: #'GrailModuleDictViews' otherwise: nil.
 	cache isNil ifTrue: [

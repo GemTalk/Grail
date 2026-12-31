@@ -12,8 +12,7 @@ right contents, but another object, so the identity was False (#2767).  The
 module's own ``__dict__`` now views the scope while the source runs, and
 globals() answers it.
 
-A PLAIN DICT is not covered here.  ``globals() is g`` inside ``exec(src, g)``
-is still False in Grail; that half of #2767 is open.
+A PLAIN DICT is not covered here: exec_globals_are_the_namespace.py checks one.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

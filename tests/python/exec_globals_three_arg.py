@@ -8,8 +8,8 @@ g nor the outer source ever saw the binding; ``globals()['x'] = 5`` was lost
 the same way (#3007).  globals() is now g, and a free name in the outer
 source that the scope lacks is read from g.
 
-Two neighbours are not checked here.  The two-argument form's identity is
-#2767.  A name the scope was SEEDED with from g still reads that value after
+Two neighbours are not checked here.  The two-argument form has
+exec_globals_are_the_namespace.py.  A name the scope was SEEDED with from g still reads that value after
 ``globals()['x'] = 9`` rewrites it during the exec.
 
 Every EXPECTED value was produced by running this file under CPython 3.14

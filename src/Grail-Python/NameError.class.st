@@ -342,11 +342,14 @@ NameError class >> ___signalUnboundFree___: aName [
 
 { #category : 'Grail-Name Errors' }
 NameError class >> ___signalUndefined___: aName [
-	"Raise NameError for an unbound name."
+	"Raise NameError for an unbound name.  The parser has a spelling of its own
+	for ``_'', which code an exec() compiled looks up under."
 
+	| spelled |
+	spelled := (NameAst ___isUnderscoreBinding___: aName) ifTrue: ['_'] ifFalse: [aName asString].
 	^ self
-		___signal___: 'name ''' @env0:, aName @env0:asString @env0:, ''' is not defined'
-		name: aName
+		___signal___: 'name ''' @env0:, spelled @env0:, ''' is not defined'
+		name: spelled
 
 ]
 
@@ -362,9 +365,10 @@ NameError class >> ___storeDoitGlobal___: aName value: aValue scope: aScope [
 	nothing there.  Answers aValue, as an assignment does."
 
 	| globals |
+	globals := aScope dynamicInstVarAt: #'___grailExecGlobals___'.
+	"A dict exec() ran in stores into the scope itself."
+	globals class == PyExecGlobals ifTrue: [^ globals at: aName asString put: aValue].
 	aScope at: (NameAst doitScopeNameFor: aName asSymbol) put: aValue.
-	globals := [aScope dynamicInstVarAt: #'___grailExecGlobals___']
-		on: AbstractException do: [:ex | ex return: nil].
 	globals == nil ifFalse: [globals @env1:__setitem__: aName asString _: aValue].
 	^ aValue
 
