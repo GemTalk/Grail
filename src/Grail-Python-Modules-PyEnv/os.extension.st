@@ -1549,6 +1549,21 @@ os >> ___hasNul___: aPath [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___hasTwoDots___: aPath [
+	"Whether aPath, a str or bytes, has two dots next to each other."
+
+	| bytes |
+	(aPath @env0:isKindOf: CharacterCollection) ifTrue: [
+		^ (aPath @env0:indexOfSubCollection: '..' startingAt: 1) @env0:> 0].
+	bytes := self ___pathBytes___: aPath.
+	2 @env0:to: bytes @env0:size do: [:i |
+		((bytes @env0:at: i) @env0:= 46 and: [(bytes @env0:at: i @env0:- 1) @env0:= 46])
+			ifTrue: [^ true]].
+	^ false
+
+]
+
 { #category : 'Grail-Process Ids' }
 os >> ___idCall: aName [
 	"Call one of libc's four process-id getters.  They take no arguments and
@@ -2126,7 +2141,12 @@ os >> ___pathNeedsLibc___: aPath [
 	"Whether the operations that create, open, remove or rename a file must
 	hand aPath to libc rather than to GemStone's server-file primitives: the
 	primitives would reach another file (___isShellExpandedPath___:), or
-	aPath is too long for them.
+	aPath is too long for them, or it has a ``..'' in it.
+
+	They take ``link/..'' out of the text of a path, where the system follows
+	the link and goes to the parent of where it led (#3771): open('link/../x', 'w')
+	made x beside the link.  The test is for two dots anywhere, because libc
+	takes a name such as ``a..b'' as well as they do.
 
 	They make a path absolute first, and take 1,023 bytes of that.  For a
 	longer one they raised OutOfRange, an error no Python handler sees, which
@@ -2136,6 +2156,7 @@ os >> ___pathNeedsLibc___: aPath [
 
 	| size |
 	(self ___isShellExpandedPath___: aPath) ifTrue: [^ true].
+	(self ___hasTwoDots___: aPath) ifTrue: [^ true].
 	size := self ___pathByteSize___: aPath.
 	size @env0:> 1023 ifTrue: [^ true].
 	(self ___isAbsolutePath___: aPath) ifTrue: [^ false].
