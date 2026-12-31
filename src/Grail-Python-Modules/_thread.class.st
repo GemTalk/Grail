@@ -67,7 +67,16 @@ _thread class >> ___reprForReport___: anObject [
 
 { #category : 'Grail-Threading' }
 _thread class >> _spawnProcess: function args: args [
-	"Fork a GsProcess that runs ``function(*args)`` and return its identifier.
+	"start_new_thread(function, args)."
+
+	^ self _spawnProcess: function args: args kwargs: nil handle: nil
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread class >> _spawnProcess: function args: args kwargs: kwargs handle: aHandle [
+	"Fork a GsProcess that runs ``function(*args, **kwargs)`` and return its
+	identifier.  aHandle, nil for none, is told as the last thing the thread does.
 	Forking is done here, in env 0: a fork initiated from inside an env-1
 	method leaves the new process unschedulable (the scheduler deadlocks when
 	the parent later waits on it).  An unhandled error in the new thread
@@ -96,7 +105,7 @@ _thread class >> _spawnProcess: function args: args [
 		being handled (BaseException class >> ___threadExceptionState___)."
 		GsProcess current environmentAt: #'GrailExcState' put: Dictionary new.
 		_thread ___liveThreads___ add: GsProcess current.
-		[[[function @env1:value: args value: nil] on: Error do: [:e |
+		[[[function @env1:value: args value: kwargs] on: Error do: [:e |
 			"REPORTED, not swallowed.  threading's bootstrap reports every
 			Python exception through excepthook; what reaches here is a
 			GemStone error below it, and dropping it silently made a thread
@@ -120,8 +129,16 @@ _thread class >> _spawnProcess: function args: args [
 					e return: nil]]
 				ensure: [
 					_thread ___liveThreads___ remove: GsProcess current ifAbsent: [].
-					PyThreadLocalValues forgetThread: GsProcess current]
+					PyThreadLocalValues forgetThread: GsProcess current.
+					(GsProcess current environmentAt: #'GrailPyThreadEnd' ifAbsent: [nil])
+						ifNotNil: [:callback |
+							[callback @env1:value: #() value: nil]
+								on: AbstractException do: [:e | e return: nil]].
+					"Last: it lets join() return, and a thread that has been joined
+					is not listed and has no thread-local values left."
+					aHandle == nil ifFalse: [aHandle _setDone]]
 	] fork.
+	aHandle == nil ifFalse: [aHandle _setIdent: proc asOop].
 	^ proc asOop
 
 ]

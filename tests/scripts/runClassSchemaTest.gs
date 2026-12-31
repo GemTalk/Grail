@@ -614,7 +614,8 @@ gemdb.commit()
 System commit.
 SessionTemps current at: #'GrailInstanceScanReport' put: [:msg | report add: msg].
 "Revision 1: three instances of Gone, held by _only, by a list LIST holds, and
-by held; and a Pinned that gemdb.root holds as well."
+by held, which a dict that by_name names holds too; and a Pinned that
+gemdb.root holds as well."
 load value: 'import gemdb
 
 
@@ -633,6 +634,7 @@ class Pinned:
 _only = Gone()
 LIST = [Gone()]
 held = Gone()
+by_name = {"held": held}
 _pin = Pinned()
 gemdb.root["grail_clsreach_pin"] = _pin
 '.
@@ -661,13 +663,15 @@ check value: 'an install drops nothing while an instance is held elsewhere'
     and: [(reg at: modName , '.Gone' otherwise: nil) notNil
     and: [(reg at: modName , '.Pinned' otherwise: nil) notNil]]).
 check value: 'and the module keeps every global it had: got ' , (names value: inst) asArray printString
-  value: (sameNames value: (names value: inst) value: #('Gone' 'Keep' 'LIST' 'Pinned' '_only' '_pin' 'gemdb' 'held')).
+  value: (sameNames value: (names value: inst) value: #('Gone' 'Keep' 'LIST' 'Pinned' '_only' '_pin' 'by_name' 'gemdb' 'held')).
 check value: 'held is still the Gone it was'
   value: (inst dynamicInstVarAt: #held) class == (reg at: modName , '.Gone').
 check value: 'and nothing is left to commit' value: System needsCommit not.
 
-"12. Only Gone vanishes, and held is re-bound: every instance is released,
-Gone is dropped, the module rebuilds, and Pinned's instance is untouched."
+"12. Only Gone vanishes, and held and by_name are re-bound: every instance is
+released, Gone is dropped, the module rebuilds, and Pinned's instance is
+untouched.  The scan finds one path for each object, so the instance held and
+by_name both hold takes a second round."
 report removeAll: report copy.
 r := load value: 'import gemdb
 
@@ -682,6 +686,7 @@ class Pinned:
 
 _pin = gemdb.root["grail_clsreach_pin"]
 held = None
+by_name = {}
 '.
 check value: 'the vanished class is refused at import' value: r = 'refused'.
 System abortTransaction.
@@ -692,6 +697,8 @@ check value: 'an install drops the vanished class only its module''s globals hel
 check value: 'and says what it scanned for'
   value: (report detect: [:m | (m indexOfSubCollection: modName , '.Gone: 3 instance(s) on disk' startingAt: 1) > 0]
     ifNone: [nil]) notNil.
+check value: 'and releases the globals of the second path as well'
+  value: (report select: [:m | m beginsWith: 'released']) size = 2.
 (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
 r := [importlib loadModuleFromPath: path name: modName. 'ran']
   on: ImportError do: [:ex | ex return: 'refused: ' , (ex messageText ifNil: [''])].
@@ -702,7 +709,7 @@ check value: 'Gone has left the schema and Pinned has not'
   value: ((reg at: modName , '.Gone' otherwise: nil) isNil
     and: [(reg at: modName , '.Pinned' otherwise: nil) notNil]).
 check value: 'the module holds what its source binds: got ' , (names value: inst) asArray printString
-  value: (sameNames value: (names value: inst) value: #('Keep' 'Pinned' '_pin' 'gemdb' 'held')).
+  value: (sameNames value: (names value: inst) value: #('Keep' 'Pinned' '_pin' 'by_name' 'gemdb' 'held')).
 r := evalPython value: '
 import gemdb, sys
 m = sys.modules["' , modName , '"]

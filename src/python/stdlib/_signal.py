@@ -180,6 +180,20 @@ def raise_signal(signalnum, /):
     handler(signalnum, frame)
 
 
+def _interrupt_main(signum=2):
+    """_thread.interrupt_main: simulate the signal's arrival, which runs its
+    handler if Python has one for it and is nothing otherwise.
+
+    From another thread CPython's main thread runs the handler later.  Grail
+    has no point at which to interrupt it, so that is refused, as
+    raise_signal's is."""
+    signum = _index(signum)
+    if not 0 < signum < NSIG:
+        raise ValueError("signal number out of range")
+    if callable(_handler(signum)):
+        raise_signal(signum)
+
+
 def _on_main_thread():
     import threading
     from _thread import get_ident
