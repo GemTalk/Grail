@@ -73,6 +73,17 @@ NameAst class >> ___doitScopeBinds___: aSymbol [
 ]
 
 { #category : 'other' }
+NameAst class >> ___isDoitHandle___: aSymbol [
+	"Is aSymbol one of the names the compiler parks in an exec's scope for its own
+	use, and no binding of the source's?"
+
+	^ aSymbol == #'___pyGlobals___'
+		or: [aSymbol == #'___pyGlobalsView___'
+		or: [aSymbol == #'___pyShadows___']]
+
+]
+
+{ #category : 'other' }
 NameAst class >> ___isUnderscoreBinding___: aName [
 	"Is aName how the parser spells a Python ``_'' -- ``___unused___'', or the
 	numbered ``___unusedN___'' a second ``def _'' or ``class _'' gets
@@ -427,6 +438,33 @@ NameAst >> ___boundInNestedFunction___: aSymbol [
 		node := node parent.
 	].
 	^ false
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___builtinMayBeShadowed___ [
+	"Is this the name of a builtin, in code exec() is compiling, that a global of
+	the exec's may hide by the time the code runs (#3794)?
+
+	Nothing the compiler can see binds the name.  But CPython's LOAD_GLOBAL asks
+	the globals before the builtins every time, so ``g['len'] = f'' changes what a
+	function that exec() put in g calls.  An imported module's code asks the
+	module (CallAst >> ___moduleGlobalShadowName___)."
+
+	| scope |
+	ModuleAst compilingDoitShadowsAssociation isNil ifTrue: [^ false].
+	CallAst moduleClassBeingCompiled isNil ifFalse: [^ false].
+	((builtins ___builtinNamespaceNames___) includes: id asSymbol) ifFalse: [^ false].
+	id asSymbol == #'__debug__' ifTrue: [^ false].
+	(self ___isEnclosingComprehensionTarget___: id) ifTrue: [^ false].
+	(self ___sourceBindingShadows___: id) ifTrue: [^ false].
+	"A global bound by now is read from its slot, always.  An empty slot does not
+	keep a call from the builtin."
+	scope := ModuleAst compilingDoitScope objectNamed: #'___pyGlobals___'.
+	((scope isKindOf: SymbolDictionary)
+		and: [(scope at: (NameAst doitScopeNameFor: id asSymbol) otherwise: nil) ~~ nil])
+			ifTrue: [^ false].
+	^ self ___classBodyBindsLocally___ not
 
 ]
 
@@ -1289,7 +1327,7 @@ NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
-NameAst >> ___emitIRValueOn___: aBuilder [
+NameAst >> ___emitIRValueCoreOn___: aBuilder [
 	"A local reads its registered leaf; a module name loads through the module
 	instance (``(self @env1:___moduleAttrLoad___: #'name')'', which probes
 	dynamic-instVar storage, falls through to class-method lookup, and raises
@@ -1576,6 +1614,34 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+NameAst >> ___emitIRValueOn___: aBuilder [
+	"In code exec() compiled a builtin's name is the exec's global of that name,
+	if it has one when the code runs (___builtinMayBeShadowed___, #3794):
+	___emitSmalltalkOn___:'s twin."
+
+	| shadows |
+	((ctx isKindOf: LoadAst) and: [self ___builtinMayBeShadowed___])
+		ifFalse: [^ self ___emitIRValueCoreOn___: aBuilder].
+	shadows := [aBuilder var: (GsComVarLeaf new
+		literalVariable: ModuleAst compilingDoitShadowsAssociation)].
+	aBuilder atNode: self.
+	^ aBuilder
+		ifValue: (aBuilder send: #== to: shadows value with: { aBuilder nilLit } env: 0)
+		then: [aBuilder add: (self ___emitIRValueCoreOn___: aBuilder)]
+		else: [
+			aBuilder add: (aBuilder
+				ifValue: (aBuilder send: #== to: (aBuilder
+						send: #'___globalNamed___:' to: shadows value
+						with: { aBuilder obj: id asSymbol } env: 0)
+					with: { aBuilder nilLit } env: 0)
+				then: [aBuilder add: (self ___emitIRValueCoreOn___: aBuilder)]
+				else: [aBuilder add: (aBuilder
+					send: #'___globalNamed___:' to: shadows value
+					with: { aBuilder obj: id asSymbol } env: 0)])]
+
+]
+
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___emitLocalRead___: anIdentifier guarded: aBoolean with: e [
 	"A read of a local, ``x'' or ``(x ifNil: [<unbound signal> #x])'' when
@@ -1748,8 +1814,8 @@ NameAst >> ___emitSiblingFunctionWith___: e [
 
 ]
 
-{ #category : 'other' }
-NameAst >> ___emitSmalltalkOn___: aStream [
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___emitSmalltalkCoreOn___: aStream [
 	"Name dispatch — see docs/Rewrite_Dispatch_Model.md.
 
 	When a name in load context resolves to a fast-path builtin method,
@@ -2852,13 +2918,16 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 	missing half of that guard.
 
 	The guard cannot misfire on a bound name: Python None is the None singleton,
-	a distinct object, so Smalltalk nil is never a legitimate namespace value."
+	a distinct object, so Smalltalk nil is never a legitimate namespace value.
+
+	What it runs asks the builtins before it raises: ``len'' with a slot whose
+	global was deleted is the builtin again (#3794)."
 	ModuleAst compilingDoitScope notNil ifTrue: [
 		(ctx isKindOf: LoadAst) ifTrue: [
 			aStream
 				nextPut: $(;
 				nextPutAll: (NameAst doitScopeNameFor: id) asString;
-				nextPutAll: ' ifNil: [NameError @env0:___signalUndefined___: ''';
+				nextPutAll: ' ifNil: [NameError @env0:___resolveBuiltinOrSignal___: ''';
 				nextPutAll: id asString;
 				nextPutAll: '''])'.
 			^ self
@@ -2867,6 +2936,24 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 		^ self
 	].
 	aStream nextPutAll: id.
+
+]
+
+{ #category : 'other' }
+NameAst >> ___emitSmalltalkOn___: aStream [
+	"In code exec() compiled a builtin's name is the exec's global of that name,
+	if it has one when the code runs (___builtinMayBeShadowed___, #3794)."
+
+	((ctx isKindOf: LoadAst) and: [self ___builtinMayBeShadowed___])
+		ifFalse: [^ self ___emitSmalltalkCoreOn___: aStream].
+	aStream nextPutAll: '((___pyShadows___ @env0:== nil) ifTrue: ['.
+	self ___emitSmalltalkCoreOn___: aStream.
+	aStream
+		nextPutAll: '] ifFalse: [(___pyShadows___ @env0:___globalNamed___: #''';
+		nextPutAll: id asString;
+		nextPutAll: ''') ifNil: ['.
+	self ___emitSmalltalkCoreOn___: aStream.
+	aStream nextPutAll: ']])'
 
 ]
 
@@ -3552,13 +3639,16 @@ NameAst >> ___irUnboundReadSignalWith___: aBuilder [
 	___unboundReadSignalSource___, as a send.
 
 	A DOIT's scope name is no local of anything: an empty slot is a name that
-	is not defined, and raises NameError, as the text's doit read does
-	(``(x ifNil: [NameError ___signalUndefined___: 'x'])''), at the top of the
-	doit or in a def inside it."
+	is not defined.  A read is then the builtin of that name or raises NameError,
+	as the text's doit read does (``(x ifNil: [NameError
+	___resolveBuiltinOrSignal___: 'x'])''), at the top of the doit or in a def
+	inside it; a ``del'' raises."
 
 	(aBuilder isDoitScopeLeaf: (aBuilder leafFor: id asSymbol)) ifTrue: [
 		^ aBuilder
-			send: #'___signalUndefined___:'
+			send: ((ctx isKindOf: LoadAst)
+				ifTrue: [#'___resolveBuiltinOrSignal___:']
+				ifFalse: [#'___signalUndefined___:'])
 			to: (aBuilder globalNamed: #NameError)
 			with: { aBuilder obj: id asString } env: 0].
 	^ self ___readsFreeVariable___
@@ -3897,26 +3987,7 @@ NameAst >> ___pythonBindingShadows___: aSymbol [
 	parser-recorded module name sets, never from the over-approximating
 	``variables'' walk (comprehension targets, f-string hints)."
 
-	(self ___localBindingShadows___: aSymbol) ifTrue: [^ true].
-	(self isModuleVariableName: aSymbol) ifTrue: [^ true].
-	"A name read through a live exec()/eval() mapping is whatever that mapping
-	says, builtin or not, so no builtin fast path may claim it."
-	((aSymbol asString = id asString) and: [self ___readsDoitLiveMapping___])
-		ifTrue: [^ true].
-	(CallAst moduleFunctionNames notNil
-		and: [CallAst moduleFunctionNames includes: aSymbol asSymbol]) ifTrue: [^ true].
-	"Not from inside a nested scope, where the class namespace is not visible
-	-- see ___inNestedScopeWithinClassBody___.  A class attribute of the name
-	anywhere in the body; and whatever else the body has bound by now
-	(___classBodyHasBound___:): a sibling def, a @staticmethod, a method alias
-	or a nested class once its statement has run (#2409), and a name bound in
-	a loop, ``if'', ``try'', ``with'' or walrus (#2505), whose class-body read
-	falls back to the builtin when the binding did not run."
-	(CallAst inClassBodyValueEmit
-		and: [self ___inNestedScopeWithinClassBody___ not
-		and: [(CallAst classAttrNames notNil
-				and: [CallAst classAttrNames includes: aSymbol asSymbol])
-			or: [self ___classBodyHasBound___: aSymbol asSymbol]]]) ifTrue: [^ true].
+	(self ___sourceBindingShadows___: aSymbol) ifTrue: [^ true].
 	"A DOIT (exec/eval) compiles against CALLER-PROVIDED globals, and a name
 	seeded from that dict shadows the builtin exactly as a module global
 	would: eval('lambda: len([])', {'len': fake}) must read fake
@@ -3927,11 +3998,7 @@ NameAst >> ___pythonBindingShadows___: aSymbol [
 	(ModuleAst compilingDoitScope notNil
 		and: [(ModuleAst compilingDoitScope
 			objectNamed: (NameAst doitScopeNameFor: aSymbol)) notNil]) ifTrue: [^ true].
-	"Top-level (root) body binding.  Covers the EVAL path, where the
-	module compile context (moduleVariableNames / moduleFunctionNames)
-	is not set: ``abs = 42; abs'' evaluated via ModuleAst
-	evaluateSource: binds abs in the root block's writes."
-	^ self ___boundAtTopLevel___: aSymbol
+	^ false
 
 ]
 
@@ -4417,6 +4484,39 @@ NameAst >> ___readsThroughClassCell___ [
 		or: [CallAst classBodyRuntimeClass notNil])
 			ifTrue: [^ self ___headerLocalBeyondClass___: id].
 	^ self ___enclosingFunctionLocalBeyondClass___: id
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___sourceBindingShadows___: aSymbol [
+	"The part of ___pythonBindingShadows___: that the source alone decides,
+	whatever the namespace it is to run in holds."
+
+	(self ___localBindingShadows___: aSymbol) ifTrue: [^ true].
+	(self isModuleVariableName: aSymbol) ifTrue: [^ true].
+	"A name read through a live exec()/eval() mapping is whatever that mapping
+	says, builtin or not, so no builtin fast path may claim it."
+	((aSymbol asString = id asString) and: [self ___readsDoitLiveMapping___])
+		ifTrue: [^ true].
+	(CallAst moduleFunctionNames notNil
+		and: [CallAst moduleFunctionNames includes: aSymbol asSymbol]) ifTrue: [^ true].
+	"Not from inside a nested scope, where the class namespace is not visible
+	-- see ___inNestedScopeWithinClassBody___.  A class attribute of the name
+	anywhere in the body; and whatever else the body has bound by now
+	(___classBodyHasBound___:): a sibling def, a @staticmethod, a method alias
+	or a nested class once its statement has run (#2409), and a name bound in
+	a loop, ``if'', ``try'', ``with'' or walrus (#2505), whose class-body read
+	falls back to the builtin when the binding did not run."
+	(CallAst inClassBodyValueEmit
+		and: [self ___inNestedScopeWithinClassBody___ not
+		and: [(CallAst classAttrNames notNil
+				and: [CallAst classAttrNames includes: aSymbol asSymbol])
+			or: [self ___classBodyHasBound___: aSymbol asSymbol]]]) ifTrue: [^ true].
+	"Top-level (root) body binding.  Covers the EVAL path, where the
+	module compile context (moduleVariableNames / moduleFunctionNames)
+	is not set: ``abs = 42; abs'' evaluated via ModuleAst
+	evaluateSource: binds abs in the root block's writes."
+	^ self ___boundAtTopLevel___: aSymbol
 
 ]
 
