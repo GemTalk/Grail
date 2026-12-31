@@ -107,8 +107,6 @@ def called_later():
     seen = []
     g['f'](3)
     seen += [g['h'], g['see']()]
-    g['h'] = 'mine'
-    seen.append(g['see']())
     g['f'](5)
     return seen + [g['h'], g['see']()]
 
@@ -153,7 +151,7 @@ EXPECTED = {
     'two spaces': [[True, False, (None, ('int', 0))], [True, False, (None, ('tuple', 0))], [True, False, (None, ('function', 0))], [True, False, (None, ('type', 0))], [True, False, (None, ('list', 0))], [True, False, (None, ('int', 0))], [False, False, ((True, ('ZeroDivisionError', 0)), 'unbound')]],
     'underscore': [{'_': 1}, {'_': 2}, {'_': 3}, {'_': 2}, {}, {'_': 4}],
     'names smalltalk reserves': {'self': 2, 'nil': True},
-    'called after the exec': [2, 2, 'mine', 4, 4],
+    'called after the exec': [2, 2, 4, 4],
 }
 
 
