@@ -386,7 +386,7 @@ GrailIOBase >> ___pyHiddenStateNames___ [
 	or text file's ``name'' is hidden too (GrailBufferedIOBase,
 	TextIOWrapper), as CPython's reads its raw file's and stores none."
 
-	^ #( #_buffer #_chunkSize #_closed #_closefd #_encoding #_fileno #_gsfile
+	^ #( #_buffer #_chunkSize #_closed #_closefd #_encoding #_fileno #_finalizing #_gsfile
 		#_layers #_lineBuffering #_mode #_name #_newline #_raw #_readable
 		#_seennl #_skipLf #_streamOnly #_telling #_writable )
 

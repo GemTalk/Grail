@@ -468,7 +468,10 @@ _ASCII = 'B'           # the ASCII charset: what ``ESC ( B'' designates
 def _designation_mark(name):
     """The byte CPython's ISO-2022 state records for a charset named by its
     designation: its final byte, with CHARSET_DBCS (0x80) for a double-byte
-    one -- ``B'' is ASCII, 0x42; ``$B'' is JIS X 0208, 0xC2."""
+    one -- ``B'' is ASCII, 0x42; ``$B'' is JIS X 0208, 0xC2.  A mark no
+    charset has, which only setstate() can give, stands for itself."""
+    if isinstance(name, int):
+        return name
     return (ord(name[-1]) | 0x80) if name.startswith('$') else ord(name)
 
 
@@ -616,7 +619,7 @@ class Iso2022Codec:
     def state_from_c(self, c, encoder):
         self._build()
         names = {_designation_mark(name): name for name in self._names()}
-        g0, g1, g2 = (names.get(mark, _ASCII) for mark in c[:3])
+        g0, g1, g2 = (names.get(mark, mark) for mark in c[:3])
         return (g0, g1, g2, bool(c[4] & 0x01), bool(c[4] & 0x02))
 
     # -- decoding -----------------------------------------------------------
@@ -767,6 +770,11 @@ class Iso2022Codec:
             if charset == _ASCII:
                 out.append(chr(c))
                 index += 1
+                continue
+            if charset not in self._charsets:
+                # a mark setstate() gave that no charset has: it has no width,
+                # so one byte is reported
+                index = error(index, index + 1, 'illegal multibyte sequence')
                 continue
             width = self._charsets[charset][0]
             if index + width > length:

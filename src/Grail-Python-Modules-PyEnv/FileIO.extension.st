@@ -806,6 +806,16 @@ FileIO >> ___checkDescriptor___ [
 
 ]
 
+{ #category : 'Grail-State' }
+FileIO >> ___closeLayers___ [
+	"_io_FileIO_close: a file closed while _finalizing is true was never
+	closed by the program, and the ResourceWarning says so."
+
+	self _finalizing ifTrue: [self ___deallocWarn___: self].
+	^ super ___closeLayers___
+
+]
+
 { #category : 'Grail-Private' }
 FileIO >> ___descriptorIsClosed___ [
 	"GrailIOBase's (#2782)."
@@ -1070,8 +1080,10 @@ FileIO >> ___withReprGuard___: aBlock [
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> __delattr__: name [
-	"GrailIOBase's (#2782)."
+	"_finalizing is a C bool field in CPython, which cannot be deleted."
 
+	name @env0:asString @env0:= '_finalizing' ifTrue: [
+		^ TypeError ___signal___: 'can''t delete numeric/char attribute'].
 	^ super __delattr__: name
 
 ]
@@ -1132,8 +1144,11 @@ FileIO >> __repr__ [
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> __setattr__: name _: value [
-	"GrailIOBase's (#2782)."
+	"_finalizing is a C bool field in CPython, which takes only a bool."
 
+	(name @env0:asString @env0:= '_finalizing'
+		and: [(value @env0:isKindOf: Boolean) @env0:not]) ifTrue: [
+			^ TypeError ___signal___: 'attribute value type must be bool'].
 	^ super __setattr__: name _: value
 
 ]
@@ -1187,6 +1202,14 @@ FileIO >> _dealloc_warn: aSource [
 
 ]
 
+{ #category : 'Grail-State' }
+FileIO >> _finalizing [
+	"Whether the file is being finalized (fileio's finalizing field).  A
+	close() while it is true warns that the file was left open."
+
+	^ (self @env0:dynamicInstVarAt: #_finalizing) == true
+
+]
 
 { #category : 'Grail-Private' }
 FileIO >> _rawRead: n [
