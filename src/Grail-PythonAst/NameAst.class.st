@@ -553,30 +553,6 @@ NameAst >> ___classBodyKey___ [
 
 ]
 
-{ #category : 'Grail-codegen helpers' }
-NameAst >> ___classBodyNameHasAccessor___ [
-	"Does the class being compiled have an accessor pair for this name, which a
-	class-body read may ask?  A name with an unconditional assignment does --
-	unless the body has a def of the name too.  Then the class's method of that
-	name is the def, and a read that stands before both must not find it:
-
-	    class C:
-	        b = wrap(b)          # the b outside, or NameError
-	        def b(self): ...
-
-	The holder, which the caller asks first, has the value once there is one."
-
-	| nm |
-	nm := self ___mangledId___ asSymbol.
-	(CallAst classAttrNames notNil and: [CallAst classAttrNames includes: nm]) ifFalse: [^ false].
-	"``__name__'', ``__qualname__'' and ``__new__'' never have one (#2838,
-	#3763)."
-	(ClassDefAst ___hasNoAccessorPair___: nm) ifTrue: [^ false].
-	^ ({ CallAst classFunctionNames. CallAst classStaticFunctionNames }
-		anySatisfy: [:names | names notNil and: [names includes: nm]]) not
-
-]
-
 { #category : 'other' }
 NameAst >> ___classBodyReadsPastDoitLocals___ [
 	"Is this name one the class body around it binds, in source exec() ran with
@@ -1010,20 +986,12 @@ NameAst >> ___emitClassBodyValueWith___: e [
 		(CallAst classBodyConditionalNames notNil
 			and: [CallAst classBodyConditionalNames includes: mangled asSymbol])
 			ifTrue: [
-				| alsoStatic |
-				alsoStatic := self ___classBodyNameHasAccessor___.
 				^ e paren: [
 					e send: #'ifNil:' env: 0
 						to: [e paren: [
-							e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
+							e send: #'___classBodyDynamicRead___:' env: 1 to: [e var: clsVar]
 								with: {[e symbol: self ___classBodyKey___]}]]
-						with: {[e block: [
-							alsoStatic
-								ifTrue: [
-									e send: #'ifNil:' env: 0
-										to: [e paren: [e send: mangled env: nil to: [e var: clsVar]]]
-										with: {[e block: [self ___emitModuleInstanceLoadOf___: id with: e]]}]
-								ifFalse: [self ___emitModuleInstanceLoadOf___: id with: e]]]}]].
+						with: {[e block: [self ___emitModuleInstanceLoadOf___: id with: e]]}]].
 		((CallAst classAttrNames notNil
 			and: [(CallAst classAttrNames includes: mangled asSymbol)
 			and: [CallAst classBodyBoundNames isNil
@@ -2281,28 +2249,17 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					nextPutAll: self ___classBodyKey___;
 					nextPutAll: ''')'.
 				^self].
-			"Conditionally-bound sibling: the per-class dynamic store, then the
-			accessor pair if the name is ALSO bound unconditionally, then the
+			"Conditionally-bound sibling: what the class itself holds, then the
 			enclosing scope."
 			(CallAst classBodyConditionalNames notNil
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]) ifTrue: [
-				| alsoStatic |
-				alsoStatic := self ___classBodyNameHasAccessor___.
 				aStream
 					nextPutAll: '((';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
-					nextPutAll: ' @env1:___dynamicClassAttr___: #''';
+					nextPutAll: ' @env1:___classBodyDynamicRead___: #''';
 					nextPutAll: self ___classBodyKey___;
 					nextPutAll: ''') @env0:ifNil: ['.
-				alsoStatic ifTrue: [
-					aStream
-						nextPutAll: '(';
-						nextPutAll: CallAst ___classBeingCompiledVar___;
-						nextPutAll: ' ';
-						nextPutAll: self ___mangledId___;
-						nextPutAll: ') @env0:ifNil: ['].
 				self emitDoitEnclosingScopeLoad: id on: aStream.
-				alsoStatic ifTrue: [aStream nextPutAll: ']'].
 				aStream nextPutAll: '])'.
 				^self].
 			"Prior class attribute: the accessor pair is compiled just before
@@ -2428,39 +2385,27 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			``if'' branch (``if c_functools: module = c_functools'' then
 			``@module.lru_cache()'' on the next def, test_functools' TestLRUC).
 			Same per-class dynamic store as a nested class, but the binding is
-			conditional, so a nil slot means the branch did not run.
+			conditional, so a nil slot means the branch did not run, and the
+			read goes on to the module global.
 
-			What to fall back TO depends on whether the name is bound
-			unconditionally as well (``x = 1'' and then ``if flag: x = 2''):
-			if it is, it has an accessor pair holding that value and the
-			accessor is the next place to look; only then, or straight away
-			when there is no such pair, does the read reach the module global.
-			Both fallbacks are what Python's class-body lookup does -- consult
-			the class namespace, then the enclosing scope."
+			The store holds an unconditional binding too (``x = 1'' and then
+			``if flag: x = 2''): a class attribute has no other home.  The
+			class's OWN store: a class body never sees a base's attribute
+			(___classBodyDynamicRead___:, #3639)."
 			(CallAst inClassBodyValueEmit
 				and: [self ___inNestedScopeWithinClassBody___ not
 				and: [CallAst classBodyConditionalNames notNil
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]]])
 				ifTrue: [
-					| alsoStatic |
-					alsoStatic := self ___classBodyNameHasAccessor___.
 					aStream
 						nextPutAll: '((';
 						nextPutAll: CallAst ___classBeingCompiledVar___;
-						nextPutAll: ' @env1:___dynamicClassAttr___: #''';
+						nextPutAll: ' @env1:___classBodyDynamicRead___: #''';
 						nextPutAll: self ___classBodyKey___;
 						nextPutAll: ''') @env0:ifNil: ['.
-					alsoStatic ifTrue: [
-						aStream
-							nextPutAll: '(';
-							nextPutAll: CallAst ___classBeingCompiledVar___;
-							nextPutAll: ' ';
-							nextPutAll: self ___mangledId___;
-							nextPutAll: ') @env0:ifNil: ['].
 					self emitModuleAttrLoad: id
 						receiverExpr: CallAst ___moduleInstanceSource___
 						on: aStream.
-					alsoStatic ifTrue: [aStream nextPutAll: ']'].
 					aStream nextPutAll: '])'.
 					^self
 				].
