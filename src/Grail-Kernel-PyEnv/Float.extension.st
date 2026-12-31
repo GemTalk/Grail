@@ -377,7 +377,9 @@ Float class >> ___parseFloatBody___: trimmed original: original [
 		v := self ___floatFromNumeral___: cleaned.
 		sign @env0:< 0 ifTrue: [v := v @env0:negated].
 		v
-	] @env0:on: Error do: [:ex | ValueError ___signal___: ('could not convert string to float: ' @env0:, (original __repr__))]
+	] @env0:on: Error do: [:ex |
+		BaseException @env0:___passStackOverflow___: ex.
+		ValueError ___signal___: ('could not convert string to float: ' @env0:, (original __repr__))]
 
 ]
 

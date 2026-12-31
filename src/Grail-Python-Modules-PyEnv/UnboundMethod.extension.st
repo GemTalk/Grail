@@ -1948,7 +1948,9 @@ UnboundMethod >> ___pyModuleStringOf___: aClass [
 	| v |
 	v := [aClass @env1:___pyAttrLoad___: #'__module__']
 		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: nil].
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	^ (v @env0:isKindOf: CharacterCollection) ifTrue: [v] ifFalse: [nil]
 
 ]

@@ -7913,7 +7913,9 @@ builtins >> ___printTarget___: kwargs [
 	shadows it -- so the accessor reports no redirection ever happened.  This
 	is the path a Python-level ``sys.stdout'' read already takes."
 	out := [sysMod @env0:___instance___ @env1:___pyAttrLoad___: #'stdout']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	(out @env0:isNil or: [out @env0:== None]) ifTrue: [^ nil].
 	"The console's ERROR stream rebound as sys.stdout is a redirect like any
 	other: written through, to the error channel (#1972)."
@@ -8069,7 +8071,9 @@ builtins >> ___pyTypeNameOf___: value [
 
 	^ [(value @env1:__class__) ___pyTpName___]
 		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: value @env0:class @env0:name @env0:asString]
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: value @env0:class @env0:name @env0:asString]
 
 ]
 
@@ -11892,7 +11896,9 @@ builtins >> hasattr: anObject _: aName [
 	^ [[(self ___probingAttr___: anObject named: aName).
 	    true]
 		@env0:on: AttributeError do: [:___ex___ | false]]
-		@env0:on: Error do: [:___ex___ | false]
+		@env0:on: Error do: [:___ex___ |
+			BaseException @env0:___passStackOverflow___: ___ex___.
+			false]
 
 ]
 

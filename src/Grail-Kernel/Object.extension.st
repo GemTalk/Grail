@@ -2743,7 +2743,9 @@ Object >> ___pyClassNameForError___ [
 	"tp_name rather than __name__ itself: a type CPython implements in C names
 	its module there -- ``type object 'collections.deque' has no attribute''."
 	^ [self @env1:___pyTpName___]
-		on: Error do: [:ex | ex return: self @env0:name @env0:asString]
+		on: Error do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: self @env0:name @env0:asString]
 
 ]
 
@@ -2788,7 +2790,9 @@ Object >> ___pyDnuTypeName___ [
 	must still get its TypeError, not a nested failure."
 
 	^ [self @env1:___pyTypeNameForError___]
-		on: Error do: [:ex | ex return: self class name asString]
+		on: Error do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: self class name asString]
 
 ]
 
