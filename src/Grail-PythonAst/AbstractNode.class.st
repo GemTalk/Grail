@@ -4142,7 +4142,8 @@ AbstractNode >> ___nearestEnclosingScopeDeclaresGlobal___: aSymbol [
 		unchanged.  For a real module the answer only ever routes a store to
 		the module, which is where a module-level name already goes."
 		(node isKindOf: ModuleAst) ifTrue: [
-			^ self ___scopeNodeDeclaresGlobal___: node named: aSymbol].
+			^ (self ___scopeNodeDeclaresGlobal___: node named: aSymbol)
+				or: [self ___separateLocalsSourceDeclaresGlobal___: aSymbol]].
 		child := node.
 		node := node parent.
 	].
@@ -4586,6 +4587,34 @@ AbstractNode >> ___scopeNodeDeclaresGlobal___: aScopeNode named: aSymbol [
 	(bodyNode isKindOf: BlockAst) ifFalse: [^ false].
 	gset := bodyNode globalNames.
 	^ gset notNil and: [gset includes: aSymbol asSymbol]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___separateLocalsSourceDeclaresGlobal___: aSymbol [
+	"Is this source exec() runs with separate locals, some scope of which declares
+	aSymbol ``global''?
+
+	Then the name is global at the source's top level as well: CPython notes the
+	declaration in the module's symbols, so the top level's own ``b = 1'' stores
+	in the globals and ``b'' reads them.  With one mapping for both there is
+	nothing to tell apart."
+
+	| list scope record names |
+	CallAst moduleClassBeingCompiled isNil ifFalse: [^ false].
+	list := ModuleAst compilingDoitScope.
+	list isNil ifTrue: [^ false].
+	scope := list objectNamed: #'___pyGlobals___'.
+	(scope isKindOf: SymbolDictionary) ifFalse: [^ false].
+	(scope includesKey: #'___pyGlobalsView___') ifTrue: [
+		record := scope dynamicInstVarAt: #'___grailDoitLocals___'.
+		"eval()'s source has no statements, and so no set of these."
+		names := record isNil ifTrue: [nil] ifFalse: [record at: 3].
+		^ names notNil and: [names includes: aSymbol asSymbol]].
+	((builtins ___instance___) @env1:___grailLiveLocals___) isNil ifTrue: [^ false].
+	names := IdentitySet new.
+	ModuleAst collectGlobalNamesFrom: self module into: names.
+	^ names includes: aSymbol asSymbol
 
 ]
 

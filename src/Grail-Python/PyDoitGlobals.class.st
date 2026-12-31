@@ -30,11 +30,25 @@ PyDoitGlobals >> ___scope___: aScope [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDoitGlobals >> ___separateGlobals___ [
+	"The globals mapping of an exec() that was given separate locals, or nil."
+
+	^ (scope at: #'___pyGlobalsView___' otherwise: nil)
+		ifNil: [scope dynamicInstVarAt: #'___grailGlobalsBesideLiveLocals___']
+
+]
+
 { #category : 'Grail-Globals' }
 PyDoitGlobals >> dynamicInstVarAt: aSymbol [
-	"The global's value, or nil when it is not bound."
+	"The global's value, or nil when it is not bound.
 
-	^ scope at: (NameAst doitScopeNameFor: aSymbol) otherwise: nil
+	With separate locals the slot may hold theirs, so the globals are asked
+	(NameAst >> ___readsDeclaredGlobalPastDoitLocals___)."
+
+	^ (self ___separateGlobals___)
+		ifNil: [scope at: (NameAst doitScopeNameFor: aSymbol) otherwise: nil]
+		ifNotNil: [:globals | globals @env1:get: aSymbol asString _: nil]
 
 ]
 
