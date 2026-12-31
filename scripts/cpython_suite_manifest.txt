@@ -1562,7 +1562,9 @@ test.test_docxmlrpc
 #   codecmaps_cn, _hk, _jp, _kr      9, 3, 15 and 9 tests, all skipped
 #       as test_codecmaps_tw: support.open_urlresource fetches each mapping
 #       file from www.pythontest.net, which needs ``urlfetch'', and that is
-#       not enabled
+#       not enabled.  Since 2026-12-31 CI downloads the tables first and all
+#       42 pass; run scripts/fetch_codecmaps.sh once for the same here,
+#       without it they still skip
 test.test_timeout
 test.test_socketserver
 test.test_urllib2net

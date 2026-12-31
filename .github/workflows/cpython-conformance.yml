@@ -201,6 +201,45 @@ jobs:
             echo "::warning::netbase did not install; test_socket's service-name rows will fail on the image, not on Grail"
           fi
 
+      # The 14 mapping tables test_codecmaps_{cn,hk,jp,kr,tw} read.  CPython
+      # doesn't ship them, and without them those 42 tests SKIP.  Kept in the
+      # cache under the hash of the script, which names the files and pins their
+      # SHA-256, so the server is asked again only when the script changes or
+      # the cache is dropped.  Restored and saved in separate steps, so that
+      # only a complete set is ever saved.
+      - name: Restore the codec mapping tables
+        id: codecmaps
+        if: contains(matrix.modules, 'test.test_codecmaps_')
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            src/python/stdlib/test/data/*.TXT
+            src/python/stdlib/test/data/*.xml
+          key: codecmaps-${{ hashFiles('scripts/fetch_codecmaps.sh') }}
+
+      # Also after a cache hit: the script checks the sums, and downloads
+      # nothing when they match.  A failure warns rather than failing, because
+      # every other module can still be measured; the gate then reads the five
+      # rows as SKIP, a regression from the board, with this beside it.
+      - name: Fetch the codec mapping tables
+        id: fetch-codecmaps
+        if: contains(matrix.modules, 'test.test_codecmaps_')
+        run: |
+          if scripts/fetch_codecmaps.sh; then
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Codec mapping tables not fetched::test_codecmaps_* will SKIP in this run because their tables could not be downloaded. The codecs are not at fault. See this step's log, then re-run."
+          fi
+
+      - name: Save the codec mapping tables
+        if: steps.fetch-codecmaps.outputs.complete == 'true' && steps.codecmaps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            src/python/stdlib/test/data/*.TXT
+            src/python/stdlib/test/data/*.xml
+          key: codecmaps-${{ hashFiles('scripts/fetch_codecmaps.sh') }}
+
       # Same non-root 'ci' pattern as ci.yml (NetLDI guest mode needs it).
       - name: install + cpython conformance (as non-root 'ci')
         # Via env: rather than interpolated into the script, so neither the

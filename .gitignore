@@ -41,3 +41,9 @@ SUnit*.log
 # (findfile('test.xml.out')) -- so the whole data directory opts back in.
 !src/python/stdlib/test/xmltestdata/
 !src/python/stdlib/test/xmltestdata/*
+
+# The mapping tables test_codecmaps_* read, downloaded by
+# scripts/fetch_codecmaps.sh.
+src/python/stdlib/test/data/*.TXT
+src/python/stdlib/test/data/*.xml
+src/python/stdlib/test/data/*.partial

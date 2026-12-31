@@ -1295,7 +1295,8 @@ TESTFN = "@grail_test_tmp"
 # 'urlfetch' resource is enabled, and Grail enables only 'cpu' and 'decimal' --
 # so in practice requires() below raises SkipTest and the caller SKIPS rather
 # than erroring, which is the same thing that happens in a CPython run without
-# -u urlfetch.  test_codecmaps_* is entirely built on this.
+# -u urlfetch.  test_codecmaps_* is entirely built on this; a table that is
+# already there is used, and scripts/fetch_codecmaps.sh puts them there.
 
 TEST_DATA_DIR = _os.path.join(TEST_HOME_DIR, "data")
 
