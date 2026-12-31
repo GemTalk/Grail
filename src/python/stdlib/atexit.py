@@ -31,7 +31,10 @@ _state = SessionDict("atexit")
 def _callbacks():
     callbacks = _state.get("callbacks")
     if callbacks is None:
+        # importlib makes it too, when it binds a deployed module whose body
+        # registered callbacks (___replayExitCallbacksOf___:).
         callbacks = _state["callbacks"] = []
+    if "run" not in _state:
         _state["run"] = _run_exitfuncs
     return callbacks
 
@@ -49,7 +52,10 @@ def register(*args, **kwargs):
     func = args[0]
     if not callable(func):
         raise TypeError("the first argument must be callable")
-    _callbacks().insert(0, (func, args[1:], kwargs))
+    entry = (func, args[1:], kwargs)
+    _callbacks().insert(0, entry)
+    # A module body's are registered again where the deployed module is bound.
+    sys.___noteExitCallback___(entry, True)
     return func
 
 
@@ -69,6 +75,7 @@ atexit.register
             while j >= 0:
                 if callbacks[j] is entry:
                     del callbacks[j]
+                    sys.___noteExitCallback___(entry, False)
                     i = j
                     break
                 j -= 1
@@ -77,7 +84,10 @@ atexit.register
 
 def _clear():
     """Clear the list of previously registered exit functions."""
-    del _callbacks()[:]
+    callbacks = _callbacks()
+    for entry in callbacks:
+        sys.___noteExitCallback___(entry, False)
+    del callbacks[:]
 
 
 def _ncallbacks():

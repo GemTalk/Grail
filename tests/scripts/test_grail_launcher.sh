@@ -865,6 +865,11 @@ atexit.register(print, 'one')
 atexit.register(os._exit, 5)
 atexit.register(sys.stdout.flush)
 atexit.register(print, 'two')"
+# logging registers its shutdown() in its body, which does not run here: the
+# module is deployed (#3853).
+atexit_case "a deployed module's callback" 0 'kept until shutdown' '' -- -c "import logging, logging.handlers, sys
+logging.getLogger().addHandler(logging.handlers.MemoryHandler(100, target=logging.StreamHandler(sys.stdout)))
+logging.warning('kept until shutdown')"
 # The module need not be there any more.
 atexit_case "without the module" 0 $'two\none' '' -- -c "$ATEXIT
 del sys.modules['atexit'], atexit"
