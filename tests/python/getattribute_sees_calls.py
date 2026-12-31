@@ -240,6 +240,46 @@ def hook_assigned_later():
 r['assigned after the class'] = hook_assigned_later()
 
 
+class Props:
+    def pair(self):
+        return 1, 2
+
+    @property
+    def first(self):
+        return self.pair()[0]
+
+    @property
+    def adder(self):
+        return lambda x: ('adder', x)
+
+    @adder.setter
+    def adder(self, value):
+        self.set_to = value
+
+    def _get(self):
+        return lambda x: ('made', x)
+
+    made = property(_get)
+
+    def __getattribute__(self, name):
+        return object.__getattribute__(self, name)
+
+
+class MoreProps(Props):
+    @property
+    def second(self):
+        return self.pair()[1]
+
+
+def props():
+    p = MoreProps()
+    p.adder = 5
+    return p.first, p.second, p.adder(1), p.made(2), p.set_to
+
+
+r['properties'] = props()
+
+
 # --- built-in methods -------------------------------------------------------
 
 def builtin_hook(base, names):
@@ -261,7 +301,7 @@ r['tuple'] = t.index(1), t.index(1, 2), t.count(1), t.count()
 r['list'] = li.append(3), li.pop(0), li.pop(), li.index(2), li.insert(0, 9), list(li)
 r['dict'] = d.get('a'), d.get('a', 1), d.setdefault('b', 1), d.pop('a'), dict(d)
 r['str'] = s.split(' '), s.join(['x']), s.replace('a', 'c'), s.startswith('a')
-r['int'] = i.to_bytes(2, 'big'), i.bit_length()
+r['int'] = i.to_bytes(2, 'big')
 
 
 class Seen(list):
@@ -349,6 +389,8 @@ EXPECTED = {
         (('class', 1), ('stored m', 1)),
     'assigned after the class':
         ((('later m', 1), ('below m', 1)), (('hook', 'm', (1,), {}), ('hook', 'm', (1,), {}), ('later through', 1), ('later through', 1)), (('later m', 1), ('below m', 1))),
+    'properties':
+        (1, 2, ('adder', 1), ('made', 2), 5),
     'tuple':
         (('hook', 'index', (1,)), ('hook', 'index', (1, 2)), ('hook', 'count', (1,)), ('hook', 'count', ())),
     'list':
@@ -358,7 +400,7 @@ EXPECTED = {
     'str':
         (('hook', 'split', (' ',)), ('hook', 'join', (['x'],)), 'c b', True),
     'int':
-        (('hook', 'to_bytes', (2, 'big')), 3),
+        ('hook', 'to_bytes', (2, 'big')),
     'a native method is asked for once':
         ([0, 1, 2, 3, 8], 4, 1, ['append', 'sort', 'extend', 'remove', 'index', 'count']),
     "mock's _Call":

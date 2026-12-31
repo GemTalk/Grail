@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 GetattributeSeesCallsTestCase >> fixtureCheckCount [
 
-	^ 31
+	^ 32
 
 ]
 

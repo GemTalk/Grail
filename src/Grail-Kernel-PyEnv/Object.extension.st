@@ -6898,6 +6898,13 @@ Object class >> ___pyClassDefined___: attrNames [
 	self ___grailInstallPropertyCallForwarders___.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	self @env0:___grailMarkDataDescriptors___.
+	"``o.m(x)'' is a send, which reads no attribute, so a class that defines
+	__getattribute__ in Python, or inherits one, needs its calls sent there as
+	its reads are (___grailBeginClassBuild___).  Here and not there: the class
+	records which of its methods are properties in between, and those are no
+	call to divert."
+	self @env0:___grailTakesOverAttributeReads___
+		ifTrue: [self ___grailTryDivertCallsToGetattribute___].
 	^ self ___invokeSetNameHooks___: attrNames
 
 ]
@@ -12551,11 +12558,6 @@ Object >> ___grailBeginClassBuild___ [
 	__getattribute__.  See object>>___pyAttrLoadViaHook___:."
 	^ self ___pyAttrLoadViaHook___: aSym' category: 'Grail-Attribute Access']
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
-	"And the calls: ``o.m(x)'' is a send, which reads no attribute.  For a
-	class that inherits the hook too, whose own defs would hide the
-	dispatchers above them."
-	self @env0:___grailTakesOverAttributeReads___
-		ifTrue: [self ___grailTryDivertCallsToGetattribute___].
 	^ self
 
 ]
