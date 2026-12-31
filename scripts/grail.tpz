@@ -161,14 +161,19 @@ reportUncaught := [:exc |
 
   Boxed in an Array because that is the #GrailConsole protocol: SessionTemps
   at:put: sends to the value it stores, which a ClientForwarder cannot survive.
+
+  The third slot is the descriptor the sink writes to.  It says that 0, 1 and 2
+  are the program's own here, so sys.stdout.fileno(), os.write(1, b) and the rest
+  use them, which they refuse in a session of somebody else's
+  (os class >> ___isStandardDescriptor___:).
 "
 SessionTemps current at: #'GrailConsole'
-    put: (Array with: GsFile stdout with: #'utf8').
+    put: (Array with: GsFile stdout with: #'utf8' with: 1).
 " The console's ERROR channel, same protocol: sys.stderr and sys.__stderr__
   write here, warnings with them, so they are fd 2 as CPython's are (#1972).
   Without it they share the box above and land on stdout. "
 SessionTemps current at: #'GrailConsoleErr'
-    put: (Array with: GsFile stderr with: #'utf8').
+    put: (Array with: GsFile stderr with: #'utf8' with: 2).
 [
     haveDashD := false .
     dashDashOfs < args size ifTrue:[

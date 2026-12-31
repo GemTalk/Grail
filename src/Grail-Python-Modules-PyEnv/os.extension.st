@@ -440,6 +440,28 @@ os class >> ___isDarwin [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os class >> ___isStandardDescriptor___: n [
+	"Whether n is 0, 1 or 2 and stands for this program's own standard input,
+	output or error, as it does in a script that ./grail runs.  Elsewhere the
+	numbers are the gem's: the log of one a NetLDI started, or the standard
+	streams of the application a linked gem runs in, and os refuses them.
+
+	Whoever installs the console says so, in the third slot of its box: the
+	descriptor the sink writes to (scripts/grail.tpz).  The sink is never asked,
+	since a ClientForwarder forwards every send (builtins >>
+	___consoleWrite___:)."
+
+	| key box |
+	(n @env0:between: 0 and: 2) ifFalse: [^ false].
+	key := n @env0:= 2 ifTrue: [#'GrailConsoleErr'] ifFalse: [#'GrailConsole'].
+	box := SessionTemps @env0:current @env0:at: key otherwise: nil.
+	^ box ~~ nil
+		and: [box @env0:size @env0:> 2
+		and: [(box @env0:at: 3) == (n @env0:max: 1)]]
+
+]
+
 { #category : 'Grail-Error Messages' }
 os class >> ___libcName [
 	"By the soname the loader resolves, as zlib names libz: glibc's runtime
@@ -455,6 +477,15 @@ os class >> ___libcName [
 os class >> ___listingFailedMessage: path [
 
 	^ 'Cannot list directory: ' @env0:, path @env0:printString
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os class >> ___maySessionUse___: n [
+	"Whether os may read, write, copy or close descriptor n: one this session
+	opened (___openFds), or one of the program's own standard streams."
+
+	^ (self ___openFds @env0:includes: n) or: [self ___isStandardDescriptor___: n]
 
 ]
 
@@ -1476,7 +1507,7 @@ os >> ___fd: anObject ifNone: aBlock [
 
 	| fd sockets |
 	fd := self ___asCInt: anObject.
-	(self @env0:class ___openFds @env0:includes: fd) ifTrue: [^ fd].
+	(self @env0:class ___maySessionUse___: fd) ifTrue: [^ fd].
 	"A socket this session created is Grail's as surely as an os.open one, and
 	CPython code reads it by number: ssl's test_makefile_close does
 	``os.read(ss.fileno(), 0)'' and expects EBADF only after ss.close().
@@ -5047,13 +5078,15 @@ os >> close: fd [
 { #category : 'Grail-File Descriptors' }
 os >> closerange: low _: high [
 	"os.closerange(low, high) -- close every descriptor from low up to high,
-	whatever fails.  Of this session's own (___openFds) and no others: the
-	rest are the gem's, its connection to the database among them."
+	whatever fails.  Of the ones this session may use (___maySessionUse___:)
+	and no others: the rest are the gem's, its connection to the database among
+	them."
 
 	| first last |
 	first := self ___asCInt: low.
 	last := self ___asCInt: high.
-	self @env0:class ___openFds @env0:asArray @env0:do: [:fd |
+	((#(0 1 2) @env0:select: [:fd | self @env0:class ___isStandardDescriptor___: fd])
+		@env0:, self @env0:class ___openFds @env0:asArray) @env0:do: [:fd |
 		(fd @env0:>= first and: [fd @env0:< last]) ifTrue: [
 			[self close: fd] @env0:on: OSError do: [:ex | ex @env0:return: nil]]].
 	^ None
@@ -5713,7 +5746,7 @@ os >> isatty: fd [
 	| n |
 	n := [self ___asCInt: fd] @env0:on: OverflowError do: [:ex | ex @env0:return: nil].
 	n isNil ifTrue: [^ false].
-	(self @env0:class ___openFds @env0:includes: n) ifFalse: [^ false].
+	(self @env0:class ___maySessionUse___: n) ifFalse: [^ false].
 	^ ((self @env0:class ___fdCallouts @env0:at: #isatty) @env0:callWith: { n }) @env0:= 1
 
 ]
