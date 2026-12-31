@@ -30,15 +30,13 @@ import tempfile
 import time
 
 r = {}
-g = {}
 
 
-def rec(k, fn, into=None):
-    d = r if into is None else into
+def rec(k, fn):
     try:
-        d[k] = fn()
+        r[k] = fn()
     except BaseException as e:
-        d[k] = type(e).__name__
+        r[k] = type(e).__name__
 
 
 ROOT = tempfile.mkdtemp(prefix='grail_utime_')
@@ -184,19 +182,13 @@ rec('unexpected_keyword', lambda: os.utime(P, nosuch=1))
 rec('out_of_range_timestamp', lambda: os.utime(P, (10 ** 30, 10 ** 30)))
 rec('dir_fd_none_is_accepted', lambda: os.utime(P, (WINTER, WINTER), dir_fd=None))
 
-
-# --- a documented Grail limitation -------------------------------------------
-#
-# CPython honours dir_fd for utime on Linux and macOS; Grail has no dir_fd
-# anywhere, and says NotImplementedError rather than resolving the path against
-# the wrong directory.  CPython is EXPECTED to disagree with this one.
-
-rec('dir_fd', lambda: os.utime(P, (WINTER, WINTER), dir_fd=3), into=g)
+rec('dir_fd_is_ignored_for_an_absolute_path', lambda: os.utime(P, (WINTER, WINTER), dir_fd=9999))
 
 
 EXPECTED = {
     'atime_read_back': True,
     'default_follows_to_the_target': True,
+    'dir_fd_is_ignored_for_an_absolute_path': None,
     'dir_fd_none_is_accepted': None,
     'follow_symlinks_false_stamps_the_link': (True, True),
     'fractional_seconds_floor': (1720001600, 1704067200),
@@ -239,10 +231,6 @@ def _teardown():
 _teardown()
 
 
-def dir_fd_is_not_implemented():
-    return g['dir_fd'] == 'NotImplementedError'
-
-
 if __name__ == '__main__':
     import sys
     if '--emit' in sys.argv:
@@ -256,9 +244,4 @@ if __name__ == '__main__':
             ok = r.get(k) == EXPECTED[k]
             bad += 0 if ok else 1
             print('%-42s %s %r' % (k, 'OK ' if ok else 'DIFF', r.get(k)))
-        # A documented Grail limitation: CPython is expected to disagree, so
-        # XFAIL is the passing outcome and XPASS means the check is stale.
-        print('--- documented Grail limit: CPython is expected to differ ---')
-        print('%-42s %s' % ('dir_fd_is_not_implemented',
-                            'XPASS' if dir_fd_is_not_implemented() else 'XFAIL'))
         print('%d difference(s)' % bad)
