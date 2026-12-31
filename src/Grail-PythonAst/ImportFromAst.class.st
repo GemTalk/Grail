@@ -212,7 +212,7 @@ ImportFromAst >> ___importArgsSourceFor___: fromlistSource [
 
 	self ___resolvesAtRunTime___ ifTrue: [
 		^ '{ ''' , (module isNil ifTrue: [''] ifFalse: [module asString])
-			, '''. (PyModuleDict @env0:on: ' , self ___globalsViewReceiverExpr___
+			, '''. (PyModuleDict @env0:on: ' , self ___globalsOnlyViewReceiverExpr___
 			, '). nil. ' , fromlistSource , '. ' , level printString , ' }'].
 	^ '{ ''' , self resolvedModuleName , '''. nil. nil. ' , fromlistSource , '. 0 }'
 
@@ -491,7 +491,10 @@ ImportFromAst >> printSmalltalkOn: aStream [
 			nextPutAll: self ___importSelectorPrefix___;
 			nextPutAll: ': ';
 			nextPutAll: (self ___importArgsSourceFor___: '{ ''*'' }');
-			nextPutAll: ' kw: nil) into: ___pyGlobals___).'.
+			nextPutAll: ' kw: nil) into: ';
+			nextPutAll: (ModuleAst compilingDoitNames isNil
+				ifTrue: ['___pyGlobals___'] ifFalse: ['___pyNames___']);
+			nextPutAll: ').'.
 		^ self].
 	names doWithIndex: [:each :index |
 		| targetName needsClose |
