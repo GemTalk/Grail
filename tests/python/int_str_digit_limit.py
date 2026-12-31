@@ -106,6 +106,30 @@ t('disabled_limit_str', lambda: with_limit(0, lambda: size(str(BIG))))
 t('below_minimum', lambda: sys.set_int_max_str_digits(639))
 
 
+# test_int's test_power_of_two_bases_unlimited and test_pylong_roundtrip use
+# integers wider than GemStone's (about 130,144 bits), so the scoreboard skips
+# them.  These are the same checks below that width.
+def power_of_two_bases():
+    limit = sys.get_int_max_str_digits()
+    return [int('1' * size, base) == ((1 << shift * size) - 1) // (base - 1)
+            for base, shift in ((2, 1), (4, 2), (8, 3), (16, 4), (32, 5))
+            for size in (limit + 1, 15_000)]
+
+
+def round_trips():
+    answers = []
+    for bits in (5_000, 9_973, 20_011, 40_009, 80_021, 120_011):
+        n = (1 << bits - 1) | (3 ** (bits // 2) & ((1 << bits - 1) - 1))
+        text = str(n)
+        answers.append((n.bit_length() == bits, text[0] != '0',
+                        int(text) == n, int('-' + text) == -n))
+    return answers
+
+
+t('power_of_two_bases_exempt', power_of_two_bases)
+t('round_trips_without_a_limit', lambda: with_limit(0, round_trips))
+
+
 EXPECTED = {
     'below_minimum': 'ValueError: maxdigits must be >= 640 or 0 for unlimited',
     'bin_over': '14287',
@@ -145,8 +169,11 @@ EXPECTED = {
     'percent_d_over': 'ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit',
     'percent_s_over': 'ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit',
     'percent_x_exempt': '3572',
+    'power_of_two_bases_exempt': '[%s]' % ', '.join(['True'] * 10),
     'raised_limit_str': '4301',
     'repr_over': 'ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit',
+    'round_trips_without_a_limit': '[%s]' % ', '.join(
+        ['(True, True, True, True)'] * 6),
     'str_at_limit': '4300',
     'str_negative_at_limit': '4301',
     'str_negative_over': 'ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit',
