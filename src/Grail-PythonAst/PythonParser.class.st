@@ -1144,7 +1144,8 @@ PythonParser >> ___checkNamedExprTarget___: aName scopes: scopes [
 PythonParser >> ___checkStrayEquals___: anExpr [
 	"An ``='' where a test ends: CPython's invalid_named_expression.  After a
 	bare name it suggests ``=='' or ``:='', drawn over ``name = value''; after
-	another expression it says that expression cannot be assigned to here."
+	another expression, ``(name)'' among them, it says that expression cannot
+	be assigned to here."
 
 	| rhs |
 	(self atOp: '=') ifFalse: [^ self].
@@ -1152,7 +1153,7 @@ PythonParser >> ___checkStrayEquals___: anExpr [
 		and: [(self ___startsWithExcludedAtom___: anExpr) not]) ifFalse: [^ self].
 	rhs := self ___rhsAfterEqualsIsBitwiseOr___.
 	rhs isNil ifTrue: [^ self].
-	(anExpr isKindOf: NameAst) ifTrue: [
+	((anExpr isKindOf: NameAst) and: [(self ___isParenthesized___: anExpr) not]) ifTrue: [
 		^ self ___syntaxError___:
 			'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
 			from: anExpr to: rhs].
@@ -12175,9 +12176,13 @@ PythonParser >> parseMatchSubject [
 PythonParser >> parseMatchSubjectElement [
 
 	"One element of a match subject: CPython's star_named_expression -- a
-	walrus, or a starred expression."
+	walrus, or a starred expression.  An ``='' after it may have been meant as
+	``=='' (#3260)."
 
-	^ self ___withWalrus___: true do: [self parseStarExpression]
+	^ self ___withWalrus___: true do: [ | element |
+		element := self parseStarExpression.
+		self ___checkStrayEquals___: element.
+		element]
 
 ]
 
@@ -12616,7 +12621,9 @@ PythonParser >> parseSliceOrExpr [
 				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 			hasColon := true.
 		] ifFalse: [
-			"Just an expression, not a slice"
+			"Just an expression, not a slice: CPython's named_expression, so an
+			``='' after it may have been meant as ``=='' (#3260)."
+			self ___checkStrayEquals___: lower.
 			^lower
 		].
 	].
