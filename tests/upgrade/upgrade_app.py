@@ -226,6 +226,18 @@ def _describe_logger(log):
             [type(x).__name__ for x in log.handlers], h.level, h.formatter._fmt, h.seen]
 
 
+class Headers(collections.UserDict):
+    """UserDict, UserList, UserString and ChainMap became real subclasses of the
+    collections.abc classes in December 2026, and namedtuple's classes are built
+    another way: an app's subclass gets both changes."""
+    def __setitem__(self, key, item):
+        super().__setitem__(key.lower(), item)
+
+
+class Defaulted(collections.namedtuple('Defaulted', 'a b c', defaults=(2, 3))):
+    __slots__ = ()
+
+
 class TypedPair(typing.NamedTuple):
     """typing.NamedTuple is a function whose __mro_entries__ is set on it in
     typing's body; the class statement needs that attribute."""
@@ -268,6 +280,13 @@ def build():
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
         'counter': collections.Counter('abracadabra'),
         'deque': collections.deque([1, 2, 3]),
+        'defaultdict': collections.defaultdict(list, k=[1]),
+        'chainmap': collections.ChainMap({'a': 1}, {'a': 2, 'b': 3}),
+        'userdict': collections.UserDict(a=1, b=2),
+        'userlist': collections.UserList([3, 1, 2]),
+        'userstring': collections.UserString('Hello'),
+        'headers': Headers(Host='h'),
+        'defaulted': Defaulted(1),
         # Its class moved from Grail's types.py to _types.py in December 2026.
         'namespace': types.SimpleNamespace(city='Portland', tags=[1, 2]),
         'account': acct,
@@ -344,6 +363,9 @@ def expected_types():
         'date': datetime.date, 'datetime': datetime.datetime,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
+        'defaultdict': collections.defaultdict, 'chainmap': collections.ChainMap,
+        'userdict': collections.UserDict, 'userlist': collections.UserList,
+        'userstring': collections.UserString, 'headers': Headers, 'defaulted': Defaulted,
         'namespace': types.SimpleNamespace,
         'account': Account, 'slotted': Slotted, 'error': AppError,
         'registry': Registry, 'point': Point, 'bag': Bag, 'tagged': Tagged, 'color': Color,
@@ -380,8 +402,17 @@ def describe(stored):
         'datetime': s['datetime'].isoformat(),
         'timedelta': s['timedelta'].total_seconds(),
         'ordereddict': list(s['ordereddict'].items()),
-        'counter': sorted(s['counter'].items()),
+        'counter': [sorted(s['counter'].items()), s['counter']['zz'],
+                    s['counter'].most_common(1), sorted((s['counter'] + s['counter']).items())],
         'deque': list(s['deque']),
+        'defaultdict': [sorted(s['defaultdict'].items()), s['defaultdict'].default_factory is list],
+        'chainmap': [s['chainmap']['a'], s['chainmap']['b'], sorted(s['chainmap']),
+                     len(s['chainmap'].maps), s['chainmap'].new_child({'c': 4})['c']],
+        'userdict': [sorted(s['userdict'].items()), s['userdict'].get('a'), len(s['userdict'])],
+        'userlist': [list(s['userlist']), sorted(s['userlist']), s['userlist'][0], s['userlist'].index(2)],
+        'userstring': [str(s['userstring']), str(s['userstring'].upper()), s['userstring'].find('l')],
+        'headers': [sorted(s['headers'].items()), 'host' in s['headers'], s['headers'].copy()['host']],
+        'defaulted': [s['defaulted'].a, s['defaulted'].c, repr(s['defaulted']), list(Defaulted(7))],
         'namespace': [s['namespace'].city, sorted(vars(s['namespace']).items())],
         'account': [s['account'].name, s['account'].balance, s['account'].describe()],
         'slotted': [s['slotted'].x, s['slotted'].y, s['slotted'].total()],
@@ -404,7 +435,8 @@ def describe(stored):
         'enum_members': [[m.name for m in Color], [m.name for m in Mode], [m.name for m in Level],
                          [m.name for m in Size], [m.name for m in Rank],
                          [m.name for m in Shape], [m.name for m in Weight]],
-        'pair': [s['pair'].left, s['pair'].right],
+        'pair': [s['pair'].left, s['pair'].right, repr(s['pair']), s['pair']._asdict(),
+                 list(s['pair']._replace(left=5)), s['pair'] == (1, 2)],
         'span': [s['span'].lo, s['span'].hi, s['span'].width()],
         'typed_pair_obj': [s['typed_pair_obj'].first, s['typed_pair_obj'].second],
         'built': s['built'].kind(),
