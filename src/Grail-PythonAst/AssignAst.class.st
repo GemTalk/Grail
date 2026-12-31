@@ -283,11 +283,13 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 	((tgt isKindOf: NameAst)
 		and: [(aBuilder leafFor: tgt id asSymbol) isNil
 			or: [(tgt ___classBodyScopeDeclares___: tgt id)
-				and: [self isModuleScopeStoreTarget: tgt]]]) ifTrue: [
+				and: [(self isModuleScopeStoreTarget: tgt)
+					or: [tgt ___nameStoreRoutesToDoitGlobals___: tgt id]]]]) ifTrue: [
 		"A module-scope store (cut 69): the target has no leaf on the builder
 		because it is not a local of this def -- or it is a name a class body
 		declared ``global'' that the enclosing def ALSO binds as a local, whose
-		leaf is that def's and not this store's (#2353)."
+		leaf is that def's and not this store's (#2353).  In a DOIT that name
+		goes to the exec's globals the same way (plan P5.4)."
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
 		aBuilder add: (self ___emitIRModuleStoreOf___: v to: tgt on: aBuilder).

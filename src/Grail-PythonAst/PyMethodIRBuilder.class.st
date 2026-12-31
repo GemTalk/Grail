@@ -1993,6 +1993,24 @@ PyMethodIRBuilder >> localNameSet [
 
 ]
 
+{ #category : 'accessing' }
+PyMethodIRBuilder >> localNameSetPastDoitScope [
+	"localNameSet without the names that are a DOIT's scope (its literal-variable
+	leaves, withDoitScopeNames:do:) where they are in force here: a doit's
+	globals, not an enclosing def's locals.  What a class statement in a def of
+	a doit carries as captures is judged against this (plan P5.4).  Its helper
+	reads a doit name through a leaf of its own (leafFor:), so a ``global y;
+	y = 1'' in its body stores to the exec's globals, as CPython's does, rather
+	than to a cell over a carried capture, which never reached them."
+
+	| names |
+	names := Set new.
+	locals keysAndValuesDo: [:k :leaf |
+		(self isDoitScopeLeaf: leaf) ifFalse: [names add: k asString]].
+	^ names
+
+]
+
 { #category : 'nodes' }
 PyMethodIRBuilder >> localVar: aSymbol [
 	"A variable node reading a registered parameter/local by Python name."

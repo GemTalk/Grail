@@ -2246,8 +2246,21 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 					module: importlib ___irCensusModuleName___ def: name asString count: 1].
 			^ self].
 		(irEntry size >= 3 and: [(irEntry at: 3) == (aSource at: 3)]) ifTrue: [
-			"A def of a class a DOIT defines carries its builder (plan P5.4)."
+			"A def of a class a DOIT defines carries its builder (plan P5.4).
+			Only an IR class build can hold it as a literal: a class written as
+			TEXT inside the doit's build -- in a method whose class body goes to
+			the text transport (___irEmitClassBodyAsTextDo___:) -- compiles its
+			defs from text, as it did before the doit's classes were IR."
 			(irEntry size >= 4 and: [(irEntry at: 4) notNil]) ifTrue: [
+				(e isKindOf: ClassBuildIREmitter) ifFalse: [
+					self ___irNoteTextInstallOf___: aSource key: irKey classSide: classSideBool.
+					^ self
+						emitCompileMethodOn: self ___stVarName___
+						source: (aSource at: 2)
+						category: 'Grail-Class Methods'
+						env: 1
+						classSide: classSideBool
+						emitter: e].
 				self
 					emitIRDoitInstallOn: self ___stVarName___
 					id: (irEntry at: 1)
@@ -3024,13 +3037,15 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	the same reason; the module route wins."
 	routesToCell := routesToModule not
 		and: [self ___nameStoreRoutesToClassCell___: (self ___manglePrivate___: name) asSymbol].
-	carried := self ___irCarriedCaptureNames___: (aBuilder localNameSet).
+	"In a def of a DOIT, the doit's own names are its globals, not captures
+	(PyMethodIRBuilder >> localNameSetPastDoitScope, plan P5.4)."
+	carried := self ___irCarriedCaptureNames___: (aBuilder localNameSetPastDoitScope).
 	"Eligibility refused every class the IR helper cannot build
 	(___irMethodLocalClassReason___:), so a reason HERE means the two drifted
 	apart -- some compile-context state differs between eligibility and this
 	emit.  It raises, which is a counted fallback of the whole def to text
 	(and a SystemError under GRAIL_IR_STRICT), never a silent text build."
-	helperReason := self ___irClassHelperReason___: aBuilder localNameSet.
+	helperReason := self ___irClassHelperReason___: aBuilder localNameSetPastDoitScope.
 	helperReason isNil ifFalse: [
 		Error signal: 'IR class helper for ' , name asString
 			, ' refused at emit after eligibility admitted it: ' , helperReason].

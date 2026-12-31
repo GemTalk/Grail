@@ -114,10 +114,20 @@ PyFrame >> ___classBodyNamespace___ [
 	a lambda in the body runs as a block of the same method and is a frame of
 	its own."
 
-	| meth name code cls order dict thunks answer |
+	| meth name code cls order dict thunks answer temps |
 	meth := [self @env0:dynamicInstVarAt: #'___liveMethod___']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	meth isNil ifTrue: [^ nil].
+	"...unless the frame was taken INSIDE a comprehension of the body.  PEP 709
+	inlines it, and while it runs CPython's f_locals is the comprehension's own
+	target, not the class namespace: ``[sys._getframe().f_locals['a'] for a in
+	[0]]'' in a class body reads 0 (test_listcomps' test_frame_locals, which
+	runs it in an exec'd class).  The helper binds no Python-named temp of its
+	own, so a live temp here is the comprehension's, and the frame answers the
+	ordinary view of its temps, as a module frame does (f_locals)."
+	temps := [self @env0:dynamicInstVarAt: #'___liveLocals___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	(temps notNil and: [(temps @env0:isEmpty) == false]) ifTrue: [^ nil].
 	name := BaseException @env0:___classBodyHelperClassNameFor___: meth @env0:selector.
 	name isNil ifTrue: [^ nil].
 	code := [self @env0:dynamicInstVarAt: #'f_code']

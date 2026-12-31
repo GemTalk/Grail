@@ -387,6 +387,59 @@ r = outer().Alias.__value__
 ''')
 
 
+RESULTS['a class body reads a name its metaclass __prepare__ put there'] = run('''
+class M(type):
+    @classmethod
+    def __prepare__(cls, *args, **kwds):
+        d = super().__prepare__(*args, **kwds)
+        d["hello"] = 42
+        return d
+class C(metaclass=M):
+    seen = hello
+r = (C.seen, C.hello)
+''')
+
+RESULTS['a global store in a class in a def reaches the exec globals'] = run('''
+def outer():
+    class GS:
+        global y
+        y = 'from class'
+        z = y
+    return GS
+r = (outer().z, y)
+''')
+
+RESULTS['a global store past an enclosing local, read by a type alias'] = run('''
+x = 'global'
+def outer():
+    x = 'nonlocal'
+    class GA:
+        global x
+        type Alias = x
+        x = 'global from class'
+    return GA
+r = (outer().Alias.__value__, x)
+''')
+
+RESULTS['a class in a method of a class'] = run('''
+class Outer:
+    def m(self):
+        class Inner:
+            def f(self):
+                return 7
+        return Inner().f()
+r = Outer().m()
+''')
+
+RESULTS['a comprehension in a class body sees its frame locals'] = run('''
+import sys
+class FL:
+    val = [sys._getframe().f_locals['a'] for a in [0]][0]
+    gone = 'a' in [sys._getframe().f_locals for a in [0]][0]
+r = (FL.val, FL.gone)
+''')
+
+
 EXPECTED = {
     'a method reads a global bound after the class': 42,
     'a method reads the global as it is when called': (1, 2),
@@ -420,6 +473,11 @@ EXPECTED = {
     'a method calls a bare eval': 13,
     '__class__ in a class body reads the globals': 'NameError',
     'a type alias in a class in a def reads a later global': 'late',
+    'a class body reads a name its metaclass __prepare__ put there': (42, 42),
+    'a global store in a class in a def reaches the exec globals': ('from class', 'from class'),
+    'a global store past an enclosing local, read by a type alias': ('global from class', 'global from class'),
+    'a class in a method of a class': 7,
+    'a comprehension in a class body sees its frame locals': (0, False),
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}

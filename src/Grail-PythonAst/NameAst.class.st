@@ -1467,8 +1467,33 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 	(aBuilder classBuildEmitter notNil and: [self ___readsAsClassBodyValue___]) ifTrue: [
 		^ aBuilder classBuildEmitter valueOf: [
 			self ___emitClassBodyValueWith___: aBuilder classBuildEmitter]].
-	"...and in the body of a class a DOIT defines (plan P5.4): the text's
-	doit class-body read, through the helper's ClassBuildIREmitter."
+	"...and in the body of a class a DOIT defines (plan P5.4).  A body that can
+	bind names behind codegen's back -- locals(), vars(), a bare exec, or a
+	namespace from a metaclass's __prepare__ -- asks the namespace first, as
+	the text's CLASS-BODY LOAD_NAME branch does, then reads as it otherwise
+	would (that read re-entered with the probe off)."
+	(aBuilder classBuildEmitter notNil
+		and: [ModuleAst compilingDoitScope notNil
+		and: [CallAst moduleClassBeingCompiled isNil
+		and: [(ctx isKindOf: LoadAst)
+		and: [CallAst classBodyDynamicLocals
+		and: [CallAst classBeingCompiled notNil
+		and: [CallAst inClassBodyValueEmit == true
+		and: [self ___inNestedScopeWithinClassBody___ not]]]]]]]) ifTrue: [
+			| probe |
+			aBuilder atNode: self.
+			probe := aBuilder
+				send: #'___classBodyNameRead___:'
+				to: (aBuilder classBuildEmitter valueOf: [
+					aBuilder classBuildEmitter var: CallAst ___classBeingCompiledVar___])
+				with: { aBuilder obj: self ___mangledId___ asSymbol }
+				env: 1.
+			^ aBuilder ifNilValue: probe then: [
+				CallAst classBodyDynamicLocals: false.
+				[aBuilder add: (self ___emitIRValueOn___: aBuilder)]
+					ensure: [CallAst classBodyDynamicLocals: true]]].
+	"...and the text's doit class-body read, through the helper's
+	ClassBuildIREmitter."
 	(aBuilder classBuildEmitter notNil and: [self ___doitClassBodyReadKind___ notNil]) ifTrue: [
 		^ aBuilder classBuildEmitter valueOf: [
 			self ___emitDoitClassBodyValueWith___: aBuilder classBuildEmitter]].
