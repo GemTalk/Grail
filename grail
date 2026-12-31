@@ -13,18 +13,39 @@
 #  or edit this script to add a -T or -C  argument before the -S .
 #  GRAIL_TEMPOBJ_KB sets the temporary object memory (default 400000 KB).
 
+# The checkout this launcher belongs to, so that it runs from any directory: its
+# settings, its login and its Grail are this checkout's, whatever directory it
+# is started in, and the program still sees that directory as its own.  A
+# symlink to the launcher is followed to the real one.
+SELF="$0"
+while [ -h "$SELF" ]; do
+    LINK="$(readlink "$SELF")"
+    case "$LINK" in
+        /*) SELF="$LINK" ;;
+        *)  SELF="$(dirname "$SELF")/$LINK" ;;
+    esac
+done
+ROOT="$(cd "$(dirname "$SELF")" && pwd)" || exit 1
+export GRAIL_DIR="$ROOT"
+
 # .setenv, when this checkout has one, decides which product and stone we talk
 # to.  The template is only written when there is NOTHING to go on: a caller
 # that already exported GEMSTONE (CI does) must not have a developer's macOS
 # paths copied over the top of it.
-if [ -f .setenv ]; then
-    source .setenv
+if [ -f "$ROOT/.setenv" ]; then
+    source "$ROOT/.setenv"
 elif [ -z "$GEMSTONE" ]; then
-    cp scripts/setenv .setenv
-    source .setenv
+    cp "$ROOT/scripts/setenv" "$ROOT/.setenv"
+    source "$ROOT/.setenv"
 fi
-if [ ! -f ~/.topazini ] && [ ! -f ./.topazini ]; then
-    cp scripts/topazini ~/.topazini
+# A linked topaz reads .topazini from the directory it is started in, and then
+# the home directory's.  Elsewhere than the checkout, that logged in as whoever
+# one of those names, or not at all, so the file to read is named: the
+# checkout's own, or the home directory's when it has none.
+INI="$ROOT/.topazini"
+if [ ! -f "$INI" ]; then
+    INI=~/.topazini
+    [ -f "$INI" ] || cp "$ROOT/scripts/topazini" "$INI"
 fi
 
 usage() {
@@ -110,4 +131,4 @@ esac
 # needs more -- FastAPI with its TestClient uses ~300 MB warm, and the first
 # run after install.sh, which compiles every module it imports, runs out at
 # 400 MB (docs/Support_FastAPI.md, Phase 5).  GRAIL_TEMPOBJ_KB overrides it.
-topaz -lq -S scripts/grail.tpz -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;" -- "${PRE[@]}" "$@"
+topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;" -- "${PRE[@]}" "$@"
