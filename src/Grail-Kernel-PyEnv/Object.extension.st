@@ -49,6 +49,25 @@ Object class >> ___binaryOpStringFor___: bSel [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___checkStaticNewClass___: cls [
+	"The two refusals CPython's tp_new_wrapper makes of the class passed to
+	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
+	(Objects/typeobject.c)."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
+		n := self ___grailTpName___.
+		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
+		ifFalse: [ | n c |
+			n := self ___grailTpName___.
+			c := cls ___grailTpName___.
+			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
+				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___classBodyDefTakesName___: aName [
 	"The class body has reached a ``def aName'' whose name an earlier statement
@@ -175,6 +194,23 @@ Object class >> ___classBodyValueAt___: aSym [
 	^ [self @env0:perform: aSym env: 1]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___clsFirstTypeFor___: cls [
+	"The built-in type whose ``X.__new__(cls, *args, **kwargs)'' serves a call
+	that reached the receiver's __new__ with cls as its first argument, or nil
+	when the receiver's ``__new__:'' family copes with that itself.
+
+	A built-in type's class-side ``__new__:'' family is the CONSTRUCTOR that
+	``X(...)'' calls, so for the types that answer themselves here it read cls as
+	the first constructor argument (#3845).
+
+	Asked by SuperBoundMethod >> value:value: of the class super() reached, and
+	by BoundMethod class >> ___forAttrRead___:selector: of the class read."
+
+	^ nil
 
 ]
 
@@ -6122,6 +6158,21 @@ Object class >> ___grailTakesNoArgumentsError___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailTpName___ [
+	"The name CPython's messages give the type: tp_name, which has the module for
+	a type written in C and not for a class made by a class statement."
+
+	| typeName moduleName |
+	typeName := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+	self ___grailIsPythonClass___ ifTrue: [^ typeName].
+	moduleName := (self ___pyAttrLoad___: #'__module__') @env0:asString.
+	^ moduleName @env0:= 'builtins'
+		ifTrue: [typeName]
+		ifFalse: [(moduleName @env0:, '.') @env0:, typeName]
+
+]
+
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailTransientAttrNames___ [
 	"The receiver class's __transient__ names, own and inherited, or #()."
@@ -6615,6 +6666,28 @@ Object class >> ___new__: positional kw: kwargs [
 						@env0:, (positional @env0:at: 1) @env0:name @env0:asString
 						@env0:, ''' instances')]
 				ifFalse: [ex @env0:pass]]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newOf___: cls args: args kw: kwargs [
+	"An instance of cls from the arguments after it.  A mutable built-in
+	ignores them: its __init__ is what fills the object (#3672)."
+
+	^ self ___staticNewOf___: cls
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newWithClsFirst___: positional kw: kwargs [
+	"``X.__new__(cls, *args, **kwargs)'' for a type X that ___clsFirstTypeFor___:
+	answered."
+
+	| cls |
+	positional @env0:isEmpty ifTrue: [^ self ___staticNewWithoutClass___].
+	cls := positional @env0:at: 1.
+	self ___checkStaticNewClass___: cls.
+	^ self ___newOf___: cls args: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs
 
 ]
 
@@ -7839,16 +7912,7 @@ Object class >> ___staticNewOf___: cls [
 	bytearray inherits from bytes here but not in Python, and a str subclass
 	is built on Unicode32, not on str."
 
-	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
-		n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
-			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
-	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
-		ifFalse: [ | n c |
-			n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-			c := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
-			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
-				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+	self ___checkStaticNewClass___: cls.
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
 
 ]
@@ -7857,7 +7921,7 @@ Object class >> ___staticNewOf___: cls [
 Object class >> ___staticNewWithoutClass___ [
 	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
 
-	^ TypeError ___signal___: (self ___pyAttrLoad___: #'__name__') @env0:asString
+	^ TypeError ___signal___: self ___grailTpName___
 		@env0:, '.__new__(): not enough arguments'
 
 ]

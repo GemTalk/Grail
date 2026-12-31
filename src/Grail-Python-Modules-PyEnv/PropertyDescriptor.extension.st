@@ -1,5 +1,21 @@
 Extension { #name : 'PropertyDescriptor' }
 
+{ #category : 'Grail-Instance Creation' }
+PropertyDescriptor class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ PropertyDescriptor
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PropertyDescriptor class >> ___newOf___: cls args: args kw: kwargs [
+	"property reads its arguments in __init__ (#3323)."
+
+	^ cls __new__
+
+]
+
 { #category : 'Grail-Attribute Protocol' }
 PropertyDescriptor >> ___pyAttrStore___: aName put: aValue [
 	"CPython's property has no __dict__: its only writable attributes are

@@ -41,6 +41,16 @@ ByteArray class >> ___bytesOfBuffer___: anObject [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+ByteArray class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: bytearray inherits its constructor from here, and
+	bytes reads its arguments in __new__."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Constructors' }
 ByteArray class >> ___coerceByteValue___: obj [
 	"Coerce obj to an int in [0, 255] for use as a byte, honoring __index__
