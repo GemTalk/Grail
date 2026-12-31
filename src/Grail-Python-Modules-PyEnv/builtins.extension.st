@@ -9510,6 +9510,15 @@ builtins >> ___validateTypeArgs___: className bases: bases namespace: namespace 
 
 ]
 
+{ #category : 'Grail-Private' }
+builtins >> ___wrapsANumber___: anObject [
+	"Is anObject an instance of an int or float subclass, which holds its number
+	instead of being one?"
+
+	^ (anObject @env0:isKindOf: AbstractPyFloat) or: [anObject @env0:isKindOf: AbstractPyInt]
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___writePrompt___: promptText [
 	"input()'s prompt, written where print() would write: to the sys.stdout
@@ -11167,6 +11176,11 @@ builtins >> _round: positional kw: kwargs [
 	(number ___typeDunder___: #'__round__') @env0:ifNotNil: [:___fn |
 		^ number ___callTypeAttr___: ___fn
 			with: ((ndigits @env0:isNil or: [ndigits == None]) ifTrue: [#()] ifFalse: [{ ndigits }])].
+	"An int or float SUBCLASS without one rounds the number it wraps: see round:."
+	(self ___wrapsANumber___: number) ifTrue: [
+		^ ndigits @env0:isNil
+			ifTrue: [self round: number @env0:value]
+			ifFalse: [self _round: { number @env0:value. ndigits } kw: nil]].
 	"NO __round__ ON THE TYPE and not a number either: CPython's message names
 	the type and the method, and Grail fell straight into the arithmetic below
 	-- which MNU'd on ``number * multiplier'' with an UNCATCHABLE ``a
@@ -12644,6 +12658,11 @@ builtins >> round: aNumber [
 	descriptor protocol (test_descr test_special_method_lookup)."
 	(aNumber ___typeDunder___: #'__round__') @env0:ifNotNil: [:___fn |
 		^ aNumber ___callTypeAttr___: ___fn with: #()].
+	"An instance of an int or float SUBCLASS wraps its number, and the class
+	implements no __round__ for the lookups above to find.  It inherits the
+	number's: the kernel's #rounded takes halves away from zero, so
+	round(F(2.5)) was 3 (#3849)."
+	(self ___wrapsANumber___: aNumber) ifTrue: [^ self round: aNumber @env0:value].
 	"A non-number reaches the kernel's #rounded, which it does not understand
 	-- an UNCATCHABLE MessageNotUnderstood where CPython raises a perfectly
 	ordinary TypeError.  gettext._as_int is built on catching exactly that
