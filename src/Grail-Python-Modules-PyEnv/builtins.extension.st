@@ -3263,6 +3263,85 @@ E.g. for int | str';
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___abcAnswer___: anAbc for: aClass [
+	"What this session has already found for ``issubclass(aClass, anAbc)'', or
+	nil: the caches of CPython's C ABCMeta (Modules/_abc.c), in front of the
+	Python-level check, which costs about 65 microseconds even when its own
+	caches hold the answer (#1729).
+
+	#GrailAbcAnswers maps an ABC to { classes that are subclasses. classes that
+	are not. the invalidation counter the second set is good for. its ABCMeta }.
+	A nil ABCMeta says that the class has a check of its own, which has to run
+	each time.  The rules are CPython's: a True stays, and a False goes when any
+	ABC registers a class.  gc.collect() takes dead classes out
+	(ClassRecordEphemeron class >> _registryNames)."
+
+	| temps entry bypass |
+	temps := SessionTemps @env0:current.
+	entry := (temps @env0:at: #'GrailAbcAnswers' otherwise: nil)
+		@env0:ifNil: [^ nil]
+		ifNotNil: [:reg | reg @env0:at: anAbc otherwise: nil].
+	(entry == nil or: [(entry @env0:at: 4) == nil]) ifTrue: [^ nil].
+	"type's default check is running for this class: see
+	___withCheckHookBypassed___:."
+	bypass := temps @env0:at: #'GrailCheckHookBypass' otherwise: nil.
+	(bypass ~~ nil and: [bypass @env0:includes: anAbc]) ifTrue: [^ nil].
+	((entry @env0:at: 1) @env0:includes: aClass) ifTrue: [^ true].
+	((entry @env0:at: 2) @env0:includes: aClass) ifFalse: [^ nil].
+	^ ((entry @env0:at: 4) ___pyAttrLoad___: #'_abc_invalidation_counter') == (entry @env0:at: 3)
+		ifTrue: [false]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___abcMetaOf___: anAbc [
+	"The ABCMeta whose own __instancecheck__ and __subclasscheck__ decide for
+	anAbc, or nil when either is somebody else's -- typing's _ProtocolMeta has
+	both.  Recognised by its name and its counter rather than by identity, for a
+	copy of abc that a test imports afresh."
+
+	| owner |
+	#( #'__instancecheck__' #'__subclasscheck__' ) @env0:do: [:name | | hook found |
+		hook := anAbc ___metaclassCheckHook___: name.
+		(hook @env0:isKindOf: UnboundMethod) ifFalse: [^ nil].
+		found := hook ___pyImplementingClass___.
+		(owner ~~ nil and: [owner ~~ found]) ifTrue: [^ nil].
+		owner := found].
+	(owner @env0:name @env0:asString @env0:= 'ABCMeta') ifFalse: [^ nil].
+	^ [owner ___pyAttrLoad___: #'_abc_invalidation_counter'. owner]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___abcNote___: aBoolean abc: anAbc for: aClass [
+	"Remember what the check of anAbc said about aClass
+	(___abcAnswer___:for:).  A False only when ABCMeta cached it for the
+	current counter: a __subclasshook__ may have registered a class meanwhile."
+
+	| temps reg entry counter |
+	temps := SessionTemps @env0:current.
+	reg := temps @env0:at: #'GrailAbcAnswers'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	entry := reg @env0:at: anAbc otherwise: nil.
+	entry == nil ifTrue: [
+		entry := { IdentitySet @env0:new. IdentitySet @env0:new. nil. self ___abcMetaOf___: anAbc }.
+		reg @env0:at: anAbc put: entry].
+	(entry @env0:at: 4) == nil ifTrue: [^ self].
+	aBoolean ifTrue: [
+		(entry @env0:at: 1) @env0:add: aClass.
+		^ self].
+	counter := (entry @env0:at: 4) ___pyAttrLoad___: #'_abc_invalidation_counter'.
+	(anAbc ___pyAttrLoad___: #'_abc_negative_cache_version') == counter ifFalse: [^ self].
+	(entry @env0:at: 3) == counter ifFalse: [
+		entry @env0:at: 2 put: IdentitySet @env0:new.
+		entry @env0:at: 3 put: counter].
+	(entry @env0:at: 2) @env0:add: aClass
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___abstractBases___: anObject [
 	"CPython's abstract_get_bases: the object's ``__bases__'' when it is a
 	TUPLE, else nil.  This is what makes something a ``class'' for the
@@ -5163,6 +5242,15 @@ builtins >> ___foldedAstCopy___: aTree optimize: aLevel [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___forgetAbcAnswers___: anAbc [
+	"ABCMeta._abc_caches_clear: anAbc's answers have to be found again."
+
+	(SessionTemps @env0:current @env0:at: #'GrailAbcAnswers' otherwise: nil)
+		@env0:ifNotNil: [:reg | reg @env0:removeKey: anAbc ifAbsent: []]
+
+]
+
 { #category : 'Grail-Format Spec Engine' }
 builtins >> ___formatComplexParts___: aComplex parsed: p [
 	"``real'' + signed ``imag'' + 'j' for a complex whose spec names a
@@ -6436,10 +6524,15 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 	ordinary isinstance pays one SessionTemps read."
 	(aClass isKindOf: Behavior) ifTrue: [
 		(anObject @env0:class == aClass) ifTrue: [^ true].
+		result := self ___abcAnswer___: aClass for: anObject @env0:class.
+		result == nil ifFalse: [^ result].
 		hook := aClass ___metaclassCheckHook___: #'__instancecheck__'.
 		hook @env0:notNil ifTrue: [
 			"PyObject_IsTrue on the result, so any truthy answer counts."
-			^ (hook ___pyCallValue___: { aClass. anObject } kw: nil) ___isTruthy___]].
+			result := (hook ___pyCallValue___: { aClass. anObject } kw: nil) ___isTruthy___.
+			(self ___typeFixesTheAbcAnswer___: anObject)
+				ifTrue: [self ___abcNote___: result abc: aClass for: anObject @env0:class].
+			^ result]].
 	"Non-class classinfo (isinstance(x, functools.cached_property)
 	where the attr resolved to a BoundMethod): raise CPython's
 	catchable TypeError -- isKindOf: on a non-Behavior dies with an
@@ -6771,10 +6864,15 @@ builtins >> ___isSubclass___: aClass of: aClassOrTuple depth: aDepth [
 	].
 	"__subclasscheck__ on the metaclass wins over the built-in walk, exactly as
 	__instancecheck__ does for isinstance -- see ___isInstanceSingle___:of:."
-	(target isKindOf: Behavior) ifTrue: [ | hook |
+	(target isKindOf: Behavior) ifTrue: [ | hook answer |
+		answer := self ___abcAnswer___: target for: sub.
+		answer == nil ifFalse: [^ answer].
 		hook := target ___metaclassCheckHook___: #'__subclasscheck__'.
 		hook @env0:notNil ifTrue: [
-			^ (hook ___pyCallValue___: { target. sub } kw: nil) ___isTruthy___]].
+			answer := (hook ___pyCallValue___: { target. sub } kw: nil) ___isTruthy___.
+			(sub @env0:isKindOf: Behavior)
+				ifTrue: [self ___abcNote___: answer abc: target for: sub].
+			^ answer]].
 	"A NON-CLASS target may supply the hook on its own type -- CPython looks
 	__subclasscheck__ up on TYPE(cls) whatever cls is, and never validates the
 	FIRST argument before asking, which is what lets
@@ -9013,6 +9111,29 @@ builtins >> ___topLevelAwaitWrapperFor___: aSource [
 	out @env0:nextPutAll: '        for __grail_k__, __grail_v__ in locals().items()'; @env0:nextPutAll: lf.
 	out @env0:nextPutAll: '        if __grail_k__ != ''__grail_ns__''})'; @env0:nextPutAll: lf.
 	^ out @env0:contents
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___typeFixesTheAbcAnswer___: anObject [
+	"Do all the instances of anObject's Smalltalk class get the same answer from
+	ABCMeta.__instancecheck__?  It asks both ``type(x)'' and ``x.__class__''.
+	So not for a C extension's object, whose one proxy class stands for every C
+	type, nor for a class that computes __class__ or intercepts reads."
+
+	| cls type |
+	cls := anObject @env0:class.
+	type := self type: anObject.
+	type == cls ifFalse: [
+		"The implementation classes of int, float and str."
+		^ ((anObject @env0:isKindOf: Number) and: [cls @env0:inheritsFrom: type])
+			or: [cls == Unicode16 or: [cls == Unicode32]]].
+	cls ___grailIsPythonClass___ ifFalse: [^ true].
+	(anObject ___declaresOwnClassAttr___: #'__class__') ifTrue: [^ false].
+	#( #'__class__' #'__getattribute__:' ) @env0:do: [:sel | | owner |
+		owner := cls @env0:whichClassIncludesSelector: sel environmentId: 1.
+		(owner ~~ nil and: [owner ___grailIsPythonClass___]) ifTrue: [^ false]].
+	^ true
 
 ]
 

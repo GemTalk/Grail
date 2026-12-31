@@ -131,26 +131,30 @@ TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: nam
 	def, for the reasons ___grailCheckMultipleValues___:pos:kw:skip:name:
 	gives; called only when the call passed keywords."
 
-	| bound |
+	| bound text |
 	bound := ((positional size - skip) max: 0) min: names size.
 	keywords keysDo: [:k | | s i |
-		s := k asString.
-		i := names indexOf: s.
-		i > 0
-			ifTrue: [
-				i <= bound ifTrue: [
-					^ self @env1:___signal___: qualname , '() got multiple values for argument ''' , s , '''']]
-			ifFalse: [
-				(accepted notNil and: [(accepted includes: s) not]) ifTrue: [ | po |
-					po := posonly select: [:p | keywords includesKey: p].
-					po isEmpty ifFalse: [ | ws |
-						ws := WriteStream on: String new.
-						po do: [:p | ws nextPutAll: p] separatedBy: [ws nextPutAll: ', '].
-						^ self @env1:___signal___: qualname
-							, '() got some positional-only arguments passed as keyword arguments: '''
-							, ws contents , ''''].
-					^ self @env1:___signal___: qualname , '() got an unexpected keyword argument ''' , s , '''']]].
-	^ nil
+		text isNil ifTrue: [
+			s := k asString.
+			i := names indexOf: s.
+			i > 0
+				ifTrue: [
+					i <= bound ifTrue: [
+						text := '() got multiple values for argument ''' , s , '''']]
+				ifFalse: [
+					(accepted notNil and: [(accepted includes: s) not]) ifTrue: [ | po |
+						po := posonly select: [:p | keywords includesKey: p].
+						po isEmpty
+							ifTrue: [text := '() got an unexpected keyword argument ''' , s , '''']
+							ifFalse: [ | ws |
+								ws := WriteStream on: String new.
+								po do: [:p | ws nextPutAll: p] separatedBy: [ws nextPutAll: ', '].
+								text := '() got some positional-only arguments passed as keyword arguments: '''
+									, ws contents , '''']]]]].
+	"Raised here and not in the block: the walk for the function's name knows
+	this class's frames, not those of keysDo:."
+	text isNil ifTrue: [^ nil].
+	^ self @env1:___signalArgumentError___: text of: qualname
 
 ]
 

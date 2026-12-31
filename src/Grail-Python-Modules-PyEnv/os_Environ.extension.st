@@ -37,15 +37,20 @@ os_Environ >> ___knownNames___ [
 	"The names this session has touched — the only ones enumeration can
 	report.  See the class comment for why this list exists at all.
 
+	In SessionTemps, not in the object: os.py is deployed, so its ``environ''
+	is one committed object that every session reads through.
+
 	Each is kept as the bytes the environment holds for it, which a name
 	holding a surrogate escape has as well as any other: it was a Symbol,
 	which such a name cannot become."
 
-	| names |
-	names := self @env0:dynamicInstVarAt: #'_known'.
+	| temps names |
+	temps := SessionTemps @env0:current.
+	names := temps @env0:at: #'___GrailOsEnvironKnown___' ifAbsent: [nil].
 	names == nil ifTrue: [
 		names := Set @env0:new.
-		self @env0:dynamicInstVarAt: #'_known' put: names.
+		temps @env0:at: #'___GrailOsEnvironKnown___' put: names.
+		self ___seedKnownNames___.
 	].
 	^ names
 

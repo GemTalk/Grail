@@ -7,55 +7,18 @@
 # Plus, further down, CPython implementation-detail tests that no
 # non-refcounted / non-CPython VM can satisfy.  A test Grail merely FAILS
 # does NOT belong here: that is the board doing its job.
-test.test_itertools|RegressionTests.test_long_chain_of_empty_iterables|10M generator yields: each suspended producer GsProcess pins its frame; hard VM OOM kills the session
-test.test_itertools|TestBasicOps.test_tee_concurrent|real-thread contention test: Grail's cooperative green threads deadlock and the session hangs
-# These four overflow tests are each reduced to a single self.skipTest() (the
-# real CPython bodies materialize on the order of 2**29-2**30 elements, guarded
-# upstream by @support.bigaddrspacetest -- a decorator Grail's codegen drops
-# entirely, see test/support/__init__.py).  Despite the trivial body, all four
-# still raise AlmostOutOfStack (notification 2059) when run as part of the full
-# module: each is immediately preceded, alphabetically, by that function's own
-# heavy correctness test (test_combinations/test_combinations_with_replacement/
-# test_permutations/test_product), which drives many thousands of __next__
-# calls through Grail's Python-interpretation call chain within the SAME
-# GsProcess/topaz session -- confirmed via isolated reproduction attempts that
-# the trivial skipTest body runs cleanly alone or paired with a same-scale
-# preceding test, but not reproducible in isolation at all, meaning whatever
-# elevates the Smalltalk stack high-water-mark needs the full ~50-test run
-# leading up to this point. This is a session-wide, uncatchable VM condition
-# (escapes Python's own try/except), not a bug in the overflow test itself or
-# in itertools.py -- hence a harness-level skip rather than a test-file edit.
-test.test_itertools|TestBasicOps.test_combinations_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see test_tee_concurrent-adjacent comment above
-test.test_itertools|TestBasicOps.test_combinations_with_replacement_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
-test.test_itertools|TestBasicOps.test_permutations_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
-# test_json's encode_basestring_ascii overflow test builds a 715-million-
-# character string to overflow a C Py_ssize_t.  Upstream guards it with
-# @bigaddrspacetest, which skips it unless the run is given a -M memory limit
-# that large, as CPython's own test run is not; Grail's codegen drops the
-# decorator (see the itertools rows above), so the test runs and ends in a
-# MemoryError instead.
-test.test_json|TestCEncodeBasestringAscii.test_overflow|@bigaddrspacetest: CPython skips it without -M; Grail drops the decorator and the 715M-character string is a MemoryError
 # json's pure-Python decoder makes regex calls at each level.  The
 # RecursionError is raised and caught, but if the stack runs out inside such a
 # call the session is left unusable: later tests fail with error 6011 (#3645).
 test.test_json|TestPyRecursion.test_highly_nested_objects_decoding|200,000 levels of regex calls: error 6011 in this test and later ones once the RecursionError is caught (#3645)
-test.test_itertools|TestBasicOps.test_product_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
 # --- CPython implementation-detail tests: not applicable to Grail (GemStone) ---
 # gc: Grail has no refcounting / cycle collector, so refcycle-collection and
 # __del__-after-iterate timing tests cannot pass on any non-refcounted VM.
 test.test_sort|TestDecorateSortUndecorate.test_key_with_mutating_del|needs a sort-key object's __del__ to fire DURING the sort (refcount timing) so its list mutation is caught — Grail GC is not refcounted, so __del__ runs at a later collection, never mid-sort
-test.test_dict|DictTest.test_container_iterator|refcycle collection (gc.collect of a cycle) — Grail has no cycle collector
 test.test_generators|__test__.coroutine|`del g` inside support.catch_unraisable_exception() expects the generator to be finalized on the spot, so cm.unraisable is set before the next line -- refcount finalization. Grail finalizes it at a later GC, which also prints its "Exception ignored while closing generator" during whichever doctest is running then: in __test__.refleaks it was absorbed, in __test__.pep or __test__.email it failed a passing test (nightly 39918472792)
 test.test_generators|__test__.refleaks|the Leaker example's `del leaker` expects __del__ to have run before the next line, inside support.catch_unraisable_exception() -- refcount finalization; Grail's GC is not refcounted
 test.test_generators|FinalizationTest.test_refcycle|asserts sys.getrefcount(g) >= 2 before anything else -- a refcount, which Grail's GC does not keep.  The finalization it goes on to check does happen: a generator caught in a cycle is finalized by support.gc_collect()
 test.test_generators|GeneratorTest.test_close_clears_frame|expects the argument's __del__ to run the moment close() drops the generator's frame, before the next line -- refcount finalization; Grail's GC is not refcounted
-# test_dynamic's two CPython-internals tests.  The module as a whole is about
-# rebinding globals/builtins, which Grail does implement; these two are not.
-# Both are aimed at the CPython BYTECODE INTERPRETER, which Grail has no
-# counterpart for at all -- it compiles Python to Smalltalk methods and keeps
-# no bytecode, so there is nothing to specialize, unspecialize or trace.
-test.test_dynamic|RebindBuiltinsTests.test_load_global_specialization_failure_keeps_oparg|PEP 659 bytecode-specialization regression (cpython#91625): asserts a LOAD_GLOBAL whose specialization FAILS keeps its EXTENDED_ARGS oparg, via a 400-name dict-subclass globals. Grail compiles to Smalltalk methods, has no bytecode and no specialization, so the property under test does not exist here. (It also happens to need __missing__ on a custom eval globals mapping, which Grail does not consult -- a separate, real gap, tracked apart from this skip.)
-test.test_dynamic|TestTracing.test_after_specialization|turns on sys.settrace from inside __del__ so the tracer arrives between a CPython specialized instruction and its guard -- needs refcount-exact __del__ timing AND bytecode specialization, neither of which exists on a non-refcounted VM with no bytecode. It currently reports as a pass, which is worse than a skip: nothing it targets is being exercised.
 test.test_positional_only_arg|PositionalOnlyTestCase.test_annotations_constant_fold|asserts CPython's CONSTANT FOLDER ran, by disassembling the nested __annotate__ code object and requiring IS_OP 1 with no UNARY_NOT. Grail keeps no bytecode, so there is no optimizer output to inspect and dis.get_instructions() refuses by design ("nothing to disassemble"). It errors earlier than that, at StopIteration: g.__code__.co_consts holds only 'f' where CPython also holds '__annotate__' -- PEP 649 lazy annotations, a separate divergence that this skip does NOT stand in for, since even a faithful __annotate__ would carry no opcodes to assert on.
 test.test_fstring|TestCase.test_fstring_without_formatting_bytecode|asserts that an f-string with no fields compiles to the SAME BYTECODE as the plain string (gh-99606), by comparing dis.get_instructions() of the two. Grail keeps no bytecode, so dis.get_instructions() refuses by design ("nothing to disassemble"). The property itself holds: a field-less f-string folds to the same string constant at parse time (PythonParser >> parseFStringLiteral) -- there are just no opcodes to compare.
 # test_pydoc's test_synopsis_sourceless reads the synopsis of os from os's own
@@ -136,37 +99,15 @@ test.test_dict|DictTest.test_clear_at_lookup|free-threading-build atomicity — 
 # works; only the timsort-order-dependent re-comparison does not.
 test.test_sort|TestOptimizedCompares.test_unsafe_object_compare|CPython unsafe_object_compare C-optimization + timsort comparison-order detail — element is swapped mid-sort but Grail's sort never re-compares it as receiver
 # CPython split-table / managed-__dict__ C-level layout optimization
-test.test_dict|DictTest.test_object_set_item_single_instance_non_str_key|CPython split-table dict C internal
 test.test_dict|DictTest.test_split_table_insert_with_str_subclass|CPython split-table dict C internal
-test.test_dict|DictTest.test_overwrite_managed_dict|CPython managed-__dict__ C internal
 # exact hash algorithm / distribution / interning are CPython-specific
 test.test_tuple|TupleTest.test_hash_exact|asserts CPython's exact tuple-hash constants (impl-specific algorithm)
-test.test_set|TestFrozenSet.test_hash_effectiveness|CPython-specific hash distribution
 test.test_set|TestFrozenSet.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
 test.test_set|TestFrozenSet.test_constructor_identity|CPython frozenset identity interning (impl detail)
-# set/frozenset: gc-cycle collection, weakref-after-gc, and self-referential
-# repr (recursion-guard depth) are refcount/gc-specific — N/A to Grail.
-test.test_set|TestSet.test_container_iterator|gc cycle collection — Grail has no cycle collector
-test.test_set|TestSetSubclass.test_container_iterator|gc cycle collection — N/A to Grail
-test.test_set|TestFrozenSet.test_container_iterator|gc cycle collection — N/A to Grail
-test.test_set|TestFrozenSetSubclass.test_container_iterator|gc cycle collection — N/A to Grail
-test.test_deque|TestBasic.test_container_iterator|gc cycle collection (a deque-iterator reference cycle, deleted then gc.collect()) — Grail has no cycle collector
-# eval()/exec() of a module-global free name: Grail's dynamic-compile path emits
-# an unresolved name as a bare Smalltalk symbol, so ``eval(repr(d))'' -- where
-# repr(d) is ``deque([...])'' -- fails to COMPILE (uncatchable CompileError 1001
-# 'undefined symbol deque') instead of resolving deque at run time.  This is the
-# same deep NameAst/exec-eval free-name limitation that blocks test_listcomps;
-# it is orthogonal to deque (deque's repr is correct), so scored as a skip.
-test.test_deque|TestBasic.test_repr|eval(repr(d)) needs eval to resolve the module-global `deque` — Grail's eval/exec free-name resolution emits a bare symbol -> uncatchable CompileError (same NameAst limitation as test_listcomps); not a deque issue
-test.test_set|TestSet.test_weakref|weakref reclaimed only under refcount/gc — N/A to Grail
-test.test_set|TestSetSubclass.test_weakref|weakref reclaimed only under refcount/gc — N/A to Grail
-test.test_set|TestSet.test_cyclical_repr|self-referential repr relies on CPython recursion depth/guard
-test.test_set|TestFrozenSet.test_cyclical_repr|self-referential repr relies on CPython recursion depth/guard
-# more set C-internals (rehash optimization / refcount-gc / hash distribution)
+# more set C-internals (rehash optimization / hash distribution)
 test.test_set|TestSet.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
 test.test_set|TestSetSubclass.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
 test.test_set|TestFrozenSetSubclass.test_do_not_rehash_dict_keys|CPython dict-key rehash optimization (C internal)
-test.test_set|TestFrozenSetSubclass.test_hash_effectiveness|CPython-specific hash distribution
 # iterator pickling: Grail iterators don't implement __reduce__ (pickle of a
 # live iterator). An unimplemented feature, not a correctness gap.  (tuple's
 # forward iterator AND dict's forward key/value/item iterators now pickle via
@@ -180,35 +121,6 @@ test.test_set|TestFrozenSetSubclass.test_hash_effectiveness|CPython-specific has
 # non-deterministic -- a fundamental runtime difference (PyPy skips these
 # too).
 test.test_dict|DictTest.test_oob_indexing_dictiter_iternextitem|requires refcount-based deterministic __del__ (no refcounting on GemStone)
-# set/frozenset pickling: __reduce__ for sets is not implemented (same feature
-# gap as iterator pickling). Not a correctness bug.
-# cyclical repr: a self-referential container needs CPython's reprlib recursion
-# guard (Py_ReprEnter) to print '...'; Grail has none, so recursion overflows
-# the Smalltalk stack. Same gap already skipped for other container types.
-test.test_set|TestSetSubclass.test_cyclical_repr|self-referential repr needs a recursion guard (not implemented in Grail)
-test.test_set|TestFrozenSetSubclass.test_cyclical_repr|self-referential repr needs a recursion guard (not implemented in Grail)
-# heapq: the C-accelerated _heapq vs pure-Python module-identity check. Grail
-# ships a SINGLE heapq (no separate _heapq extension module), so its functions
-# report __module__ == 'heapq', never '_heapq'.  A C-vs-pure-Python build-variant
-# distinction, not a correctness gap — test_py_functions (the pure-Python half)
-# passes, and every TestHeap/TestErrorHandling case runs against both variants.
-test.test_heapq|TestModules.test_c_functions|Grail has one heapq module; the C-accel _heapq module-identity check (__module__ == '_heapq') is N/A
-# bytes/bytearray find over MEGABYTE inputs: these assume CPython's O(n+m)
-# two-way string search; Grail's bytes.find is naive O(n*m), so a 2.5M-char
-# haystack hangs the session (minutes). A perf deviation, not a correctness
-# gap (smaller find/rfind/count cases pass). Revisit if find is optimized.
-test.test_bytes|ByteArrayAsStringTest.test_find_many_lengths|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|BytesAsStringTest.test_find_many_lengths|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|ByteArrayAsStringTest.test_adaptive_find|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|BytesAsStringTest.test_adaptive_find|naive O(n*m) find hangs on megabyte inputs (CPython uses two-way O(n+m))
-test.test_bytes|ByteArrayAsStringTest.test_find_with_memory|naive O(n*m) find hangs on 30K-char needles (CPython two-way O(n+m))
-test.test_bytes|BytesAsStringTest.test_find_with_memory|naive O(n*m) find hangs on 30K-char needles (CPython two-way O(n+m))
-# FreeThreadingTest: free-threading (GIL-disabled) concurrency stress — spawns
-# real threads mutating a shared bytearray. Grail's cooperative green threads
-# deadlock/abort on these (same rationale as test_itertools test_tee_concurrent).
-test.test_bytes|FreeThreadingTest.test_free_threading_bytearray|real-thread concurrency deadlocks Grail's cooperative threads
-test.test_bytes|FreeThreadingTest.test_free_threading_bytearrayiter|real-thread concurrency deadlocks Grail's cooperative threads
-test.test_bytes|FreeThreadingTest.test_free_threading_bytearray_resize|real-thread concurrency deadlocks Grail's cooperative threads
 # CPython buffer-protocol UAF guard: expects BufferError when sep.__len__
 # re-entrantly clears the bytearray mid-hex. Grail has no buffer export / UAF
 # machinery and reads the sep length via Smalltalk size (no reentrant __len__),
@@ -236,53 +148,19 @@ test.test_bytes|ByteArrayTest.test_resize_forbidden|needs buffer EXPORT COUNTING
 # above, and the same tripwire (BytearrayTestCase >>
 # testMemoryviewIsIdentityStub) applies.
 test.test_bytes|ByteArrayTest.test_search_methods_reentrancy_raises_buffererror|last 3 assertions reuse an already-emptied bytearray; a 0->0 clear needs export counting, not a length check
-# Real filesystem I/O: these need tempfile.mktemp() plus binary file objects
-# with readinto() (test_bytearray_api) and os.open() on a file descriptor
-# (test_buffer_is_readonly).  Grail's tempfile is a stub that refuses to create
-# files and its os module exposes no fd-level open, so both are stdlib-surface
-# gaps well outside bytes semantics.
-test.test_bytes|ByteArrayTest.test_bytearray_api|needs tempfile.mktemp + file.readinto; Grail's tempfile is a no-file stub
-test.test_bytes|BytesTest.test_buffer_is_readonly|needs os.open(fd) + unbuffered binary file readinto; not implemented in Grail's os/io
 
 # --- test_functools: recursive partial pickling ------------------------------
-# CPython's test builds a partial whose func is ITSELF
-# (f.__setstate__((f, (), {}, {}))) and asserts that pickling it raises
-# RecursionError.  Grail has no RecursionError: deep recursion surfaces as
-# AlmostOutOfStack (notification 2059), which Python cannot catch, so the
-# assertRaises never sees it.  Worse, the overflow on THIS path is fatal to the
-# session on its own: it drives the gem into an unrecoverable cascade of
-# UncontinuableError 6011 ('execution of ensure blocks would cross frame of C
-# primitive'), killing topaz and taking the whole module's score with it
-# (CRASH, 0 tests counted, rather than 325).
-#
-# Verified by re-running with these four skips REMOVED after test_recursive_repr
-# was made cycle-aware and stopped overflowing: still CRASH.  So this is not a
-# "second overflow" effect -- pickle's recursion crosses C-primitive and ensure
-# frames that repr's does not, and that is what cannot be unwound.
-#
-# These were already failing before functools_partial>>__reduce__ existed --
-# as uncatchable ST errors on the missing __reduce__ -- so skipping them hides
-# no regression.  Drop these four the moment AlmostOutOfStack is mapped to a
-# catchable Python RecursionError; that would also fix the two
-# 'RecursionError not raised' failures elsewhere in this module and very likely
-# test_recursive_repr.
-test.test_functools|TestPartialC.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
-test.test_functools|TestPartialCSubclass.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
+# CPython's test builds a partial whose func is ITSELF and asserts that pickling
+# it raises RecursionError.  Here the recursion passes through C-primitive and
+# ensure frames that cannot be unwound when the stack runs out: error 6011
+# ('execution of ensure blocks would cross frame of C primitive') ends the
+# session and takes the module's score with it (CRASH, 0 tests counted).
+# Checked again on 2026-12-30: still a crash.  The two C-partial twins skip
+# themselves, because functools has no C partial in Grail.
 test.test_functools|TestPartialPy.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 test.test_functools|TestPartialPySubclass.test_recursive_pickle|needs RecursionError; AlmostOutOfStack is uncatchable and the 2nd overflow crashes the session
 
-# --- test_iter: iter() on an UNBOUNDED __getitem__ sequence ------------------
-# The __getitem__ fallback iterator is now LAZY (Python/seq_iterator.gs, via
-# PythonInstance>>__iter__): iter(UnlimitedSequenceClass()) pulls ONE index at a
-# time instead of materialising, so it no longer OOMs. test_iter_neg_setstate
-# now passes and is un-skipped. Only test_iter_overflow remains skipped, and no
-# longer as a hard-OOM: it is @cpython_only and a CPython C-implementation
-# detail -- it __setstate__'s the iterator index to PY_SSIZE_T_MAX-2 and asserts
-# the next increment raises OverflowError. Grail's seq_iterator index is an
-# arbitrary-precision Integer, so it never overflows and no OverflowError is
-# raised (same class as the other @cpython_only / C-internal skips). N/A to
-# Grail rather than a bug.
-test.test_iter|TestCase.test_iter_overflow|@cpython_only: asserts OverflowError at PY_SSIZE_T_MAX; Grail's seq_iterator index is arbitrary-precision (never overflows) -- CPython C-internal, N/A
+# --- test_iter ---------------------------------------------------------------
 # test_reduce_mutating_builtins_iter reproduces a CPython C-level crash
 # (gh-101765): an iterator's __reduce__ calls _PyEval_GetBuiltin, which LOOKS
 # UP 'iter' in builtins.__dict__, and the test plants a key there whose __eq__
@@ -372,18 +250,6 @@ test.test_long|LongTest.test_karatsuba|its largest operands are 210,000 bits; Ge
 # END THE PROCESS in to_bytes, which built 2**(8n) one bit past the value;
 # that is fixed (tests/python/int_bytes_at_ceiling.py).
 test.test_random|MersenneTwister_TestBasicOps.test_getrandbits_2G_bits|a 2**31-bit integer from getrandbits(2**31); GemStone's LargeInteger ceiling is ~130144 bits -- a VM limit, raised catchably as OverflowError
-# --- Phase 4 (2026-08-03): two tests that HANG the scoring session ---
-# Both are single-line hangs inside an otherwise-scorable module, so they are
-# skip-listed (never counted as passes) to let the rest of the module score;
-# the underlying O(n)/self-mutation bugs are the queued fixes, and removing the
-# skip is the regression test for each.
-# d.extend(d): CPython special-cases self-extension by snapshotting the source;
-# Grail's deque.extend consumes the live deque it is appending to, so the
-# iterator never reaches the end and the deque grows until the watchdog fires.
-test.test_deque|TestBasic.test_extend|deque.extend(self) consumes the live deque it appends to -- unbounded growth, session hang (uncatchable)
-# '%.*d' % (sys.maxsize, 1): CPython validates the precision and raises
-# OverflowError; Grail tries to build the sys.maxsize-digit result (same shape as
-# the bytes-repetition OOM fixed by capping at 2**31-1 and raising OverflowError).
 # Old-style __bases__ protocol: these build UNBOUNDED PYTHON recursion inside the
 # attribute read itself -- a self-referential ``@property def __bases__: return
 # self.__bases__'', and a __getattr__ that manufactures two fresh classes per
@@ -411,27 +277,6 @@ test.test_isinstance|TestIsInstanceIsSubclass.test_infinitely_many_bases|__getat
 # value); Grail cannot represent an empty-named attribute (a dynamic instVar name
 # cannot be the empty symbol), and the resulting LookupError escapes uncatchably.
 test.test_baseexception|ExceptionClassTests.test_setstate_refcount_no_crash|refcount-crash regression (N/A without refcounting); needs an empty-string attribute name Grail can't represent -- uncatchable LookupError, no assertions
-# ---- test.test_property ----
-# Refcount probes: @support.refcount_test measures sys.gettotalrefcount() deltas.
-# Grail has no refcounting VM, and support.get_attribute (used only by these) is
-# unimplemented -- the standard refcount/GC skip category.
-test.test_property|PropertyTests.test_gh_115618|refcount test (@support.refcount_test): reads sys.gettotalrefcount deltas -- N/A without a refcounting VM; also needs unimplemented support.get_attribute
-test.test_property|PropertyTests.test_refleaks_in___init__|refcount test (@support.refcount_test): reads sys.gettotalrefcount deltas -- N/A without a refcounting VM; also needs unimplemented support.get_attribute
-# A property SUBCLASS used as a bare class-body decorator (@PropertySub /
-# @PropertySubSlots).  Grail compiles @property at parse time BY NAME and cannot
-# tell that an arbitrary decorator name is a property subclass (a runtime class
-# relationship), so a property-subclass decorator does not compose like @property:
-# it resolves to a plain method, so the getter-docstring copy and the
-# __slots__-without-__doc__ AttributeError those tests assert never run.  Deep
-# parse-time/runtime limitation, orthogonal to the property object machinery.
-test.test_property|PropertySubclassTests.test_property_setter_copies_getter_docstring|@PropertySub (a property subclass) as a class-body decorator + @spam.setter -- Grail can't detect a property-subclass decorator at parse time, so it compiles to a method and the getter-docstring-copy semantics don't apply
-test.test_property|PropertySubclassTests.test_slots_docstring_copy_exception|@PropertySubSlots (a __slots__=() property subclass) as a class-body decorator -- compiled to a method (not a runtime PropertySubSlots(...) call), so the getter-doc-into-a-slotless-subclass AttributeError never fires
-# Class-body ``def foo`` compiles to a Smalltalk METHOD, not a mutable function
-# object, so ``foo.__isabstractmethod__ = val`` in the class body sets the attr on
-# a transient method wrapper that is discarded before ``foo = property(foo)`` reads
-# foo again.  property.__isabstractmethod__ itself works (verified at module scope);
-# only this class-body-def-as-mutable-function pattern is unsupported.
-test.test_property|PropertyTests.test_property___isabstractmethod__descriptor|class-body ``def`` is a method, not a mutable function object, so ``foo.__isabstractmethod__ = val`` set in the class body is lost before ``foo = property(foo)`` -- property.__isabstractmethod__ works at module scope
 # functools: object-lifetime / weak-internals divergence.  Note gc.collect()
 # is NOT a no-op in Grail -- it drives weakref._collect(), and weak references
 # genuinely clear once a referent is unreachable (src/python/stdlib/weakref.py,
@@ -439,19 +284,6 @@ test.test_property|PropertyTests.test_property___isabstractmethod__descriptor|cl
 # reclamation at the statement that drops the last reference.
 test.test_functools|TestLRUPy.test_lru_cache_weakrefable|asserts weakrefs to lru_cache wrappers read None immediately after `del` + gc.collect(). Verified that Grail's weakrefs do clear for a genuinely unreachable referent, but these wrappers stay reachable from the live test-method frame and the just-deleted class; GemStone reclaims on its own schedule, whereas CPython passes only because refcounts hit zero synchronously.
 test.test_functools|TestSingleDispatch.test_cache_invalidation|pins singledispatch's cache to being literally weakref.WeakKeyDictionary(): it swaps that attribute for a TracingDict and asserts the exact __getitem__/__setitem__ sequence. CPython uses a weak dict so cached CLASSES can be collected; Grail's cache is a strong IdentityKeyValueDictionary, correct for a persistent store and keeping hot dispatch off the Python dict protocol. Matching would route every singledispatch call through a Python-level weak dict for no behavioural gain.
-# test_warnings' ThreadTests are guarded upstream by
-#   @unittest.skipIf(not ENABLE_THREAD_TESTS, "requires thread-safe warnings flags")
-# where ENABLE_THREAD_TESTS is (sys.flags.context_aware_warnings and
-# sys.flags.thread_inherit_context).  Both flags are 0 -- in CPython too, so
-# CPython SKIPS this test as well -- but Grail drops method @-decorators, so it
-# runs anyway.  It then spawns threads whose assertions fail INSIDE the thread,
-# and an exception escaping Thread>>_bootstrap is not caught by the test
-# harness: it reaches topaz's error handler and aborts the whole module run
-# (CRASH, 0 tests scored, instead of 187).  Harness-level skip, because the
-# failure mode takes down the session rather than being a test Grail merely
-# fails.
-test.test_warnings|CThreadTests.test_threaded_context|upstream-skipped (both thread-safety flags are 0); Grail drops the decorator and an in-thread assertion failure aborts the session
-test.test_warnings|PyThreadTests.test_threaded_context|upstream-skipped (both thread-safety flags are 0); Grail drops the decorator and an in-thread assertion failure aborts the session
 
 # --- test_funcattrs: __code__ is metadata, __defaults__ is bound at def time --
 # Two deliberate design decisions, not unfinished work.  Both were reached after
@@ -707,10 +539,6 @@ test.test_exceptions|ExceptionTests.testExceptionCleanupState|its last case asse
 test.test_exceptions|PEP626Tests.test_lineno_after_other_except|asserts a traceback frame's f_lineno is the non-matching except clause the exception passed on its way out; Grail's is the line that raised (tb_lineno agrees with CPython)
 test.test_exceptions|PEP626Tests.test_lineno_in_try|asserts a traceback frame's f_lineno is the end of the finally the exception passed on its way out; Grail's is the line that raised (tb_lineno agrees with CPython)
 test.test_exceptions|PEP626Tests.test_missing_lineno_shows_as_none|rewrites __code__ with code.replace(co_linetable=...); Grail's code objects carry no line table (lines come from the compiled method), so replace() refuses the keyword
-# test_descr: test_slots gets past its __del__ checks since #2755 and fails on
-# an unset slot's AttributeError message (#3306).  Everything else test_descr
-# still fails is a real gap and stays on the board.
-test.test_descr|ClassPropertiesAndMethods.test_slots|asserts an unset slot's AttributeError names the class by its fully qualified name ('test.test_descr.ClassPropertiesAndMethods.test_slots.<locals>.X'); Grail's names it by __name__ (#3306).  Its __del__ checks pass since #2755
 # test_types: two tests are about CPython's C implementation itself.
 test.test_types|TypesTests.test_method_descriptor_crash|gh-132747 regression test for the C default __get__() taking None as its second argument, reached through C types _io._TextIOBase and the C module _queue, which Grail does not have. Its third case fails too: str.capitalize.__get__(s) answers a bound method in Grail, not a builtin_function_or_method
 test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and tuple.__itemsize__ are positive: the sizes of CPython's C structs (tp_basicsize, tp_itemsize). Grail's objects are GemStone objects whose physicalSize rounds to 16-byte granules, so no fixed part and per-item size decompose it, and inventing CPython's numbers would be worse than not having them
@@ -718,8 +546,7 @@ test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and 
 # while the main thread waits for at least one signal to arrive.  Grail's
 # threads are cooperative green threads, so the busy thread never yields and
 # the wait never ends; in CI's Linux container the module hit the 1800s
-# watchdog here and scored TIMEOUT (refresh run 40106128072).  The same shape
-# as test_itertools' test_tee_concurrent above.
+# watchdog here and scored TIMEOUT (refresh run 40106128072).
 test.test_signal|StressTest.test_stress_modifying_handlers|real-thread contention: a busy raise_signal() loop in a thread never yields under Grail's cooperative green threads, so the waiting main thread hangs the session (Linux TIMEOUT at 1800s, refresh run 40106128072)
 # test_tokenize's test_random_files round-trips 10 test*.py files picked at
 # random, or every one of them when the "cpu" resource is enabled.  Grail's

@@ -1621,6 +1621,27 @@ importlib class >> ___builtinIndexOf___: aClass in: anMro [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___builtinNamesInNativeModule___: aModuleName [
+	"The builtins' names that a native module has too: posix's open, math's pow.
+
+	A star import of that module binds them when it runs, over the builtins.
+	The compiler reads the builtin for such a name unless the module being
+	compiled declares it (NameAst >> isFastPathBuiltinName), so
+	expandStarImports: declares these.  Python then finds the module's own
+	binding first, and the builtin where there is none."
+
+	| cls |
+	cls := System myUserProfile symbolList objectNamed:
+		(aModuleName asString = 'posix' ifTrue: [#os] ifFalse: [aModuleName asSymbol]).
+	((cls isKindOf: Behavior) and: [cls inheritsFrom: module]) ifFalse: [^ #()].
+	^ builtins ___builtinNamespaceNames___ select: [:each |
+		(each at: 1) ~= $_ and: [
+			(NameAst isFastPathBuiltinName: each on: cls)
+				or: [(cls methodDictForEnv: 1) includesKey: each]]]
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___builtinsModuleOrNil___ [
 	"The builtins MODULE instance from sys.modules, or nil before it is
@@ -2109,33 +2130,27 @@ importlib class >> ___canonicalClassRegister___: aModuleName name: aClassName va
 
 	OWN record only (___grailOwnMetaclass___, no inheriting walk): a subclass
 	needs no entry of its own, because ___grailMetaclass___ walks the
-	superclass chain on read once the declaring class has been restored."
-	(anObject isKindOf: Behavior) ifTrue: [
-		| own reg inner |
-		own := anObject @env1:___grailOwnMetaclass___.
-		(own isKindOf: Behavior) ifTrue: [
-			reg := self ___canonicalMetaclasses___.
-			inner := reg at: aModuleName asString otherwise: nil.
-			inner isNil ifTrue: [
-				inner := KeyValueDictionary new.
-				reg at: aModuleName asString put: inner].
-			inner at: aClassName asString put: own]].
+	superclass chain on read once the declaring class has been restored.
+
+	A build that records NONE takes the previous build's entry out, here and
+	for the bases below.  A class that lost its ``metaclass='', or the base it
+	had it from, was handed it back by every later session that bound the
+	module.  One that had been an ABC still answered ABCMeta for type(C), and
+	issubclass(x, C) then raised for the ``_abc_registry'' it has not got."
+	self ___canonicalRecordIn___: self ___canonicalMetaclasses___ module: aModuleName name: aClassName
+		put: ((anObject isKindOf: Behavior) ifTrue: [
+			| own |
+			own := anObject @env1:___grailOwnMetaclass___.
+			(own isKindOf: Behavior) ifTrue: [own] ifFalse: [nil]]).
 	"PERSIST THE DECLARED BASES + MRO of a MULTIPLE-INHERITANCE class, for the
 	same reason and at the same point as the metaclass record above: the
 	session-local ___miRegistry___ is written only by the class BUILD, so a
 	session that BINDS this module would otherwise see __bases__ / __mro__ fall
 	back to the Smalltalk superclass chain (par.4.3).  Single-inheritance classes
 	answer correctly from that chain and get no entry."
-	(anObject isKindOf: Behavior) ifTrue: [
-		| entry reg inner |
-		entry := self ___miRegistry___ at: anObject otherwise: nil.
-		entry isNil ifFalse: [
-			reg := self ___canonicalClassStructure___.
-			inner := reg at: aModuleName asString otherwise: nil.
-			inner isNil ifTrue: [
-				inner := KeyValueDictionary new.
-				reg at: aModuleName asString put: inner].
-			inner at: aClassName asString put: entry]].
+	self ___canonicalRecordIn___: self ___canonicalClassStructure___ module: aModuleName name: aClassName
+		put: ((anObject isKindOf: Behavior)
+			ifTrue: [self ___miRegistry___ at: anObject otherwise: nil]).
 	^ anObject
 
 ]
@@ -2450,6 +2465,25 @@ importlib class >> ___canonicalModules___ [
 		reg := RcKeyValueDictionary new.
 		self ___grailNamespace___ at: #'GrailCanonicalModules' put: reg].
 	^ reg
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___canonicalRecordIn___: reg module: aModuleName name: aClassName put: aRecordOrNil [
+	"File aRecordOrNil under a class's name in reg, a committed (module ->
+	(class name -> record)) registry, or take out what a previous build of the
+	class filed there when this one has nothing to record."
+
+	| inner |
+	inner := reg at: aModuleName asString otherwise: nil.
+	aRecordOrNil isNil ifTrue: [
+		(inner notNil and: [inner includesKey: aClassName asString])
+			ifTrue: [inner removeKey: aClassName asString].
+		^ self].
+	inner isNil ifTrue: [
+		inner := KeyValueDictionary new.
+		reg at: aModuleName asString put: inner].
+	inner at: aClassName asString put: aRecordOrNil
 
 ]
 
@@ -13010,9 +13044,13 @@ importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedIn
 	and on the parent in place of committedInstance, as the body did.  For
 	decimal that is the body's own ``import _pydecimal'' and
 	``sys.modules[__name__] = _pydecimal''; whatever else it did to _pydecimal
-	is in the committed _pydecimal it binds."
+	is in the committed _pydecimal it binds.
+
+	os.py's body puts os.path in sys.modules, and posixpath and genericpath by
+	importing them (#3388); its warm bind does so here."
 
 	| target replacement |
+	moduleName asString = 'os' ifTrue: [os @env1:instance @env1:___registerPathModule___].
 	target := self ___canonicalModuleRedirects___ ifNotNil: [:reg |
 		reg at: moduleName asString otherwise: nil].
 	target isNil ifTrue: [^ committedInstance].
@@ -18528,7 +18566,10 @@ importlib class >> expandStarImports: aModuleAst [
 			`*` alias.  The runtime merge step is the only thing
 			that runs for this case, and per-name codegen for `*`
 			would emit invalid Smalltalk."
-			stmt names: #()
+			stmt names: #().
+			absName isNil ifFalse: [
+				(self ___builtinNamesInNativeModule___: absName) do: [:n |
+					body declareVariable: n]]
 		]
 	]
 

@@ -322,15 +322,15 @@ def grail_stdlib_module_is_not_shadowable():
 
 
 def grail_native_module_is_not_shadowable():
-    """``os`` is a Smalltalk-native module in Grail.  Same test, and under
-    CPython it passes only while os stays cached -- so the cache is emptied
+    """``posix`` is a Smalltalk-native module in Grail.  Same test, and under
+    CPython it passes only while posix stays cached -- so the cache is emptied
     first, which is what makes this Grail-only there too."""
-    fake = _Fabricated('os', sep='!')
-    with _Guard(SpecFinder({'os': fake})):
-        saved = _forget('os')
+    fake = _Fabricated('posix', getpid=None)
+    with _Guard(SpecFinder({'posix': fake})):
+        saved = _forget('posix')
         try:
-            import os
-            return os is not fake and os.sep == '/'
+            import posix
+            return posix is not fake and callable(posix.getpid)
         finally:
             _restore(saved)
 

@@ -358,3 +358,68 @@ ByteArray >> ___parseHex___: startIdx length: n [
 	^ value
 
 ]
+
+{ #category : 'Grail-Search' }
+ByteArray >> ___pyFindBytes___: sub from: lo to: hi [
+	"The 0-based index of the first occurrence of sub, a non-empty ByteArray,
+	that lies within self[lo:hi], or -1.  bytes.find, count, split and ``in''
+	all search here.
+
+	It goes from one occurrence of sub's first byte to the next with the
+	kernel's byte search, comparing in place.  If that byte is too common for
+	this to get anywhere, it searches Strings copied from the receiver, where
+	___pyFindString___:startingAt: is a primitive, and linear for a long
+	pattern (#3734).  The copies double in size, so the cost depends on how
+	far away the match is, not on the size of the receiver."
+
+	| m first last i j work needle span stop r |
+	m := sub size.
+	last := hi - m + 1.
+	first := sub at: 1.
+	i := lo + 1.
+	work := 0.
+	[work < 200] whileTrue: [
+		i > last ifTrue: [^ -1].
+		i := self indexOf: first startingAt: i stoppingAt: last.
+		i = 0 ifTrue: [^ -1].
+		j := 2.
+		[j <= m and: [(self at: i + j - 1) == (sub at: j)]] whileTrue: [j := j + 1].
+		j > m ifTrue: [^ i - 1].
+		work := work + j.
+		i := i + 1].
+	needle := sub bytesIntoString.
+	span := m * 16 max: 4096.
+	[i <= last] whileTrue: [
+		stop := i + span - 1 min: hi.
+		r := (self copyFrom: i to: stop) bytesIntoString
+			___pyFindString___: needle startingAt: 1.
+		r > 0 ifTrue: [^ i + r - 2].
+		i := stop - m + 2.
+		span := span * 2].
+	^ -1
+
+]
+
+{ #category : 'Grail-Search' }
+ByteArray >> ___pyFindLastBytes___: sub from: lo to: hi [
+	"The 0-based index of the last occurrence of sub, a non-empty ByteArray,
+	that lies within self[lo:hi], or -1.  bytes.rfind and rsplit search here.
+
+	It searches Strings copied from the receiver, from the end, each twice as
+	long as the one before."
+
+	| m needle span start stop r |
+	m := sub size.
+	stop := hi.
+	needle := sub bytesIntoString.
+	span := m * 16 max: 256.
+	[stop - lo >= m] whileTrue: [
+		start := stop - span + 1 max: lo + 1.
+		r := (self copyFrom: start to: stop) bytesIntoString
+			findLastSubString: needle startingAt: stop - start - m + 2.
+		r > 0 ifTrue: [^ start + r - 2].
+		stop := start + m - 2.
+		span := span * 2].
+	^ -1
+
+]

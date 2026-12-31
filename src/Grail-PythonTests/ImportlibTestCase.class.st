@@ -577,7 +577,9 @@ ImportlibTestCase >> testImportModuleOs [
 
 	result := imp @env1:import_module: 'os'.
 
-	self assert: result class equals: os
+	"CPython's os.py, over the Smalltalk module, which is posix."
+	self assert: ((result @env1:__file__) asString endsWith: '/os.py').
+	self assert: (imp @env1:import_module: 'posix') class equals: os
 
 ]
 
@@ -789,7 +791,7 @@ ImportlibTestCase >> testLookupModule [
 
 	| mathModule osModule unknownModule |
 	mathModule := importlib ___lookupModule___: 'math'.
-	osModule := importlib ___lookupModule___: 'os'.
+	osModule := importlib ___lookupModule___: 'posix'.
 	unknownModule := importlib ___lookupModule___: 'nonexistent'.
 
 	self assert: mathModule class equals: math.

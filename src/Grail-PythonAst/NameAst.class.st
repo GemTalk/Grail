@@ -569,8 +569,9 @@ NameAst >> ___classBodyNameHasAccessor___ [
 	| nm |
 	nm := self ___mangledId___ asSymbol.
 	(CallAst classAttrNames notNil and: [CallAst classAttrNames includes: nm]) ifFalse: [^ false].
-	"``__name__'' and ``__qualname__'' never have one (#2838)."
-	(ClassDefAst ___isTypeNameAttr___: nm) ifTrue: [^ false].
+	"``__name__'', ``__qualname__'' and ``__new__'' never have one (#2838,
+	#3763)."
+	(ClassDefAst ___hasNoAccessorPair___: nm) ifTrue: [^ false].
 	^ ({ CallAst classFunctionNames. CallAst classStaticFunctionNames }
 		anySatisfy: [:names | names notNil and: [names includes: nm]]) not
 
@@ -4192,10 +4193,10 @@ NameAst >> ___readsImplicitClassBodyName___ [
 	delete one; a read the namespace cannot answer goes on to the enclosing
 	scopes, as LOAD_NAME's does.
 
-	And ``__name__'' in a body that binds it, which has no accessor pair to
-	read (ClassDefAst class >> ___isTypeNameAttr___:, #2838): the value the
-	body stored in the class's holder once that has run, and the module's
-	``__name__'' before.
+	And ``__name__'' or ``__new__'' in a body that binds it, which has no
+	accessor pair to read (ClassDefAst class >> ___hasNoAccessorPair___:,
+	#2838, #3763): the value the body stored in the class's holder once that
+	has run, and the module's name before.
 
 	Not one of the three in a body that declares it global or nonlocal: the
 	value was stored to that binding and the class namespace has none
@@ -4207,9 +4208,9 @@ NameAst >> ___readsImplicitClassBodyName___ [
 	(#(#'__module__' #'__qualname__' #'__firstlineno__') includes: id asSymbol) ifTrue: [
 		cls := self ___classBodyScope___.
 		^ (cls notNil and: [cls ___classBodyDeclaresElsewhere___: id asSymbol]) not].
-	^ id asSymbol == #'__name__'
+	^ (id asSymbol == #'__name__' or: [id asSymbol == #'__new__'])
 		and: [CallAst classAttrNames notNil
-		and: [CallAst classAttrNames includes: #'__name__']]
+		and: [CallAst classAttrNames includes: id asSymbol]]
 
 ]
 

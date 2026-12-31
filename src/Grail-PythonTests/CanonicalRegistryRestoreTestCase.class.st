@@ -54,6 +54,42 @@ CanonicalRegistryRestoreTestCase >> testAClassAddedAfterTheSnapshotIsNotCanonica
 ]
 
 { #category : 'Grail-Tests' }
+CanonicalRegistryRestoreTestCase >> testAClassRebuiltWithOneBaseLosesTheCommittedBases [
+
+	| record |
+
+	record := [(importlib ___canonicalClassStructure___ at: self moduleName otherwise: Dictionary new)
+		at: 'Standing' otherwise: nil].
+	importlib ___miRegistry___ at: standing put: { { object } . { standing . object } }.
+	importlib ___canonicalClassRegister___: self moduleName name: 'Standing' value: standing.
+	self deny: record value isNil.
+	importlib ___miRegistry___ removeKey: standing.
+	importlib ___canonicalClassRegister___: self moduleName name: 'Standing' value: standing.
+	self assert: record value isNil
+
+]
+
+{ #category : 'Grail-Tests' }
+CanonicalRegistryRestoreTestCase >> testAClassRebuiltWithoutItsMetaclassLosesTheCommittedRecord [
+	"The record is what gives a later session, which binds the module instead
+	of building it, the class's metaclass.  A build without one left the
+	previous build's there."
+
+	| meta record |
+
+	record := [(importlib ___canonicalMetaclasses___ at: self moduleName otherwise: Dictionary new)
+		at: 'Standing' otherwise: nil].
+	meta := self eval: 'type("Meta", (type,), {})'.
+	standing @env1:___grailSetMetaclass___: meta.
+	importlib ___canonicalClassRegister___: self moduleName name: 'Standing' value: standing.
+	self assert: record value == meta.
+	(SessionTemps current at: #'GrailClassMetaclass') removeKey: standing.
+	importlib ___canonicalClassRegister___: self moduleName name: 'Standing' value: standing.
+	self assert: record value isNil
+
+]
+
+{ #category : 'Grail-Tests' }
 CanonicalRegistryRestoreTestCase >> testAClassRemintedUnderAKeyOfTheSnapshotStaysCanonicalAfterTheRestore [
 
 	| snapshot |

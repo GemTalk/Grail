@@ -712,10 +712,11 @@ OrderedCollection >> extend: iterable [
 	yielding Characters, not the 1-char Python strings CPython's
 	``list.extend(str)'' appends -- route CharacterCollections through the
 	__iter__ path below so ``a.extend('eggs')'' matches ``a += list('eggs')''
-	(test_list's test_extend / test_iadd)."
+	(test_list's test_extend / test_iadd).  A dict is one too, and do: gives
+	its VALUES where iterating it gives its keys."
 	self ___noteSortMutation.
 	((iterable isKindOf: Collection)
-		and: [(iterable isKindOf: CharacterCollection) not
+		and: [((iterable isKindOf: CharacterCollection) or: [iterable isKindOf: AbstractDictionary]) not
 		and: [iterable ___iterIsPythonDefined___ not]]) ifTrue: [
 		self @env0:addAll: iterable.
 		^ None].

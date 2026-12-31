@@ -20,9 +20,10 @@ Class {
 
 { #category : 'Grail-Slots' }
 FileIO class >> ___grailAttributesSetByType___ [
-	"The read-only ones: see FileIO >> __setattr__:_:."
+	"The read-only ones, and _finalizing, which takes only a bool: see
+	FileIO >> __setattr__:_:."
 
-	^ #('closed' 'closefd' 'mode' '_blksize')
+	^ #('closed' 'closefd' 'mode' '_blksize' '_finalizing')
 
 ]
 
@@ -35,6 +36,7 @@ FileIO class >> ___pythonValueAttrs___ [
 		add: #name;
 		add: #mode;
 		add: #'_blksize';
+		add: #'_finalizing';
 		yourself
 
 ]

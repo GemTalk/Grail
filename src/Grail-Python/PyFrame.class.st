@@ -387,12 +387,21 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 	homeMethod rather than by a fixed offset, and searched INSIDE THIS METHOD
 	because _frameContentsAt: numbers levels from its caller's sender: a helper
 	doing the search would renumber every level and read the wrong frames, which
-	is the trap ___tempsFromFrameContents___ was written to design out."
+	is the trap ___tempsFromFrameContents___ was written to design out.
 
-	| lvl sawCallable |
+	RAISED IN AN EXCEPT CLAUSE, the frames between the one that runs its handler
+	and the on:do: of its try belong to the exception being handled, and are
+	passed over.  The clause is a block with no marker of its own, so the walk
+	went on into them, and in a recursive function took the variables of the call
+	that had raised for those of the one whose clause this is (#3684)."
+
+	| lvl sawCallable limit execMeth outerMeth |
 	lvl := 1.
+	limit := 64.
+	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
+	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 	sawCallable := false.
-	[lvl <= 64] whileTrue: [
+	[lvl <= limit] whileTrue: [
 		| fc names meth |
 		fc := [GsProcess _frameContentsAt: lvl]
 			on: Error do: [:e |
@@ -412,6 +421,30 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 			Costing the frame its receiver is the right way to be wrong here: it declines a
 			suggestion, which is what Grail did before it had a receiver at all."
 			meth := fc atOrNil: 1.
+			(meth == execMeth or: [meth == outerMeth]) ifTrue: [
+				| handler onDo onExc try far |
+				"_executeHandler:'s argument is the handler block, and the frame that
+				installed it has the same block as its second."
+				handler := fc atOrNil: 11.
+				onDo := ExecBlock compiledMethodAt: #'on:do:'.
+				onExc := ExecBlock compiledMethodAt: #'onException:do:'.
+				try := nil.
+				far := lvl + 1.
+				[handler notNil and: [try isNil and: [far <= 512]]] whileTrue: [
+					| hfc |
+					hfc := [GsProcess _frameContentsAt: far]
+						on: Error do: [:e |
+						(e isKindOf: AlmostOutOfStackError)
+							ifTrue: [e pass] ifFalse: [e return: nil]].
+					hfc isNil
+						ifTrue: [far := 512]
+						ifFalse: [
+							(((hfc atOrNil: 1) == onDo or: [(hfc atOrNil: 1) == onExc])
+								and: [(hfc atOrNil: 12) == handler]) ifTrue: [try := far]].
+					far := far + 1].
+				try notNil ifTrue: [
+					limit := limit + (try - lvl).
+					lvl := try]].
 			(meth notNil and: [meth selector isNil
 				and: [([meth numArgs] on: AbstractException do: [:e | e return: 0]) = 2]])
 					ifTrue: [sawCallable := true].
