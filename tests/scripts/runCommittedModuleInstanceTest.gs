@@ -435,7 +435,7 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
   check value: 'B: a fresh session starts with nothing to commit' value: System needsCommit not.
   "#2768: reprlib is un-registered and committed."
   r := call value: #'Grail_cmi_script_use_repr' value: 3.
-  check value: 'B: reprlib.Repr().repr([1, 2, 3]) from a committed caller (#2768)' value: r asString = '[1, 2, 3]'.
+  check value: 'B: reprlib.Repr().repr([1, 2, 3]) from a committed caller (#2768)' value: r asString = '''[1, 2, 3]'''.
   sinst := module ___sessionInstances___ at: it class otherwise: nil.
   check value: 'B: Repr''s module is the committed reprlib, adopted, not a new one' value: sinst == it.
   written := (System _writtenObjects ifNil: [#()]) size.
