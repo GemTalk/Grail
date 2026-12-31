@@ -103,9 +103,9 @@ NonlocalBindersPastLocalClassTestCase >> testEveryShapeAgreesWithCPythonUnderIR 
 NonlocalBindersPastLocalClassTestCase >> testTheIRArmBuildsTheBindersThroughIR [
 	"Correct answers prove nothing if the methods were built as text.  Nothing
 	fell back, and the fixture's methods refuse IR for exactly two reasons,
-	neither of them a binder's: a def whose decorator reads the def's own name
-	(the pre-evaluated wrapper is written against a leaf, so it stays on text,
-	as the module-scope one does), and the class two classes in
+	neither of them a binder's: a decorator that is a bare name of a function
+	around the class (``bare_decorator_is_own_name''), which only the text reads
+	through the class cell, and the class two classes in
 	(``past_two_classes''), which the helper does not carry."
 
 	| stats rows refused |
@@ -120,11 +120,11 @@ NonlocalBindersPastLocalClassTestCase >> testTheIRArmBuildsTheBindersThroughIR [
 		description: 'no method was built through IR: ' , rows printString.
 	refused := rows keys select: [:k |
 		(k beginsWith: 'cm:')
-			and: [(#(#'cm:eligible' #'cm:nestedDef:classCellTargetPreDecorated'
+			and: [(#(#'cm:eligible' #'cm:nestedDef:decorator-classCell'
 				#'cm:classDef:nonlocalNotCarried') includes: k asSymbol) not]].
 	self assert: refused isEmpty
 		description: 'refused IR: ' , rows printString.
-	self assert: (rows at: #'cm:nestedDef:classCellTargetPreDecorated' ifAbsent: [0]) = 2
+	self assert: (rows at: #'cm:nestedDef:decorator-classCell' ifAbsent: [0]) = 1
 		description: rows printString.
 	self assert: (rows at: #'cm:classDef:nonlocalNotCarried' ifAbsent: [0]) = 1
 		description: rows printString
