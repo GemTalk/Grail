@@ -846,7 +846,7 @@ module >> ___grailHasNoOwnDefs___ [
 	what was stored in it -- see ___globalNames___ and PyModuleDict >>
 	___moduleValueAt___:ifAbsent:, which must agree."
 
-	^ (self @env0:class == module)
+	^ self @env0:___isBareModule___
 		or: [self @env0:class @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]
 
 ]
@@ -1599,7 +1599,7 @@ module >> ___pyMetaclass___ [
 	class, which reports CPython's name for them (``flags'' in ``sys'').  A
 	module is a bare ``module'', or the module sys.modules holds under its
 	__name__."
-	self @env0:class == module ifTrue: [^ module].
+	self @env0:___isBareModule___ ifTrue: [^ module].
 	name := [self ___pyAttrLoad___: #'__name__']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	((name @env0:isKindOf: CharacterCollection)
@@ -2038,9 +2038,9 @@ module >> __doc__ [
 	an UNINITIALIZED module (``ModuleType.__new__(ModuleType)''), and there
 	CPython's lookup falls through to the TYPE's __doc__ -- ModuleType's own
 	docstring, or the subclass's (test_module test_uninitialized)."
-	(self @env0:class == module or: [self @env0:class ___grailIsPythonClass___])
+	(self @env0:___isBareModule___ or: [self @env0:class ___grailIsPythonClass___])
 		ifTrue: [
-			^ [self @env0:class ___pyAttrLoad___: #'__doc__']
+			^ [self ___pyMetaclass___ ___pyAttrLoad___: #'__doc__']
 				@env0:on: AttributeError do: [:ex | ex @env0:return: None]].
 	^ None
 
