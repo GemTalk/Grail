@@ -2109,33 +2109,27 @@ importlib class >> ___canonicalClassRegister___: aModuleName name: aClassName va
 
 	OWN record only (___grailOwnMetaclass___, no inheriting walk): a subclass
 	needs no entry of its own, because ___grailMetaclass___ walks the
-	superclass chain on read once the declaring class has been restored."
-	(anObject isKindOf: Behavior) ifTrue: [
-		| own reg inner |
-		own := anObject @env1:___grailOwnMetaclass___.
-		(own isKindOf: Behavior) ifTrue: [
-			reg := self ___canonicalMetaclasses___.
-			inner := reg at: aModuleName asString otherwise: nil.
-			inner isNil ifTrue: [
-				inner := KeyValueDictionary new.
-				reg at: aModuleName asString put: inner].
-			inner at: aClassName asString put: own]].
+	superclass chain on read once the declaring class has been restored.
+
+	A build that records NONE takes the previous build's entry out, here and
+	for the bases below.  A class that lost its ``metaclass='', or the base it
+	had it from, was handed it back by every later session that bound the
+	module.  One that had been an ABC still answered ABCMeta for type(C), and
+	issubclass(x, C) then raised for the ``_abc_registry'' it has not got."
+	self ___canonicalRecordIn___: self ___canonicalMetaclasses___ module: aModuleName name: aClassName
+		put: ((anObject isKindOf: Behavior) ifTrue: [
+			| own |
+			own := anObject @env1:___grailOwnMetaclass___.
+			(own isKindOf: Behavior) ifTrue: [own] ifFalse: [nil]]).
 	"PERSIST THE DECLARED BASES + MRO of a MULTIPLE-INHERITANCE class, for the
 	same reason and at the same point as the metaclass record above: the
 	session-local ___miRegistry___ is written only by the class BUILD, so a
 	session that BINDS this module would otherwise see __bases__ / __mro__ fall
 	back to the Smalltalk superclass chain (par.4.3).  Single-inheritance classes
 	answer correctly from that chain and get no entry."
-	(anObject isKindOf: Behavior) ifTrue: [
-		| entry reg inner |
-		entry := self ___miRegistry___ at: anObject otherwise: nil.
-		entry isNil ifFalse: [
-			reg := self ___canonicalClassStructure___.
-			inner := reg at: aModuleName asString otherwise: nil.
-			inner isNil ifTrue: [
-				inner := KeyValueDictionary new.
-				reg at: aModuleName asString put: inner].
-			inner at: aClassName asString put: entry]].
+	self ___canonicalRecordIn___: self ___canonicalClassStructure___ module: aModuleName name: aClassName
+		put: ((anObject isKindOf: Behavior)
+			ifTrue: [self ___miRegistry___ at: anObject otherwise: nil]).
 	^ anObject
 
 ]
@@ -2450,6 +2444,25 @@ importlib class >> ___canonicalModules___ [
 		reg := RcKeyValueDictionary new.
 		self ___grailNamespace___ at: #'GrailCanonicalModules' put: reg].
 	^ reg
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___canonicalRecordIn___: reg module: aModuleName name: aClassName put: aRecordOrNil [
+	"File aRecordOrNil under a class's name in reg, a committed (module ->
+	(class name -> record)) registry, or take out what a previous build of the
+	class filed there when this one has nothing to record."
+
+	| inner |
+	inner := reg at: aModuleName asString otherwise: nil.
+	aRecordOrNil isNil ifTrue: [
+		(inner notNil and: [inner includesKey: aClassName asString])
+			ifTrue: [inner removeKey: aClassName asString].
+		^ self].
+	inner isNil ifTrue: [
+		inner := KeyValueDictionary new.
+		reg at: aModuleName asString put: inner].
+	inner at: aClassName asString put: aRecordOrNil
 
 ]
 
