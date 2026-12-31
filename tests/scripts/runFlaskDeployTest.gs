@@ -14,7 +14,7 @@ output pushnew runFlaskDeployTest.out
 ! par.10.6 fixture approximates with @dataclass/@global_enum.
 !
 ! Session B2 builds a NEW app in a fresh session on the deployed framework:
-! its first request binds the deployed re, itertools, threading and
+! its first request binds the deployed re, reprlib, threading and
 ! dataclasses rather than rebuilding them (#2938), and the modules it imports
 ! at call time, and writes nothing at all (#2952).
 !
@@ -165,8 +165,8 @@ logout
 ! ===========================================================================
 ! Not the deployed fixture: an app built in this session, as an application's
 ! own code would, whose first request runs the framework's call-time imports.
-! With re, itertools, threading and dataclasses un-registered (as
-! scripts/deployFrameworks.gs left them before #2938), that first request
+! With re, threading, dataclasses and itertools (a Python file then)
+! un-registered (as scripts/deployFrameworks.gs left them before #2938), that first request
 ! rebuilt them: about 700 written objects, among them their classes.  Now each
 ! is the deployed instance, bound, and no class or metaclass is written.
 !
@@ -202,7 +202,7 @@ app.test_client().get("/").data'.
     ifFalse: [failures add: 'a new app''s first request answers b''hi'' (#2938): ' , r printString].
   deployed := importlib ___canonicalModules___.
   sysMods := importlib @env1:modules.
-  #('re' 'itertools' 'threading' 'dataclasses') do: [:nm | | inst |
+  #('re' 'reprlib' 'threading' 'dataclasses') do: [:nm | | inst |
     inst := deployed at: nm otherwise: nil.
     (inst notNil and: [inst isCommitted])
       ifFalse: [failures add: nm , ' is deployed (#2938)'].
