@@ -186,8 +186,9 @@ test.test_iter|TestCase.test_reduce_mutating_builtins_iter|CPython C-internal (g
 
 # --- test_re -----------------------------------------------------------------
 # A match iterator holds its subject's buffer, so CPython refuses to resize a
-# bytearray that one is reading.  Grail's bytearray counts no exports.
-test.test_re|ReTests.test_keep_buffer|needs a bytearray to refuse a resize while its buffer is in use (#3733); Grail's can be resized
+# bytearray that one is reading.  Grail refuses it only during a join, inside a
+# ``with memoryview(b)'', and for a view that a __release_buffer__ has kept.
+test.test_re|ReTests.test_keep_buffer|needs a bytearray to refuse a resize while a match iterator reads it (#3733)
 
 # --- test_enum: _simple_enum / _test_simple_enum (CPython-internal helpers) ---
 # This test exercises two UNDERSCORE-prefixed, CPython-internal enum helpers:
