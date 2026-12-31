@@ -1700,7 +1700,7 @@ Enum class >> ___grailEnum: cls contains: aValue [
 	member of cls, and (3.12) for a value a member wraps.  For a flag class an
 	int is also in when the class makes a member of it, which CPython asks
 	_missing_: ``5 in Perm'' with R=1/W=2/X=4, ``-2 in Perm'', and any int at
-	all under the KEEP boundary (``64 in re.RegexFlag'')."
+	all under the KEEP boundary (``1 << 20 in re.RegexFlag'')."
 
 	| rec |
 	"Any instance of cls, Flag composites and aliases included, which are not in
