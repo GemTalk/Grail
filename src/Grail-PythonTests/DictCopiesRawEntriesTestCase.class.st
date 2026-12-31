@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DictCopiesRawEntriesTestCase >> fixtureCheckCount [
 
-	^ 18
+	^ 19
 
 ]
 

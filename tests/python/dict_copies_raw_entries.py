@@ -116,6 +116,7 @@ e = {1: 1, 2: 2, 3: 3}
 del e[1]
 e[1] = 'last'
 r['order'] = list(dict(e)), list(dict(dict(e))), dict(e) == e
+r['init_none'] = outcome(initialized, None), outcome(dict, None), outcome(updated, 5)
 r['with_keywords'] = dict({'a': 1}, a=2, b=3), dict({}, x=1), dict({})
 
 
@@ -186,6 +187,8 @@ EXPECTED = {
         ([2, 3, 1], [2, 3, 1], True),
     'with_keywords':
         ({'a': 2, 'b': 3}, {'x': 1}, {}),
+    'init_none':
+        ("TypeError: 'NoneType' object is not iterable", "TypeError: 'NoneType' object is not iterable", "TypeError: 'int' object is not iterable"),
     'unpack_T':
         [('a', 'b'), ('a', ['b']), ('a', 'b'), [('a', 'b')], 'ValueError: too many values to unpack (expected 2)', 'ValueError: not enough values to unpack (expected 2, got 1)'],
     'unpack_L':
