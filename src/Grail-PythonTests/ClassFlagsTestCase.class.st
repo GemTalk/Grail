@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassFlagsTestCase >> fixtureCheckCount [
 
-	^ 44
+	^ 45
 
 ]
 

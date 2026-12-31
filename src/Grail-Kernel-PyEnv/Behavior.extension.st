@@ -1576,7 +1576,7 @@ Behavior >> ___grailTypeFlags___ [
 	| flags abcModule |
 	flags := 4096.
 	flags := flags @env0:bitOr:
-		((self ___respondsTo___: #___dynInstVars___) ifTrue: [512] ifFalse: [256]).
+		(self ___grailIsPythonClass___ ifTrue: [512] ifFalse: [256]).
 	"bool and typing.Union refuse a subclass on their own."
 	((importlib @env0:___isFinalType___: self) or: [self == Boolean or: [self == PyUnionType]])
 		ifFalse: [flags := flags @env0:bitOr: 1024].
