@@ -419,7 +419,7 @@ logout
 ! reachable after the abort that undoes the refused rebuild, though the
 ! rebuild drops or re-binds every one of those globals.  The install does what
 ! the rebuild would to them, commits that, scans again, and drops the class
-! (importlib ___grailReleaseInstances___:heldBy:).  Where an instance is also
+! (importlib ___grailReleaseInstances___:heldBy:vanishing:).  Where an instance is also
 ! held somewhere else, the globals are put back and the refusal stands.
 ! Measured case: zipimport's _bootstrap = _FrozenNames(...).
 login
@@ -639,6 +639,197 @@ System abortTransaction.
 import gemdb
 gemdb.root.pop("grail_clsreach_pin", None)
 gemdb.root.pop("grail_clsreach_ghost", None)
+gemdb.commit()
+'.
+  importlib ___forgetCanonicalModule___: modName.
+  [GsFile removeServerFile: path] on: Error do: [:e | ].
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  System commit
+].
+UserGlobals at: #'Grail_clsschema_failures'
+  put: (UserGlobals at: #'Grail_clsschema_failures' otherwise: 1) + failures.
+System commit
+%
+logout
+
+! ===========================================================================
+! Session 2c -- an instance only another vanished class holds.
+! ===========================================================================
+! Two logins, because the class set is an RcIdentityBag: what one session adds
+! and another removes stays in it until cleanupBag
+! (importlib ___grailForgetVanishedClasses___:).
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython path modName f r reg dropped load inst names report |
+out := GsFile stdout.
+failures := 0.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+modName := 'grail_clsheld_' , System myUserProfile userId asString.
+path := '/tmp/' , modName , '.py'.
+load := [:source |
+  f := GsFile openWriteOnServer: path.
+  f nextPutAll: source.
+  f close.
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  [importlib loadModuleFromPath: path name: modName. 'ran']
+    on: ImportError do: [:ex | ex return: 'refused']].
+names := [:m | | pairs out2 |
+  "Its globals' names, dunders aside, as a Set: compared as a set, because
+  Unicode comparison mode orders Strings by ICU collation."
+  out2 := Set new.
+  pairs := m ___storedGlobalPairs___.
+  1 to: pairs size by: 2 do: [:i |
+    ((pairs at: i) asString beginsWith: '__') ifFalse: [out2 add: (pairs at: i) asString]].
+  out2].
+"SELF-HEAL: a run that stopped part-way leaves its deployment behind."
+importlib ___forgetCanonicalModule___: modName.
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsheld", None)
+gemdb.commit()
+'.
+"14. Inner's one instance is an attribute of Outer, and both classes vanish.
+While gemdb.root holds Outer itself nothing is dropped and both are put back;
+after that, both go.  (Measured case: importlib._bootstrap_external's _Posix and
+_PosixEnviron.)"
+r := load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+class Inner:
+    pass
+
+
+class Outer:
+    environ = Inner()
+
+
+held = Outer()
+gemdb.root["grail_clsheld"] = Outer
+'.
+check value: 'the new classes Inner and Outer build' value: r = 'ran'.
+System commitTransaction ifFalse: [^ self error: 'held setup: the Outer commit failed'].
+UserGlobals at: #'Grail_clsschema_failures'
+  put: (UserGlobals at: #'Grail_clsschema_failures' otherwise: 1) + failures.
+System commit
+%
+logout
+
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython path modName f r reg dropped load inst names report |
+out := GsFile stdout.
+failures := 0.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+modName := 'grail_clsheld_' , System myUserProfile userId asString.
+path := '/tmp/' , modName , '.py'.
+load := [:source |
+  f := GsFile openWriteOnServer: path.
+  f nextPutAll: source.
+  f close.
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  [importlib loadModuleFromPath: path name: modName. 'ran']
+    on: ImportError do: [:ex | ex return: 'refused']].
+names := [:m | | pairs out2 |
+  "Its globals' names, dunders aside, as a Set: compared as a set, because
+  Unicode comparison mode orders Strings by ICU collation."
+  out2 := Set new.
+  pairs := m ___storedGlobalPairs___.
+  1 to: pairs size by: 2 do: [:i |
+    ((pairs at: i) asString beginsWith: '__') ifFalse: [out2 add: (pairs at: i) asString]].
+  out2].
+inst := importlib ___canonicalModules___ at: modName otherwise: nil.
+report := OrderedCollection new.
+SessionTemps current at: #'GrailInstanceScanReport' put: [:msg | report add: msg].
+[
+#( false true ) do: [:released |
+  released ifTrue: [evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsheld")
+gemdb.commit()
+'].
+  report removeAll: report copy.
+  r := load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+held = None
+'.
+  check value: 'Inner and Outer, vanished, are refused at import' value: r = 'refused'.
+  System abortTransaction.
+  dropped := importlib ___grailDropUninhabitedVanishedClasses___.
+  reg := importlib ___canonicalClassRegistry___.
+  released
+    ifFalse: [
+      check value: 'an install drops neither while the class is stored: got '
+          , dropped printString , ' ' , report asArray printString
+        value: dropped isEmpty.
+      check value: 'and puts both classes and the globals back'
+        value: ((reg at: modName , '.Inner' otherwise: nil) notNil
+          and: [(reg at: modName , '.Outer' otherwise: nil) notNil
+          and: [(names value: inst) includes: 'Outer']]).
+      check value: 'with nothing left to commit' value: System needsCommit not]
+    ifTrue: [
+      check value: 'an install drops an instance''s class with the vanished class that held it: got '
+          , dropped printString , ' ' , report asArray printString
+        value: dropped size = 2.
+      check value: 'and neither class is registered'
+        value: ((reg at: modName , '.Inner' otherwise: nil) isNil
+          and: [(reg at: modName , '.Outer' otherwise: nil) isNil])].
+  System abortTransaction].
+] ensure: [
+  SessionTemps current removeKey: #'GrailInstanceScanReport' ifAbsent: [].
+  System abortTransaction.
+evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsheld", None)
 gemdb.commit()
 '.
   importlib ___forgetCanonicalModule___: modName.
