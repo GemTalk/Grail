@@ -146,6 +146,25 @@ complex class >> ___malformed___ [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+complex class >> ___new__: positional kw: kwargs [
+	"``complex.__new__(cls, *args, **kwargs)'' -- the target class first, then
+	complex()'s own arguments, as Integer class >> ___new__:kw:.  Two
+	positionals or keywords land here, from the name itself and from
+	``super().__new__(cls, *args, **kwargs)''; they reached object's, which
+	refused the arguments."
+
+	| cls |
+	positional @env0:isEmpty ifTrue: [
+		TypeError ___signal___: 'complex.__new__(): not enough arguments'].
+	cls := positional @env0:at: 1.
+	((cls @env0:isKindOf: Behavior) and: [cls == complex or: [cls @env0:inheritsFrom: complex]]) ifFalse: [
+		"Refuses it, in CPython's words."
+		^ complex ___staticNewOf___: cls].
+	^ cls _new: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs
+
+]
+
 { #category : 'Grail-Type Conversion' }
 complex class >> ___parseString___: aString [
 	"complex(str) -- CPython's grammar:
@@ -433,8 +452,8 @@ complex class >> _new: positional kw: kwargs [
 	| n hasKw r i |
 	n := positional @env0:size.
 	(n @env0:> 2) ifTrue: [
-		TypeError ___signal___: ('complex expected at most 2 arguments, got '
-			@env0:, n @env0:printString)].
+		TypeError ___signal___: ('complex() takes at most 2 arguments ('
+			@env0:, n @env0:printString @env0:, ' given)')].
 	hasKw := kwargs @env0:notNil and: [kwargs @env0:notEmpty].
 	hasKw ifTrue: [
 		kwargs @env0:keysDo: [:k |

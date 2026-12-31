@@ -7299,12 +7299,17 @@ importlib class >> ___hasBuiltinStorage___: b [
 	    its instances were no BytesIO: BytesIO's read sent ___startOver to
 	    an object without it, and ``CMockUnseekableIO(b'x')'' refused its
 	    argument (test_io's CMockFileIO, CMockUnseekableIO and
-	    CMockCharPseudoDevFileIO)."
+	    CMockCharPseudoDevFileIO).
+
+	  * complex -- its real and imaginary parts, written by its own __new__.
+	    It sits directly under Object as well, so ``class C(Mixin, complex)''
+	    was rooted at the mixin and was no complex: C(1j) was refused with
+	    ``C() takes no arguments'' (#3671)."
 
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	(b inheritsFrom: Collection) ifTrue: [^ true].
 	(b inheritsFrom: Number) ifTrue: [^ true].
-	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO') anySatisfy: [:rootName | | root |
+	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO' #'complex') anySatisfy: [:rootName | | root |
 		root := Python at: rootName otherwise: nil.
 		root ~~ nil and: [(b == root) or: [b inheritsFrom: root]]]
 
@@ -11136,6 +11141,20 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 			savedScope isNil
 				ifTrue: [temps removeKey: #'___grailIRRebuildModuleScope___' ifAbsent: []]
 				ifFalse: [temps at: #'___grailIRRebuildModuleScope___' put: savedScope]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isBuiltinRooted___: b [
+	"Is b a built-in class, or a Python class that descends from one other than
+	object?  In CPython such a class has a C type's instance layout, so it is
+	the solid base beside any class that descends from object alone."
+
+	| w |
+	(b isKindOf: Behavior) ifFalse: [^ false].
+	w := b.
+	[w ~~ nil and: [w @env1:___grailIsPythonClass___]] whileTrue: [w := w superclass].
+	^ w ~~ nil and: [w ~~ Object and: [w ~~ PythonInstance]]
 
 ]
 
@@ -16786,7 +16805,7 @@ importlib class >> ___selectStorageBase___: rawBases [
 	An EMPTY resolution means every base removed itself; that is
 	``class C:'' , which is rooted at PythonInstance."
 
-	| bases layoutBase foreign |
+	| bases layoutBase foreign candidates |
 	bases := self ___resolveMroEntries___: rawBases.
 	"``object'' NAMED AS A BASE is the same root as no base at all.  A class
 	statement maps ``class R(object):'' to PythonInstance, but
@@ -16847,6 +16866,15 @@ importlib class >> ___selectStorageBase___: rawBases [
 	___exceptionLayoutBase___:."
 	layoutBase := self ___exceptionLayoutBase___: bases.
 	layoutBase == nil ifFalse: [^ layoutBase].
+	"ANY OTHER BUILT-IN base is solid too, however few classes it is deep: a
+	partial, a property, a zip, a weakref.ref, a type.  ``class P(Mixin,
+	property)'' tied on depth, was rooted at the mixin, and refused its
+	arguments (``P() takes no arguments''), as did ``class Meta(Mixin, type)''.
+	Not in an enum, for the reason above."
+	candidates := bases.
+	(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [
+		candidates := bases select: [:b | self ___isBuiltinRooted___: b].
+		candidates isEmpty ifTrue: [candidates := bases]].
 	"No built-in storage base.  Prefer the base with the DEEPEST
 	superclass chain: the ``class DateField(DateTimeCheckMixin, Field)''
 	idiom (and Django's exception / descriptor hierarchies) puts a
@@ -16861,9 +16889,9 @@ importlib class >> ___selectStorageBase___: rawBases [
 	runs first: a base that really does carry storage must never be
 	decided by chain length.  See ___hasBuiltinStorage___:."
 	^ [ | best bestDepth |
-	best := bases first.
+	best := candidates first.
 	bestDepth := -1.
-	bases do: [:b |
+	candidates do: [:b |
 		| d w |
 		(b isKindOf: Behavior) ifTrue: [
 			d := 0.
