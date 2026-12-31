@@ -1126,7 +1126,7 @@ test.test_pyclbr
 # docs/Grail_CPython_Scope.md were trialed; the results are on #1382.  19 run
 # today (no IMPORTERROR, CRASH or TIMEOUT); these are its six P3 modules.
 # Each is CPython 3.14.8's, vendored verbatim, as is test/_test_atexit.py,
-# the script test_atexit names (its test skips: it needs a subprocess).
+# the script test_atexit runs in a child ./grail.
 # test_csv and test_atexit were 3.14.4's until 2026-12-19 (#2760).
 # Measured on Darwin arm64:
 #
@@ -1146,8 +1146,9 @@ test.test_pyclbr
 #   univnewlines     34t           OK since #2902's fix; it was 12F 4E: a
 #                                  text file had no .newlines (4) and no
 #                                  newline translation (12)
-#   atexit            8t, 8 skip   4 CPython-only, 3 need a subprocess, 1
-#                                  requires_resource('cpu'); CPython runs 7
+#   atexit            8t           OK, 5 skip: 4 CPython-only, 1
+#                                  requires_resource('cpu').  The other 3
+#                                  start ./grail
 test.test_strftime
 test.test_strptime
 test.test_csv

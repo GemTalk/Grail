@@ -811,6 +811,76 @@ for name in sys.argv[1:]:
 PY
 if ! run "drop the namespaces" 0 -- "$TMP/drop.py" "$NSF" "$NSG"; then :; fi
 
+# --- atexit callbacks run when the program ends ------------------------------
+
+# Each expectation is python3 3.14.8's.
+# atexit_case NAME EXIT STDOUT STDERR-GREP-PATTERN -- <grail args...>
+# An empty pattern means that nothing is written to stderr.
+atexit_case() {
+    local name="$1" want="$2" out="$3" pattern="$4"; shift 5
+    if run "atexit: $name" "$want" -- "$@"; then
+        if [ "$(cat "$OUT_FILE")" != "$out" ]; then
+            bad "atexit: $name" "want: [$out]" "got:  [$(cat "$OUT_FILE")]" \
+                "stderr: [$(cat "$ERR_FILE")]"
+        elif [ -z "$pattern" ] && [ -s "$ERR_FILE" ]; then
+            bad "atexit: $name writes nothing to stderr" "stderr: [$(cat "$ERR_FILE")]"
+        elif [ -n "$pattern" ] && ! grep -q "$pattern" "$ERR_FILE"; then
+            bad "atexit: $name" "want on stderr: $pattern" "stderr: [$(cat "$ERR_FILE")]"
+        else
+            ok
+        fi
+    fi
+}
+ATEXIT='import atexit, os, sys
+atexit.register(print, "one")
+atexit.register(print, "two")'
+printf '%s\nprint("end")\n' "$ATEXIT" > "$TMP/atexit_mod.py"
+atexit_case "a script" 0 $'end\ntwo\none' '' -- "$TMP/atexit_mod.py"
+atexit_case "-c" 0 $'end\ntwo\none' '' -- -c "$ATEXIT
+print('end')"
+atexit_case "sys.exit(3)" 3 $'two\none' '' -- -c "$ATEXIT
+sys.exit(3)"
+atexit_case "os._exit(3)" 3 '' '' -- -c "$ATEXIT
+sys.stdout.flush()
+os._exit(3)"
+# After the program's own traceback, and the status stays 1.
+atexit_case "an uncaught exception" 1 $'two\none' '^ValueError: boom$' -- -c "$ATEXIT
+raise ValueError('boom')"
+atexit_case "after the exception's report" 1 '' '^last$' -- -c "import atexit, sys
+atexit.register(sys.stderr.write, 'last\\n')
+raise ValueError('boom')"
+[ "$(tail -1 "$ERR_FILE")" = last ] && ok || \
+    bad "atexit: callbacks run after the traceback" "stderr: [$(cat "$ERR_FILE")]"
+# A failing callback, sys.exit() too, is reported; the rest run; the status
+# is the program's.
+atexit_case "a failing callback" 0 $'boom reported\ntwo\none' '' -- -c "$ATEXIT
+def boom(): raise ValueError('boom')
+atexit.register(boom)
+sys.unraisablehook = lambda u: print(u.exc_value, 'reported')"
+atexit_case "a callback that calls sys.exit" 0 $'9 reported\ntwo\none' '' -- -c "$ATEXIT
+atexit.register(sys.exit, 9)
+sys.unraisablehook = lambda u: print(u.exc_value, 'reported')"
+atexit_case "a callback that calls os._exit" 5 'two' '' -- -c "import atexit, os, sys
+atexit.register(print, 'one')
+atexit.register(os._exit, 5)
+atexit.register(sys.stdout.flush)
+atexit.register(print, 'two')"
+# The module need not be there any more.
+atexit_case "without the module" 0 $'two\none' '' -- -c "$ATEXIT
+del sys.modules['atexit'], atexit"
+if ( cd "$TMP" && "$ROOT/grail" -m atexit_mod ) >"$OUT_FILE" 2>"$ERR_FILE" \
+        && [ "$(cat "$OUT_FILE")" = $'end\ntwo\none' ]; then ok; else
+    bad "atexit: -m" "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
+fi
+# At the prompt, when the session ends.
+printf 'import atexit\n_ = atexit.register(print, "\\nbye")\nraise SystemExit(4)\n' \
+    | ./grail >"$OUT_FILE" 2>"$ERR_FILE"
+rc=$?
+if [ "$rc" = 4 ] && [ "$(tail -1 "$OUT_FILE")" = bye ]; then ok; else
+    bad "atexit: the prompt" "exit $rc, want 4" \
+        "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
+fi
+
 # --- a module in the program's own directory that may shadow another (#3582) --
 
 # CPython names the file to rename.

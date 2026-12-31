@@ -1,80 +1,99 @@
-"""Grail's ``atexit``.
+"""allow programmer to define multiple exit functions to be executed
+upon normal program termination.
 
-CPython runs the registered callables when the interpreter shuts down.  A Grail
-gem has no comparable event: a session ends when topaz logs out or the process
-dies, and neither is observable from Python code that could be called back into.
-So Grail keeps the REGISTRY faithfully -- register / unregister / _clear /
-_ncallbacks all behave exactly as CPython's do -- and exposes
-``atexit._run_exitfuncs()`` for a caller who wants to fire it deliberately.
-
-That is enough for the reason most packages import atexit at all.  certifi, tqdm
-and colorama each register a cleanup at import time and never look at it again;
-a registry that accepts the registration is the whole of what they need.  Before
-this module existed, ``import certifi`` failed on the import line.
-
-The one thing NOT faithful is automatic firing at shutdown, and that is a
-deliberate silence rather than a stub: pretending to run the callbacks at a
-moment Grail cannot detect would be worse than not running them.
+Two public functions, register and unregister, are defined.
 """
+
+# CPython's is C (Modules/atexitmodule.c); this follows it.
+#
+# When they run: at the end of what ./grail runs -- a script, -c, -m or the
+# prompt -- after the program's own report of an uncaught exception and before
+# its exit status (scripts/grail.tpz, importlib class >> ___runExitFunctions___).
+# os._exit() skips them, as CPython's does.  A session that is not such a run
+# (a test shard, an embedder's, a GCI client's) has no end that Python code
+# could be called from, so there they run only when _run_exitfuncs() is called.
 
 import sys
 
+from _grail_session import SessionDict
+
 __all__ = ["register", "unregister"]
 
-#: (func, args, kwargs) triples, in registration order.  Module-level state, so
-#: it is per-session like every other Python module instance in Grail.
-_exithandlers = []
+# CPython keeps the callbacks in the interpreter, not in the module, so two
+# instances of the module share them (bpo-42639).  Here they are the session's,
+# which also keeps them out of a commit.
+#
+#   'callbacks'  (func, args, kwargs) triples, the last registered first
+#   'run'        _run_exitfuncs, for the launcher
+_state = SessionDict("atexit")
 
 
-def register(func, *args, **kwargs):
-    """Register ``func(*args, **kwargs)`` to be called by _run_exitfuncs().
+def _callbacks():
+    callbacks = _state.get("callbacks")
+    if callbacks is None:
+        callbacks = _state["callbacks"] = []
+        _state["run"] = _run_exitfuncs
+    return callbacks
 
-    Answers ``func`` unchanged, as CPython does, so ``@atexit.register`` works
-    as a decorator.
-    """
+
+def register(*args, **kwargs):
+    """Register a function to be executed upon normal program termination
+
+    func - function to be called at exit
+    args - optional arguments to pass to func
+    kwargs - optional keyword arguments to pass to func
+
+    func is returned to facilitate usage as a decorator."""
+    if not args:
+        raise TypeError("register() takes at least 1 argument (0 given)")
+    func = args[0]
     if not callable(func):
         raise TypeError("the first argument must be callable")
-    _exithandlers.append((func, args, kwargs))
+    _callbacks().insert(0, (func, args[1:], kwargs))
     return func
 
 
-def unregister(func):
-    """Remove every registration of ``func``.  Not an error if there is none."""
-    kept = [entry for entry in _exithandlers if entry[0] is not func]
-    del _exithandlers[:]
-    _exithandlers.extend(kept)
+def unregister(func, /):
+    """Unregister an exit function which was previously registered using
+atexit.register
+
+    func - function to be unregistered"""
+    # The comparison can run Python code that unregisters callbacks or clears
+    # them, so the entry found may have moved, or gone.
+    callbacks = _callbacks()
+    i = len(callbacks) - 1
+    while i >= 0:
+        entry = callbacks[i]
+        if func is entry[0] or func == entry[0]:
+            j = min(len(callbacks) - 1, i)
+            while j >= 0:
+                if callbacks[j] is entry:
+                    del callbacks[j]
+                    i = j
+                    break
+                j -= 1
+        i = min(i, len(callbacks)) - 1
 
 
 def _clear():
-    """Drop every registered callback."""
-    del _exithandlers[:]
+    """Clear the list of previously registered exit functions."""
+    del _callbacks()[:]
 
 
 def _ncallbacks():
-    """How many callbacks are currently registered."""
-    return len(_exithandlers)
+    """Return the number of registered exit functions."""
+    return len(_callbacks())
 
 
 def _run_exitfuncs():
-    """Run the registered callbacks, most recently registered first.
+    """Run all registered exit functions.
 
-    CPython's shutdown does this; in Grail the caller decides when.  As in
-    CPython, an exception from one callback does not stop the others: it is
-    reported on stderr and the run continues.
-    """
-    exc = None
-    while _exithandlers:
-        func, args, kwargs = _exithandlers.pop()
+If a callback raises an exception, it is logged with sys.unraisablehook."""
+    # Over a copy, then cleared: a callback registered by a callback is not run.
+    for func, args, kwargs in list(_callbacks()):
         try:
             func(*args, **kwargs)
-        except SystemExit:
-            pass
-        except BaseException as e:
-            exc = e
-            try:
-                sys.stderr.write("Error in atexit._run_exitfuncs:\n")
-                sys.stderr.write(repr(e) + "\n")
-            except BaseException:
-                pass
-    if exc is not None:
-        raise exc
+        except BaseException as exc:
+            sys.___writeUnraisable___(
+                exc, f"Exception ignored in atexit callback {func!r}")
+    _clear()

@@ -41,7 +41,7 @@ see the deviation notes in the next section for what "partial" means.
 | Development Tools | typing, unittest, unittest.mock, doctest (stub), pydoc (stub), test.support (trimmed, for the CPython harness) | — |
 | Debugging & Profiling | — | bdb, pdb, timeit, trace, tracemalloc, faulthandler |
 | Packaging & Distribution | — | ensurepip, venv, zipapp (out of scope) |
-| Python Runtime Services | sys, builtins, warnings, dataclasses, contextlib, abc, traceback, \_\_future\_\_, inspect (partial), gc (stub), annotationlib (stub), site (reports Grail's own directories — see docs/Sys_Path_Bootstrap.md), atexit (registry only — a gem has no observable shutdown, so nothing fires it; call `atexit._run_exitfuncs()`) | sys.monitoring, sysconfig, \_\_main\_\_ |
+| Python Runtime Services | sys, builtins, warnings, dataclasses, contextlib, abc, traceback, \_\_future\_\_, inspect (partial), gc (stub), annotationlib (stub), site (reports Grail's own directories — see docs/Sys_Path_Bootstrap.md), atexit (the callbacks run when a `./grail` program ends; in any other session, only `atexit._run_exitfuncs()` runs them) | sys.monitoring, sysconfig, \_\_main\_\_ |
 | Custom Interpreters | — | code, codeop |
 | Importing Modules | importlib (+reload/metadata/util), pkgutil, zipimport | modulefinder, runpy, importlib.resources |
 | Language Services | ast, keyword | symtable, token, tokenize, py_compile, compileall, dis, pickletools |
