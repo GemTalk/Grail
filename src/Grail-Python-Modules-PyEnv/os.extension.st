@@ -192,10 +192,10 @@ os class >> ___fdCallouts [
 	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd,
 	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
 	to tcgetpgrp, v15: stat, statx and utimensat, v16: the ones that take a
-	directory's descriptor), so a session that cached the older table does not answer nil for the new one."
+	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has), so a session that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v17'
+		@env0:at: #'Grail_os_fd_callouts_v18'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -295,14 +295,44 @@ os class >> ___fdCallouts [
 					name: (more @env0:at: i) @env0:asString
 					result: (more @env0:at: i @env0:+ 1)
 					args: (more @env0:at: i @env0:+ 2))].
-			"macOS has these two from version 13."
-			self ___isDarwin ifTrue: [
-				#(#(#mkfifoat #int32 #(#int32 #ptr #uint32))
-				  #(#mknodat #int32 #(#int32 #ptr #uint32 #int32))) @env0:do: [:each |
+			"macOS has these two from version 13, and an older Linux may lack
+			some of the others."
+			(self ___isDarwin
+				ifTrue: [#(#(#mkfifoat #int32 #(#int32 #ptr #uint32))
+					#(#mknodat #int32 #(#int32 #ptr #uint32 #int32)))]
+				ifFalse: [#(#(#copy_file_range #int64 #(#int32 #ptr #int32 #ptr #uint64 #uint32))
+					#(#eventfd #int32 #(#uint32 #int32))
+					#(#eventfd_read #int32 #(#int32 #ptr))
+					#(#eventfd_write #int32 #(#int32 #uint64))
+					#(#fdatasync #int32 #(#int32))
+					#(#fgetxattr #int64 #(#int32 #ptr #ptr #uint64))
+					#(#flistxattr #int64 #(#int32 #ptr #uint64))
+					#(#fremovexattr #int32 #(#int32 #ptr))
+					#(#fsetxattr #int32 #(#int32 #ptr #ptr #uint64 #int32))
+					#(#getrandom #int64 #(#ptr #uint64 #uint32))
+					#(#getresgid #int32 #(#ptr #ptr #ptr))
+					#(#getresuid #int32 #(#ptr #ptr #ptr))
+					#(#getxattr #int64 #(#ptr #ptr #ptr #uint64))
+					#(#lgetxattr #int64 #(#ptr #ptr #ptr #uint64))
+					#(#listxattr #int64 #(#ptr #ptr #uint64))
+					#(#llistxattr #int64 #(#ptr #ptr #uint64))
+					#(#lremovexattr #int32 #(#ptr #ptr))
+					#(#lsetxattr #int32 #(#ptr #ptr #ptr #uint64 #int32))
+					#(#memfd_create #int32 #(#ptr #uint32))
+					#(#pipe2 #int32 #(#ptr #int32))
+					#(#posix_fadvise #int32 #(#int32 #int64 #int64 #int32))
+					#(#posix_fallocate #int32 #(#int32 #int64 #int64))
+					#(#removexattr #int32 #(#ptr #ptr))
+					#(#sched_getaffinity #int32 #(#int32 #uint64 #ptr))
+					#(#sched_getscheduler #int32 #(#int32))
+					#(#sched_rr_get_interval #int32 #(#int32 #ptr))
+					#(#setxattr #int32 #(#ptr #ptr #ptr #uint64 #int32))
+					#(#splice #int64 #(#int32 #ptr #int32 #ptr #uint64 #uint32))
+					#(#syscall #int64 #(#int64 #int32 #uint32)))]) @env0:do: [:each |
 					[d @env0:at: (each @env0:at: 1) put: (CCallout @env0:library: lib
 						name: (each @env0:at: 1) @env0:asString
 						result: (each @env0:at: 2) args: (each @env0:at: 3))]
-							@env0:on: Error do: [:ex | ex @env0:return: nil]]].
+							@env0:on: Error do: [:ex | ex @env0:return: nil]].
 			d @env0:at: #openat put: (CCallout @env0:library: lib name: 'openat'
 				result: #'int32' args: #(#'int32' #'ptr' #'int32') varArgsAfter: 3).
 			d @env0:at: #ioctl put: (CCallout @env0:library: lib name: 'ioctl'
@@ -1069,6 +1099,18 @@ os >> ___configurationName___: aName in: aTableName [
 	number := (self @env0:at: aTableName) get: aName _: nil.
 	number == nil ifTrue: [^ ValueError ___signal___: 'unrecognized configuration name'].
 	^ number
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___copyCount___: anObject [
+	"The count of copy_file_range and splice."
+
+	| count |
+	count := self ___size___: anObject.
+	count @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: 'negative value for ''count'' not allowed'].
+	^ count
 
 ]
 
@@ -2148,6 +2190,18 @@ os >> ___nanosecondsOf___: aNumber [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___newDescriptor___: fd isPipe: isPipe [
+	"Note fd, a descriptor a call has just made, as this session's own, and
+	whether a read or write of it can wait for another thread
+	(___awaitPipe___:for:)."
+
+	self @env0:class ___openFds @env0:add: fd.
+	isPipe ifTrue: [self @env0:class ___pipeFds @env0:add: fd].
+	^ fd
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___noFollowFlag___ [
 	"AT_SYMLINK_NOFOLLOW."
@@ -2198,6 +2252,19 @@ os >> ___offset___: anObject [
 	(offset @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
 		^ OverflowError ___signal___: 'Python int too large to convert to C long'].
 	^ offset
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___offsetPointer___: anObject [
+	"A pointer to anObject, an offset, or a null one for None: a call that
+	copies between descriptors then uses the descriptor's own position."
+
+	| pointer |
+	anObject == None ifTrue: [^ nil].
+	pointer := CByteArray @env0:gcMalloc: 8.
+	pointer @env0:int64At: 0 put: (self ___offset___: anObject).
+	^ pointer
 
 ]
 
@@ -2886,6 +2953,18 @@ os >> ___signalFileNotRemoved: path [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___size___: anObject [
+	"anObject as a C ssize_t."
+
+	| integer |
+	integer := anObject ___asIndex___.
+	(integer @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C ssize_t'].
+	^ integer
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___statOfDescriptor___: n ifFail: aBlock [
 	"The os.stat_result of the open file n, or aBlock's answer for the errno."
@@ -3113,6 +3192,18 @@ os >> ___stoppedStatusOf___: pid options: options [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___threeIds___: aName [
+	"The real, effective and saved user or group ids."
+
+	| ids |
+	ids := (Array @env0:with: (CByteArray @env0:gcMalloc: 4)
+		with: (CByteArray @env0:gcMalloc: 4) with: (CByteArray @env0:gcMalloc: 4)).
+	self ___libc: aName with: ids.
+	^ tuple @env0:withAll: (ids @env0:collect: [:each | each @env0:uint32At: 0])
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___unlink___: positional kw: kwargs for: aFunctionName [
 	"os.unlink, os.remove or os.rmdir, whose dir_fd goes to unlinkat."
@@ -3135,6 +3226,20 @@ os >> ___unlink___: positional kw: kwargs for: aFunctionName [
 				ifFalse: [0] }
 		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 	^ None
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___unsigned___: anObject bits: bits [
+	"anObject as a C unsigned int or unsigned long long."
+
+	| integer |
+	integer := anObject ___asIndex___.
+	integer @env0:< 0 ifTrue: [^ ValueError ___signal___: 'Cannot convert negative int'].
+	integer @env0:< (1 @env0:bitShift: bits) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large for C unsigned '
+			@env0:, (bits @env0:= 32 ifTrue: ['int'] ifFalse: ['long long'])].
+	^ integer
 
 ]
 
@@ -3233,8 +3338,9 @@ os >> ___waitsOnPipe___: n for: events [
 	(self @env0:class ___pipeFds @env0:includes: n) ifFalse: [^ false].
 	flags := self ___descriptorFlags___: n.
 	(flags @env0:bitAnd: self ___nonblockFlag___) @env0:= 0 ifFalse: [^ false].
-	"O_ACCMODE is 3, O_RDONLY 0 and O_WRONLY 1."
-	^ (flags @env0:bitAnd: 3) @env0:= (events @env0:= 1 ifTrue: [0] ifFalse: [1])
+	"O_ACCMODE is 3, O_RDONLY 0, O_WRONLY 1, and O_RDWR, an eventfd's, 2."
+	^ (flags @env0:bitAnd: 3) @env0:= 2
+		or: [(flags @env0:bitAnd: 3) @env0:= (events @env0:= 1 ifTrue: [0] ifFalse: [1])]
 
 ]
 
@@ -3459,6 +3565,54 @@ os >> ___writePipe___: n contents: aByteArray [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___xattr___: aName path: aPath follow: follow with: anArray ifFail: aBlock [
+	"Call the extended attribute function aName on aPath: its own form for a
+	path, the l form when a symbolic link is not followed, the f form for a
+	descriptor.  A failure is raised naming the path, unless aBlock takes its
+	errno."
+
+	| path function |
+	(self ___isDescriptorArgument___: aPath) ifTrue: [
+		follow ifFalse: [
+			^ ValueError ___signal___: aName @env0:asString
+				@env0:, ': cannot use fd and follow_symlinks together'].
+		^ self ___libc: ('f' @env0:, aName @env0:asString) @env0:asSymbol
+			with: { self ___pathDescriptor___: aPath } @env0:, anArray
+			ifFail: [:errno | (aBlock @env0:value: errno)
+				ifFalse: [^ self ___signalErrno: errno filename: aPath]. -1]].
+	path := self ___fsPathChecked___: aPath for: aName @env0:asString arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	function := follow ifTrue: [aName] ifFalse: [('l' @env0:, aName @env0:asString) @env0:asSymbol].
+	^ self ___libc: function with: { self ___cPathFor: path } @env0:, anArray
+		ifFail: [:errno | (aBlock @env0:value: errno)
+			ifFalse: [^ self ___signalErrno: errno filename: path]. -1]
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___xattrBytes___: aName path: aPath follow: follow with: anArray sizes: sizes [
+	"What getxattr or listxattr writes, into a buffer of each of sizes in turn
+	while the one before is too small (ERANGE, 34)."
+
+	sizes @env0:do: [:size | | buffer got |
+		buffer := CByteArray @env0:gcMalloc: size.
+		got := self ___xattr___: aName path: aPath follow: follow
+			with: anArray @env0:, { buffer. size }
+			ifFail: [:errno | errno @env0:= 34 and: [size @env0:~= sizes @env0:last]].
+		got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
+		got @env0:> 0 ifTrue: [^ buffer @env0:byteArrayFrom: 0 numBytes: got]]
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___xattrName___: anObject for: aFunctionName [
+	"The name of an extended attribute, as C takes it."
+
+	^ self ___cPathFor: (self ___fsPathChecked___: anObject for: aFunctionName arg: 'attribute')
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___zeroPad___: anInteger width: aWidth [
 	"anInteger as a decimal string, left-padded with zeroes to aWidth.  Only
@@ -3643,6 +3797,28 @@ os >> _chown: positional kw: kwargs [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> _copy_file_range: positional kw: kwargs [
+	"os.copy_file_range(src, dst, count, offset_src=None, offset_dst=None) --
+	copy count bytes at most between two files inside the kernel, and answer
+	how many it copied."
+
+	| args source target count |
+	args := self ___arguments___: #('src' 'dst' 'count' 'offset_src' 'offset_dst') defaults: { #(). #(). #(). { None }. { None } }
+		positional: positional kw: kwargs for: 'copy_file_range'.
+	source := self ___asCInt: (args @env0:at: 1).
+	target := self ___asCInt: (args @env0:at: 2).
+	count := self ___copyCount___: (args @env0:at: 3).
+	^ self ___libc: #copy_file_range with: {
+		self ___fd: source.
+		self ___offsetPointer___: (args @env0:at: 4).
+		self ___fd: target.
+		self ___offsetPointer___: (args @env0:at: 5).
+		count.
+		0 }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> _device_encoding: positional kw: kwargs [
 	"os.device_encoding(fd) -- the locale's encoding when fd is a terminal,
 	else None.  Grail's is UTF-8."
@@ -3678,6 +3854,52 @@ os >> _dup2: positional kw: kwargs [
 				^ TypeError ___signal___: ('dup2() got an unexpected keyword argument '''
 					@env0:, name @env0:asString @env0:, '''')]]].
 	^ self dup2: source _: target _: inheritable
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _eventfd_read: positional kw: kwargs [
+	"os.eventfd_read(fd) -- take the counter's value, waiting while it is 0 as
+	a read of an empty pipe waits."
+
+	| args fd value |
+	args := self ___arguments___: #('fd') defaults: #(#())
+		positional: positional kw: kwargs for: 'eventfd_read'.
+	fd := self ___fd: (args @env0:at: 1).
+	value := CByteArray @env0:gcMalloc: 8.
+	self ___awaitPipe___: fd for: 1.
+	self ___libc: #eventfd_read with: { fd. value }.
+	^ value @env0:uint64At: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _eventfd_write: positional kw: kwargs [
+	"os.eventfd_write(fd, value) -- add value to the counter."
+
+	| args fd value |
+	args := self ___arguments___: #('fd' 'value') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'eventfd_write'.
+	fd := self ___asCInt: (args @env0:at: 1).
+	value := self ___unsigned___: (args @env0:at: 2) bits: 64.
+	fd := self ___fd: fd.
+	self ___awaitPipe___: fd for: 4.
+	self ___libc: #eventfd_write with: { fd. value }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _eventfd: positional kw: kwargs [
+	"os.eventfd(initval, flags=EFD_CLOEXEC) -- a descriptor that holds a
+	counter, for one thread or process to wake another."
+
+	| args value flags |
+	args := self ___arguments___: #('initval' 'flags') defaults: { #(). { 524288 } }
+		positional: positional kw: kwargs for: 'eventfd'.
+	value := self ___unsigned___: (args @env0:at: 1) bits: 32.
+	flags := self ___asCInt: (args @env0:at: 2).
+	^ self ___newDescriptor___: (self ___libc: #eventfd with: { value. flags }) isPipe: true
 
 ]
 
@@ -3755,6 +3977,20 @@ os >> _fcopyfile: inFd _: outFd _: flags [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> _fdatasync: positional kw: kwargs [
+	"os.fdatasync(fd) -- write a file's data to its device, and only as much
+	of its metadata as reading it back needs."
+
+	| args  |
+	args := self ___arguments___: #('fd') defaults: #(#())
+		positional: positional kw: kwargs for: 'fdatasync'.
+	self ___libc: #fdatasync
+		with: { self ___fd: (self ___fileDescriptorOf___: (args @env0:at: 1)) }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> _fdopen: positional kw: kwargs [
 
 	"os.fdopen(fd, mode='r', buffering=-1, encoding=None, *args, **kwargs) --
@@ -3819,6 +4055,38 @@ os >> _getpriority: positional kw: kwargs [
 	^ self ___libcAnswer: #getpriority with: {
 		self ___asCInt: (args @env0:at: 1).
 		(self ___asCInt: (args @env0:at: 2)) @env0:bitAnd: 16rFFFFFFFF }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _getrandom: positional kw: kwargs [
+	"os.getrandom(size, flags=0) -- size random bytes at most from the kernel."
+
+	| args size flags buffer got |
+	args := self ___arguments___: #('size' 'flags') defaults: { #(). { 0 } }
+		positional: positional kw: kwargs for: 'getrandom'.
+	size := self ___size___: (args @env0:at: 1).
+	flags := self ___asCInt: (args @env0:at: 2).
+	size @env0:< 0 ifTrue: [^ self ___signalErrno: 22].
+	buffer := CByteArray @env0:gcMalloc: (size @env0:max: 1).
+	got := self ___libc: #getrandom with: { buffer. size. flags @env0:bitAnd: 16rFFFFFFFF }.
+	got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
+	^ buffer @env0:byteArrayFrom: 0 numBytes: got
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _getxattr: positional kw: kwargs [
+	"os.getxattr(path, attribute, *, follow_symlinks=True) -- the value of an
+	extended attribute.  path may be a descriptor."
+
+	| args  |
+	args := self ___arguments___: #('path' 'attribute' 'follow_symlinks') defaults: { #(). #(). { true. true } }
+		positional: positional kw: kwargs for: 'getxattr'.
+	^ self ___xattrBytes___: #getxattr path: (args @env0:at: 1)
+		follow: (args @env0:at: 3) ___isTruthy___
+		with: { self ___xattrName___: (args @env0:at: 2) for: 'getxattr' }
+		sizes: #(128 65536)
 
 ]
 
@@ -3982,6 +4250,29 @@ os >> _listdir: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> _listxattr: positional kw: kwargs [
+	"os.listxattr(path=None, *, follow_symlinks=True) -- the names of the
+	extended attributes of path, which may be a descriptor; None is the current
+	directory."
+
+	| args path names start |
+	args := self ___arguments___: #('path' 'follow_symlinks') defaults: { { None }. { true. true } }
+		positional: positional kw: kwargs for: 'listxattr'.
+	path := args @env0:at: 1.
+	path == None ifTrue: [path := '.'].
+	names := self ___xattrBytes___: #listxattr path: path
+		follow: (args @env0:at: 2) ___isTruthy___ with: #() sizes: #(256 65536).
+	args := list ___new___.
+	start := 1.
+	1 @env0:to: names @env0:size do: [:i |
+		(names @env0:at: i) @env0:= 0 ifTrue: [
+			args append: (self fsdecode: (names @env0:copyFrom: start to: i @env0:- 1)).
+			start := i @env0:+ 1]].
+	^ args
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> _lstat: positional kw: kwargs [
 	"os.lstat(path, *, dir_fd=None)."
@@ -4013,6 +4304,23 @@ os >> _makedirs: positional kw: kwargs [
 
 	^ self makedirs:
 		(self ___requiredArgument: 'name' at: 1 in: positional kw: kwargs for: 'makedirs')
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _memfd_create: positional kw: kwargs [
+	"os.memfd_create(name, flags=MFD_CLOEXEC) -- a file that lives in memory."
+
+	| args name flags |
+	args := self ___arguments___: #('name' 'flags') defaults: { #(). { 1 } }
+		positional: positional kw: kwargs for: 'memfd_create'.
+	name := self fsencode: (args @env0:at: 1).
+	(name @env0:includes: 0) ifTrue: [^ ValueError ___signal___: 'embedded null byte'].
+	flags := self ___unsigned___: (args @env0:at: 2) bits: 32.
+	^ self
+		___newDescriptor___: (self ___libc: #memfd_create
+			with: { CByteArray @env0:withAll: name nullTerminate: true. flags })
+		isPipe: false
 
 ]
 
@@ -4119,6 +4427,23 @@ os >> _pathconf: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> _pidfd_open: positional kw: kwargs [
+	"os.pidfd_open(pid, flags=0) -- a descriptor that stands for a process.
+	The C library has had a function for it only since 2.36, so this is the
+	system call itself, 434 on every architecture."
+
+	| args pid flags |
+	args := self ___arguments___: #('pid' 'flags') defaults: { #(). { 0 } }
+		positional: positional kw: kwargs for: 'pidfd_open'.
+	pid := self ___asCInt: (args @env0:at: 1).
+	flags := self ___unsigned___: (args @env0:at: 2) bits: 32.
+	^ self
+		___newDescriptor___: (self ___libc: #syscall with: { 434. pid. flags })
+		isPipe: false
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> _readlink: positional kw: kwargs [
 	"os.readlink(path, *, dir_fd=None)."
@@ -4135,6 +4460,21 @@ os >> _remove: positional kw: kwargs [
 	"os.remove(path, *, dir_fd=None)."
 
 	^ self ___unlink___: positional kw: kwargs for: #remove
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _removexattr: positional kw: kwargs [
+	"os.removexattr(path, attribute, *, follow_symlinks=True)."
+
+	| args  |
+	args := self ___arguments___: #('path' 'attribute' 'follow_symlinks') defaults: { #(). #(). { true. true } }
+		positional: positional kw: kwargs for: 'removexattr'.
+	self ___xattr___: #removexattr path: (args @env0:at: 1)
+		follow: (args @env0:at: 3) ___isTruthy___
+		with: { self ___xattrName___: (args @env0:at: 2) for: 'removexattr' }
+		ifFail: [:errno | false].
+	^ None
 
 ]
 
@@ -4237,6 +4577,51 @@ os >> _sched_get_priority_min: positional kw: kwargs [
 	args := self ___arguments___: #('policy') defaults: #(#())
 		positional: positional kw: kwargs for: 'sched_get_priority_min'.
 	^ self ___libcAnswer: #sched_get_priority_min with: { self ___asCInt: (args @env0:at: 1) }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _setxattr: positional kw: kwargs [
+	"os.setxattr(path, attribute, value, flags=0, *, follow_symlinks=True)."
+
+	| args name value |
+	args := self ___arguments___: #('path' 'attribute' 'value' 'flags' 'follow_symlinks') defaults: { #(). #(). #(). { 0 }. { true. true } }
+		positional: positional kw: kwargs for: 'setxattr'.
+	name := self ___xattrName___: (args @env0:at: 2) for: 'setxattr'.
+	value := ByteArray ___bytesOfBuffer___: (args @env0:at: 3).
+	self ___xattr___: #setxattr path: (args @env0:at: 1)
+		follow: (args @env0:at: 5) ___isTruthy___
+		with: {
+			name.
+			CByteArray @env0:withAll: value nullTerminate: true.
+			value @env0:size.
+			self ___asCInt: (args @env0:at: 4) }
+		ifFail: [:errno | false].
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _splice: positional kw: kwargs [
+	"os.splice(src, dst, count, offset_src=None, offset_dst=None, flags=0) --
+	move count bytes at most between a pipe and another descriptor."
+
+	| args source target count from to flags |
+	args := self ___arguments___: #('src' 'dst' 'count' 'offset_src' 'offset_dst' 'flags') defaults: { #(). #(). #(). { None }. { None }. { 0 } }
+		positional: positional kw: kwargs for: 'splice'.
+	source := self ___asCInt: (args @env0:at: 1).
+	target := self ___asCInt: (args @env0:at: 2).
+	count := self ___copyCount___: (args @env0:at: 3).
+	flags := self ___unsigned___: (args @env0:at: 6) bits: 32.
+	from := self ___offsetPointer___: (args @env0:at: 4).
+	to := self ___offsetPointer___: (args @env0:at: 5).
+	source := self ___fd: source.
+	target := self ___fd: target.
+	"SPLICE_F_NONBLOCK is 2."
+	(flags @env0:bitAnd: 2) @env0:= 0 ifTrue: [
+		self ___awaitPipe___: source for: 1.
+		self ___awaitPipe___: target for: 4].
+	^ self ___libc: #splice with: { source. from. target. to. count. flags }
 
 ]
 
@@ -5044,6 +5429,22 @@ os >> getppid [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> getresgid [
+	"os.getresgid() -- the real, effective and saved group ids."
+
+	^ self ___threeIds___: #getresgid
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getresuid [
+	"os.getresuid() -- the real, effective and saved user ids."
+
+	^ self ___threeIds___: #getresuid
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> getsid: pid [
 	"os.getsid(pid) -- pid's session; 0 is this process."
@@ -5140,6 +5541,12 @@ os >> initialize [
 	(self @env0:at: #supports_effective_ids) add: (self ___pyAttrLoad___: #access).
 	self @env0:class ___isDarwin ifFalse: [
 		#(#'_fcopyfile' #chflags #lchflags #lchmod) @env0:do: [:each | self ___markGlobalDeleted___: each]].
+	self @env0:class ___isDarwin ifTrue: [
+		#(#'copy_file_range' #eventfd #'eventfd_read' #'eventfd_write' #fdatasync #getrandom #getresgid
+			#getresuid #getxattr #listxattr #'memfd_create' #'pidfd_open' #pipe2 #'posix_fadvise'
+			#'posix_fallocate' #removexattr #'sched_getaffinity' #'sched_getscheduler'
+			#'sched_rr_get_interval' #setxattr #splice)
+				@env0:do: [:each | self ___markGlobalDeleted___: each]].
 	"``os._walk_symlinks_as_files'' is a bare sentinel OBJECT in CPython, and
 	is compared by identity.  Path.walk() passes it as os.walk's followlinks
 	for its own follow_symlinks=False, and it asks for a third behaviour that
@@ -5561,6 +5968,51 @@ os >> pipe [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> pipe2: flags [
+	"os.pipe2(flags) -- (read end, write end) of a new pipe, with flags set on
+	both.  Unlike os.pipe's they are inheritable unless flags has O_CLOEXEC."
+
+	| buffer number |
+	number := self ___asCInt: flags.
+	buffer := CByteArray @env0:gcMalloc: 8.
+	self ___libc: #pipe2 with: { buffer. number }.
+	^ tuple @env0:withAll: (#(0 4) @env0:collect: [:offset |
+		self ___newDescriptor___: (buffer @env0:int32At: offset) isPipe: true])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> posix_fadvise: fd _: offset _: length _: advice [
+	"os.posix_fadvise(fd, offset, length, advice) -- how a part of a file will
+	be read.  It answers the errno rather than setting it."
+
+	| n start size errno |
+	n := self ___asCInt: fd.
+	start := self ___offset___: offset.
+	size := self ___offset___: length.
+	errno := self ___asCInt: advice.
+	errno := self ___libc: #posix_fadvise with: { self ___fd: n. start. size. errno }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> posix_fallocate: fd _: offset _: length [
+	"os.posix_fallocate(fd, offset, length) -- make sure the disk has room for a
+	part of a file.  It answers the errno rather than setting it."
+
+	| n start size errno |
+	n := self ___asCInt: fd.
+	start := self ___offset___: offset.
+	size := self ___offset___: length.
+	errno := self ___libc: #posix_fallocate with: { self ___fd: n. start. size }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ None
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> pread: fd _: length _: offset [
 	"os.pread(fd, length, offset) -- at most length bytes from offset on,
@@ -5825,6 +6277,47 @@ os >> scandir: aPath [
 	"os.scandir(path) -- 1-arg fast path."
 
 	^ self _scandir: { aPath } kw: nil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_getaffinity: pid [
+	"os.sched_getaffinity(pid) -- the set of processors pid may run on; 0 is
+	this process.  The mask has a bit for each of 32,768."
+
+	| mask cpus |
+	mask := CByteArray @env0:gcMalloc: 4096.
+	mask @env0:memset: 0 from: 0 to: 4095.
+	self ___libc: #sched_getaffinity with: { self ___asCInt: pid. 4096. mask }.
+	cpus := set ___new___.
+	0 @env0:to: 4095 do: [:i | | byte |
+		byte := mask @env0:uint8At: i.
+		byte @env0:= 0 ifFalse: [
+			0 @env0:to: 7 do: [:bit |
+				(byte @env0:bitAnd: (1 @env0:bitShift: bit)) @env0:= 0
+					ifFalse: [cpus add: (i @env0:* 8) @env0:+ bit]]]].
+	^ cpus
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_getscheduler: pid [
+	"os.sched_getscheduler(pid) -- the scheduling policy of pid; 0 is this
+	process."
+
+	^ self ___libc: #sched_getscheduler with: { self ___asCInt: pid }
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_rr_get_interval: pid [
+	"os.sched_rr_get_interval(pid) -- the seconds SCHED_RR lets pid run at a
+	time; 0 is this process."
+
+	| time |
+	time := CByteArray @env0:gcMalloc: 16.
+	self ___libc: #sched_rr_get_interval with: { self ___asCInt: pid. time }.
+	^ (time @env0:int64At: 0) @env0:asFloat @env0:+ ((time @env0:int64At: 8) @env0:/ 1.0e9)
 
 ]
 
