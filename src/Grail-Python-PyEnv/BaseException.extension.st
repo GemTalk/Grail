@@ -626,9 +626,9 @@ BaseException class >> ___signal___: message [
 ]
 
 { #category : 'Grail-Argument Binding' }
-BaseException class >> ___signalArgumentCount___: text of: qname [
-	"Raise a def's own count error, ``Q.f() takes 2 positional arguments but 3
-	were given''.  text is what follows the name the function has now."
+BaseException class >> ___signalArgumentError___: text of: qname [
+	"Raise an argument error of a def, ``Q.f() takes 2 positional arguments but
+	3 were given''.  text is what follows the name the function has now."
 
 	^ self ___signal___: (self ___liveQualifiedName___: qname) @env0:, text
 

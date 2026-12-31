@@ -1105,7 +1105,7 @@ FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf
 	   pos: positional names: #('a' 'b') skip: 0 accepted: #('a' 'b')
 	   posonly: #() name: 'f']'' -- printKeywordChecksOn:...'s send.
 	1. too many positional (absent with *args): ``((positional size) > nPos)
-	   ifTrue: [TypeError ___signalArgumentCount___: ('() takes from 1 to 2
+	   ifTrue: [TypeError ___signalArgumentError___: ('() takes from 1 to 2
 	   positional arguments but ' , positional size printString , (positional
 	   size > 1 ifTrue: [' were given'] ifFalse: [' was given'])) of: 'f']''.
 
@@ -2599,11 +2599,11 @@ FunctionDefAst >> ___emitIRTooManyWithKeywordOnlyOn___: aBuilder pos: posLeaf kw
 	    | ___kg___ | ___kg___ := 0.
 	    (kwargs isNil) ifFalse: [{ 'k'. 'j' } do: [:___n___ | kwargs keysDo: [:___k___ |
 	        (___k___ asString) = ___n___ ifTrue: [___kg___ := ___kg___ + 1]]]].
-	    ___kg___ > 0 ifTrue: [TypeError ___signalArgumentCount___: (prefix , positional size printString
+	    ___kg___ > 0 ifTrue: [TypeError ___signalArgumentError___: (prefix , positional size printString
 	        , ' positional argument' , (positional size > 1 ifTrue: ['s'] ifFalse: [''])
 	        , ' (and ' , ___kg___ printString , ' keyword-only argument'
 	        , (___kg___ > 1 ifTrue: ['s'] ifFalse: ['']) , ') were given') of: 'f'].
-	    TypeError ___signalArgumentCount___: (prefix , positional size printString
+	    TypeError ___signalArgumentError___: (prefix , positional size printString
 	        , (positional size > 1 ifTrue: [' were given'] ifFalse: [' was given'])) of: 'f'
 
 	Emitted inside the caller's ``ifTrue:'' block; ``___kg___'' is the text's
@@ -5203,9 +5203,9 @@ FunctionDefAst >> ___irSelfReboundName___ [
 
 { #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___irSignalArgumentCount___: messageNode on: aBuilder [
-	"``TypeError ___signalArgumentCount___: (message) of: 'f'''."
+	"``TypeError ___signalArgumentError___: (message) of: 'f'''."
 
-	^ aBuilder send: #'___signalArgumentCount___:of:'
+	^ aBuilder send: #'___signalArgumentError___:of:'
 		to: (aBuilder globalNamed: #TypeError)
 		with: { messageNode. aBuilder obj: (self ___qualifiedNameFor___: name) asString }
 
@@ -9986,7 +9986,7 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 				aStream
 					nextPutAll: '(('; nextPutAll: posName;
 					nextPutAll: ' @env0:size) @env0:> '; print: nPos;
-					nextPutAll: ') ifTrue: [TypeError ___signalArgumentCount___: (''';
+					nextPutAll: ') ifTrue: [TypeError ___signalArgumentError___: (''';
 					nextPutAll: prefix;
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, ('; nextPutAll: given;
@@ -10011,13 +10011,13 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 				aStream
 					nextPutAll: '} @env0:do: [:___n___ | '; nextPutAll: kwName;
 					nextPutAll: ' @env0:keysDo: [:___k___ | (___k___ @env0:asString) @env0:= ___n___ ifTrue: [___kg___ := ___kg___ @env0:+ 1]]]].'; lf;
-					nextPutAll: '  ___kg___ @env0:> 0 ifTrue: [TypeError ___signalArgumentCount___: (''';
+					nextPutAll: '  ___kg___ @env0:> 0 ifTrue: [TypeError ___signalArgumentError___: (''';
 					nextPutAll: prefix;
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, '' positional argument'' @env0:, (';
 					nextPutAll: given;
 					nextPutAll: ' @env0:> 1 ifTrue: [''s''] ifFalse: ['''']) @env0:, '' (and '' @env0:, ___kg___ @env0:printString @env0:, '' keyword-only argument'' @env0:, (___kg___ @env0:> 1 ifTrue: [''s''] ifFalse: ['''']) @env0:, '') were given'') of: '''; nextPutAll: qname; nextPutAll: '''].'; lf;
-					nextPutAll: '  TypeError ___signalArgumentCount___: (''';
+					nextPutAll: '  TypeError ___signalArgumentError___: (''';
 					nextPutAll: prefix;
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, ('; nextPutAll: given;
