@@ -6305,12 +6305,16 @@ CallAst >> ___superNameIsShadowed___ [
 	    freevars with module shadow: ('__class__',)
 	    freevars with local shadow:  ('__class__', 'super')
 
-	so the unconditional classNeedsClassCell: below stays unconditional."
+	so the unconditional classNeedsClassCell: below stays unconditional.
+
+	exec()'s source with a ``__builtins__'' of its own takes ``super'' from
+	there, as it takes ``len'' (#3677)."
 
 	^ (function isKindOf: NameAst)
 		and: [function id = #'super'
 			and: [(function ___declaredInEnclosingFunction___: #'super')
-				or: [function isModuleVariableName: #'super']]]
+				or: [(function isModuleVariableName: #'super')
+				or: [self ___builtinsAreOverridden___]]]]
 
 ]
 

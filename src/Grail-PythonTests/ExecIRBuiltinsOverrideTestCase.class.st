@@ -7,8 +7,6 @@ every builtin fast path off, as its text does, so ``len'', ``print'',
 The test loads tests/python/exec_ir_builtins_override.py and compares every
 check with CPython's answer; on the IR arm it also checks, from importlib
 ___irStats___, that those doits ran through IR rather than the text.
-testThePinnedDifferencesStillHold checks what Grail still answers
-differently on both arms: ``super'' ignores the override (SUPER_ISSUE).
 "
 Class {
 	#name : 'ExecIRBuiltinsOverrideTestCase',
@@ -19,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ExecIRBuiltinsOverrideTestCase >> fixtureCheckCount [
 
-	^ 21
+	^ 27
 
 ]
 
@@ -57,20 +55,3 @@ ExecIRBuiltinsOverrideTestCase >> testTheOverriddenDoitsRunThroughIR [
 
 ]
 
-{ #category : 'Grail-Tests' }
-ExecIRBuiltinsOverrideTestCase >> testThePinnedDifferencesStillHold [
-	"``super'' still reads the real one under an override, on both arms, as
-	KNOWN_DIVERGENCES says (SUPER_ISSUE).  A row that changes has been fixed,
-	and belongs in EXPECTED."
-
-	| mod stale |
-	self ___forget___.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/' , self fixturePath
-		name: self fixtureModuleName.
-	stale := (mod @env1:___pyAttrLoad___: #'stale_pins') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: stale size = 0
-		description: ((1 to: stale size) collect: [:i | (stale at: i) asString]) printString
-
-]
