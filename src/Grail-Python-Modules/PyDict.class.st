@@ -152,6 +152,16 @@ PyDict >> ___pythonHashOf___: aKey [
 ]
 
 { #category : 'Grail-Mutation' }
+PyDict >> ___readsItsOwnTable___ [
+	"Whether this dict's own table and order list are all there is to it.  A
+	view of something else (PyExecGlobals, PyFrameLocals) answers false, and is
+	read and changed through at:, includesKey: and removeKey: only."
+
+	^ true
+
+]
+
+{ #category : 'Grail-Mutation' }
 PyDict >> ___removeKeyFromOrder___: aKey [
 	"Drop from the order list the key the TABLE matches, not the one the caller
 	spelled.
@@ -201,9 +211,45 @@ PyDict >> ___removeKeyFromOrder___: aKey [
 
 ]
 
+{ #category : 'Grail-Mutation' }
+PyDict >> ___removeStored___: aStoredKey [
+	"Remove the entry whose key is the very object aStoredKey, which
+	___storedKey___: answered, and answer its value.  The table finds it by
+	identity, so no key's __eq__ runs: a deletion compares its key once, in
+	___storedKey___:, as CPython's does.  The order list normally holds the
+	same object.  Where it holds an equal one instead,
+	___removeKeyFromOrder___: finds it by comparing."
+
+	| o index value |
+	o := self ___order___.
+	index := o indexOfIdentical: aStoredKey.
+	index = 0
+		ifTrue: [self ___removeKeyFromOrder___: aStoredKey]
+		ifFalse: [o at: index put: nil].
+	value := super removeKey: aStoredKey otherwise: nil.
+	self ___bumpVersion___.
+	^ value
+
+]
+
 { #category : 'Grail-Order' }
 PyDict >> ___setOrder___: anOrderedCollection [
 	order := anOrderedCollection
+
+]
+
+{ #category : 'Grail-Mutation' }
+PyDict >> ___storedKey___: aKey [
+	"The key the table holds that aKey equals, or nil.  The kernel's own lookup
+	(KeyValueDictionary >> at:otherwise:), answering the key and not its value."
+
+	| slot stored bucket index |
+	slot := self hashFunction: aKey.
+	(stored := self keyAt: slot) == nil ifTrue: [
+		(bucket := self valueAt: slot) == nil ifTrue: [^ nil].
+		(index := bucket searchForKey: aKey) == nil ifTrue: [^ nil].
+		^ bucket keyAt: index].
+	^ (self compareKey: aKey with: stored) ifTrue: [stored] ifFalse: [nil]
 
 ]
 
@@ -449,20 +495,19 @@ PyDict >> removeAllKeys: aCollection [
 
 { #category : 'Grail-Mutation' }
 PyDict >> removeKey: aKey [
-	| r |
-	self ___removeKeyFromOrder___: aKey.
-	r := super removeKey: aKey.
-	self ___bumpVersion___.
-	^ r
+	| stored |
+	stored := self ___storedKey___: aKey.
+	stored == nil ifTrue: [^ super removeKey: aKey].
+	^ self ___removeStored___: stored
 
 ]
 
 { #category : 'Grail-Mutation' }
 PyDict >> removeKey: aKey ifAbsent: aBlock [
-	(self includesKey: aKey) ifTrue: [
-		self ___removeKeyFromOrder___: aKey.
-		self ___bumpVersion___].
-	^ super removeKey: aKey ifAbsent: aBlock
+	| stored |
+	stored := self ___storedKey___: aKey.
+	stored == nil ifTrue: [^ aBlock value].
+	^ self ___removeStored___: stored
 
 ]
 
@@ -480,10 +525,10 @@ PyDict >> removeKey: aKey otherwise: aValue [
 	it exec'd into the caller's globals, this way, and the globals dict became
 	un-iterable from that point on."
 
-	(self includesKey: aKey) ifTrue: [
-		self ___removeKeyFromOrder___: aKey.
-		self ___bumpVersion___].
-	^ super removeKey: aKey otherwise: aValue
+	| stored |
+	stored := self ___storedKey___: aKey.
+	stored == nil ifTrue: [^ aValue].
+	^ self ___removeStored___: stored
 
 ]
 

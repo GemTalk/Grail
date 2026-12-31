@@ -2205,7 +2205,9 @@ BoundMethod >> __eq__: other [
 	agree with ``C.m.__get__(c) == c.m''."
 
 	(other isKindOf: MethodBinding) ifTrue: [^ other __eq__: self].
-	(other isKindOf: BoundMethod) ifFalse: [^ false].
+	"Anything else decides for itself: types.MethodType(f, obj) is a method
+	too, and its __eq__ compares with this one."
+	(other isKindOf: BoundMethod) ifFalse: [^ NotImplemented].
 	^ (receiver == (other @env0:receiver))
 		and: [selector == (other @env0:selector)]
 
@@ -2543,7 +2545,9 @@ BoundMethod >> __name__ [
 
 { #category : 'Grail-Comparison' }
 BoundMethod >> __ne__: other [
-	^ (self __eq__: other) @env0:not
+	| equal |
+	equal := self __eq__: other.
+	^ equal == NotImplemented ifTrue: [equal] ifFalse: [equal @env0:not]
 
 ]
 

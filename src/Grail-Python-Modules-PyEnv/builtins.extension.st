@@ -12179,8 +12179,7 @@ builtins >> iter: anObject [
 	(result ___hasProtocolForCall___: '__next__')
 		ifFalse: [
 			TypeError ___signal___: ('iter() returned non-iterator of type ''' @env0:,
-				(result @env0:class @env0:name @env0:asString) @env0:,
-				'''')
+				result ___pyTypeNameForError___ @env0:, '''')
 		].
 	^ result
 

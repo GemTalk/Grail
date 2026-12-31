@@ -262,16 +262,7 @@ set >> discard: item [
 	| probe |
 	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
 	probe ___requireHashableAsSetElement___.
-	self @env0:do: [:each |
-		"___pyRichEqBool___, not the raw dunder: __eq__ legitimately answers
-		NotImplemented (a str element against a frozenset probe, say), and a
-		Symbol in a Boolean position is an uncatchable ImproperOperation.  The
-		helper does identity-first, then the full rich ==, then coerces."
-		(each ___pyRichEqBool___: probe) ifTrue: [
-			self @env0:remove: each.
-			^ None
-		]
-	].
+	self @env0:___removeEqual___: probe.
 	^ None
 
 ]
@@ -303,23 +294,10 @@ set >> pop [
 	"Remove and return an arbitrary element from the set.
 	Raises KeyError if the set is empty."
 
-	| item |
-	(self @env0:isEmpty) ifTrue: [
-		KeyError ___signal___: 'pop from an empty set'
-	].
-
-	item := nil.
 	self @env0:do: [:each |
-		"@env0: required — isNil is a configurable optimized selector and
-		compiles as a real (unimplemented) env-1 send on a host extent
-		that deoptimized it."
-		item @env0:isNil ifTrue: [
-			item := each
-		]
-	].
-
-	self @env0:remove: item.
-	^ item
+		self @env0:remove: each.
+		^ each].
+	^ KeyError ___signal___: 'pop from an empty set'
 
 ]
 
@@ -332,13 +310,7 @@ set >> remove: item [
 	| probe |
 	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
 	probe ___requireHashableAsSetElement___.
-	self @env0:do: [:each |
-		"See discard: -- the raw dunder can answer NotImplemented."
-		(each ___pyRichEqBool___: probe) ifTrue: [
-			self @env0:remove: each.
-			^ None
-		]
-	].
+	(self @env0:___removeEqual___: probe) ifTrue: [^ None].
 	^ KeyError ___signal___: item
 
 ]
