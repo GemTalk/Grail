@@ -71,6 +71,7 @@ os class >> ___constantsDarwin___: isDarwin [
 		#P_WAIT 0 #RTLD_LAZY 1 #RTLD_NOW 2 #SCHED_RR 2 #ST_NOSUID 2 #ST_RDONLY 1).
 	isDarwin
 		ifTrue: [add @env0:value: #(
+		#'_COPYFILE_ACL' 1 #'_COPYFILE_DATA' 8 #'_COPYFILE_STAT' 2 #'_COPYFILE_XATTR' 4
 		#NGROUPS_MAX 16 #O_ASYNC 64 #O_DSYNC 4194304 #O_EVTONLY 32768 #O_EXEC 1073741824
 		#O_EXLOCK 32 #O_FSYNC 128 #O_NDELAY 4 #O_NOCTTY 131072 #O_NOFOLLOW_ANY 536870912
 		#O_SEARCH 1074790400 #O_SHLOCK 16 #O_SYMLINK 2097152 #O_SYNC 128
@@ -194,7 +195,7 @@ os class >> ___fdCallouts [
 	directory's descriptor), so a session that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v16'
+		@env0:at: #'Grail_os_fd_callouts_v17'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -225,6 +226,7 @@ os class >> ___fdCallouts [
 			more := (self ___isDarwin
 				ifTrue: [#(
 					#chflags #int32 #(#ptr #uint32)
+					#fcopyfile #int32 #(#int32 #int32 #ptr #uint32)
 					#fstatfs #int32 #(#int32 #ptr)
 					#lchflags #int32 #(#ptr #uint32)
 					#lchmod #int32 #(#ptr #uint32)
@@ -3228,10 +3230,13 @@ os >> ___walk___: aTop topdown: topdown onerror: onerror followlinks: followlink
 	"``onerror'' is called with the OSError and may re-raise to abort the
 	walk; CPython's default is to swallow the error and skip the directory,
 	which is why an unreadable directory in a thousand-directory tree does
-	not blow up the walk.  None and an omitted argument mean the same here."
+	not blow up the walk.  None and an omitted argument mean the same here.
+	CPython calls it inside its except clause, so a bare ``raise'' in it raises
+	the error again (shutil.rmtree's does)."
 	reportError := [:ex |
 		((onerror @env0:isNil) @env0:not and: [onerror @env0:~~ None])
-			ifTrue: [onerror @env1:___pyCallValue___: { ex } kw: nil]].
+			ifTrue: [BaseException @env0:___whileHandling___: ex
+				do: [onerror @env1:___pyCallValue___: { ex } kw: nil]]].
 	^ PythonGenerator withBlock: [:gen |
 		| stack |
 		stack := OrderedCollection @env0:new.
@@ -3685,6 +3690,17 @@ os >> _fchown: positional kw: kwargs [
 		self ___ownerId___: (args @env0:at: 2) named: 'uid'.
 		self ___ownerId___: (args @env0:at: 3) named: 'gid' }.
 	self ___libc: #fchown with: { self ___fd: fd } @env0:, ids.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _fcopyfile: inFd _: outFd _: flags [
+	"posix._fcopyfile(in_fd, out_fd, flags) -- macOS's fcopyfile(3), which copies
+	what flags names from one open file to another.  shutil.copyfile uses it."
+
+	self ___libc: #fcopyfile
+		with: { self ___asCInt: inFd. self ___asCInt: outFd. nil. self ___asCInt: flags }.
 	^ None
 
 ]
@@ -5063,7 +5079,7 @@ os >> initialize [
 	self @env0:at: #supports_effective_ids put: (set ___new___).
 	(self @env0:at: #supports_effective_ids) add: (self ___pyAttrLoad___: #access).
 	self @env0:class ___isDarwin ifFalse: [
-		#(#chflags #lchflags #lchmod) @env0:do: [:each | self ___markGlobalDeleted___: each]].
+		#(#'_fcopyfile' #chflags #lchflags #lchmod) @env0:do: [:each | self ___markGlobalDeleted___: each]].
 	"``os._walk_symlinks_as_files'' is a bare sentinel OBJECT in CPython, and
 	is compared by identity.  Path.walk() passes it as os.walk's followlinks
 	for its own follow_symlinks=False, and it asks for a third behaviour that
