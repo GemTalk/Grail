@@ -7397,15 +7397,10 @@ PythonParser >> ___signalStarredExpressionErrorFrom___: start [
 PythonParser >> ___signalStarredTrailerErrorFrom___: start [
 	"Raise the error in the starred item of a subscript or a call whose
 	operand starts at start, as ___signalStarredExpressionErrorFrom___:
-	does.  Not when CPython read the expression the subscript or call is in
-	with the error rules off and kept it: after a string
-	(___stringRuleHides___:), or as the operand of a name (memoizedOperand).
-	``print b [*c = d]'' is the missing parentheses."
+	does.  Not when CPython read the subscript or call with the error rules off
+	(___trailerWasReadWithRulesOff___)."
 
-	| open |
-	open := openExpressions isEmpty ifTrue: [nil] ifFalse: [openExpressions last].
-	(open notNil and: [memoizedOperand = open or: [self ___stringRuleHides___: open]])
-		ifTrue: [^ self].
+	self ___trailerWasReadWithRulesOff___ ifTrue: [^ self].
 	self ___signalStarredExpressionErrorFrom___: start
 
 ]
@@ -8450,6 +8445,20 @@ PythonParser >> ___topLevelFrom: first to: last do: aBlock [
 						ifFalse: [(lambdas > 0 and: [t isOp: ':'])
 							ifTrue: [lambdas := lambdas - 1]
 							ifFalse: [lambdas = 0 ifTrue: [aBlock value: k]]]]]]]
+
+]
+
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___trailerWasReadWithRulesOff___ [
+	"Did CPython read the expression the subscript or call at the cursor is in
+	with the error rules off, and keep it, so that an error of the rules' own
+	in there is never raised?  After a string (___stringRuleHides___:), or as
+	the operand of a name (memoizedOperand): ``print b [*c = d]'' and ``print b
+	[c = d]'' are the missing parentheses."
+
+	| open |
+	open := openExpressions isEmpty ifTrue: [nil] ifFalse: [openExpressions last].
+	^ open notNil and: [memoizedOperand = open or: [self ___stringRuleHides___: open]]
 
 ]
 
@@ -12623,7 +12632,8 @@ PythonParser >> parseSliceOrExpr [
 		] ifFalse: [
 			"Just an expression, not a slice: CPython's named_expression, so an
 			``='' after it may have been meant as ``=='' (#3260)."
-			self ___checkStrayEquals___: lower.
+			self ___trailerWasReadWithRulesOff___ ifFalse: [
+				self ___checkStrayEquals___: lower].
 			^lower
 		].
 	].

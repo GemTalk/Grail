@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 EqualsInASubscriptTestCase >> fixtureCheckCount [
 
-	^ 52
+	^ 55
 
 ]
 
