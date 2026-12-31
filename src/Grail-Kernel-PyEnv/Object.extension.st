@@ -25375,7 +25375,14 @@ Object >> __getattribute__: name [
 	the name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
 	sym := name @env0:asString @env0:asSymbol.
-	method := object @env0:compiledMethodAt: #'___pyAttrLoad___:' environmentId: 1.
+	"An instance of an int or float SUBCLASS wraps its number, whose methods
+	only the wrapper's own lookup finds: ``int.__getattribute__(d,
+	'bit_length')'' raised AttributeError where ``d.bit_length'' did not."
+	method := ((self @env0:isKindOf: AbstractPyInt)
+		ifTrue: [AbstractPyInt]
+		ifFalse: [(self @env0:isKindOf: AbstractPyFloat)
+			ifTrue: [AbstractPyFloat]
+			ifFalse: [object]]) @env0:compiledMethodAt: #'___pyAttrLoad___:' environmentId: 1.
 	self ___pyAttrHasGetattr___ ifFalse: [^ self @env0:with: sym @env0:performMethod: method].
 	marks := SessionTemps @env0:current @env0:at: #'GrailLookupsWithoutGetattr' otherwise: nil.
 	marks == nil ifTrue: [

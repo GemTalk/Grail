@@ -296,12 +296,30 @@ L = builtin_hook(list, ('append', 'pop'))
 D = builtin_hook(dict, ('get', 'setdefault'))
 S = builtin_hook(str, ('split', 'join'))
 I = builtin_hook(int, ('to_bytes',))
-t, li, d, s, i = T((1, 2)), L([1, 2]), D(a=1), S('a b'), I(5)
+F = builtin_hook(float, ('__round__', 'hex'))
+t, li, d, s, i, fl = T((1, 2)), L([1, 2]), D(a=1), S('a b'), I(5), F(2.5)
 r['tuple'] = t.index(1), t.index(1, 2), t.count(1), t.count()
 r['list'] = li.append(3), li.pop(0), li.pop(), li.index(2), li.insert(0, 9), list(li)
 r['dict'] = d.get('a'), d.get('a', 1), d.setdefault('b', 1), d.pop('a'), dict(d)
 r['str'] = s.split(' '), s.join(['x']), s.replace('a', 'c'), s.startswith('a')
-r['int'] = i.to_bytes(2, 'big')
+r['int'] = i.to_bytes(2, 'big'), i.bit_length(), i + 1, i * i, -i, i < 6, divmod(i, 2), hash(i)
+r['float'] = fl.hex(), fl.is_integer(), fl.as_integer_ratio(), fl + 1, round(fl), int(fl)
+
+
+class PlainInt(int):
+    pass
+
+
+class PlainFloat(float):
+    pass
+
+
+r['int.__getattribute__ of a subclass'] = (
+    int.__getattribute__(PlainInt(5), 'bit_length')(),
+    int.__getattribute__(PlainInt(5), 'real'),
+    object.__getattribute__(PlainInt(5), 'to_bytes')(2, 'big'),
+    float.__getattribute__(PlainFloat(0.5), 'as_integer_ratio')(),
+    attempt(int.__getattribute__, PlainInt(5), 'nope'))
 
 
 class Seen(list):
@@ -400,7 +418,11 @@ EXPECTED = {
     'str':
         (('hook', 'split', (' ',)), ('hook', 'join', (['x'],)), 'c b', True),
     'int':
-        ('hook', 'to_bytes', (2, 'big')),
+        (('hook', 'to_bytes', (2, 'big')), 3, 6, 25, -5, True, (2, 1), 5),
+    'float':
+        (('hook', 'hex', ()), False, (5, 2), 3.5, 2, 2),
+    'int.__getattribute__ of a subclass':
+        (3, 5, b'\x00\x05', (1, 2), "AttributeError: 'PlainInt' object has no attribute 'nope'"),
     'a native method is asked for once':
         ([0, 1, 2, 3, 8], 4, 1, ['append', 'sort', 'extend', 'remove', 'index', 'count']),
     "mock's _Call":

@@ -2257,10 +2257,15 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 	Answers #'___noRecover___' when aValue answers the selector, so the caller
 	forwards as it always did.  Whatever the flag says in this session: the
 	send may have been compiled with it on elsewhere (the deployed stdlib,
-	after a default install), and with the recovery off it died uncaught."
+	after a default install), and with the recovery off it died uncaught.
 
-	(aValue @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1) == nil
-		ifFalse: [^ #'___noRecover___'].
+	A class that defines __getattribute__ in Python is asked for the builtin's
+	own methods too (#3290): their call is recovered like any other, by a load,
+	which its hook answers.  A dunder send is Grail's, and is declined there."
+
+	((aValue @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1) == nil
+		or: [self @env0:class ___grailTakesOverAttributeReads___])
+			ifFalse: [^ #'___noRecover___'].
 	^ self @env0:___directCallRecover___: aSelector args: anArray
 
 ]
