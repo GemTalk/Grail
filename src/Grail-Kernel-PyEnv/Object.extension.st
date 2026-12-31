@@ -8132,8 +8132,10 @@ Object class >> value: positional value: kwargs [
 		``super(x=1)'' refusals of ``Object()'' and ``Super()''."
 		(self @env0:class @env0:whichClassIncludesSelector: #'_new:kw:'
 			environmentId: 1) == nil ifTrue: [
-				^ TypeError ___signal___: (self __name__ @env0:asString
-					@env0:, '() takes no keyword arguments')].
+				"weakref.ref's own name is ReferenceType, and its __new__'s ``ref''."
+				^ TypeError ___signal___: ((self == WeakReference
+					ifTrue: ['ref'] ifFalse: [self __name__ @env0:asString])
+						@env0:, '() takes no keyword arguments')].
 		^ self _new: positional kw: kwargs
 	].
 	nargs := positional @env0:size.

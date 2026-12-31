@@ -289,7 +289,7 @@ WeakReference >> __call__ [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Python-Attribute Access' }
 WeakReference >> __callback__ [
 	"The callable the reference was made with while its object lives, or None."
 
@@ -350,6 +350,16 @@ WeakReference >> __ne__: other [
 	theirs := other @env0:value.
 	(mine == nil or: [theirs == nil]) ifTrue: [^ self ~~ other].
 	^ mine ___cmpNe___: theirs
+
+]
+
+{ #category : 'Grail-Serialization' }
+WeakReference >> __reduce__ [
+	"CPython refuses to pickle a reference, or an instance of a subclass.
+	copy.copy() answers the reference itself, without asking here."
+
+	^ TypeError ___signal___: 'cannot pickle ''' @env0:, self ___pyTypeNameForError___
+		@env0:, ''' object'
 
 ]
 

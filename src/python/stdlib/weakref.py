@@ -976,6 +976,16 @@ class WeakMethod:
         return None
 
 
+def _method_died(self_ref, callback):
+    def _cb(arg):
+        self = self_ref[0]()
+        if self._alive:
+            self._alive = False
+            if callback is not None:
+                callback(self)
+    return _cb
+
+
 class _WeakMethod(ref):
     """
     A custom `weakref.ref` subclass which simulates a weak reference to
@@ -992,19 +1002,19 @@ class _WeakMethod(ref):
         except AttributeError:
             raise TypeError("argument should be a bound method, not {}"
                             .format(type(meth))) from None
-        def _cb(arg):
-            # The self-weakref trick is needed to avoid creating a reference
-            # cycle.
-            self = self_wr()
-            if self._alive:
-                self._alive = False
-                if callback is not None:
-                    callback(self)
+        # GRAIL: the callback is made in a function of its own.  A nested
+        # function keeps every variable of the function around it that any
+        # block there uses, and here that would be meth, whose object it is
+        # the point not to keep.
+        self_ref = []
+        _cb = _method_died(self_ref, callback)
         self = ref.__new__(cls, obj, _cb)
         self._func_ref = ref(func, _cb)
         self._meth_type = type(meth)
         self._alive = True
-        self_wr = ref(self)
+        # The self-weakref trick is needed to avoid creating a reference
+        # cycle.
+        self_ref.append(ref(self))
         return self
 
     def __call__(self):
