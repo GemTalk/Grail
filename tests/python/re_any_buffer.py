@@ -82,6 +82,30 @@ def released():
 r['a released view'] = t(released)
 r['template of a view'] = t(lambda: P.sub(memoryview(b'z'), b'abb'))
 
+
+def sub_and_the_subject():
+    s = array.array('B', b'abbcb')
+    seen = []
+    out = P.sub(lambda m: seen.append(m.string is s) or b'-', s, 1)
+    return out, seen
+
+
+class Bytes(bytes):
+    pass
+
+
+class Str(str):
+    pass
+
+
+r['a callable sees the subject itself'] = t(sub_and_the_subject)
+r['sub over a bytes subclass'] = t(lambda: P.sub(b'<\\1>', Bytes(b'abbcb')))
+r['sub over a bytearray'] = t(lambda: P.sub(b'<\\1>', bytearray(b'abbcb')))
+r['sub over a str subclass'] = t(lambda: re.sub('(b+)', '<\\1>', Str('abbcb')))
+r['sub over a lone surrogate'] = t(lambda: ascii(re.sub('(b+)', '<\\1>', 'a\ud800bb')))
+r['str pattern: sub over an array'] = t(lambda: re.sub('(b+)', '<\\1>', array.array('B', b'abb')))
+r['str pattern: sub over an int'] = t(lambda: re.sub('(b+)', '<\\1>', 5))
+
 EXPECTED = {
     'array b: search':
         (b'bb', b'c'),
@@ -307,6 +331,20 @@ EXPECTED = {
         "TypeError: expected string or bytes-like object, got 'memoryview'",
     'template of a view':
         b'az',
+    'a callable sees the subject itself':
+        (b'a-b', [True]),
+    'sub over a bytes subclass':
+        b'a<bb><b>',
+    'sub over a bytearray':
+        b'a<bb><b>',
+    'sub over a str subclass':
+        'a<bb>c<b>',
+    'sub over a lone surrogate':
+        "'a\\ud800<bb>'",
+    'str pattern: sub over an array':
+        'TypeError: cannot use a string pattern on a bytes-like object',
+    'str pattern: sub over an int':
+        "TypeError: expected string or bytes-like object, got 'int'",
 }
 
 

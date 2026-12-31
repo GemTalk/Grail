@@ -183,6 +183,22 @@ SrePattern >> ___searchFrom___: pos in: aString to: endpos mustAdvance: mustAdva
 ]
 
 { #category : 'Grail-Methods - Private' }
+SrePattern >> ___subjectText___: aSubject [
+	"What ___subWithExpansion___ slices: aSubject itself when it is a str,
+	bytes or bytearray, else a bytes copy of its buffer (a memoryview, an
+	array.array, an instance with __buffer__).
+
+	The search made first raises CPython's TypeError for a subject this
+	pattern cannot search: one with no buffer, or a buffer for a str pattern."
+
+	((aSubject isKindOf: ByteArray) or: [aSubject @env0:___isPyStr___])
+		ifTrue: [^ aSubject].
+	self ___searchFrom___: 0 in: aSubject to: 0 mustAdvance: false.
+	^ (memoryview @env1:__new__: aSubject) @env1:tobytes
+
+]
+
+{ #category : 'Grail-Methods - Private' }
 SrePattern >> ___subWithExpansion___: repl in: aString count: count subn: returnTuple [
 	"Walk every match in aString (or the first `count` if count > 0)
 	and rebuild the result string with each match replaced by the
@@ -193,14 +209,15 @@ SrePattern >> ___subWithExpansion___: repl in: aString count: count subn: return
 	support.  Returns a String when ``returnTuple`` is false, or a
 	(String, count) tuple when true (the subn return shape)."
 
-	| template parts pos m mEnd mStart expanded numSubs emptySep mustAdvance |
+	| template text parts pos m mEnd mStart expanded numSubs emptySep mustAdvance |
+	text := self ___subjectText___: aString.
 	"A bytes pattern substituting over a bytes subject must return
 	bytes (CPython semantics) — join with an empty ByteArray so the
 	result class follows the subject.  The old unconditional '' join
 	returned a str whose ByteArray-equality only held under the
 	kernel's lenient CharacterCollection>>= (a GLASS host extent's
 	Squeak-style override answers false)."
-	emptySep := (aString isKindOf: ByteArray)
+	emptySep := (text isKindOf: ByteArray)
 		ifTrue: [ByteArray @env0:new]
 		ifFalse: [''].
 	"A callable repl is marked by template=nil; anything else is parsed once.
@@ -222,7 +239,7 @@ SrePattern >> ___subWithExpansion___: repl in: aString count: count subn: return
 	[
 		(count @env0:> 0 and: [numSubs @env0:>= count]) ifTrue: [
 			"Reached count limit; break with tail kept."
-			parts @env0:add: (aString @env0:copyFrom: pos @env0:+ 1 to: aString @env0:size).
+			parts @env0:add: (text @env0:copyFrom: pos @env0:+ 1 to: text @env0:size).
 			^ returnTuple
 				ifTrue: [(tuple @env0:withAll: { (emptySep join: parts). numSubs })]
 				ifFalse: [emptySep join: parts]
@@ -234,9 +251,9 @@ SrePattern >> ___subWithExpansion___: repl in: aString count: count subn: return
 		zero-width match at end-of-string, never terminated -- the C
 		engine clamps a pos beyond len back to len, so plain search
 		re-returned the same (len,len) match forever (test_zerowidth)."
-		m := self ___searchFrom___: pos in: aString to: aString @env0:size mustAdvance: mustAdvance.
+		m := self ___searchFrom___: pos in: aString to: text @env0:size mustAdvance: mustAdvance.
 		(m == nil or: [m == None]) ifTrue: [
-			parts @env0:add: (aString @env0:copyFrom: pos @env0:+ 1 to: aString @env0:size).
+			parts @env0:add: (text @env0:copyFrom: pos @env0:+ 1 to: text @env0:size).
 			^ returnTuple
 				ifTrue: [(tuple @env0:withAll: { (emptySep join: parts). numSubs })]
 				ifFalse: [emptySep join: parts]
@@ -245,7 +262,7 @@ SrePattern >> ___subWithExpansion___: repl in: aString count: count subn: return
 		mEnd := m end.
 		"Prefix from pos to match start."
 		mStart @env0:> pos ifTrue: [
-			parts @env0:add: (aString @env0:copyFrom: pos @env0:+ 1 to: mStart)
+			parts @env0:add: (text @env0:copyFrom: pos @env0:+ 1 to: mStart)
 		].
 		"Expand the replacement."
 		template == nil
