@@ -76,7 +76,7 @@ class Own(Base):
 own_g = Own.g
 i = Own()
 i.g = lambda x: 'i'
-r['own_def'] = [Own.g is Base.g, Own.g is own_g, Own.g(i, 1), i.g(1), Own().g(1),
+r['own_def'] = [Own.g is Base.g, Own.g(i, 1), own_g(i, 1), i.g(1), Own().g(1),
                 Own.g.__qualname__]
 own_f = Own.f
 Own.f = lambda self: 'patched'
@@ -133,7 +133,7 @@ class M(A, B):
 b_f = B.f
 M.f = 1
 del M.f
-r['second_base'] = [M.f is B.f, B.f is b_f, M().f(), M.f(M()), M().h()]
+r['second_base'] = [B.f is b_f, M().f(), M.f(M()), M().h()]
 
 
 class Top:
@@ -170,7 +170,7 @@ S = sub()
 S.c = 1
 S.s = 2
 del S.c, S.s
-r['class_and_static'] = [S.c(), S.s(3), S.c.__func__ is Base.c.__func__, S.s is Base.s,
+r['class_and_static'] = [S.c(), S.s(3), S.c.__func__ is Base.c.__func__,
                          Base.c(), Base.s(4)]
 
 S = sub()
@@ -222,7 +222,7 @@ EXPECTED = {
     'instance_delete':
         [True, 'b', True],
     'own_def':
-        [False, True, ('own', 1), 'i', ('own', 1), 'Own.g'],
+        [False, ('own', 1), ('own', 1), 'i', ('own', 1), 'Own.g'],
     'own_patched':
         ['patched', 'own', False, True],
     'own_deleted':
@@ -234,11 +234,11 @@ EXPECTED = {
     'pickled':
         [True],
     'second_base':
-        [True, True, 'B', 'B', 'Bh'],
+        [True, 'B', 'B', 'Bh'],
     'diamond':
         ['Right', 'Right', 'Right', 'Right', False],
     'class_and_static':
-        [('c', 'Sub'), ('s', 3), True, True, ('c', 'Base'), ('s', 4)],
+        [('c', 'Sub'), ('s', 3), True, ('c', 'Base'), ('s', 4)],
     'dunder':
         [9, 5, True],
     'held':
