@@ -587,6 +587,11 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 		mixinNew := Enum ___grailFindMemberNew: cls.
 		mixinNew @env0:notNil ifTrue: [
 			newDefClass := mixinNew.
+			"...which may hold it as a value: a class namedtuple built has the
+			function namedtuple gave type(), and no compiled method."
+			valueNew := Enum ___grailOwnHookValue: mixinNew named: #'__new__'.
+			valueNew @env0:notNil ifTrue: [
+				valueNew := Enum ___grailUnwrapStatic: valueNew].
 			hasUserNew := true]].
 	tupleClass := Python @env0:at: #tuple otherwise: Array.
 	"An MI enum whose storage base is Enum (``cls inheritsFrom: Enum'') but

@@ -3532,6 +3532,28 @@ builtins >> ___asIterator___: anIterator [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___associationsInBindingOrder___: aScope [
+	"The associations of an exec's scope: first the names its source binds, in
+	the order it binds them (ModuleAst >> ensureModuleScope:), then the others."
+
+	| all order seen |
+	order := aScope @env0:dynamicInstVarAt: #'___grailBindingOrder___'.
+	all := OrderedCollection @env0:new.
+	order @env0:== nil ifTrue: [
+		aScope @env0:associationsDo: [:assoc | all @env0:add: assoc].
+		^ all].
+	seen := IdentitySet @env0:new.
+	order @env0:do: [:key |
+		(aScope @env0:associationAt: key otherwise: nil) @env0:ifNotNil: [:assoc |
+			seen @env0:add: assoc.
+			all @env0:add: assoc]].
+	aScope @env0:associationsDo: [:assoc |
+		(seen @env0:includes: assoc) ifFalse: [all @env0:add: assoc]].
+	^ all
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___astCompileSourceOf___: anObject mode: aMode [
 	"(text, lineMapOrNone) for compiling an ast tree, from the ast module's
 	_grail_source_for -- or nil when anObject is not a tree."
@@ -3858,6 +3880,36 @@ builtins >> ___builtinsOverrideIn___: globalsDict [
 	(entry @env0:== self @env0:or: [entry @env0:== self ___realBuiltinsView___])
 		ifTrue: [^ nil].
 	^ entry
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___builtinTypeAnswers___ [
+	"What isinstance() answers between built-in types, as this session finds out:
+	a type -> { the class of an object -> true, false, or #unknown }.
+
+	Only for the classes named here.  Nothing a program does changes an answer
+	between two of them: they take no metaclass, no new bases and no __class__
+	of their own.  An instance of a class written in Python is not among them,
+	whatever it inherits, because all three can change for it."
+
+	| temps answers |
+	temps := SessionTemps @env0:current.
+	^ (temps @env0:at: #'GrailBuiltinTypeAnswers' otherwise: nil) @env0:ifNil: [
+		answers := IdentityKeyValueDictionary @env0:new.
+		#( #str #int #float #bool #bytes #bytearray #list #tuple #dict #set #frozenset
+			#complex #NoneType #range #slice ) @env0:do: [:name | | of |
+				of := IdentityKeyValueDictionary @env0:new.
+				{ Unicode7. Unicode16. Unicode32. SmallInteger. LargeInteger. SmallDouble.
+					Float. Boolean. ByteArray. OrderedCollection. NoneType. Interval.
+					(Python @env0:at: #bytearray). (Python @env0:at: #tuple).
+					(Python @env0:at: #PyDict). (Python @env0:at: #set).
+					(Python @env0:at: #frozenset). (Python @env0:at: #complex).
+					(Python @env0:at: #slice) } @env0:do: [:each |
+						of @env0:at: each put: #unknown].
+				answers @env0:at: (Python @env0:at: name) put: of].
+		temps @env0:at: #'GrailBuiltinTypeAnswers' put: answers.
+		answers]
 
 ]
 
@@ -4543,7 +4595,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	snapshot := (link @env0:size @env0:>= 3) ifTrue: [link @env0:at: 3] ifFalse: [nil].
 	scope @env0:keysAndValuesDo: [:key :value |
 		((value @env0:~~ nil)
-			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+			@env0:and: [(NameAst @env0:___isDoitHandle___: key) @env0:not])
 				@env0:ifTrue: [
 					((snapshot @env0:notNil) @env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:== value])
 						@env0:ifFalse: [ | pyName |
@@ -4657,7 +4709,7 @@ builtins >> ___doitGlobalsView___: aScope [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	"A dict exec() runs in is a live view of the scope, so it is the answer at
 	any time, as in CPython (#2767)."
-	(given @env0:isKindOf: PyExecGlobals) ifTrue: [^ given].
+	(self ___isViewOf___: aScope mapping: given) ifTrue: [^ given].
 	(self ___execRunsIn___: aScope) ifTrue: [^ aScope].
 	given @env0:isNil ifTrue: [^ aScope].
 	^ self ___doitGlobalsCurrent___: given
@@ -4808,10 +4860,13 @@ builtins >> ___doitScopeViewedBy___: aMapping [
 	view's own store (___storeReflected___:at:into:).
 
 	A dict exec() has run in is a view of its scope as well, whoever has it
-	(PyExecGlobals)."
+	(PyExecGlobals), and so is the ``__dict__'' of a module made by hand
+	(PyExecModule)."
 
 	(aMapping @env0:isKindOf: PyExecGlobals) ifTrue: [
 		^ aMapping @env0:___namespace___ @env0:scope].
+	(self ___execModuleOf___: aMapping) @env0:ifNotNil: [:m |
+		^ m @env0:___execNamespace___ @env0:scope].
 	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
 	aMapping @env0:___isDoitScope___ ifFalse: [^ nil].
 	^ aMapping @env0:source
@@ -4894,6 +4949,18 @@ builtins >> ___evalGlobalsFor___: moduleOrNil [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___evalRunsInScopeOf___: aMapping [
+	"Does an eval() with aMapping for both namespaces run in a scope that
+	aMapping is a live view of (PyExecGlobals, PyExecModule), as an exec() does?"
+
+	(aMapping @env0:isKindOf: PyExecGlobals) ifTrue: [^ true].
+	(aMapping @env0:class @env0:== dict) ifTrue: [^ aMapping @env0:isCommitted @env0:not].
+	^ (aMapping @env0:isKindOf: PyModuleDict)
+		@env0:and: [PyExecModule @env0:___canAdopt___: aMapping @env0:source]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___evalScopeFor___: moduleOrNil locals: localsDict [
 	"One namespace holding the module's globals with the locals laid OVER
 	them: locals() in a comprehension at module scope, and what an eval()
@@ -4931,6 +4998,18 @@ builtins >> ___evalScopeFor___: moduleOrNil locals: localsDict [
 		localsDict @env0:keysAndValuesDo: [:k :v |
 			merged __setitem__: (k @env0:asString @env0:asUnicodeString) _: v]].
 	^ merged
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___execModuleOf___: aMapping [
+	"The module aMapping is the ``__dict__'' of, when it is one made by hand that
+	exec() has run in (PyExecModule), or nil."
+
+	((aMapping @env0:isKindOf: PyModuleDict)
+		@env0:and: [aMapping @env0:source @env0:isKindOf: PyExecModule]) ifFalse: [^ nil].
+	aMapping @env0:source @env0:___execNamespace___ @env0:== nil ifTrue: [^ nil].
+	^ aMapping @env0:source
 
 ]
 
@@ -4988,12 +5067,16 @@ builtins >> ___execScopeFor___: aDict [
 	scope keeps the globals mapping the outer exec hung on it.
 
 	A DICT BECOMES SUCH A VIEW, the first time source runs in it (PyExecGlobals),
-	so nothing below is about dicts: it is for the other mappings, a module's
-	``__dict__'' above all, and for a dict that may not be written or that a
-	database holds with a scope from before there was a PyExecGlobals."
+	and so does the ``__dict__'' of a module made by hand (PyExecModule).  So
+	what is below is for the other mappings, an imported module's ``__dict__''
+	above all, and for a dict that may not be written or that a database holds
+	with a scope from before there was a PyExecGlobals."
 
 	| link scope stale |
 	(aDict @env0:isKindOf: PyExecGlobals) ifTrue: [^ aDict @env0:___execScope___].
+	((aDict @env0:isKindOf: PyModuleDict)
+		@env0:and: [PyExecModule @env0:___adoptForExec___: aDict @env0:source])
+			ifTrue: [^ aDict @env0:source @env0:___execScope___].
 	(self ___doitScopeViewedBy___: aDict) @env0:ifNotNil: [:viewed | ^ viewed].
 	link := [aDict @env0:dynamicInstVarAt: #'___grailExecScope___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -5015,7 +5098,7 @@ builtins >> ___execScopeFor___: aDict [
 					((value @env0:~~ nil)
 						@env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:~~ value])
 							@env0:ifTrue: [
-								((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___'])
+								(NameAst @env0:___isDoitHandle___: key)
 									@env0:ifFalse: [
 										self ___storeReflected___: value
 											at: (NameAst @env0:doitScopeNameToPythonName: key)
@@ -5026,7 +5109,7 @@ builtins >> ___execScopeFor___: aDict [
 			stale := OrderedCollection @env0:new.
 			scope @env0:keysAndValuesDo: [:key :value |
 				((value @env0:~~ nil)
-					@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+					@env0:and: [(NameAst @env0:___isDoitHandle___: key) @env0:not])
 						@env0:ifTrue: [
 							([aDict @env1:__contains__: (NameAst @env0:doitScopeNameToPythonName: key) @env0:asString]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: true]) ___isTruthy___
@@ -6470,9 +6553,17 @@ builtins >> ___isInstance___: anObject of: aClassOrTuple depth: aDepth [
 	UNCATCHABLE AlmostOutOfStack instead.  The cap is far above any real
 	classinfo -- nesting beyond one level is already pathological -- and well
 	under the Smalltalk stack, which is what keeps the failure a catchable
-	Python RecursionError."
+	Python RecursionError.
 
-	| cls |
+	Between two built-in types the answer is remembered (#3823).  Working out a
+	False asks a dozen questions, and code that tells types apart with a chain of
+	isinstance calls gets one at nearly every step."
+
+	| cls known |
+	(anObject @env0:class == aClassOrTuple) ifTrue: [^ true].
+	known := (self ___builtinTypeAnswers___ @env0:at: aClassOrTuple otherwise: nil)
+		@env0:ifNotNil: [:answers | answers @env0:at: anObject @env0:class otherwise: nil].
+	(known == true or: [known == false]) ifTrue: [^ known].
 	aDepth @env0:> 50 ifTrue: [
 		RecursionError ___signal___:
 			'maximum recursion depth exceeded in __instancecheck__'].
@@ -6497,8 +6588,12 @@ builtins >> ___isInstance___: anObject of: aClassOrTuple depth: aDepth [
 					ifTrue: [^ true]].
 		^ false
 	].
-	(self ___isInstanceSingle___: anObject of: cls) ifTrue: [^ true].
-	^ self ___isInstanceViaDunderClass___: anObject of: cls
+	cls := (self ___isInstanceSingle___: anObject of: cls)
+		or: [self ___isInstanceViaDunderClass___: anObject of: cls].
+	known == nil ifFalse: [
+		(self ___builtinTypeAnswers___ @env0:at: aClassOrTuple)
+			@env0:at: anObject @env0:class put: cls].
+	^ cls
 
 ]
 
@@ -6684,7 +6779,7 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		C3 MRO."
 		| il |
 		il := Python @env0:at: #importlib otherwise: nil.
-		il == nil ifFalse: [
+		(il ~~ nil and: [il @env0:___mroLeavesTheChainOf___: anObject @env0:class]) ifTrue: [
 			result := (il @env0:___mroOf___: anObject @env0:class) @env0:includes: aClass]].
 	"The built-ins a C type inherits, for an instance of a Python class built on
 	one: ``class F(numpy.float64)'' is a float."
@@ -6762,11 +6857,11 @@ builtins >> ___isInstanceViaDunderClass___: anObject of: cls [
 	(anObject @env0:isKindOf: Behavior) ifTrue: [^ false].
 	(cls @env0:isKindOf: Behavior) ifFalse: [^ false].
 	real := anObject @env0:class.
-	real ___grailIsPythonClass___ ifFalse: [^ false].
 	owner := real @env0:whichClassIncludesSelector: #'__class__' environmentId: 1.
 	(owner ~~ nil and: [owner ___grailIsPythonClass___]) ifFalse: [
 		owner := real @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1.
 		(owner ~~ nil and: [owner ___grailIsPythonClass___]) ifFalse: [^ false]].
+	real ___grailIsPythonClass___ ifFalse: [^ false].
 	dc := [anObject ___pyAttrLoad___: #'__class__']
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
@@ -7044,10 +7139,13 @@ builtins >> ___isSubclassSingle___: sub of: target [
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___isViewOf___: aScope mapping: aMapping [
 	"Is aMapping a dict that shows what aScope holds, and the other way round
-	(PyExecGlobals)?"
+	(PyExecGlobals), or the ``__dict__'' of a module that does (PyExecModule)?"
 
-	^ (aMapping @env0:isKindOf: PyExecGlobals)
-		@env0:and: [aMapping @env0:___namespace___ @env0:scope @env0:== aScope]
+	(aMapping @env0:isKindOf: PyExecGlobals)
+		ifTrue: [^ aMapping @env0:___namespace___ @env0:scope @env0:== aScope].
+	(self ___execModuleOf___: aMapping) @env0:ifNotNil: [:m |
+		^ m @env0:___execNamespace___ @env0:scope @env0:== aScope].
+	^ false
 
 ]
 
@@ -7073,6 +7171,8 @@ builtins >> ___lendModuleDict___: aMapping to: aScope [
 	bindings.
 
 	Not lent:
+	  * the dict of a module made by hand, which is a live view of the scope
+	    already (PyExecModule);
 	  * a view of a doit scope -- ``exec(src, globals())'' inside an exec, or
 	    a nested exec into a dict that is lent already, which runs in that
 	    same scope;
@@ -7083,6 +7183,7 @@ builtins >> ___lendModuleDict___: aMapping to: aScope [
 	| viewed |
 	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
 	aMapping @env0:___isDoitScope___ ifTrue: [^ nil].
+	(self ___isViewOf___: aScope mapping: aMapping) ifTrue: [^ nil].
 	aMapping @env0:isCommitted ifTrue: [^ nil].
 	viewed := aMapping @env0:source.
 	aMapping @env0:_setSource: aScope.
@@ -8090,8 +8191,7 @@ builtins >> ___reflectDoitLocalsNow___: aScope record: aRecord [
 	self ___reflectDoitScope___: aScope seeded: seeded into: (aRecord @env0:at: 1)
 		globalNames: (aRecord @env0:at: 3) globals: (aRecord @env0:at: 4).
 	aScope @env0:keysAndValuesDo: [:key :value |
-		((key @env0:== #'___pyGlobals___')
-			@env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:ifFalse: [
+		(NameAst @env0:___isDoitHandle___: key) @env0:ifFalse: [
 				value @env0:== nil
 					ifTrue: [seeded @env0:removeKey: key ifAbsent: [nil]]
 					ifFalse: [seeded @env0:at: key put: value]]].
@@ -8140,14 +8240,15 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 	"A name that reached targetDict DURING the exec and was deleted since is a
 	``del'' too, though it was not seeded: ___reflectDeletionsOf___:into:."
 	self ___reflectDeletionsOf___: aScope into: targetDict.
-	aScope @env0:keysAndValuesDo: [:key :value |
+	(self ___associationsInBindingOrder___: aScope) @env0:do: [:assoc | | key value |
+		key := assoc @env0:key.
+		value := assoc @env0:value.
 		"ensureModuleScope: parks a handle on the scope inside itself, so that
 		codegen can name a global-declared slot explicitly where a bare
 		identifier would be captured by an enclosing block temp.  It is
 		machinery, not a binding the source produced, and must not surface in
 		the caller's namespace."
-		((key @env0:== #'___pyGlobals___')
-			@env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:ifFalse: [
+		(NameAst @env0:___isDoitHandle___: key) @env0:ifFalse: [
 		"A slot the source never BOUND is not a binding either: nil, and not
 		in the caller's mapping to begin with.  A doit's star import declares
 		every name the module might export, so that a later read in the same
@@ -10101,9 +10202,7 @@ builtins >> _eval: positional kw: kwargs [
 	left as it is: evaluating an expression over stored data should not write
 	the data."
 	scope := ((liveGlobals @env0:isNil) @env0:and: [(localsDict @env0:== globalsDict)
-			@env0:and: [(globalsDict @env0:isKindOf: PyExecGlobals)
-			@env0:or: [(globalsDict @env0:class @env0:== dict)
-				@env0:and: [globalsDict @env0:isCommitted @env0:not]]]])
+			@env0:and: [self ___evalRunsInScopeOf___: globalsDict]])
 		ifTrue: [self ___execScopeFor___: globalsDict]
 		ifFalse: [SymbolDictionary @env0:new].
 	"A lambda the expression makes reads its free names through the globals

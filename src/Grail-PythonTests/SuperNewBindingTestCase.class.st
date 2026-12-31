@@ -103,6 +103,18 @@ SuperNewBindingTestCase >> testMetaclassNewStillGetsTheClass [
 ]
 
 { #category : 'Grail-Tests - Class side' }
+SuperNewBindingTestCase >> testNewGivenToTypeAsAFunction [
+	"``type(name, bases, {'__new__': f})'' makes f a static method, as a class
+	body's def is: super().__new__(cls, ...) hands it the class once, whether
+	the arguments are written out, unpacked or given by keyword.  CPython's
+	namedtuple makes its classes this way."
+
+	self assert: (self at: 'new_from_namespace') @env0:asString
+		equals: '((3, 3), (3, 3), (3, 3), (3, 3), (3, 3), (3, 3))'.
+
+]
+
+{ #category : 'Grail-Tests - Class side' }
 SuperNewBindingTestCase >> testObjectNewThroughSuperIsUnchanged [
 	"``super().__new__(cls)'' with no further arguments must still find
 	``object class >> __new__:'' -- the class-side form, with the class as its
@@ -111,6 +123,16 @@ SuperNewBindingTestCase >> testObjectNewThroughSuperIsUnchanged [
 	resolution of without meaning to change."
 
 	self assert: (self at: 'object_new_class') @env0:asString equals: 'C0'.
+
+]
+
+{ #category : 'Grail-Tests - Class side' }
+SuperNewBindingTestCase >> testStoredNewIsTheFunction [
+	"A function stored as a class's __new__ is what the class and its
+	subclasses read, not the built-in base's."
+
+	self assert: (self at: 'stored_new') @env0:asString
+		equals: '(''function'', ''function'', ''function'', (1, 2), (1, 2))'.
 
 ]
 

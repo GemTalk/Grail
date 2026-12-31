@@ -13580,6 +13580,26 @@ importlib class >> ___mroIsStored___: aClass [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___mroLeavesTheChainOf___: aClass [
+	"Can ___mroOf___: aClass name a class that is not on aClass's superclass
+	chain?  Only when a metaclass's mro() wrote it, or a class on the chain has
+	a base other than its superclass: several, or a built-in that another class
+	stands in for.  Else a caller that has walked the chain need not build it."
+
+	| registry c |
+	(self ___mroOverrideRegistry___ at: aClass otherwise: nil) == nil ifFalse: [^ true].
+	registry := self ___miRegistry___.
+	c := aClass.
+	[c == nil] whileFalse: [
+		(registry at: c otherwise: nil) ifNotNil: [:entry | | bases |
+			bases := entry at: 1.
+			(bases size = 1 and: [(bases at: 1) == c superclass]) ifFalse: [^ true]].
+		c := c superclass].
+	^ false
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___mroOf___: aClass [
 	"aClass's method resolution order as an Array.  Registered
 	(multiple-inheritance) classes answer their stored C3

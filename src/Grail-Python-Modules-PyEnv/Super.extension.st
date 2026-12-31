@@ -372,6 +372,22 @@ Super >> ___bindHolderValue___: v [
 ]
 
 { #category : 'Grail-Attribute' }
+Super >> ___bindHolderValue___: v named: aSym [
+	"___bindHolderValue___:, for a value stored under aSym.
+
+	``__new__'' is a static method without being declared one: CPython wraps a
+	function found under that name as the class is made
+	(Objects/typeobject.c type_new_staticmethod).  Grail keeps the function that
+	``type(name, bases, {'__new__': f})'' was given, so it is answered as it is.
+	Bound, it took the class twice: ``super().__new__(cls, a)'' called it as
+	``f(cls, cls, a)''.  CPython's namedtuple makes its classes this way."
+
+	(aSym @env0:asSymbol == #'__new__' and: [obj ___isDescriptorCallable___: v]) ifTrue: [^ v].
+	^ self ___bindHolderValue___: v
+
+]
+
+{ #category : 'Grail-Attribute' }
 Super >> ___pyAttrLoad___: aSym [
 	"super().<aSym> — return a BoundMethod-equivalent that, when
 	invoked, executes the parent class''s method with obj as the
@@ -472,7 +488,7 @@ Super >> ___pyAttrLoad___: aSym [
 			^ obj @env0:___grailForeignBaseProxy___ ___pyAttrLoad___: aSym].
 		(overlay == nil or: [(v := overlay @env0:at: walker otherwise: nil) == nil
 			or: [(v := v @env0:at: aSym @env0:asSymbol otherwise: nil) == nil]])
-				ifFalse: [^ self ___bindHolderValue___: v].
+				ifFalse: [^ self ___bindHolderValue___: v named: aSym].
 		(walker @env0:_respondsTo: #___dynInstVars___ flags: 16r10001) ifTrue: [
 			holder := walker @env0:perform: #___dynInstVars___ env: 1.
 			holder == nil ifFalse: [
@@ -481,7 +497,7 @@ Super >> ___pyAttrLoad___: aSym [
 				that base, whose own may have been replaced since."
 				(v == nil or: [(holder @env0:isKindOf: GrailClassAttrHolder)
 						and: [holder @env0:___isInherited___: aSym]])
-					ifFalse: [^ self ___bindHolderValue___: v]
+					ifFalse: [^ self ___bindHolderValue___: v named: aSym]
 			]
 		].
 		"THE NEAREST CLASS DEFINING THE NAME ENDS THE WALK.  A class that

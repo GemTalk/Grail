@@ -63,8 +63,7 @@ list_iterator >> ___next___: anEndClass [
 			^ item]
 		ifFalse: [
 			(position @env0:>= (collection @env0:size)) ifTrue: [
-				exhausted := true.
-				collection := nil.
+				self ___spent___.
 				anEndClass @env0:___signalEnd___].
 			item := collection @env0:at: (position @env0:+ 1).
 			position := position @env0:+ 1.
@@ -81,6 +80,18 @@ list_iterator >> ___setState: aCollection _: pos _: rev _: exh [
 	position := pos.
 	reverse := rev.
 	exhausted := exh
+
+]
+
+{ #category : 'Grail-Private' }
+list_iterator >> ___spent___ [
+	"Nothing is left of a forward walk.  Lets the collection go, and keeps in its
+	place the one thing __reduce__ still asks: that it was a bytearray."
+
+	exhausted := true.
+	collection := (collection @env0:isKindOf: bytearray)
+		ifTrue: [#'___bytearray___']
+		ifFalse: [nil]
 
 ]
 
@@ -132,17 +143,42 @@ list_iterator >> __reduce__ [
 	back the WHOLE collection plus the index, not the remainder, so the
 	reconstructed iterator shares the list's identity semantics.
 
-	list_iterator had no __reduce__ and fell through to the inherited
-	NotImplemented, so an iterator over a list simply did not pickle."
+	A bytearray's iterator is one of these too, and its spent form is over an
+	empty TUPLE (bytearrayiter_reduce)."
 
-	exhausted ifTrue: [
+	| source |
+	(exhausted or: [reverse and: [position @env0:< 0]]) ifTrue: [
+		source := collection @env0:== #'___bytearray___'
+			ifTrue: [tuple @env0:new]
+			ifFalse: [list ___new___].
+		reverse ifFalse: [^ self ___reduceOver___: source].
 		^ tuple @env0:withAll: {
-			self ___builtinNamed___: (reverse ifTrue: [#'reversed'] ifFalse: [#'iter']).
-			tuple @env0:withAll: { list @env1:___new___ } }].
+			self ___builtinNamed___: #'reversed'.
+			tuple @env0:withAll: { source } }].
+	reverse ifFalse: [^ self ___reduceOver___: collection state: position].
 	^ tuple @env0:withAll: {
-		self ___builtinNamed___: (reverse ifTrue: [#'reversed'] ifFalse: [#'iter']).
+		self ___builtinNamed___: #'reversed'.
 		tuple @env0:withAll: { collection }.
 		position }
+
+]
+
+{ #category : 'Grail-Pickle Support' }
+list_iterator >> __setstate__: aState [
+	"CPython's listiter_setstate and listreviter_setstate: the next index.  Past
+	the end is the end; before the start leaves nothing, forward and reverse
+	alike.  A spent iterator stays spent."
+
+	| index |
+	index := self ___stateIndex___: aState.
+	exhausted ifTrue: [^ None].
+	reverse
+		ifTrue: [position := (index @env0:max: -1) @env0:min: collection @env0:size @env0:- 1]
+		ifFalse: [
+			index @env0:< 0
+				ifTrue: [self ___spent___]
+				ifFalse: [position := index @env0:min: collection @env0:size]].
+	^ None
 
 ]
 

@@ -131,10 +131,8 @@ def chainmap_parents():
     a = {'x': 1}
     b = {'y': 2}
     cm = ChainMap(a, b)
-    # CPython's ``parents'' is a property; Grail's property codegen
-    # for class-body methods is incomplete, so it's exposed as a
-    # method.  Returns a ChainMap over self.maps[1:].
-    return list(cm.parents().maps)
+    # A property: a ChainMap over self.maps[1:].
+    return list(cm.parents.maps)
 
 
 def chainmap_pop():

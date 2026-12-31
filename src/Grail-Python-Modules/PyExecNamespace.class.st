@@ -16,6 +16,10 @@ THE ASSOCIATION IS THE TRUTH for a name that has one, a ``slot'' here:
 A name with no slot is in the owner alone, where compiled code finds it
 (NameError class >> ___resolveDoitGlobal___:scope:).  The next exec gives it one.
 
+CODE CALLS A BUILTIN DIRECTLY as long as no global has its name (#3794).  The
+scope's ``___pyShadows___'' is nil until one may have, and this namespace from then
+on; compiled code tests it at each use of a builtin's name.
+
 The owner answers ___ownGlobalAt___:, ___ownGlobalAt___:put: and
 ___ownGlobalRemove___:, which work on its own storage and on nothing here.
 
@@ -47,16 +51,50 @@ PyExecNamespace class >> of: anOwner globals: aMapping [
 
 ]
 
+{ #category : 'Grail-Shadowed Builtins' }
+PyExecNamespace >> ___calleeNamed___: aSymbol else: aBuiltinReceiver [
+	"What a call of the builtin aSymbol is sent to: aBuiltinReceiver, unless a
+	global has the name now."
+
+	| value |
+	value := self ___globalNamed___: aSymbol.
+	value == nil ifTrue: [^ aBuiltinReceiver].
+	^ PyShadowCallee on: value
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+PyExecNamespace >> ___globalNamed___: aSymbol [
+	"The global that hides the builtin aSymbol, or nil."
+
+	| slot |
+	slot := scope associationAt: (NameAst doitScopeNameFor: aSymbol) otherwise: nil.
+	slot == nil ifFalse: [^ slot value].
+	^ owner ___ownGlobalAt___: aSymbol asString
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+PyExecNamespace >> ___noteBound___: aSymbol [
+	"A global of the Python name aSymbol may be bound from now on."
+
+	((builtins ___builtinNamespaceNames___) includes: aSymbol)
+		ifTrue: [scope at: #'___pyShadows___' put: self]
+
+]
+
 { #category : 'Grail-Private' }
 PyExecNamespace >> ___setOwner___: anOwner globals: aMapping [
 
 	owner := anOwner.
 	scope := SymbolDictionary new.
 	scope dynamicInstVarAt: #'___grailExecGlobals___' put: aMapping.
+	scope dynamicInstVarAt: #'___grailNamespace___' put: self.
+	scope at: #'___pyShadows___' put: nil.
 	slots := OrderedCollection new.
 	names := OrderedCollection new.
 	values := OrderedCollection new.
-	collected := 0.
+	collected := scope size.
 	syncing := false
 
 ]
@@ -75,14 +113,22 @@ PyExecNamespace >> clear [
 { #category : 'Grail-Slots' }
 PyExecNamespace >> collect [
 	"Note the slots the scope has gained: compiling source makes one for each
-	name it binds."
+	name it binds.  The ones the source binds come in its order (ModuleAst >>
+	ensureModuleScope:), which is the order the owner gets them in."
 
 	| known |
 	known := IdentitySet withAll: slots.
+	(scope dynamicInstVarAt: #'___grailBindingOrder___') ifNotNil: [:order |
+		order do: [:key | | assoc |
+			assoc := scope associationAt: key otherwise: nil.
+			(assoc == nil or: [known includes: assoc]) ifFalse: [
+				known add: assoc.
+				self note: assoc value: nil]].
+		scope dynamicInstVarAt: #'___grailBindingOrder___' put: nil].
 	scope associationsDo: [:assoc |
 		(known includes: assoc) ifFalse: [
 			"The handles the compiler parks in the scope are no bindings."
-			(assoc key == #'___pyGlobals___' or: [assoc key == #'___pyGlobalsView___'])
+			(NameAst ___isDoitHandle___: assoc key)
 				ifFalse: [self note: assoc value: nil]]].
 	collected := scope size
 
@@ -122,6 +168,7 @@ PyExecNamespace >> seed: aName value: aValue [
 	scope at: key put: aValue.
 	assoc := scope associationAt: key.
 	self note: assoc value: aValue.
+	self ___noteBound___: aName asSymbol.
 	collected := collected + 1
 
 ]
@@ -165,6 +212,7 @@ PyExecNamespace >> slotToStore: aSymbol [
 	| slot |
 	slot := scope associationAt: aSymbol otherwise: nil.
 	slot == nil ifFalse: [^ slot].
+	self ___noteBound___: aSymbol.
 	(aSymbol == #'_' or: [NameAst isReservedSmalltalkIdentifier: aSymbol]) ifFalse: [^ nil].
 	^ scope associationAt: (NameAst doitScopeNameFor: aSymbol) otherwise: nil
 

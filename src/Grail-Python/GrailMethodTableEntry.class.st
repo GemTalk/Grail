@@ -25,7 +25,9 @@ GrailMethodTableEntry class >> key: aMethod value: aValue [
 
 	| entry |
 	entry := self new setKey: aMethod value: aValue.
-	[entry beEphemeron: true] on: Error do: [:ex | ex return: nil].
+	[entry beEphemeron: true] on: Error do: [:ex |
+		BaseException ___passStackOverflow___: ex.
+		ex return: nil].
 	^ entry
 
 ]

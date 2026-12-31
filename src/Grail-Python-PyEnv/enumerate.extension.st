@@ -148,13 +148,12 @@ enumerate >> __class_getitem__: item [
 
 { #category : 'Grail-Iterator Protocol' }
 enumerate >> __length_hint__ [
-	"What the source has left, when it can say.  operator.length_hint falls
-	back to 0 for a source that cannot, which is also CPython''s answer for an
-	enumerate over an unsized iterator."
+	"CPython's enumerate has no __length_hint__, so operator.length_hint answers
+	its default.  NotImplemented says the same.  (This used to answer what the
+	source had left, and an installed Grail cannot have the method removed:
+	rowan/needs-newer-rowan.txt, env1_removal.)"
 
-	(source ___respondsTo___: #'__length_hint__') ifTrue: [
-		^ source __length_hint__].
-	^ 0
+	^ NotImplemented
 
 ]
 

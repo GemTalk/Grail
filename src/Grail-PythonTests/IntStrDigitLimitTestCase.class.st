@@ -51,7 +51,7 @@ IntStrDigitLimitTestCase >> tearDown [
 IntStrDigitLimitTestCase >> testEveryRowMatchesCPython [
 	| expected bad |
 	expected := testModule @env1:___pyAttrLoad___: #EXPECTED.
-	self assert: (expected @env1:__len__) >= 44.
+	self assert: (expected @env1:__len__) >= 46.
 	bad := self ___mismatchesIn___: testModule.
 	self
 		assert: (bad @env1:__len__) = 0

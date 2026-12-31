@@ -12,14 +12,13 @@ Doits run through the IR path on the IR arm (plan P5.2), whose emitters make
 those shortcuts too, so the risk is an IR emitter that forgets to ask.  The
 checks shadow ``len'', ``print'' and ``__import__'' in each place a name is
 read: a call, a value read, a def, a lambda, a comprehension, an import
-statement and a from-import.
-
-``super'' is pinned rather than checked: Grail compiles it specially, on both
-arms, and reads the real one whatever the override says (KNOWN_DIVERGENCES).
+statement and a from-import.  And ``super'', which Grail compiles in ways of its
+own: as a value, and called with and without arguments (#3677).
 
 Every check here holds under CPython 3.14, which is what makes it evidence.
 """
 
+import builtins
 import sys
 
 RESULTS = {}
@@ -101,6 +100,23 @@ RESULTS['import in a def, shadowed __import__'] = (
     run("def f():\n    import sys\n    return sys\nr = f()", {'__import__': fake_import}), list(imports))
 imports.clear()
 
+
+def supers(b):
+    b = {'super': b} if b else {}
+    b['__build_class__'] = builtins.__build_class__
+    return [run(src, b, __name__='m') for src in (
+        "class A:\n  def m(self): return super()\nr = A().m()",
+        "class A:\n  def m(self): return super(A, self)[0]\nr = A().m()",
+        "class A:\n  def m(self): return (lambda: super)()(1)\nr = A().m()")]
+
+
+RESULTS['super value read, shadowed'] = run("r = super", {'super': 42})
+RESULTS['super call, shadowed'] = run("r = super(T, 5)", {'super': lambda *a: ('sup', a)}, T=int)
+RESULTS['super call, missing'] = run("r = super(T, 5)", {}, T=int)
+RESULTS['super in a def'] = run("def f():\n    return super\nr = f()", {'super': 'mine'})
+RESULTS['super in a method, shadowed'] = supers(lambda *a: ('sup', len(a)))
+RESULTS['super in a method, missing'] = supers(None)
+
 # the override does not leak: a doit without one reads the real builtins
 RESULTS['no override afterwards'] = run("r = (len('abc'), callable(print))", __builtins__)
 RESULTS['a name the doit binds beats the override'] = run(
@@ -128,6 +144,12 @@ EXPECTED = {
     'from-import, shadowed __import__': ('the-path', [('os', ('path',), 0)]),
     'import, missing __import__': 'ImportError: __import__ not found',
     'import in a def, shadowed __import__': ('module sys', [('sys', (), 0)]),
+    'super value read, shadowed': 42,
+    'super call, shadowed': ('sup', (int, 5)),
+    'super call, missing': "NameError: name 'super' is not defined",
+    'super in a def': 'mine',
+    'super in a method, shadowed': [('sup', 0), 'sup', ('sup', 1)],
+    'super in a method, missing': ["NameError: name 'super' is not defined"] * 3,
     'no override afterwards': (3, True),
     'a name the doit binds beats the override': 'bound',
     'a name the globals bind beats the override': 'global',
@@ -140,51 +162,13 @@ def mismatches():
     return [k + ' ' + v for k, v in CHECKS.items() if v is not True]
 
 
-# -- pinned: what Grail still answers differently ---------------------------
-
-def kind(v):
-    if v is super:
-        return 'the builtin super'
-    if isinstance(v, super):
-        return 'a super object'
-    return v
-
-
-pinned = {
-    'super value read, shadowed': kind(run("r = super", {'super': 42})),
-    'super call, shadowed': kind(run("r = super(T, 5)", {'super': lambda *a: ('sup', a)}, T=int)),
-    'super call, missing': kind(run("r = super(T, 5)", {}, T=int)),
-    'super in a def': kind(run("def f():\n    return super\nr = f()", {'super': 'mine'})),
-}
-
-KNOWN_DIVERGENCES = {
-    # CPython: 42, ('sup', (int, 5)), "NameError: name 'super' is not defined" and 'mine'.
-    # A read or a call of ``super'' is compiled to the real super on both arms, so the
-    # override is never asked (SUPER_ISSUE).
-    'super value read, shadowed': 'the builtin super',
-    'super call, shadowed': 'a super object',
-    'super call, missing': 'a super object',
-    'super in a def': 'the builtin super',
-}
-
-
-def stale_pins():
-    """The pinned rows Grail no longer answers as pinned: fixed, so move them to EXPECTED."""
-    return ['%s: got %r, pinned %r' % (k, pinned[k], v)
-            for k, v in KNOWN_DIVERGENCES.items() if pinned[k] != v]
-
-
 if __name__ == '__main__':
     if sys.argv[1:] == ['--emit']:
         for k, v in RESULTS.items():
             print('    %r: %r,' % (k, v))
-        for k in pinned:
-            print('PINNED %r: %r,' % (k, pinned[k]))
     else:
         for k, v in CHECKS.items():
             if v is True:
                 print('OK', k)
             else:
                 print('FAIL', k, v)
-        for k, grail in KNOWN_DIVERGENCES.items():
-            print('%-5s %s: %r' % ('OK' if pinned[k] == grail else 'XFAIL', k, pinned[k]))

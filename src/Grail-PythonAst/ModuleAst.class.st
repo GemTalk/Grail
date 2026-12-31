@@ -1433,6 +1433,21 @@ ModuleAst class >> compilingDoitScope [
 
 ]
 
+{ #category : 'Grail-IR doit' }
+ModuleAst class >> compilingDoitShadowsAssociation [
+	"The association of ``___pyShadows___'' in the scope of the doit being
+	compiled, or nil: only the scope of an exec's own namespace has it
+	(PyExecNamespace)."
+
+	| scope |
+	scope := self compilingDoitScope.
+	scope isNil ifTrue: [^ nil].
+	(scope isKindOf: SymbolDictionary)
+		ifTrue: [^ scope associationAt: #'___pyShadows___' otherwise: nil].
+	^ scope resolveSymbol: #'___pyShadows___'
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst class >> evaluate: sourceString withScope: aSymbolList [
 	"Evaluate sourceString in a persistent scope for REPL usage."
@@ -2934,14 +2949,24 @@ ModuleAst >> body: newValue [
 
 { #category : 'Grail-evaluation' }
 ModuleAst >> ensureModuleScope: aSymbolDictionary [
-	"Ensure module scope has entries for declared variables."
+	"Ensure module scope has entries for declared variables.
 
+	The scope is hashed, so the order in which the source binds them is kept
+	beside it, for the mapping they are copied to afterwards (#3789)."
+
+	| names |
 	self setParent: nil.
 	"Under the doit-scope spelling: a body variable named like a Smalltalk
 	pseudo-variable is emitted mangled by NameAst codegen, so the slot the
 	compiler has to find must carry the same name."
-	body variables do: [:each |
-		aSymbolDictionary at: (NameAst doitScopeNameFor: each) ifAbsentPut: [nil] ].
+	names := (CompileOrderBindings bindingsOf: self) collect: [:each |
+		NameAst doitScopeNameFor: each].
+	names do: [:each | aSymbolDictionary at: each ifAbsentPut: [nil]].
+	aSymbolDictionary dynamicInstVarAt: #'___grailBindingOrder___' put: names.
+	"Code compiled before may use a builtin this source hides (#3794)."
+	(aSymbolDictionary dynamicInstVarAt: #'___grailNamespace___') ifNotNil: [:ns |
+		names do: [:each |
+			ns ___noteBound___: (NameAst doitScopeNameToPythonName: each) asSymbol]].
 	"A handle on the scope itself, for the one case a bare identifier cannot
 	reach it: a name declared ``global'' and read or written from inside a
 	nested def whose ENCLOSING def has a same-named local.  The local is a
