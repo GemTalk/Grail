@@ -99,6 +99,37 @@ else
     bad "REPL echoes UTF-8" "got: $(hexof "$OUT_FILE")"
 fi
 
+# --- run from another directory ----------------------------------------------
+
+# The launcher finds its own checkout, so it runs from anywhere, with that
+# checkout's settings and login even where the directory has a .setenv and a
+# .topazini of its own.  The program sees the directory it was started in.  It
+# used to look for scripts/grail.tpz in that directory.
+mkdir -p "$TMP/elsewhere/sub"
+ELSE=$(cd "$TMP/elsewhere" && pwd -P)
+echo 'export GEMSTONE_NAME=no_such_stone GEMSTONE=/nonexistent' > "$ELSE/.setenv"
+printf 'set user nobody pass nothing\nset gemstone no_such_stone\n' > "$ELSE/.topazini"
+printf 'import os, sys\nimport beside\nprint(os.path.realpath(os.getcwd()), sys.argv, os.path.basename(sys.path[0]))\n' \
+    > "$ELSE/sub/app.py"
+echo 'import textwrap' > "$ELSE/sub/beside.py"
+echo 'print("local module")' > "$ELSE/local_mod.py"
+ln -s "$ROOT/grail" "$ELSE/linked"
+elsewhere() {   # NAME WANT -- command...
+    local name="$1" want="$2" got; shift 3
+    got=$(cd "$ELSE" && "$@" 2>&1)
+    if [ "$got" = "$want" ]; then ok; else
+        bad "from another directory: $name" "want: $want" "got:  $got"
+    fi
+}
+elsewhere "a relative script" "$ELSE ['sub/app.py', 'a b'] sub" \
+    -- "$ROOT/grail" sub/app.py 'a b'
+elsewhere "through a symlink" "$ELSE ['sub/app.py'] sub" -- ./linked sub/app.py
+elsewhere "-m finds a module there" "local module" -- "$ROOT/grail" -m local_mod
+elsewhere "-c imports a module there" "local module" -- "$ROOT/grail" -c 'import local_mod'
+if [ "$(ls -A "$ELSE" | tr '\n' ' ')" = ".setenv .topazini linked local_mod.py sub " ]; then ok; else
+    bad "from another directory: nothing is written there" "$(ls -A "$ELSE")"
+fi
+
 # --- defect 2: sys.exit() ---------------------------------------------------
 
 # exit_case CODE_EXPRESSION EXPECTED_EXIT EXPECTED_STDERR
