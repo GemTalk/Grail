@@ -33,6 +33,7 @@ Unit tests are in test_collections.
 #######################################################################
 
 from abc import ABCMeta, abstractmethod
+from _grail_session import SessionDict as _GrailSessionDict
 import sys
 
 GenericAlias = type(list[int])
@@ -112,12 +113,30 @@ del _ag
 
 ### ONE-TRICK PONIES ###
 
+# GRAIL: a class's __dict__ is built on each read, and object's takes 1.5 ms,
+# so _check_methods reads each class's once and object's once in a session.
+_object_dict = _GrailSessionDict("collections.abc object's __dict__")
+
+
+def _class_dict(B):
+    if B is not object:
+        return B.__dict__
+    d = _object_dict.get('dict')
+    if d is None:
+        d = _object_dict['dict'] = object.__dict__
+    return d
+
+
 def _check_methods(C, *methods):
     mro = C.__mro__
+    dicts = [None] * len(mro)
     for method in methods:
-        for B in mro:
-            if method in B.__dict__:
-                if B.__dict__[method] is None:
+        for i, B in enumerate(mro):
+            d = dicts[i]
+            if d is None:
+                d = dicts[i] = _class_dict(B)
+            if method in d:
+                if d[method] is None:
                     return NotImplemented
                 break
         else:

@@ -11691,6 +11691,32 @@ importlib class >> ___kernelMultipleBases___ [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___kernelSubclassesOf___: aClass [
+	"What Class >> subclasses answers: aClass's direct subclasses among the
+	classes the symbol list names, and the superclasses of those.  Do not
+	modify it.
+
+	The kernel makes a ClassOrganizer for each call, which scans the whole
+	symbol list (4 ms), and a failed isinstance against an ABC asks once for
+	each class below the ABC (#3923).  So its hierarchy is kept for the session.
+	It is made again when a dictionary of the symbol list has gained or lost an
+	entry, or when Grail has been installed again.  Python's own classes are in
+	no dictionary, so defining one does not count: they come from
+	___registeredSubclassesOf___:."
+
+	| stamp cached |
+	stamp := OrderedCollection new.
+	stamp add: (UserGlobals at: #'GrailRuntimeGeneration' otherwise: 0).
+	System myUserProfile symbolList do: [:each | stamp add: each asOop; add: each size].
+	cached := SessionTemps current at: #'GrailKernelHierarchy' otherwise: nil.
+	(cached ~~ nil and: [cached key = stamp]) ifFalse: [
+		cached := stamp -> ClassOrganizer new hierarchy.
+		SessionTemps current at: #'GrailKernelHierarchy' put: cached].
+	^ cached value at: aClass otherwise: #()
+
+]
+
 { #category : 'Grail-Configuration' }
 importlib class >> ___lastPathComponentOf___: aPath [
 	"'/a/b/Grail-1' -> 'Grail-1'.  Trailing slashes are ignored so
