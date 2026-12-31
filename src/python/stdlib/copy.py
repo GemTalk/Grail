@@ -91,16 +91,6 @@ def _newobj(cls, *args):
     return cls.__new__(cls, *args)
 
 
-def _newobj_bare(cls):
-    """GRAIL: allocate an EMPTY instance of a built-in container subclass.
-
-    Such a class's __new__ takes the initial CONTENTS here, so
-    ``list.__new__(LS)`` reads the class itself as an iterable and raises.
-    object.__new__ gives the empty instance the reduction wants; the items
-    arrive separately through listitems / dictitems."""
-    return object.__new__(cls)
-
-
 def _newobj_ex(cls, args, kwargs):
     """copyreg.__newobj_ex__, for a __getnewargs_ex__ reduction."""
     return cls.__new__(cls, *args, **kwargs)
@@ -195,8 +185,6 @@ def _reduce_for_copy(x, cls):
         # bytes subclass's __new__ reads its argument as the value, so
         # cls.__new__(cls) handed it the class.
         func, fargs = cls, (contents,)
-    elif not args and isinstance(x, (list, dict)):
-        func, fargs = _newobj_bare, (cls,)
     else:
         func, fargs = _newobj, (cls,) + args
 
