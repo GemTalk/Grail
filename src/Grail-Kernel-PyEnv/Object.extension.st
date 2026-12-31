@@ -6171,8 +6171,10 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	ClassDefAst emits this before the metaclass hook and before the class is
 	bound to its name, so a refusal leaves the name unbound, as CPython's
 	does.  boundNames is the body's own bindings -- its assignments, defs,
-	nested classes and imports, but not a bare annotation -- which is what
-	``conflicts with class variable'' is about.
+	nested classes and imports, but not a bare annotation or a name the body
+	also deletes -- which is what ``conflicts with class variable'' is about.
+	The binding record adds what only running the body tells: the names a
+	block bound, and __module__ (#3717).
 
 	Except under a metaclass that constructs: CPython makes that check in
 	type.__new__, against the namespace the metaclass hands it, and a
@@ -6185,14 +6187,26 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	The slots are then laid out, unless the compiler could read the value and
 	has done it (___grailLayOutSlots___:bases:, #2722)."
 
-	| slots ns meta bases |
-	slots := self ___classBodyValueAt___: #'__slots__'.
+	| slots ns meta bases record |
+	"This class's own, whichever home the body gave it.  A body that binds the
+	name in a block may not have run it, and the read below would then find a
+	base's."
+	record := self ___classBodyBindingRecord___.
+	(record == nil
+		or: [((record @env0:at: 1) @env0:includesKey: #'__slots__')
+		or: [self @env0:class @env0:includesSelector: #'__slots__' environmentId: 1]])
+			ifFalse: [^ self].
+	slots := self ___classBodyDynamicRead___: #'__slots__'.
+	slots == nil ifTrue: [slots := self ___classBodyValueAt___: #'__slots__'].
 	slots == nil ifTrue: [^ self].
 	ns := dict @env0:new.
 	meta := self ___grailMetaclass___.
 	((meta notNil and: [meta isKindOf: Behavior])
 			and: [self ___grailMetaclassConstructs___: meta]) ifFalse: [
-		boundNames @env0:do: [:n | ns @env1:__setitem__: n @env0:asString _: None]].
+		boundNames @env0:do: [:n | ns @env1:__setitem__: n @env0:asString _: None].
+		record == nil ifFalse: [
+			(record @env0:at: 1) @env0:keysDo: [:n |
+				ns @env1:__setitem__: n @env0:asString _: None]]].
 	ns @env1:__setitem__: '__slots__' _: slots.
 	bases := self ___pyAttrLoad___: #'__bases__'.
 	self
