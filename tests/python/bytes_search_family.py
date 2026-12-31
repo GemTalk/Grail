@@ -237,6 +237,6 @@ def mismatches():
 
 
 if __name__ == '__main__':
-    for line in mismatches():
-        print(line)
-    print('%d checks, %d mismatches' % (len(RESULTS), len(mismatches())))
+    for name, got, want in RESULTS:
+        ok = got == want
+        print('OK  ' if ok else 'FAIL', name, '' if ok else (got, want))
