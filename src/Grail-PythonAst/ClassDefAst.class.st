@@ -315,6 +315,33 @@ ClassDefAst >> ___bindsClassNameToModule___ [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___bindsSlotsAtRunTime___ [
+	"Does a statement of this body other than a plain ``__slots__ = value'' (or
+	``__slots__: T = value'') bind or delete __slots__?  One in an ``if'', a
+	loop, a ``try'' or a ``with'', ``__slots__ += more'', ``x = __slots__ =
+	value'', an unpack, a ``del'' (#3717).
+
+	Which value the class ends up with, or whether it has one, is known only
+	once the body has run.  So the compiler reads no slots (slotsValueAst) and
+	infers none, and the class statement lays out whatever the body bound
+	(object class >> ___grailValidateStatementSlots___:).
+
+	A plain assignment to one name is not searched: its value could bind
+	__slots__ only through a walrus, and this is asked several times of every
+	class."
+
+	body ifNil: [^ false].
+	(self ___classBodyDeclaresElsewhere___: #'__slots__') ifTrue: [^ false].
+	^ body body anySatisfy: [:stmt |
+		(((stmt isKindOf: AssignAst)
+			and: [stmt targets size = 1 and: [stmt targets first isKindOf: NameAst]])
+			or: [(stmt isKindOf: AnnAssignAst) and: [stmt target isKindOf: NameAst]]) not
+				and: [(self ___classBodyNamesIn___: stmt unbindingOnly: false)
+					includes: #'__slots__']]
+
+]
+
 { #category : 'Grail-Class Body' }
 ClassDefAst >> ___boundTargetNames___ [
 	"A ``class'' statement binds its own name.  Like ``def'' it contributes
@@ -3598,8 +3625,9 @@ ClassDefAst >> ___inferredSlotNames___ [
 	a pair whose setter is a raw store, so ``self.other = v'' in a strict
 	class SUCCEEDED where CPython raises AttributeError (the flag-on
 	MethodLocalSlotsTestCase failure).  Any __slots__ assignment counts,
-	recognized literal or not."
-	self slotsValueAst notNil ifTrue: [^ OrderedCollection new].
+	recognized literal or not, and in a block of the body too (#3717)."
+	(self slotsValueAst notNil or: [self ___bindsSlotsAtRunTime___])
+		ifTrue: [^ OrderedCollection new].
 	selfName := self selfParameterName.
 	selfName == #self ifFalse: [^ OrderedCollection new].
 	hooks := #('__setattr__' '__getattribute__' '__delattr__').
@@ -9059,11 +9087,6 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	decoratedFuncNames := IdentitySet new.
 	propertyFuncNames := IdentitySet new.
 	methodDefs do: [:def |
-		"Normalise ``@bigmemtest''-family test methods up front (inject a
-		dry-run ``size'' default) so the compilesAsVarargs classification
-		just below — and the later source generation — both see the def in
-		its adjusted, varargs form.  No-op for every other method."
-		def applyBigmemtestDefaultIfNeeded.
 		funcNames add: def ___mangledName___ asSymbol.
 		"A def that compiles to the varargs ``_name:kw:`` form (complex
 		signature, or __init__ which is forced to varargs so it can bind
@@ -9340,8 +9363,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the last-source rule compares with a registration (P4.6 D2,
 	___emitClassBodySource___:key:at:last:classSide:emitter:).  The selector:
 	___methodSourceSelector___ / ___moduleMethodSourceSelector___
-	for a def's own method, the plain name for the skip bodies and the
-	@bigmemtest companion, ``_<mangled>:kw:'' for a varargs companion, the
+	for a def's own method, the plain name for the skip bodies,
+	``_<mangled>:kw:'' for a varargs companion, the
 	redirected head for a deleter or redirected setter.  The emission loops
 	key the IR install by it (``class>>'' + it on the class side), so it must
 	be EXACTLY the selector the source compiles under: a registration whose
@@ -9412,13 +9435,6 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				enabledTestResources) emit a self.skipTest(...) body in place
 				of the real one -- the method stays discoverable under its
 				plain selector but is counted as skipped, matching CPython."
-				def isBigmemtestWithoutDryRun
-					ifTrue: [
-						"``@bigmemtest(..., dry_run=False)'' skips in a default
-						run -- see isBigmemtestWithoutDryRun."
-						methodSources add: { def name asString.
-							def generateBigmemSkipSource. nil }]
-					ifFalse: [
 				def isSkippedForItsResource
 					ifTrue: [
 						methodSources add: { def name asString.
@@ -9506,14 +9522,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						"The plain getter of a property whose own compiles packed."
 						(self ___isPackedPropertyGetter___: def) ifTrue: [
 							methodSources add: { def ___mangledName___ asString.
-								self ___packedPropertyGetterSourceFor___: def. nil }].
-						"A ``@bigmemtest''-family method was normalised to the
-						varargs form (a dry-run ``size'' default injected above),
-						which hides it from dir()-based test discovery.  Emit a
-						plain unary forwarder so getTestCaseNames finds it."
-						def isBigmemtestDecorated ifTrue: [
-							methodSources add: { def name asString.
-								def generateBigmemtestUnaryForwarderSource. nil }]]]].
+								self ___packedPropertyGetterSourceFor___: def. nil }]]].
 			] ensure: [CallAst selfParameterName: savedSelfForIM].
 		].
 		"@classmethod bodies use the same per-method source generator
@@ -11984,13 +11993,22 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	puts x in __annotations__, not in the namespace -- and werkzeug's
 	LocalProxy declares exactly that beside a slot of the same name, so it is
 	left out here although ___boundTargetNames___ (which scoping reads, where
-	an annotation does make a name local) answers it."
-	(self classBodyAttributes anySatisfy: [:pair | pair key asSymbol == #'__slots__']) ifTrue: [
-		| bound |
+	an annotation does make a name local) answers it.  A name the body deletes
+	is left out too: the class's binding record says whether it was bound
+	again."
+	((self classBodyAttributes anySatisfy: [:pair | pair key asSymbol == #'__slots__'])
+		or: [self ___bindsSlotsAtRunTime___]) ifTrue: [
+		| bound deleted |
 		bound := OrderedCollection new.
 		body body do: [:stmt |
 			((stmt isKindOf: AnnAssignAst) and: [stmt value isNil]) ifFalse: [
 				bound addAll: stmt ___boundTargetNames___]].
+		"___classBodyDeletedNames___ counts a name a later def takes, which is
+		still bound."
+		deleted := self ___classBodyDeletedNames___ copy.
+		self ___defsTakingABoundName___ do: [:def |
+			deleted remove: def ___mangledName___ asSymbol ifAbsent: [nil]].
+		bound := bound reject: [:n | deleted includes: n].
 		e statement: [
 			e send: #'___grailValidateStatementSlots___:' env: 1 to: clsVar
 				with: {[e quotedSymbolArray: bound]}]].
@@ -12642,9 +12660,14 @@ ClassDefAst >> slotsValueAst [
 	"Return the value-expression AST of the class body's ``__slots__''
 	assignment — plain ``__slots__ = ...'' or annotated
 	``__slots__: T = ...'' — or nil when the class declares no __slots__.
-	A later assignment wins if (unusually) __slots__ is assigned twice."
+	A later assignment wins if (unusually) __slots__ is assigned twice.
+
+	Nil too for a body that also binds it some other way
+	(___bindsSlotsAtRunTime___): no one value here is what the class ends up
+	with, and the class statement lays the slots out when it runs."
 
 	| result |
+	self ___bindsSlotsAtRunTime___ ifTrue: [^ nil].
 	result := nil.
 	body body do: [:stmt |
 		((stmt isKindOf: AssignAst)

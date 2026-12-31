@@ -157,6 +157,8 @@ PyInstanceDict >> __eq__: other [
 	Equal to any mapping with the same keys and equal values, not just to
 	another PyInstanceDict, so ``obj.__dict__ == {'foo': 1}'' works too.
 	Values compare with the Python == protocol, which honours a user __eq__.
+	The key is looked up as Python has it: ``f.__dict__[1] = 1'' is not found
+	under '1'.
 
 	The other side's size is the Python length of what its keys() answers,
 	not a Smalltalk size: a KeysView -- an OrderedDict's, or any
@@ -173,7 +175,7 @@ PyInstanceDict >> __eq__: other [
 	(otherSize @env0:= mySize) ifFalse: [^ false].
 	self @env0:keysAndValuesDo: [:k :v |
 		| ov |
-		ov := [other __getitem__: k @env0:asString]
+		ov := [other __getitem__: (self @env0:___pythonKeyFor___: k)]
 			@env0:on: AbstractException do: [:e | e @env0:return: #'___absent___'].
 		(ov @env0:== #'___absent___') ifTrue: [^ false].
 		(v ___pyRichEqBool___: ov) ifFalse: [^ false]].

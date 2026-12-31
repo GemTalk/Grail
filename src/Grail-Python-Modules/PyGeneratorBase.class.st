@@ -120,6 +120,16 @@ Class {
 	#category : 'Grail-Modules'
 }
 
+{ #category : 'Grail-Private' }
+PyGeneratorBase class >> ___nestingLimit___ [
+	"How many generators, coroutines and async generators may be running one
+	inside another: sys.getrecursionlimit().  In CPython each is a frame, so a
+	program that stays within its default limit stays within this one."
+
+	^ 1000
+
+]
+
 { #category : 'Grail-Python Attribute Hook' }
 PyGeneratorBase class >> ___pythonValueAttrs___ [
 	"``g.gi_running'' is a bool, not a callable, so ___pyAttrLoad___ performs
@@ -162,6 +172,43 @@ PyGeneratorBase >> ___consumerProcess___ [
 	GsProcess is not something Python code should be handed."
 
 	^ consumerProcess
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___nestingDepth___ [
+	"How many generators deep the body about to start will be: 1 when no
+	generator is running (#3452).
+
+	Each body has a process of its own, so a recursion through generators never
+	deepens any one stack, and the stack-depth limit that ends other recursions
+	does not see it.  A body's process records its depth when it starts
+	(_forkBody).  A generator can be resumed later from another depth, which
+	leaves that number stale, so one that is over the limit is counted again
+	from the processes that are waiting now."
+
+	| depth aProcess gen |
+	aProcess := GsProcess current.
+	depth := (aProcess environmentAt: #'GrailGeneratorDepth' ifAbsent: [0]) + 1.
+	depth > self class ___nestingLimit___ ifFalse: [^ depth].
+	depth := 1.
+	[(aProcess notNil and: [(gen := aProcess environmentAt: #'GrailPyGenerator' ifAbsent: [nil]) notNil])
+		and: [depth <= self class ___nestingLimit___]] whileTrue: [
+			depth := depth + 1.
+			aProcess := gen ___consumerProcess___].
+	^ depth
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___refuseNesting___ [
+	"The body would run too deep: raise RecursionError in the resumer.  The
+	generator is finished without having run any of its body, as in CPython."
+
+	running := false.
+	done := true.
+	self ___releaseBody___.
+	RecursionError @env1:___signal___: 'maximum recursion depth exceeded'
 
 ]
 
@@ -246,8 +293,10 @@ PyGeneratorBase >> _forkBody [
 	``throw GeneratorExit'' subtest, and four of its neighbours.  close() now
 	absorbs it explicitly, which is the only place that knows it asked."
 
-	| resumersState |
+	| resumersState depth |
 	started := true.
+	depth := self ___nestingDepth___.
+	depth > self class ___nestingLimit___ ifTrue: [^ self ___refuseNesting___].
 	"The resumer's thread's exception bookkeeping, which ___bindToResumer___
 	has just recorded, handed to the body before it runs any code of its own;
 	___bindToResumer___ re-points it on every later resume."
@@ -259,6 +308,7 @@ PyGeneratorBase >> _forkBody [
 		one's, and so on (importlib class >> ___pythonThreadOf___:).  A
 		generator's body is not a thread of its own in Python."
 		GsProcess @env0:current @env0:environmentAt: #'GrailPyGenerator' put: self.
+		GsProcess @env0:current @env0:environmentAt: #'GrailGeneratorDepth' put: depth.
 		"The body starts with no handled exception of its own, stacked on the
 		resumer's -- see ___yield___: for every later resume."
 		self @env1:___stackOnResumersException___: nil.

@@ -273,7 +273,10 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	one: that module answers __name__ posixpath, so the functions
 	posixpath.py takes from it report posixpath, as CPython's do.  A new
 	Smalltalk module fails this test
-	until its name is added to the constant (#3448)."
+	until its name is added to the constant (#3448).
+
+	posix is the one such module whose class has another name: os, which is
+	also CPython's os.py."
 
 	| py pm mod cands derived actual |
 	py := System myUserProfile symbolList objectNamed: #Python.
@@ -286,6 +289,7 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 				(pm notNil and: [(pm at: k otherwise: nil) == v])
 					ifFalse: [cands add: k -> v]]].
 	derived := SortedCollection new.
+	derived add: ((py at: #os) @env1:instance @env1:__name__) asString.
 	cands do: [:a | | k v nm |
 		k := a key.
 		v := a value.

@@ -29,10 +29,12 @@ str_iterator >> ___next___: anEndClass [
 	If there are no further characters, raise StopIteration."
 
 	| size char charString |
+	collection @env0:== nil ifTrue: [anEndClass @env0:___signalEnd___].
 	size := collection @env0:size.
 
-	"Check if we've reached the end"
+	"At the end, drop the sequence as CPython does (#3694)"
 	(position @env0:>= size) ifTrue: [
+		collection := nil.
 		anEndClass @env0:___signalEnd___
 	].
 
@@ -64,6 +66,7 @@ str_iterator >> __length_hint__ [
 	"Characters not yet produced -- CPython's unicodeiter_len.  A str is
 	immutable, so the count is exact."
 
+	collection @env0:== nil ifTrue: [^ 0].
 	^ (collection @env0:size @env0:- position) @env0:max: 0
 
 ]
@@ -85,6 +88,7 @@ str_iterator >> _getstate [
 	A str is immutable, so there is no reverse/exhausted flag.  A plain
 	Python-visible method (no ``___'' prefix) so pickle.py can call it."
 
+	collection @env0:== nil ifTrue: [^ tuple @env0:withAll: { ''. 0 }].
 	^ tuple @env0:withAll: { collection. position }
 
 ]

@@ -33,10 +33,10 @@ list_iterator class >> _new_from: aCollection _: pos _: rev _: exh [
 
 { #category : 'Grail-Iterator Protocol' }
 list_iterator >> ___next___: anEndClass [
-	"Return the next item; StopIteration at the end.  A list_iterator LATCHES
-	exhaustion via a flag (NOT by dropping the collection, which pickling
-	needs): once spent it stays spent, so appending to the list afterwards
-	does not revive it (list_tests test_exhausted_iterator,
+	"Return the next item; StopIteration at the end.  At the end it drops the
+	list, as CPython clears it_seq, so a spent iterator does not keep the list
+	alive (#3694), and sets exhausted: once spent it stays spent, so appending
+	to the list afterwards does not revive it (list_tests test_exhausted_iterator,
 	test_tier2_invalidates_iterator).  Reverse iteration walks the shared
 	collection from the last index down (list_reverseiterator)."
 
@@ -55,13 +55,17 @@ list_iterator >> ___next___: anEndClass [
 			agree."
 			((position @env0:< 0)
 				or: [position @env0:>= (collection @env0:size)]) ifTrue: [
-				exhausted := true. anEndClass @env0:___signalEnd___].
+				exhausted := true.
+				collection := nil.
+				anEndClass @env0:___signalEnd___].
 			item := collection @env0:at: (position @env0:+ 1).
 			position := position @env0:- 1.
 			^ item]
 		ifFalse: [
 			(position @env0:>= (collection @env0:size)) ifTrue: [
-				exhausted := true. anEndClass @env0:___signalEnd___].
+				exhausted := true.
+				collection := nil.
+				anEndClass @env0:___signalEnd___].
 			item := collection @env0:at: (position @env0:+ 1).
 			position := position @env0:+ 1.
 			^ item]
@@ -148,6 +152,8 @@ list_iterator >> _getstate [
 	exhausted) for pickling -- see pickle.py's iterator tags.  A plain
 	Python-visible method (no ``___'' prefix) so pickle.py can call it."
 
-	^ tuple @env0:withAll: { collection. position. reverse. exhausted }
+	^ tuple @env0:withAll: {
+		exhausted ifTrue: [list ___new___] ifFalse: [collection].
+		position. reverse. exhausted }
 
 ]

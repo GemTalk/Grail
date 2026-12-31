@@ -182,9 +182,13 @@ class Methods:
         self.c = 1
 
 
+# An unset slot's error names the class in full, except in __main__.
+MODULE = '' if __name__ == '__main__' else __name__ + '.'
+
 m = Methods()
 check('method read', (m.a, m.twice, m.limit), (5, 10, 10))
-check('unset slot', outcome(lambda: m.b), "AttributeError: 'Methods' object has no attribute 'b'")
+check('unset slot', outcome(lambda: m.b),
+      f"AttributeError: '{MODULE}Methods' object has no attribute 'b'")
 check('store in a method',
       str(outcome(m.bad)).startswith("AttributeError: 'Methods' object has no attribute 'c'"), True)
 m.b = 1

@@ -217,6 +217,12 @@ class DefaultsUnderSlots(S):
 r['inferred attribute under a slotted base'] = DefaultsUnderSlots().y
 
 
+def unset(cls, slot):
+    # The error names the class in full, except in __main__.
+    module = '' if __name__ == '__main__' else __name__ + '.'
+    return f'AttributeError: "\'{module}{cls}\' object has no attribute \'{slot}\'"'
+
+
 EXPECTED = {
     'S.m': 'member_descriptor',
     'S.c': 'member_descriptor',
@@ -227,29 +233,29 @@ EXPECTED = {
     'S.late': 'member_descriptor',
     'S.__dict__ holds it': True,
     'the base keeps its own': ('classmethod', 'static', 5, 'wrapped'),
-    'S().m unset': 'AttributeError: "\'S\' object has no attribute \'m\'"',
-    'S().c unset': 'AttributeError: "\'S\' object has no attribute \'c\'"',
-    'S().s unset': 'AttributeError: "\'S\' object has no attribute \'s\'"',
-    'S().d unset': 'AttributeError: "\'S\' object has no attribute \'d\'"',
-    'S().p unset': 'AttributeError: "\'S\' object has no attribute \'p\'"',
-    'S().v unset': 'AttributeError: "\'S\' object has no attribute \'v\'"',
-    'S().late unset': 'AttributeError: "\'S\' object has no attribute \'late\'"',
+    'S().m unset': unset('S', 'm'),
+    'S().c unset': unset('S', 'c'),
+    'S().s unset': unset('S', 's'),
+    'S().d unset': unset('S', 'd'),
+    'S().p unset': unset('S', 'p'),
+    'S().v unset': unset('S', 'v'),
+    'S().late unset': unset('S', 'late'),
     'set slots read their values': (1, 2, 3, 4),
-    'a deleted slot raises': 'AttributeError: "\'S\' object has no attribute \'m\'"',
+    'a deleted slot raises': unset('S', 'm'),
     'getattr with a default': 'default',
     'hasattr': False,
-    'self.m in a method, unset': 'AttributeError: "\'Reads\' object has no attribute \'m\'"',
+    'self.m in a method, unset': unset('Reads', 'm'),
     '__getattr__ runs for an unset slot': ('getattr m', 'getattr v'),
     'abstract method by slot': ('str', "'SlotRunner'"),
     'SlotRunner.run': 'member_descriptor',
     '__abstractmethods__': [],
-    'subclass without slots': ('member_descriptor', 'AttributeError: "\'Below\' object has no attribute \'c\'"'),
+    'subclass without slots': ('member_descriptor', unset('Below', 'c')),
     'a nearer def wins': ('function', ('str', "'nearer def'")),
     'a nearer property wins': ('property', ('str', "'nearer property'")),
     'secondary base before the slotted one': ('function', ('str', "'mixin'")),
-    'secondary base after the slotted one': ('member_descriptor', 'AttributeError: "\'MixinSecond\' object has no attribute \'c\'"'),
+    'secondary base after the slotted one': ('member_descriptor', unset('MixinSecond', 'c')),
     'a value assigned over the descriptor': ('replaced', 'replaced'),
-    'exception subclass': ('member_descriptor', 'AttributeError: "\'KernelSlotted\' object has no attribute \'m\'"'),
+    'exception subclass': ('member_descriptor', unset('KernelSlotted', 'm')),
     'inferred attribute reads the class default': 'class default',
     '...until it is set': 'instance value',
     'inferred attribute under a slotted base': 'class default',
@@ -259,7 +265,7 @@ RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in r.items()}
 
 
 def mismatches():
-    return {k: v for k, v in RESULTS.items() if v is not True}
+    return [(k, v) for k, v in RESULTS.items() if v is not True]
 
 
 if __name__ == '__main__':

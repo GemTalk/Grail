@@ -203,8 +203,7 @@ timed() {
 # is warm and what is cold is decided entirely by what has been committed.)
 if [ -z "${GRAIL_TEST_COLD:-}" ]; then
   DEPLOY_T0=$SECONDS
-  GRAIL_DIR="$PROJECT_ROOT" LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S scripts/deployFrameworks.gs < /dev/null \
-    | grep -E "deployFrameworks|skipped" || { echo "framework deploy FAILED"; EXIT=1; }
+  "$PROJECT_ROOT/scripts/deploy_frameworks.sh" "$PROJECT_ROOT/out/deployFrameworks.log" "$TOPAZ_CFG" 2>&1 || EXIT=1
   printf 'TIMING | %-26s | %4ds\n' "framework-deploy" "$((SECONDS - DEPLOY_T0))"
 fi
 

@@ -1,55 +1,64 @@
-# Fixture for CPythonHarnessTestCase>>testBigmemtestDecoratorInjection.
+# Fixture for CPythonHarnessTestCase>>testBigmemDecorators.
 #
-# CPython's test.support ships @bigmemtest / @bigaddrspacetest decorators that
-# wrap a test method and, in a dry run (no ``-M'' memory limit), call it with
-# ``size'' set to a small maxsize (5147).  Grail DROPS the decorator (its
-# test.support.bigmemtest is a passthrough), so without help the wrapped body
-# would keep ``size'' REQUIRED and unittest — invoking the method with no
-# arguments — would error.  FunctionDefAst recognises the decorator and injects
-# that dry-run default plus a unary forwarder, so the method is BOTH callable
-# with no arguments (size == 5147) AND discoverable by unittest's dir()-based
-# getTestCaseNames (which filters on a ``test'' prefix).
+# test.support's @bigmemtest and @bigaddrspacetest are CPython's.  Without a
+# memory limit (Grail's runner has no ``-M''):
 #
-# This is a real importlib module (not an eval: snippet): a class can only be
-# instantiated in a genuine module scope, which is what the harness path uses.
+#   * @bigmemtest calls the test with size 5147, a dry run;
+#   * @bigmemtest(dry_run=False) skips the test;
+#   * a bare @bigaddrspacetest skips it.
+#
+# In both spellings, the imported name and the attribute of ``support'', and
+# the decorated method is still found by unittest's dir()-based loader.
 
+import unittest
 
-def bigmemtest(size, memuse, dry_run=True):
-    def deco(f):
-        return f
-    return deco
-
-
-class _Support:
-    def bigaddrspacetest(self, size, memuse, dry_run=True):
-        def deco(f):
-            return f
-        return deco
-
-
-support = _Support()
+from test import support
+from test.support import bigaddrspacetest, bigmemtest
 
 
 class BigmemFixture:
-    # Name form: @bigmemtest(...)
     @bigmemtest(2**32, memuse=0.85)
     def test_name_form(self, size):
         return size
 
-    # Attribute form: @support.bigaddrspacetest(...)
-    @support.bigaddrspacetest(2**31, memuse=0.1)
+    @support.bigmemtest(size=2**31, memuse=0.1)
     def test_attr_form(self, size):
         return size
+
+    @bigmemtest(size=2**31, memuse=2, dry_run=False)
+    def test_no_dry_run(self, size):
+        return 'ran'
+
+    @bigaddrspacetest
+    def test_addrspace_name(self):
+        return 'ran'
+
+    @support.bigaddrspacetest
+    def test_addrspace_attr(self):
+        return 'ran'
+
+
+def _outcome(method):
+    try:
+        return method()
+    except unittest.SkipTest as e:
+        return 'skipped: ' + str(e)
+
+
+NAMES = ['test_addrspace_attr', 'test_addrspace_name', 'test_attr_form',
+         'test_name_form', 'test_no_dry_run']
 
 
 def _run():
     f = BigmemFixture()
-    names = dir(f)
     return (
-        f.test_name_form(),                 # dry-run size default -> 5147
-        f.test_attr_form(),                 # 5147
-        "test_name_form" in names,          # discoverable via dir()
-        "test_attr_form" in names,          # discoverable via dir()
+        _outcome(f.test_name_form),
+        _outcome(f.test_attr_form),
+        _outcome(f.test_no_dry_run),
+        _outcome(f.test_addrspace_name),
+        _outcome(f.test_addrspace_attr),
+        [n for n in dir(f) if n.startswith('test_')] == NAMES,
+        BigmemFixture.test_name_form.size == 2**32,
     )
 
 

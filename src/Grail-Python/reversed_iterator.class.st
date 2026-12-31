@@ -35,6 +35,7 @@ reversed_iterator >> ___nextOrDrained___ [
 		ifFalse: [^ super ___nextOrDrained___].
 	exhausted := true.
 	index := -1.
+	source := nil.
 	^ PythonLoopDrained ___signal___
 
 ]
