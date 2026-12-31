@@ -122,12 +122,22 @@ PyFrame >> ___classBodyNamespace___ [
 	inlines it, and while it runs CPython's f_locals is the comprehension's own
 	target, not the class namespace: ``[sys._getframe().f_locals['a'] for a in
 	[0]]'' in a class body reads 0 (test_listcomps' test_frame_locals, which
-	runs it in an exec'd class).  The helper binds no Python-named temp of its
-	own, so a live temp here is the comprehension's, and the frame answers the
+	runs it in an exec'd class).  The body's own bindings are the class's, and
+	the helper's method-level temps (the class itself, a carried capture) are
+	not the body's names; so a live temp that is NOT one of those is a temp of
+	a block of the helper -- the comprehension's -- and the frame answers the
 	ordinary view of its temps, as a module frame does (f_locals)."
 	temps := [self @env0:dynamicInstVarAt: #'___liveLocals___']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
-	(temps notNil and: [(temps @env0:isEmpty) == false]) ifTrue: [^ nil].
+	(temps notNil and: [(temps @env0:isEmpty) == false]) ifTrue: [
+		| own inBlock |
+		own := [((meth @env0:homeMethod) @env0:argsAndTemps)
+				@env0:collect: [:t | PyFrame @env0:___pythonNameForTemp___: t]]
+			@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		inBlock := false.
+		own isNil ifFalse: [
+			temps @env0:keysDo: [:k | (own @env0:includes: k) ifFalse: [inBlock := true]]].
+		inBlock ifTrue: [^ nil]].
 	name := BaseException @env0:___classBodyHelperClassNameFor___: meth @env0:selector.
 	name isNil ifTrue: [^ nil].
 	code := [self @env0:dynamicInstVarAt: #'f_code']
