@@ -81,10 +81,14 @@ SharedWeakReferences >> keyFor: anObject [
 { #category : 'Grail-Weak-accessing' }
 SharedWeakReferences >> referenceTo: anObject ifNone: aBlock [
 
+	"No non-local return: one taken with a stack overflow pending has the VM
+	 report the overflow twice, and the second escapes the except clause
+	 (#2480)."
+
 	| reference |
 
-	reference := references at: (self keyFor: anObject) ifAbsent: [^ aBlock value].
-	^ reference value == anObject
+	reference := references at: (self keyFor: anObject) otherwise: nil.
+	^ (reference ~~ nil and: [reference value == anObject])
 		ifTrue: [reference]
 		ifFalse: [aBlock value]
 
