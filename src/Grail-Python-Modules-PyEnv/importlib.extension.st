@@ -538,6 +538,23 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___firstNotFoundOf___: nameParts [
+	"The module to report when the import of the dotted name nameParts spells
+	failed: the first package on the way that is not there, or else the name
+	itself.  CPython imports a module's parents before it looks for the module,
+	so ``import a.b.c'' with no ``a'' says that there is no module named 'a'
+	(#3809)."
+
+	| path |
+	path := (nameParts @env0:at: 1) @env0:asString.
+	2 @env0:to: nameParts @env0:size do: [:i |
+		(self lookupModule: path) @env0:== nil ifTrue: [^ path].
+		path := (path @env0:, '.') @env0:, (nameParts @env0:at: i) @env0:asString].
+	^ path
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___grailBundledRoots___ [
 	"The root holding the THIRD-PARTY packages Grail ships -- flask, werkzeug,
 	jinja2, markupsafe, django and the rest, each with its dist-info -- searched
@@ -2353,11 +2370,12 @@ importlib >> ___import__: positional kw: kwargs [
 				 compare against to tell THIS module's absence from a transitive
 				 one.  ___signal___: builds the instance with args alone, so the
 				 attribute read None."
-				| mnfe msg |
-				msg := self @env0:class @env0:___moduleNotFoundMessage___: absoluteName.
+				| mnfe msg missing |
+				missing := self @env0:class ___firstNotFoundOf___: nameParts.
+				msg := self @env0:class @env0:___moduleNotFoundMessage___: missing.
 				mnfe := ModuleNotFoundError @env1:___new___.
 				mnfe @env1:___args___: { msg }.
-				mnfe @env0:dynamicInstVarAt: #'name' put: absoluteName @env0:asString.
+				mnfe @env0:dynamicInstVarAt: #'name' put: missing.
 				mnfe @env1:___signal___: msg
 			]
 			]
