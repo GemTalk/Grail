@@ -117,6 +117,7 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
 		#(#FileIO #mode #getset 'String giving the file mode')
 		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available')
+		#(#FileIO #'_finalizing' #member nil)
 		#(#PyFrame #'f_back' #getset nil)
 		#(#PyFrame #'f_locals' #getset 'Return the mapping used by the frame to look up local variables.')
 		#(#PyFrame #'f_lineno' #getset 'Return the current line number in the frame.')
@@ -219,6 +220,33 @@ UnboundMethod class >> ___class___: aClass holdsOwn: aSym family: family [
 			p @env0:keyword == #grailStandsForObjects]) @env0:not]].
 	(own @env0:value: aSym) ifTrue: [^ true].
 	^ (family @env0:detect: [:sel | own @env0:value: sel] ifNone: [nil]) @env0:notNil
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___definesNotDispatches___: aSelector in: aClass [
+	"aClass's own env-1 dictionary holds aSelector: is it a method of aClass's,
+	and not the dispatcher a store put over one it inherits?
+
+	``Sub.f = x'' and ``sub.f = x'' compile a dispatcher on Sub, and it stays
+	after ``del Sub.f''.  Taken for a def of Sub's, it made ``Sub.f'' a handle of
+	Sub's own where CPython answers Base's function (#3765).
+
+	A def keeps its place in the persistent dictionary under a dispatcher, which
+	is a session method and has the method it stands over beside it, under
+	___grailOrig_.  A class with several bases is left alone: the method may be
+	the copy it was given from a base the superclass chain does not lead to
+	(importlib class >> ___mergeSecondaryBases___:bases:resolved:)."
+
+	| own bases |
+	own := aClass @env0:persistentMethodDictForEnv: 1.
+	(own ~~ nil and: [own @env0:includesKey: aSelector]) ifTrue: [^ true].
+	(aClass @env0:includesSelector:
+			('___grailOrig_' @env0:, aSelector @env0:asString) @env0:asSymbol
+		environmentId: 1) ifFalse: [^ true].
+	bases := importlib @env0:___basesRecordOf___: (aClass @env0:isMeta
+		ifTrue: [aClass @env0:thisClass] ifFalse: [aClass]).
+	^ bases ~~ nil and: [bases @env0:size @env0:> 1]
 
 ]
 
@@ -347,22 +375,35 @@ UnboundMethod class >> ___getOfNoneForNoneMessage [
 
 { #category : 'Grail-Dynamic Rebinding' }
 UnboundMethod class >> ___grailForgetInterned___: aSelector [
-	"Drop the interned ``Cls.<name>'' handles for the Python name aSelector
-	spells, so the next read mints a handle stamped with the current pin
-	generation.
+	"Drop the interned handles for the Python name aSelector spells, of every
+	class (___grailForgetInterned___:in:)."
 
-	Called from BoundMethod class >> ___grailPinSelector___:, which is handed a
-	SMALLTALK selector -- ``m'', ``m:'', ``m:_:'' or ``_m:kw:'' -- while the
-	intern is keyed by the PYTHON name.  Both spellings reduce to the same name,
-	which is what this maps back.
+	^ self ___grailForgetInterned___: aSelector in: object
+
+]
+
+{ #category : 'Grail-Dynamic Rebinding' }
+UnboundMethod class >> ___grailForgetInterned___: aSelector in: aClass [
+	"Drop the interned ``Cls.<name>'' handles for the Python name aSelector
+	spells, of aClass and its subclasses, so the next read mints a handle
+	stamped with the current pin generation.
+
+	Called from BoundMethod class >> ___grailPinSelector___:in:, which is
+	handed a SMALLTALK selector -- ``m'', ``m:'', ``m:_:'' or ``_m:kw:'' --
+	while the intern is keyed by the PYTHON name.  Both spellings reduce to the
+	same name, which is what this maps back.
 
 	Eviction only makes the next lookup mint a fresh object; the handles already
 	in the program's hands are untouched, and their older stamp is exactly what
-	marks them as predating the change."
+	marks them as predating the change.
 
-	| tbl s pyName idx |
-	tbl := SessionTemps @env0:current
-		@env0:at: #'GrailUnboundMethodCache' otherwise: nil.
+	NOT THE HANDLES OF OTHER CLASSES.  The pin is aClass's alone, and a store
+	or delete on a class changes no function of its base's: CPython's
+	``h = Base.f; Sub.f = 3; del Sub.f; Base.f is h'' holds (#3765)."
+
+	| temps tbl s pyName idx reads changed |
+	temps := SessionTemps @env0:current.
+	tbl := temps @env0:at: #'GrailUnboundMethodCache' otherwise: nil.
 	tbl == nil ifTrue: [^ self].
 	s := aSelector @env0:asString.
 	(s @env0:endsWith: ':kw:')
@@ -372,7 +413,19 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector [
 			pyName := ((idx @env0:= 0)
 				ifTrue: [s]
 				ifFalse: [s @env0:copyFrom: 1 to: idx @env0:- 1]) @env0:asSymbol].
-	tbl @env0:do: [:per | per @env0:removeKey: pyName ifAbsent: [nil]].
+	changed := [:cls | cls == aClass
+		or: [(cls @env0:isKindOf: Behavior) and: [cls @env0:inheritsFrom: aClass]]].
+	tbl @env0:keysAndValuesDo: [:cls :per |
+		((per @env0:includesKey: pyName) and: [changed @env0:value: cls])
+			ifTrue: [per @env0:removeKey: pyName ifAbsent: [nil]]].
+	"...and the ones remembered for a read off a built-in type (Behavior >>
+	___grailBuiltinTypeRead___:), or ``dict.update'' would answer the dropped
+	handle while a subclass's inherited read answers the new one."
+	reads := temps @env0:at: #'GrailBuiltinTypeReads' otherwise: nil.
+	reads == nil ifFalse: [
+		reads @env0:keysAndValuesDo: [:cls :per |
+			(per ~~ false and: [changed @env0:value: cls])
+				ifTrue: [per @env0:removeKey: pyName ifAbsent: [nil]]]].
 	^ self
 
 ]
@@ -425,7 +478,8 @@ UnboundMethod class >> ___slotDescriptorOn___: aClass selector: aSym below: aDef
 UnboundMethod class >> definerOf: aClass family: family selector: aSym [
 	"The nearest class up aClass's chain whose own env-1 dictionary holds the
 	name in any arity, or aClass when none does -- whatever kind of class
-	aClass is.  What EQUALITY keys on: ``S.__iter__ == dict.__iter__'' for
+	aClass is.  A dispatcher over an inherited method does not count
+	(___definesNotDispatches___:in:).  What EQUALITY keys on: ``S.__iter__ == dict.__iter__'' for
 	``class S(dict, ...)'' names one method, defined on KeyValueDictionary,
 	however each handle was read.  ___forClassRead___:family:selector: uses it
 	for Python-defined classes when interning."
@@ -435,10 +489,12 @@ UnboundMethod class >> definerOf: aClass family: family selector: aSym [
 	[c == nil] @env0:whileFalse: [ | md |
 		md := c @env0:methodDictForEnv: 1.
 		md @env0:notNil ifTrue: [
-			(md @env0:includesKey: aSym) ifTrue: [^ c].
+			((md @env0:includesKey: aSym)
+				and: [self ___definesNotDispatches___: aSym in: c]) ifTrue: [^ c].
 			family @env0:notNil ifTrue: [
 				family @env0:do: [:sel |
-					(sel @env0:notNil and: [md @env0:includesKey: sel]) ifTrue: [^ c]]]].
+					(sel @env0:notNil and: [(md @env0:includesKey: sel)
+						and: [self ___definesNotDispatches___: sel in: c]]) ifTrue: [^ c]]]].
 		c := c @env0:superclass].
 	^ aClass
 
@@ -1725,11 +1781,13 @@ UnboundMethod >> ___nearestImplementorOf___: aSym family: family in: aClass [
 	| c |
 	c := aClass.
 	[c @env0:notNil] @env0:whileTrue: [
-		(c @env0:compiledMethodAt: aSym environmentId: 1 otherwise: nil) @env0:notNil
-			ifTrue: [^ c].
+		((c @env0:compiledMethodAt: aSym environmentId: 1 otherwise: nil) @env0:notNil
+			and: [UnboundMethod ___definesNotDispatches___: aSym in: c])
+				ifTrue: [^ c].
 		family @env0:do: [:sel |
-			(c @env0:compiledMethodAt: sel environmentId: 1 otherwise: nil) @env0:notNil
-				ifTrue: [^ c]].
+			((c @env0:compiledMethodAt: sel environmentId: 1 otherwise: nil) @env0:notNil
+				and: [UnboundMethod ___definesNotDispatches___: sel in: c])
+					ifTrue: [^ c]].
 		c := c @env0:superclass].
 	^ nil
 

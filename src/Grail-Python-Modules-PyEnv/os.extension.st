@@ -1,5 +1,20 @@
 Extension { #name : 'os' }
 
+{ #category : 'Grail-Filesystem' }
+os class >> ___atCwd___ [
+	"AT_FDCWD: the descriptor that means the current directory."
+
+	^ self ___isDarwin ifTrue: [-2] ifFalse: [-100]
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os class >> ___atSymlinkFollow___ [
+
+	^ self ___isDarwin ifTrue: [16r40] ifFalse: [16r400]
+
+]
+
 { #category : 'Grail-Error Messages' }
 os class >> ___boolAsDescriptorWarning [
 
@@ -56,6 +71,7 @@ os class >> ___constantsDarwin___: isDarwin [
 		#P_WAIT 0 #RTLD_LAZY 1 #RTLD_NOW 2 #SCHED_RR 2 #ST_NOSUID 2 #ST_RDONLY 1).
 	isDarwin
 		ifTrue: [add @env0:value: #(
+		#'_COPYFILE_ACL' 1 #'_COPYFILE_DATA' 8 #'_COPYFILE_STAT' 2 #'_COPYFILE_XATTR' 4
 		#NGROUPS_MAX 16 #O_ASYNC 64 #O_DSYNC 4194304 #O_EVTONLY 32768 #O_EXEC 1073741824
 		#O_EXLOCK 32 #O_FSYNC 128 #O_NDELAY 4 #O_NOCTTY 131072 #O_NOFOLLOW_ANY 536870912
 		#O_SEARCH 1074790400 #O_SHLOCK 16 #O_SYMLINK 2097152 #O_SYNC 128
@@ -173,12 +189,14 @@ os class >> ___fdCallouts [
 	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
 	and recvfrom, v9: pipe, dup2
 	and poll, v10: kill, killpg, waitpid, waitid, getppid, getpgrp, getpgid
-	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd), so a session
-	that cached the older table does not answer nil for the new one."
+	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd,
+	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
+	to tcgetpgrp, v15: stat, statx and utimensat, v16: the ones that take a
+	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has), so a session that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v12'
-		ifAbsentPut: [ | lib d |
+		@env0:at: #'Grail_os_fd_callouts_v18'
+		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
 			d @env0:at: #open put: (CCallout @env0:library: lib name: 'open'
@@ -203,6 +221,122 @@ os class >> ___fdCallouts [
 				result: #'int32' args: #(#'ptr')).
 			d @env0:at: #getcwd put: (CCallout @env0:library: lib name: 'getcwd'
 				result: #'uint64' args: #(#'ptr' #'uint64')).
+			"macOS answers os.statvfs from statfs(2), whose counts are 64 bits
+			wide, and Linux has no chflags, lchflags or lchmod."
+			more := (self ___isDarwin
+				ifTrue: [#(
+					#chflags #int32 #(#ptr #uint32)
+					#fcopyfile #int32 #(#int32 #int32 #ptr #uint32)
+					#fstatfs #int32 #(#int32 #ptr)
+					#lchflags #int32 #(#ptr #uint32)
+					#lchmod #int32 #(#ptr #uint32)
+					#mknod #int32 #(#ptr #uint32 #int32)
+					#select #int32 #(#int32 #ptr #ptr #ptr #ptr)
+					#statfs #int32 #(#ptr #ptr))]
+				ifFalse: [#(
+					#fdopendir #uint64 #(#int32)
+					#fstatvfs #int32 #(#int32 #ptr)
+					#mkfifoat #int32 #(#int32 #ptr #uint32)
+					#mknodat #int32 #(#int32 #ptr #uint32 #uint64)
+					#readdir_r #int32 #(#uint64 #ptr #ptr)
+					#mknod #int32 #(#ptr #uint32 #uint64)
+					#preadv2 #int64 #(#int32 #ptr #int32 #int64 #int32)
+					#pwritev2 #int64 #(#int32 #ptr #int32 #int64 #int32)
+					#statx #int32 #(#int32 #ptr #int32 #uint32 #ptr)
+					#statvfs #int32 #(#ptr #ptr))])
+				@env0:, #(
+					#chown #int32 #(#ptr #uint32 #uint32)
+					#ctermid #uint64 #(#ptr)
+					#closedir #int32 #(#uint64)
+					#faccessat #int32 #(#int32 #ptr #int32 #int32)
+					#fchmodat #int32 #(#int32 #ptr #uint32 #int32)
+					#fchownat #int32 #(#int32 #ptr #uint32 #uint32 #int32)
+					#mkdirat #int32 #(#int32 #ptr #uint32)
+					#readlinkat #int64 #(#int32 #ptr #ptr #uint64)
+					#renameat #int32 #(#int32 #ptr #int32 #ptr)
+					#rewinddir #void #(#uint64)
+					#symlinkat #int32 #(#ptr #int32 #ptr)
+					#unlinkat #int32 #(#int32 #ptr #int32)
+					#fchdir #int32 #(#int32)
+					#fchmod #int32 #(#int32 #uint32)
+					#fchown #int32 #(#int32 #uint32 #uint32)
+					#lchown #int32 #(#ptr #uint32 #uint32)
+					#linkat #int32 #(#int32 #ptr #int32 #ptr #int32)
+					#lockf #int32 #(#int32 #int32 #int64)
+					#mkfifo #int32 #(#ptr #uint32)
+					#sync #void #()
+					#truncate #int32 #(#ptr #int64)
+					#ttyname_r #int32 #(#int32 #ptr #uint64)
+					#getgroups #int32 #(#int32 #ptr)
+					#getgrouplist #int32 #(#ptr #uint32 #ptr #ptr)
+					#getloadavg #int32 #(#ptr #int32)
+					#getlogin_r #int32 #(#ptr #uint64)
+					#getpriority #int32 #(#int32 #uint32)
+					#pread #int64 #(#int32 #ptr #uint64 #int64)
+					#pwrite #int64 #(#int32 #ptr #uint64 #int64)
+					#sched_get_priority_max #int32 #(#int32)
+					#sched_get_priority_min #int32 #(#int32)
+					#sched_yield #int32 #()
+					#tcgetpgrp #int32 #(#int32)
+					#futimens #int32 #(#int32 #ptr)
+					#utimensat #int32 #(#int32 #ptr #ptr #int32)).
+			"An Intel Mac's plain stat and readdir_r have older layouts."
+			(self ___isDarwin and: [(System @env0:gemVersionAt: #cpuArchitecture)
+					@env0:asLowercase @env0:includesString: 'arm']) ifTrue: [
+				more := more @env0:, #(
+					#fdopendir #uint64 #(#int32)
+					#fstat #int32 #(#int32 #ptr)
+					#fstatat #int32 #(#int32 #ptr #ptr #int32)
+					#readdir_r #int32 #(#uint64 #ptr #ptr)
+					#lstat #int32 #(#ptr #ptr)
+					#stat #int32 #(#ptr #ptr))].
+			1 @env0:to: more @env0:size by: 3 do: [:i |
+				d @env0:at: (more @env0:at: i) put: (CCallout @env0:library: lib
+					name: (more @env0:at: i) @env0:asString
+					result: (more @env0:at: i @env0:+ 1)
+					args: (more @env0:at: i @env0:+ 2))].
+			"macOS has these two from version 13, and an older Linux may lack
+			some of the others."
+			(self ___isDarwin
+				ifTrue: [#(#(#mkfifoat #int32 #(#int32 #ptr #uint32))
+					#(#mknodat #int32 #(#int32 #ptr #uint32 #int32)))]
+				ifFalse: [#(#(#copy_file_range #int64 #(#int32 #ptr #int32 #ptr #uint64 #uint32))
+					#(#eventfd #int32 #(#uint32 #int32))
+					#(#eventfd_read #int32 #(#int32 #ptr))
+					#(#eventfd_write #int32 #(#int32 #uint64))
+					#(#fdatasync #int32 #(#int32))
+					#(#fgetxattr #int64 #(#int32 #ptr #ptr #uint64))
+					#(#flistxattr #int64 #(#int32 #ptr #uint64))
+					#(#fremovexattr #int32 #(#int32 #ptr))
+					#(#fsetxattr #int32 #(#int32 #ptr #ptr #uint64 #int32))
+					#(#getrandom #int64 #(#ptr #uint64 #uint32))
+					#(#getresgid #int32 #(#ptr #ptr #ptr))
+					#(#getresuid #int32 #(#ptr #ptr #ptr))
+					#(#getxattr #int64 #(#ptr #ptr #ptr #uint64))
+					#(#lgetxattr #int64 #(#ptr #ptr #ptr #uint64))
+					#(#listxattr #int64 #(#ptr #ptr #uint64))
+					#(#llistxattr #int64 #(#ptr #ptr #uint64))
+					#(#lremovexattr #int32 #(#ptr #ptr))
+					#(#lsetxattr #int32 #(#ptr #ptr #ptr #uint64 #int32))
+					#(#memfd_create #int32 #(#ptr #uint32))
+					#(#pipe2 #int32 #(#ptr #int32))
+					#(#posix_fadvise #int32 #(#int32 #int64 #int64 #int32))
+					#(#posix_fallocate #int32 #(#int32 #int64 #int64))
+					#(#removexattr #int32 #(#ptr #ptr))
+					#(#sched_getaffinity #int32 #(#int32 #uint64 #ptr))
+					#(#sched_getscheduler #int32 #(#int32))
+					#(#sched_rr_get_interval #int32 #(#int32 #ptr))
+					#(#setxattr #int32 #(#ptr #ptr #ptr #uint64 #int32))
+					#(#splice #int64 #(#int32 #ptr #int32 #ptr #uint64 #uint32))
+					#(#syscall #int64 #(#int64 #int32 #uint32)))]) @env0:do: [:each |
+					[d @env0:at: (each @env0:at: 1) put: (CCallout @env0:library: lib
+						name: (each @env0:at: 1) @env0:asString
+						result: (each @env0:at: 2) args: (each @env0:at: 3))]
+							@env0:on: Error do: [:ex | ex @env0:return: nil]].
+			d @env0:at: #openat put: (CCallout @env0:library: lib name: 'openat'
+				result: #'int32' args: #(#'int32' #'ptr' #'int32') varArgsAfter: 3).
+			d @env0:at: #ioctl put: (CCallout @env0:library: lib name: 'ioctl'
+				result: #'int32' args: #(#'int32' #'uint64') varArgsAfter: 2).
 			d @env0:at: #rmdir put: (CCallout @env0:library: lib name: 'rmdir'
 				result: #'int32' args: #(#'ptr')).
 			d @env0:at: #access put: (CCallout @env0:library: lib name: 'access'
@@ -570,7 +704,7 @@ os class >> ___pathOrDescriptorKinds [
 { #category : 'Grail-Error Messages' }
 os class >> ___pathOrNoneKinds [
 
-	^ 'string, bytes, os.PathLike or None'
+	^ 'string, bytes, os.PathLike, integer or None'
 
 ]
 
@@ -736,22 +870,23 @@ os >> ___applyChmod___: aPath mode: aMode [
 ]
 
 { #category : 'Grail-File and Directory Operations' }
-os >> ___applyUtime___: aPath atime: at mtime: mt follow: followSymlinks [
-	"Set aPath's access and modification times to the whole Unix-epoch seconds
-	at / mt, and answer None.  The one place that actually touches the clock;
-	every os.utime spelling above funnels here once its arguments are settled.
+os >> ___applyUtime___: path atime: at mtime: mt follow: follow [
+	"As ___applyUtime___:atime:mtime:in:follow:, with no directory.  Nothing calls
+	it: it stays because an upgrade cannot remove an env-1 method
+	(rowan/needs-newer-rowan.txt)."
 
-	utimes(2) -- lutimes(2) for follow_symlinks=False, which acts on the link
-	itself -- through libc, with the path as the exact bytes it names
-	(___cPathFor:).  This ran touch(1) through the shell, which could not name
-	a file whose name is not valid UTF-8 (a shell command is a String), cost a
-	process or two per call, and reported no status, so success had to be
-	measured by stat'ing the file again.  The system call reports its errno.
+	^ self ___applyUtime___: path atime: at mtime: mt in: nil follow: follow
 
-	Each time is a struct timeval, {seconds, microseconds}: 16 bytes on both
-	64-bit platforms, so the pair is 32.  Microseconds are 0 -- whole seconds,
-	as os.stat reports them here.  An int64 written at offset 8 also covers
-	Darwin's 32-bit tv_usec, since the four bytes after it are padding.
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___applyUtime___: aPath atime: at mtime: mt in: dirFd follow: followSymlinks [
+	"Set the access and modification times of aPath, a path or an open file's
+	descriptor, to at and mt, in nanoseconds since 1970, or both to the system's
+	own clock when at is nil.  Every os.utime spelling funnels here.
+
+	utimensat(2), or futimens(2) for a descriptor.  Each time is a struct
+	timespec, {seconds, nanoseconds}, two int64s.
 
 	The range check comes FIRST, so an out-of-range timestamp is an
 	OverflowError rather than a FileNotFoundError: argument conversion, then
@@ -759,19 +894,80 @@ os >> ___applyUtime___: aPath atime: at mtime: mt follow: followSymlinks [
 	as CPython's is."
 
 	| path times |
-	path := self ___fsPathChecked___: aPath for: 'utime' arg: 'path'.
-	{ at. mt } @env0:do: [:t |
-		(t @env0:between: -9223372036854775808 and: 9223372036854775807) ifFalse: [
-			^ OverflowError ___signal___: 'timestamp out of range for platform time_t']].
-	times := CByteArray @env0:gcMalloc: 32.
-	times @env0:int64At: 0 put: at.
-	times @env0:int64At: 8 put: 0.
-	times @env0:int64At: 16 put: mt.
-	times @env0:int64At: 24 put: 0.
-	self ___libc: (followSymlinks ifTrue: [#utimes] ifFalse: [#lutimes])
-		with: { self ___cPathFor: path. times }
+	path := (self ___isDescriptorArgument___: aPath)
+		ifTrue: [self ___fileDescriptorArgument___: aPath]
+		ifFalse: [
+			self ___fsPathChecked___: aPath for: 'utime' arg: 'path'
+				accepting: self @env0:class ___pathOrDescriptorKinds].
+	at == nil ifFalse: [
+		times := CByteArray @env0:gcMalloc: 32.
+		{ at. mt } @env0:doWithIndex: [:t :i | | seconds |
+			seconds := t @env0:// 1000000000.
+			(seconds @env0:between: -9223372036854775808 and: 9223372036854775807) ifFalse: [
+				^ OverflowError ___signal___: 'timestamp out of range for platform time_t'].
+			times @env0:int64At: i @env0:- 1 @env0:* 16 put: seconds.
+			times @env0:int64At: i @env0:- 1 @env0:* 16 @env0:+ 8 put: t @env0:\\ 1000000000]].
+	(path @env0:isKindOf: Integer) ifTrue: [
+		dirFd == nil ifFalse: [
+			^ ValueError ___signal___: 'utime: can''t specify dir_fd without matching path'].
+		followSymlinks ifFalse: [
+			^ ValueError ___signal___: 'utime: cannot use fd and follow_symlinks together'].
+		self ___libc: #futimens with: { self ___pathDescriptor___: path. times }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
+	self ___libc: #utimensat
+		with: { dirFd == nil ifTrue: [self @env0:class ___atCwd___] ifFalse: [dirFd].
+			self ___cPathFor: path. times.
+			followSymlinks ifTrue: [0] ifFalse: [self ___noFollowFlag___] }
 		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 	^ None
+
+]
+
+{ #category : 'Grail-Calling Convention' }
+os >> ___arguments___: names defaults: defaults positional: positional kw: kwargs for: aFunctionName [
+	"The values of a function's parameters, as CPython's argument clinic binds
+	them.  names holds them all; defaults holds one Array for each: #() for a
+	required parameter, { value } for an optional one, and { value. true } for
+	one that is keyword-only."
+
+	| values limit required given |
+	limit := (defaults @env0:select: [:each | each @env0:size @env0:< 2]) @env0:size.
+	required := (defaults @env0:select: [:each | each @env0:isEmpty]) @env0:size.
+	given := positional @env0:size.
+	given @env0:> limit ifTrue: [
+		^ TypeError ___signal___: (((((aFunctionName @env0:, '() takes ')
+			@env0:, (required @env0:= limit ifTrue: ['exactly '] ifFalse: ['at most ']))
+			@env0:, limit @env0:printString) @env0:, ' positional argument')
+			@env0:, (limit @env0:= 1 ifTrue: [' ('] ifFalse: ['s (']))
+			@env0:, given @env0:printString @env0:, ' given)'].
+	values := Array @env0:new: names @env0:size.
+	1 @env0:to: names @env0:size do: [:i | | name default |
+		name := names @env0:at: i.
+		default := defaults @env0:at: i.
+		(kwargs notNil and: [kwargs @env0:includesKey: name])
+			ifTrue: [values @env0:at: i put: (kwargs @env0:at: name)]
+			ifFalse: [
+				i @env0:<= given
+					ifTrue: [values @env0:at: i put: (positional @env0:at: i)]
+					ifFalse: [
+						default @env0:isEmpty ifTrue: [
+							^ TypeError ___signal___: (self @env0:class
+								___missingArgumentMessage: name at: i for: aFunctionName)].
+						values @env0:at: i put: (default @env0:at: 1)]]].
+	kwargs == nil ifFalse: [
+		1 @env0:to: given do: [:i | | name |
+			name := names @env0:at: i.
+			(kwargs @env0:includesKey: name) ifTrue: [
+				^ TypeError ___signal___: ((((('argument for ' @env0:, aFunctionName)
+					@env0:, '() given by name (''') @env0:, name) @env0:, ''') and position (')
+					@env0:, i @env0:printString) @env0:, ')']].
+		kwargs @env0:keysDo: [:key |
+			(names @env0:includes: key @env0:asString) ifFalse: [
+				^ TypeError ___signal___: ((aFunctionName
+					@env0:, '() got an unexpected keyword argument ''') @env0:, key @env0:asString)
+					@env0:, '''']]].
+	^ values
 
 ]
 
@@ -810,6 +1006,16 @@ os >> ___awaitPipe___: n for: events [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___bufferSequence___: anObject for: aName [
+	"The buffers readv and its kin are given, which must be a sequence."
+
+	(BaseExceptionGroup ___isPySequence___: anObject) ifFalse: [
+		^ TypeError ___signal___: aName @env0:, ' arg 2 must be a sequence'].
+	^ tuple __new__: anObject
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___callFspath___: anObject [
 	"anObject.__fspath__(), looked up on its TYPE as CPython's PyOS_FSPath
@@ -823,8 +1029,7 @@ os >> ___callFspath___: anObject [
 	returned, never from inside it."
 
 	| fn bound missing |
-	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
-		@env0:notNil ifTrue: [^ anObject __fspath__].
+	(self ___hasFspathMethod___: anObject) ifTrue: [^ anObject __fspath__].
 	fn := self ___fspathClassAttrOf___: anObject.
 	missing := false.
 	bound := [anObject ___typeAttrBound___: fn]
@@ -897,6 +1102,18 @@ os >> ___configurationName___: aName in: aTableName [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___copyCount___: anObject [
+	"The count of copy_file_range and splice."
+
+	| count |
+	count := self ___size___: anObject.
+	count @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: 'negative value for ''count'' not allowed'].
+	^ count
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___cPathFor: aPath [
 	"aPath as the NUL-terminated bytes libc takes (___pathBytes___:).  An embedded NUL would silently cut the path short in C, so it
@@ -963,6 +1180,59 @@ os >> ___descriptorFlags___: n [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___device___: anObject [
+	"anObject as a dev_t, converted as _Py_Dev_Converter converts one: 32 bits
+	and signed on macOS, 64 and unsigned on Linux, and -1, NODEV, on both."
+
+	| device |
+	device := anObject ___asIndex___.
+	device @env0:= -1 ifTrue: [^ device].
+	device @env0:< 0 ifTrue: [
+		^ OverflowError ___signal___: 'can''t convert negative int to unsigned'].
+	device @env0:> 16rFFFFFFFFFFFFFFFF ifTrue: [
+		^ OverflowError ___signal___: 'int too big to convert'].
+	(self @env0:class ___isDarwin and: [device @env0:> 16r7FFFFFFF]) ifTrue: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C dev_t'].
+	^ device
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___deviceNumber___: anInteger [
+	"A major or minor number as Python has it: NODEV is -1."
+
+	^ anInteger @env0:= 16rFFFFFFFF ifTrue: [-1] ifFalse: [anInteger]
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___dirFd___: anObject [
+	"A dir_fd argument as the ...at system calls take it, or nil for None.
+
+	-1, which no descriptor is, stands for one this session may not use
+	(___fd:): an absolute path ignores it, and a relative one is EBADF, as in
+	CPython."
+
+	anObject == None ifTrue: [^ nil].
+	anObject ___hasIndexDunder___ ifFalse: [
+		^ TypeError ___signal___: 'argument should be integer or None, not '
+			@env0:, (bytes ___pyTypeNameOf___: anObject)].
+	^ self ___fd: (self ___fileDescriptorArgument___: anObject) ifNone: [-1]
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___dirFdOrCwd___: anObject [
+	"A dir_fd argument as the ...at system calls take it, None being the
+	current directory."
+
+	| dirFd |
+	dirFd := self ___dirFd___: anObject.
+	^ dirFd == nil ifTrue: [self @env0:class ___atCwd___] ifFalse: [dirFd]
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___dupNonInheritable___: n [
 	"A new descriptor for what descriptor n is open on, close-on-exec as every
@@ -994,6 +1264,59 @@ os >> ___dupTarget___: n [
 	n @env0:< 0 ifTrue: [^ self ___signalErrno: 9].
 	self ___libc: #fcntl with: { n. 1. #'int32'. 0 } ifFail: [:errno | ^ n].
 	^ self ___fd: n
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___entriesOfDirectory___: aDescriptor [
+	"What the directory open as aDescriptor holds: for each entry an Array of
+	its name's bytes, its inode number and its d_type, 0 when the filesystem
+	does not say.
+
+	closedir closes the descriptor it is given, so it is given another one.
+	The two share a position, hence the rewinddirs: a listing starts at the
+	beginning whatever was read before, and leaves the next one to do so."
+
+	| fd dir entry result more name found size |
+	(self @env0:class ___fdCallouts @env0:at: #fdopendir otherwise: nil) == nil ifTrue: [
+		^ NotImplementedError ___signal___: 'a directory descriptor is unavailable on this platform'].
+	"Its EBADF names nothing, as in CPython, where it is dup's."
+	fd := self ___dupNonInheritable___: (self ___fd: (self ___fileDescriptorArgument___: aDescriptor)).
+	dir := self ___libc: #fdopendir with: { fd }.
+	dir @env0:= 0 ifTrue: [
+		self close: fd.
+		"The one failure left, now that fd is known to be open."
+		^ self ___signalErrno: 20 filename: aDescriptor].
+	"From here on closedir closes it."
+	self @env0:class ___openFds @env0:remove: fd ifAbsent: [].
+	found := OrderedCollection @env0:new.
+	entry := CByteArray @env0:gcMalloc: 1100.
+	result := CByteArray @env0:gcMalloc: 8.
+	[
+		self ___libc: #rewinddir with: { dir }.
+		[
+			more := self ___libc: #readdir_r with: { dir. entry. result }.
+			more @env0:= 0 ifFalse: [^ self ___signalErrno: more filename: aDescriptor].
+			(result @env0:int64At: 0) @env0:= 0
+		] @env0:whileFalse: [
+			"struct dirent: the inode, then a position, both eight bytes, and the
+			entry's length in two.  macOS has the name's length next."
+			self @env0:class ___isDarwin
+				ifTrue: [
+					size := (entry @env0:uint8At: 18) @env0:+ ((entry @env0:uint8At: 19) @env0:* 256).
+					name := entry @env0:byteArrayFrom: 21 numBytes: size.
+					more := entry @env0:uint8At: 20]
+				ifFalse: [
+					size := 0.
+					[(entry @env0:uint8At: 19 @env0:+ size) @env0:= 0] @env0:whileFalse: [size := size @env0:+ 1].
+					name := entry @env0:byteArrayFrom: 19 numBytes: size.
+					more := entry @env0:uint8At: 18].
+			((size @env0:= 1 and: [(name @env0:at: 1) @env0:= 46])
+				or: [size @env0:= 2 and: [(name @env0:at: 1) @env0:= 46 and: [(name @env0:at: 2) @env0:= 46]]])
+					ifFalse: [found @env0:addLast: { name. entry @env0:uint64At: 0. more }]].
+		self ___libc: #rewinddir with: { dir }
+	] @env0:ensure: [self ___libc: #closedir with: { dir }].
+	^ found
 
 ]
 
@@ -1136,8 +1459,17 @@ os >> ___exitStatusOf___: pid [
 
 { #category : 'Grail-File Descriptors' }
 os >> ___fd: anObject [
-	"anObject as a descriptor this session may use -- see the section comment.
-	EBADF, which Darwin and Linux both number 9, for anything else."
+	"anObject as a descriptor this session may use.  EBADF, which Darwin and
+	Linux both number 9, for anything else."
+
+	^ self ___fd: anObject ifNone: [self ___signalErrno: 9]
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___fd: anObject ifNone: aBlock [
+	"anObject as a descriptor this session may use -- see the section comment --
+	or aBlock's answer for anything else."
 
 	| fd sockets |
 	fd := self ___asCInt: anObject.
@@ -1155,7 +1487,7 @@ os >> ___fd: anObject [
 	too: os.fstat(f.fileno()) is how urllib's addinfourl, shutil.copyfile and
 	test_fileio's testBlksize learn about a file they opened."
 	(FileIO ___isOpenOwnedDescriptor___: fd) ifTrue: [^ fd].
-	^ self ___signalErrno: 9
+	^ aBlock @env0:value
 
 ]
 
@@ -1354,6 +1686,51 @@ os >> ___fstatOrSignal___: aDescriptor [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___gather___: buffers [
+	"The bytes of buffers, one after another."
+
+	| stream |
+	stream := AppendStream @env0:on: ByteArray @env0:new.
+	buffers @env0:do: [:each | stream @env0:nextPutAll: (ByteArray ___bytesOfBuffer___: each)].
+	^ stream @env0:contents
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___groups___: aBuffer count: count [
+	"A list of the gid_t values in aBuffer."
+
+	| groups |
+	groups := list @env0:new.
+	0 @env0:to: count @env0:- 1 do: [:i |
+		groups @env0:add: (aBuffer @env0:uint32At: i @env0:* 4)].
+	^ groups
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___has___: aCallout for: aFunctionName [
+	"Refuse a dir_fd where the C library has no aCallout to give it to."
+
+	(self @env0:class ___fdCallouts @env0:at: aCallout otherwise: nil) == nil ifFalse: [^ true].
+	^ NotImplementedError ___signal___: (self @env0:class ___dirFdUnavailableMessage: aFunctionName)
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___hasFspathMethod___: anObject [
+	"Does anObject's class or a superclass define __fspath__ as a method, with
+	no nearer class assigning the name?  ``__fspath__ = None'' in a subclass
+	takes the method away, as in CPython."
+
+	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
+		@env0:isNil ifTrue: [^ false].
+	^ ((anObject @env0:isKindOf: PythonInstance)
+		and: [anObject ___nearerClassHolds___: #'__fspath__' before: #'__fspath__']) not
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___hasNul___: aPath [
 	"Does a str or bytes path contain a NUL?  Anything else answers false and
@@ -1368,12 +1745,39 @@ os >> ___hasNul___: aPath [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___hasTwoDots___: aPath [
+	"Whether aPath, a str or bytes, has two dots next to each other."
+
+	| bytes |
+	(aPath @env0:isKindOf: CharacterCollection) ifTrue: [
+		^ (aPath @env0:indexOfSubCollection: '..' startingAt: 1) @env0:> 0].
+	bytes := self ___pathBytes___: aPath.
+	2 @env0:to: bytes @env0:size do: [:i |
+		((bytes @env0:at: i) @env0:= 46 and: [(bytes @env0:at: i @env0:- 1) @env0:= 46])
+			ifTrue: [^ true]].
+	^ false
+
+]
+
 { #category : 'Grail-Process Ids' }
 os >> ___idCall: aName [
 	"Call one of libc's four process-id getters.  They take no arguments and
 	cannot fail (POSIX: ``always successful''), so there is no errno to read."
 
 	^ (self @env0:class ___idCallouts @env0:at: aName @env0:asSymbol) @env0:callWith: #()
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___iovec___: aBuffer size: count [
+	"A struct iovec of one part, aBuffer."
+
+	| iovec |
+	iovec := CByteArray @env0:gcMalloc: 16.
+	iovec @env0:uint64At: 0 put: aBuffer @env0:memoryAddress.
+	iovec @env0:uint64At: 8 put: count.
+	^ iovec
 
 ]
 
@@ -1449,6 +1853,14 @@ os >> ___isLink___: aPath [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___isNamedPipe___: aGsFileStat [
+	"S_ISFIFO."
+
+	^ (aGsFileStat @env0:mode @env0:bitAnd: 8r170000) @env0:= 8r010000
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___isoUtcFromEpochSeconds___: secs [
 	"NOT CALLED any more: os.utime uses utimes(2) through libc.  Kept because an
@@ -1516,8 +1928,7 @@ os >> ___isPathLike___: anObject [
 	os.fspath(Path(...)) raised TypeError -- which is what stopped CPython's
 	zipfile from adding a file named by a Path (ZipInfo.from_file)."
 
-	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
-		@env0:notNil ifTrue: [^ true].
+	(self ___hasFspathMethod___: anObject) ifTrue: [^ true].
 	^ (self ___fspathClassAttrOf___: anObject) notNil
 
 ]
@@ -1532,9 +1943,34 @@ os >> ___isReady___: n for: events [
 	pollfd @env0:int32At: 0 put: n.
 	pollfd @env0:int16At: 4 put: events.
 	pollfd @env0:int16At: 6 put: 0.
+	"Darwin's poll(2) never says that the last writer of a NAMED pipe has gone,
+	so a read would wait for ever at the end of the file.  Its select(2) does."
+	(self @env0:class ___isDarwin and: [n @env0:< 1024]) ifTrue: [
+		^ self ___isSelected___: n for: events].
 	^ (self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
 		"EINTR: ask again."
 		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:~= 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___isSelected___: n for: events [
+	"___isReady___:for: by select(2).  An fd_set is 1,024 bits."
+
+	| set timeout |
+	set := CByteArray @env0:gcMalloc: 128.
+	set @env0:memset: 0 from: 0 to: 127.
+	set @env0:uint8At: n @env0:// 8 put: (1 @env0:bitShift: n @env0:\\ 8).
+	timeout := CByteArray @env0:gcMalloc: 16.
+	timeout @env0:memset: 0 from: 0 to: 15.
+	^ (self ___libc: #select
+		with: { n @env0:+ 1.
+			events @env0:= 1 ifTrue: [set] ifFalse: [nil].
+			events @env0:= 1 ifTrue: [nil] ifFalse: [set].
+			nil. timeout }
+		ifFail: [:errno |
+			"EINTR: ask again."
+			errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:~= 0
 
 ]
 
@@ -1599,6 +2035,19 @@ os >> ___isWalkDirectory___: aPath linksAreFiles: linksAreFiles [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___libc: aName path: aPath with: anArray for: aFunctionName [
+	"Call libc's aName with aPath and anArray, for the function aFunctionName,
+	whose OSError names the path."
+
+	| path |
+	path := self ___fsPathChecked___: aPath for: aFunctionName arg: 'path'.
+	self ___libc: aName with: { self ___cPathFor: path } @env0:, anArray
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	^ None
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___libc: aName with: anArray [
 	"Call libc's aName, answering its result, or raising the errno's own OSError
@@ -1618,6 +2067,16 @@ os >> ___libc: aName with: anArray ifFail: aBlock [
 		@env0:callWith: anArray errno: errno.
 	result @env0:= -1 ifTrue: [^ aBlock @env0:value: (errno @env0:at: 1)].
 	^ result
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___libcAnswer: aName with: anArray [
+	"The answer of a call whose -1 may be a result: it failed only if errno says
+	so."
+
+	^ self ___libc: aName with: anArray
+		ifFail: [:errno | errno @env0:= 0 ifTrue: [-1] ifFalse: [self ___signalErrno: errno]]
 
 ]
 
@@ -1693,6 +2152,14 @@ os >> ___mkdirUnlessADirectory___: aPath [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___mode___: anObject [
+	"anObject, a C int, as the unsigned mode_t a system call takes."
+
+	^ (self ___asCInt: anObject) @env0:bitAnd: 16rFFFFFFFF
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 os >> ___nameIn___: aStruct at: anOffset [
 
@@ -1702,6 +2169,44 @@ os >> ___nameIn___: aStruct at: anOffset [
 	^ self fsdecode: (aStruct
 		@env0:byteArrayFrom: anOffset
 		numBytes: (aStruct @env0:stringFrom: anOffset) @env0:size)
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___nanosecondsOf___: aNumber [
+	"A time in seconds as whole nanoseconds, rounded down, as
+	_PyTime_ObjectToTimespec reads one: a float's fraction is scaled on its own,
+	so a large time keeps the digits it has."
+
+	| whole |
+	((aNumber @env0:isKindOf: Integer) or: [aNumber @env0:isKindOf: Boolean]) ifTrue: [
+		^ aNumber ___asIndex___ @env0:* 1000000000].
+	(aNumber @env0:~= aNumber) ifTrue: [
+		^ ValueError ___signal___: 'Invalid value NaN (not a number)'].
+	(aNumber @env0:abs @env0:< 1.0e300) ifFalse: [^ 1 @env0:bitShift: 200].
+	whole := aNumber @env0:truncated.
+	^ whole @env0:* 1000000000
+		@env0:+ ((aNumber @env0:- whole @env0:asFloat) @env0:* 1.0e9) @env0:floor
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___newDescriptor___: fd isPipe: isPipe [
+	"Note fd, a descriptor a call has just made, as this session's own, and
+	whether a read or write of it can wait for another thread
+	(___awaitPipe___:for:)."
+
+	self @env0:class ___openFds @env0:add: fd.
+	isPipe ifTrue: [self @env0:class ___pipeFds @env0:add: fd].
+	^ fd
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___noFollowFlag___ [
+	"AT_SYMLINK_NOFOLLOW."
+
+	^ self @env0:class ___isDarwin ifTrue: [16r20] ifFalse: [16r100]
 
 ]
 
@@ -1738,6 +2243,31 @@ os >> ___octalString___: anInteger [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___offset___: anObject [
+	"anObject as an off_t (Py_off_t_converter)."
+
+	| offset |
+	offset := anObject ___asIndex___.
+	(offset @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C long'].
+	^ offset
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___offsetPointer___: anObject [
+	"A pointer to anObject, an offset, or a null one for None: a call that
+	copies between descriptors then uses the descriptor's own position."
+
+	| pointer |
+	anObject == None ifTrue: [^ nil].
+	pointer := CByteArray @env0:gcMalloc: 8.
+	pointer @env0:int64At: 0 put: (self ___offset___: anObject).
+	^ pointer
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> ___onlyArgument___: aName in: positional kw: kwargs for: aFunctionName [
 	"The one argument of a function that takes it by position or by keyword."
@@ -1752,6 +2282,76 @@ os >> ___onlyArgument___: aName in: positional kw: kwargs for: aFunctionName [
 			^ TypeError ___signal___: (aFunctionName @env0:, '() got an unexpected keyword argument '''
 				@env0:, (kwargs @env0:keys @env0:asArray @env0:at: 1) @env0:asString @env0:, '''')].
 	^ self ___requiredArgument: aName at: 1 in: positional kw: kwargs for: aFunctionName
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___open___: aCPath in: dirFd flags: flags mode: mode ifFail: aBlock [
+	"open(2), or openat(2) for a dirFd."
+
+	dirFd == nil ifTrue: [
+		^ self ___libc: #open with: { aCPath. flags. #'int32'. mode } ifFail: aBlock].
+	^ self ___libc: #openat with: { dirFd. aCPath. flags. #'int32'. mode } ifFail: aBlock
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___openNamedPipe___: aPath flags: flags mode: mode [
+	"Nothing in Grail sends this.  Rowan cannot yet take an environment-1 method
+	out of a database that has it (rowan/needs-newer-rowan.txt)."
+
+	^ self ___openNamedPipe___: aPath in: nil flags: flags mode: mode
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___openNamedPipe___: aPath in: dirFd flags: flags mode: mode [
+	"os.open of a named pipe.  open(2) waits until the pipe has its other end,
+	and waiting in it stops every Python thread, the one about to open that end
+	included (___awaitPipe___:for: says why).
+
+	So a writer asks without waiting -- the answer is ENXIO, 6, until there is a
+	reader -- and lets the others run between the asks.  Nothing says whether a
+	pipe has a WRITER, so a reader is answered at once, where CPython's waits
+	for one, and its first read does the waiting."
+
+	| bytes fd pause |
+	bytes := self ___cPathFor: aPath.
+	pause := 1.
+	[
+		fd := self ___open___: bytes in: dirFd
+			flags: (flags @env0:bitOr: self ___nonblockFlag___) mode: mode
+			ifFail: [:errno |
+				errno @env0:= 6
+					ifTrue: [nil]
+					ifFalse: [^ self ___signalErrno: errno filename: (self ___fsPath___: aPath)]].
+		fd == nil
+	] @env0:whileTrue: [
+		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		pause := (pause @env0:* 2) @env0:min: 8].
+	self @env0:class ___openFds @env0:add: fd.
+	self @env0:class ___pipeFds @env0:add: fd.
+	self set_blocking: fd _: true.
+	^ fd
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___ownerId___: anObject named: aName [
+	"anObject as the uid_t or gid_t a system call takes, converted as
+	_Py_Uid_Converter converts one: -1 leaves the owner as it is."
+
+	| id |
+	(anObject ___hasIndexDunder___) ifFalse: [
+		^ TypeError ___signal___: ((aName @env0:, ' should be integer, not ')
+			@env0:, (bytes ___pyTypeNameOf___: anObject))].
+	id := anObject ___asIndex___.
+	id @env0:= -1 ifTrue: [^ 16rFFFFFFFF].
+	id @env0:> 16r7FFFFFFFFFFFFFFF ifTrue: [
+		^ OverflowError ___signal___: aName @env0:, ' is greater than maximum'].
+	(id @env0:between: 0 and: 16rFFFFFFFF) ifFalse: [
+		^ OverflowError ___signal___: aName @env0:, ' is less than minimum'].
+	^ id
 
 ]
 
@@ -1791,12 +2391,27 @@ os >> ___pathByteSize___: aPath [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___pathDescriptor___: anObject [
+	"A descriptor given where a path may be, as one this session may use.  Its
+	EBADF names it, as the path's own errors name the path."
+
+	^ self ___fd: (self ___fileDescriptorArgument___: anObject)
+		ifNone: [self ___signalErrno: 9 filename: anObject]
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___pathNeedsLibc___: aPath [
 	"Whether the operations that create, open, remove or rename a file must
 	hand aPath to libc rather than to GemStone's server-file primitives: the
 	primitives would reach another file (___isShellExpandedPath___:), or
-	aPath is too long for them.
+	aPath is too long for them, or it has a ``..'' in it.
+
+	They take ``link/..'' out of the text of a path, where the system follows
+	the link and goes to the parent of where it led (#3771): open('link/../x', 'w')
+	made x beside the link.  The test is for two dots anywhere, because libc
+	takes a name such as ``a..b'' as well as they do.
 
 	They make a path absolute first, and take 1,023 bytes of that.  For a
 	longer one they raised OutOfRange, an error no Python handler sees, which
@@ -1806,10 +2421,23 @@ os >> ___pathNeedsLibc___: aPath [
 
 	| size |
 	(self ___isShellExpandedPath___: aPath) ifTrue: [^ true].
+	(self ___hasTwoDots___: aPath) ifTrue: [^ true].
 	size := self ___pathByteSize___: aPath.
 	size @env0:> 1023 ifTrue: [^ true].
 	(self ___isAbsolutePath___: aPath) ifTrue: [^ false].
 	^ ((self ___cwdByteSize___ @env0:+ size) @env0:+ 1) @env0:> 1023
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___pathNeedsOsOpen___: aPath [
+	"Must aPath be opened with open(2) itself: it is one GsFile cannot take
+	(___pathNeedsLibc___:), or a named pipe, which GsFile would wait for?"
+
+	| stat |
+	(self ___pathNeedsLibc___: aPath) ifTrue: [^ true].
+	stat := self ___statOrNil___: aPath lstat: false.
+	^ stat ~~ nil and: [self ___isNamedPipe___: stat]
 
 ]
 
@@ -1831,6 +2459,22 @@ os >> ___pathOfType___: aPath for: aFunctionName arg: anArgName accepting: anAcc
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___pread___: n count: count at: offset flags: flags [
+	"count bytes of n at most, from offset on.  Only Linux takes flags, in
+	preadv2(2), whose offset -1 is the descriptor's own position."
+
+	| buffer got |
+	buffer := CByteArray @env0:gcMalloc: (count @env0:max: 1).
+	got := flags @env0:= 0
+		ifTrue: [self ___libc: #pread with: { n. buffer. count. offset }]
+		ifFalse: [self ___libc: #preadv2
+			with: { n. self ___iovec___: buffer size: count. 1. offset. flags }].
+	got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
+	^ buffer @env0:byteArrayFrom: 0 numBytes: got
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___primPath___: aPath [
 	"The path as a GsFile primitive must be handed it to reach the file it
@@ -1847,6 +2491,65 @@ os >> ___primPath___: aPath [
 	((aPath @env0:isKindOf: ByteArray) or: [aPath isKindOf: PyStrSurrogate])
 		ifFalse: [^ aPath].
 	^ Utf8 @env0:withBytes: (self ___pathBytes___: aPath)
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___pwrite___: n contents: contents at: offset flags: flags [
+	"___pread___:count:at:flags:, for a write."
+
+	| buffer |
+	buffer := contents @env0:isEmpty
+		ifTrue: [CByteArray @env0:gcMalloc: 1]
+		ifFalse: [CByteArray @env0:withAll: contents nullTerminate: false].
+	^ flags @env0:= 0
+		ifTrue: [self ___libc: #pwrite with: { n. buffer. contents @env0:size. offset }]
+		ifFalse: [self ___libc: #pwritev2
+			with: { n. self ___iovec___: buffer size: contents @env0:size. 1. offset. flags }]
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___readlink___: aPath in: dirFd [
+	"The path a symbolic link points at, VERBATIM: a
+	relative target is answered relative, not resolved against the link's
+	directory.  That is CPython's contract, and os.path.realpath is what
+	resolves.  Bytes for a bytes path, as CPython answers; a str is decoded
+	as os.fsdecode decodes, so a target that is not UTF-8 comes back
+	surrogate-escaped and still names it.
+
+	readlink(2) through libc, with the path's exact bytes (___cPathFor:).  This
+	ran readlink(1) through the shell, which could neither name a link whose
+	name is not UTF-8 nor return a target that is not, and answered str for a
+	bytes path -- so posixpath.realpath(b'...') mixed the two and raised
+	TypeError wherever a component was a link (/tmp is one on macOS).  The
+	system call's own errno is CPython's: ENOENT for nothing there, EINVAL for
+	something that is not a link.  It does not NUL-terminate and answers the
+	length; a full buffer may mean the target was cut short, so it is asked
+	again with a bigger one, as CPython does."
+
+	| path cPath size buf n raw |
+	path := self ___fsPathChecked___: aPath for: 'readlink' arg: 'path'.
+	cPath := self ___cPathFor: path.
+	size := 1024.
+	[buf := CByteArray @env0:gcMalloc: size.
+	 n := self ___libc: #readlinkat with: { dirFd. cPath. buf. size }
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	 n @env0:< size] @env0:whileFalse: [size := size @env0:* 2].
+	raw := bytes @env0:withAll: (buf @env0:byteArrayFrom: 0 numBytes: n).
+	(path @env0:isKindOf: ByteArray) ifTrue: [^ raw].
+	^ self fsdecode: raw
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___refuseDirFd___: aValue for: aFunctionName [
+	"dir_fd and its kin are refused, as os.stat refuses one: a path resolved
+	against the wrong directory names another file."
+
+	aValue == None ifFalse: [
+		^ NotImplementedError ___signal___:
+			(self @env0:class ___dirFdUnavailableMessage: aFunctionName)]
 
 ]
 
@@ -1925,14 +2628,26 @@ os >> ___refuseShellExpandedPath___: aPath for: anOperation [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___refuseVectorOf___: buffers ifEmpty: aBlock [
+	"The system's own answer to a vector of no buffers, or of too many: EINVAL
+	past IOV_MAX, 1,024 on Darwin and Linux, and for none EINVAL on Darwin and
+	aBlock's on Linux."
+
+	(buffers @env0:size @env0:> 1024
+		or: [buffers @env0:isEmpty and: [self @env0:class ___isDarwin]])
+			ifTrue: [^ self ___signalErrno: 22].
+	^ buffers @env0:isEmpty ifTrue: [aBlock @env0:value] ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Module Registry' }
 os >> ___registerPathModule___ [
 	"Put os.path in sys.modules, and posixpath and genericpath with it, as
 	``import os'' does in CPython, where os.py's body imports posixpath and
-	stores sys.modules['os.path'] (#3388).  Grail's os is native and seeded,
-	so no body runs and nothing registered them until os.path was first read
-	(os >> path).  importlib's ___import__:kw: sends this on each import of
-	os; only the first in a session has anything to do.
+	stores sys.modules['os.path'] (#3388).  A deployed os.py is bound without
+	running its body, so importlib class >> ___moduleAfterWarmBindOf___:instance:
+	sends this then.
 
 	NOT WHILE GENERICPATH IS BEING BUILT.  posixpath reads genericpath's names
 	at its top (``from genericpath import *'', ``genericpath._splitext''), so
@@ -1961,6 +2676,25 @@ os >> ___registerPathModule___ [
 	(modules @env0:includesKey: 'genericpath') ifFalse: [
 		(importlib @env0:___instance___) @env1:import_module: 'genericpath'].
 	^ self
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___rename___: positional kw: kwargs for: aFunctionName [
+	"os.rename or os.replace, which POSIX does not tell apart."
+
+	| args src dst srcFd dstFd |
+	args := self ___arguments___: #('src' 'dst' 'src_dir_fd' 'dst_dir_fd')
+		defaults: { #(). #(). { None. true }. { None. true } }
+		positional: positional kw: kwargs for: aFunctionName.
+	srcFd := self ___dirFdOrCwd___: (args @env0:at: 3).
+	dstFd := self ___dirFdOrCwd___: (args @env0:at: 4).
+	src := self ___fsPathChecked___: (args @env0:at: 1) for: aFunctionName arg: 'src'.
+	dst := self ___fsPathChecked___: (args @env0:at: 2) for: aFunctionName arg: 'dst'.
+	self ___libc: #renameat
+		with: { srcFd. self ___cPathFor: src. dstFd. self ___cPathFor: dst }
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: src filename2: dst].
+	^ None
 
 ]
 
@@ -2011,6 +2745,29 @@ os >> ___scandirFollowArg___: positional kw: kwargs for: aName [
 		TypeError ___signal___:
 			(aName @env0:, '() takes no positional arguments')].
 	^ self ___followsSymlinks: kwargs
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___scatter___: buffers reading: aBlock [
+	"Fill buffers, one after another, with the bytes aBlock answers for how many
+	they hold, and answer how many that was: readv(2) as one read(2), for the
+	buffers are Smalltalk objects and the bytes are copied into them anyway."
+
+	| sizes data done |
+	sizes := buffers @env0:collect: [:each |
+		self ___withWindowOf___: each do: [:window | window @env0:at: 3]].
+	data := aBlock @env0:value: (sizes @env0:inject: 0 into: [:sum :each | sum @env0:+ each]).
+	done := 0.
+	1 @env0:to: buffers @env0:size do: [:i | | count |
+		count := (sizes @env0:at: i) @env0:min: data @env0:size @env0:- done.
+		count @env0:> 0 ifTrue: [
+			self ___withWindowOf___: (buffers @env0:at: i) do: [:window | | offset |
+				offset := window @env0:at: 2.
+				(window @env0:at: 1) @env0:replaceFrom: offset @env0:+ 1
+					to: offset @env0:+ count with: data startingAt: done @env0:+ 1].
+			done := done @env0:+ count]].
+	^ done
 
 ]
 
@@ -2196,6 +2953,85 @@ os >> ___signalFileNotRemoved: path [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___size___: anObject [
+	"anObject as a C ssize_t."
+
+	| integer |
+	integer := anObject ___asIndex___.
+	(integer @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C ssize_t'].
+	^ integer
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___statOfDescriptor___: n ifFail: aBlock [
+	"The os.stat_result of the open file n, or aBlock's answer for the errno."
+
+	| buffer result |
+	n @env0:< 0 ifTrue: [^ aBlock @env0:value: 9].
+	(self @env0:class ___fdCallouts @env0:at: #fstat otherwise: nil) == nil ifFalse: [
+		buffer := CByteArray @env0:gcMalloc: 144.
+		self ___libc: #fstat with: { n. buffer }
+			ifFail: [:errno | ^ aBlock @env0:value: errno].
+		^ PyStatResult @env0:onDarwinStat: buffer].
+	"AT_EMPTY_PATH, 0x1000: the path is empty, and n is the file."
+	buffer := self ___statx___: n path: #[ 0 ] flags: 16r1000
+		ifFail: [:errno | ^ aBlock @env0:value: errno].
+	buffer == nil ifFalse: [^ PyStatResult @env0:onStatx: buffer].
+	result := self ___fstatOrErrno___: n.
+	(result @env0:isKindOf: GsFileStat) ifTrue: [^ PyStatResult @env0:on: result].
+	^ aBlock @env0:value: result
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___statOfPath___: path in: dirFd follow: follow for: aFunctionName [
+	"The os.stat_result of the file at path, a relative one being relative to
+	the directory open as dirFd: fstatat, or Linux's statx."
+
+	| buffer flags bytes |
+	flags := follow ifTrue: [0] ifFalse: [self ___noFollowFlag___].
+	bytes := self ___pathBytes___: path.
+	(self @env0:class ___fdCallouts @env0:at: #fstatat otherwise: nil) == nil ifFalse: [
+		buffer := CByteArray @env0:gcMalloc: 144.
+		self ___libc: #fstatat
+			with: { dirFd. CByteArray @env0:withAll: bytes nullTerminate: true. buffer. flags }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ PyStatResult @env0:onDarwinStat: buffer].
+	buffer := self ___statx___: dirFd path: bytes flags: flags
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	buffer == nil ifFalse: [^ PyStatResult @env0:onStatx: buffer].
+	^ self ___refuseDirFd___: dirFd for: aFunctionName
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___statOfPath___: path isLstat: isLstat [
+	"The os.stat_result of the file at path.
+
+	From the system call itself, for the fraction of a second in its times and
+	for the fields only macOS has, which GsFileStat lacks (#3719).  GsFileStat
+	still answers where the call cannot be made, in whole seconds, and it is
+	what the predicates ask (___statOrNil___:lstat:), which need neither."
+
+	| buffer bytes |
+	(self @env0:class ___fdCallouts @env0:at: #stat otherwise: nil) == nil ifFalse: [
+		buffer := CByteArray @env0:gcMalloc: 144.
+		self ___libc: (isLstat ifTrue: [#lstat] ifFalse: [#stat])
+			with: { CByteArray @env0:withAll: (self ___pathBytes___: path) nullTerminate: true. buffer }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ PyStatResult @env0:onDarwinStat: buffer].
+	bytes := self ___pathBytes___: path.
+	buffer := self ___statx___: self @env0:class ___atCwd___ path: bytes
+		flags: (isLstat ifTrue: [16r100] ifFalse: [0])
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	buffer == nil ifFalse: [^ PyStatResult @env0:onStatx: buffer].
+	^ PyStatResult @env0:on: (self ___statOrSignal___: path isLstat: isLstat)
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___statOfPathOrDescriptor___: aPathOrDescriptor [
 	"The GsFileStat os.stat reports on, or what CPython's os.stat raises.  A
@@ -2293,6 +3129,51 @@ os >> ___statOrSignal___: path isLstat: isLstat [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___statvfs___: aName with: aPathOrDescriptor ifFail: aBlock [
+	"The os.statvfs_result of libc's aName.  macOS's statfs is read as CPython
+	reads it: f_bsize is the block size it prefers, f_frsize the one it counts
+	in, f_favail is f_ffree, and the flags are translated."
+
+	| buffer long flags |
+	buffer := CByteArray @env0:gcMalloc: 4096.
+	self ___libc: aName with: { aPathOrDescriptor. buffer } ifFail: aBlock.
+	long := [:offset | buffer @env0:uint64At: offset].
+	self @env0:class ___isDarwin ifFalse: [
+		^ PyStatvfsResult
+			@env0:___sequence___: (#(0 8 16 24 32 40 48 56 72 80 64) @env0:collect: long)
+			named: nil].
+	flags := (buffer @env0:uint32At: 64).
+	flags := (flags @env0:bitAnd: 1)
+		@env0:bitOr: ((flags @env0:bitAnd: 8) @env0:= 0 ifTrue: [0] ifFalse: [2]).
+	^ PyStatvfsResult
+		@env0:___sequence___: { buffer @env0:int32At: 4. buffer @env0:uint32At: 0 }
+			@env0:, (#(8 16 24 32 40 40) @env0:collect: long)
+			@env0:, { flags. 255. (buffer @env0:int32At: 48) @env0:bitAnd: 16rFFFFFFFFFFFFFFFF }
+		named: nil
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___statx___: n path: bytes flags: flags ifFail: aBlock [
+	"Linux's struct statx, which has one layout on every processor, where struct
+	stat has one for each.  nil where it cannot be asked: this is not Linux, or
+	a container's filter refuses a call it does not know, with ENOSYS, 38, or
+	EPERM, 1, which stat never answers."
+
+	| buffer |
+	self @env0:class ___isDarwin ifTrue: [^ nil].
+	buffer := CByteArray @env0:gcMalloc: 256.
+	"0x7FF is STATX_BASIC_STATS."
+	self ___libc: #statx
+		with: { n. (CByteArray @env0:withAll: bytes nullTerminate: true). flags. 16r7FF. buffer }
+		ifFail: [:errno |
+			(errno @env0:= 38 or: [errno @env0:= 1]) ifTrue: [^ nil].
+			^ aBlock @env0:value: errno].
+	^ buffer
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> ___stoppedStatusOf___: pid options: options [
 	"The wait status of a child that has stopped or gone on since it was last
@@ -2308,6 +3189,57 @@ os >> ___stoppedStatusOf___: pid options: options [
 		(event ~~ nil @env0:and: [(event @env0:at: 1) @env0:= 6]) ifTrue: [
 			^ self @env0:class ___isDarwin ifTrue: [16r137F] ifFalse: [16rFFFF]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___threeIds___: aName [
+	"The real, effective and saved user or group ids."
+
+	| ids |
+	ids := (Array @env0:with: (CByteArray @env0:gcMalloc: 4)
+		with: (CByteArray @env0:gcMalloc: 4) with: (CByteArray @env0:gcMalloc: 4)).
+	self ___libc: aName with: ids.
+	^ tuple @env0:withAll: (ids @env0:collect: [:each | each @env0:uint32At: 0])
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___unlink___: positional kw: kwargs for: aFunctionName [
+	"os.unlink, os.remove or os.rmdir, whose dir_fd goes to unlinkat."
+
+	| args dirFd path |
+	args := self ___arguments___: #('path' 'dir_fd') defaults: { #(). { None. true } }
+		positional: positional kw: kwargs for: aFunctionName @env0:asString.
+	path := args @env0:at: 1.
+	dirFd := self ___dirFd___: (args @env0:at: 2).
+	dirFd == nil ifTrue: [
+		aFunctionName == #rmdir ifTrue: [^ self rmdir: path].
+		aFunctionName == #unlink ifTrue: [^ self unlink: path].
+		^ self remove: path].
+	path := self ___fsPathChecked___: path for: aFunctionName @env0:asString arg: 'path'.
+	self ___libc: #unlinkat
+		with: { dirFd. self ___cPathFor: path.
+			"AT_REMOVEDIR"
+			aFunctionName == #rmdir
+				ifTrue: [self @env0:class ___isDarwin ifTrue: [16r80] ifFalse: [16r200]]
+				ifFalse: [0] }
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	^ None
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___unsigned___: anObject bits: bits [
+	"anObject as a C unsigned int or unsigned long long."
+
+	| integer |
+	integer := anObject ___asIndex___.
+	integer @env0:< 0 ifTrue: [^ ValueError ___signal___: 'Cannot convert negative int'].
+	integer @env0:< (1 @env0:bitShift: bits) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large for C unsigned '
+			@env0:, (bits @env0:= 32 ifTrue: ['int'] ifFalse: ['long long'])].
+	^ integer
 
 ]
 
@@ -2337,10 +3269,20 @@ os >> ___utimePair___: aValue name: aName integersOnly: intsOnly [
 						(bytes ___pyTypeNameOf___: each) @env0:,
 						''' object cannot be interpreted as an integer')]]
 			ifFalse: [
-				(each @env0:isKindOf: Number) ifFalse: [
+				((each @env0:isKindOf: Number) or: [each @env0:isKindOf: Boolean]) ifFalse: [
 					TypeError ___signal___: ('argument must be int or float, not '
 						@env0:, (bytes ___pyTypeNameOf___: each))]]].
 	^ aValue
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___vectorFlags___: flags for: aName [
+	"Refuse flags where the system takes none."
+
+	(flags @env0:= 0 or: [self @env0:class ___isDarwin @env0:not]) ifTrue: [^ true].
+	NotImplementedError ___signal___: aName @env0:, ': flags unavailable on this platform'.
+	^ false
 
 ]
 
@@ -2396,8 +3338,35 @@ os >> ___waitsOnPipe___: n for: events [
 	(self @env0:class ___pipeFds @env0:includes: n) ifFalse: [^ false].
 	flags := self ___descriptorFlags___: n.
 	(flags @env0:bitAnd: self ___nonblockFlag___) @env0:= 0 ifFalse: [^ false].
-	"O_ACCMODE is 3, O_RDONLY 0 and O_WRONLY 1."
-	^ (flags @env0:bitAnd: 3) @env0:= (events @env0:= 1 ifTrue: [0] ifFalse: [1])
+	"O_ACCMODE is 3, O_RDONLY 0, O_WRONLY 1, and O_RDWR, an eventfd's, 2."
+	^ (flags @env0:bitAnd: 3) @env0:= 2
+		or: [(flags @env0:bitAnd: 3) @env0:= (events @env0:= 1 ifTrue: [0] ifFalse: [1])]
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___waitsToOpen___: aPath flags: flags [
+	"Kept for the reason ___openNamedPipe___:flags:mode: gives."
+
+	^ self ___waitsToOpen___: aPath in: nil flags: flags
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___waitsToOpen___: aPath in: dirFd flags: flags [
+	"Would open(2) wait for another program or thread: is aPath a named pipe,
+	opened to read or to write only, in blocking mode?"
+
+	| stat |
+	(flags @env0:bitAnd: 3) @env0:= 2 ifTrue: [^ false].
+	(flags @env0:bitAnd: self ___nonblockFlag___) @env0:= 0 ifFalse: [^ false].
+	dirFd == nil ifFalse: [
+		stat := [self ___statOfPath___: aPath in: dirFd follow: true for: 'open']
+			@env0:on: OSError do: [:ex | ex @env0:return: nil].
+		^ stat ~~ nil
+			and: [((stat @env0:at: 1) @env0:bitAnd: 8r170000) @env0:= 8r010000]].
+	stat := self ___statOrNil___: aPath lstat: false.
+	^ stat ~~ nil and: [self ___isNamedPipe___: stat]
 
 ]
 
@@ -2416,10 +3385,13 @@ os >> ___walk___: aTop topdown: topdown onerror: onerror followlinks: followlink
 	"``onerror'' is called with the OSError and may re-raise to abort the
 	walk; CPython's default is to swallow the error and skip the directory,
 	which is why an unreadable directory in a thousand-directory tree does
-	not blow up the walk.  None and an omitted argument mean the same here."
+	not blow up the walk.  None and an omitted argument mean the same here.
+	CPython calls it inside its except clause, so a bare ``raise'' in it raises
+	the error again (shutil.rmtree's does)."
 	reportError := [:ex |
 		((onerror @env0:isNil) @env0:not and: [onerror @env0:~~ None])
-			ifTrue: [onerror @env1:___pyCallValue___: { ex } kw: nil]].
+			ifTrue: [BaseException @env0:___whileHandling___: ex
+				do: [onerror @env1:___pyCallValue___: { ex } kw: nil]]].
 	^ PythonGenerator withBlock: [:gen |
 		| stack |
 		stack := OrderedCollection @env0:new.
@@ -2515,6 +3487,20 @@ os >> ___walkSymlinksAsFiles [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> ___withWindowOf___: aBuffer do: aBlock [
+	"aBlock's value for the { target. offset. length } of one of readv's
+	buffers, refused as PyObject_GetBuffer refuses it."
+
+	^ memoryview
+		___withWritableWindowOf: aBuffer
+		ifNone: [
+			ByteArray ___bytesOfBuffer___: aBuffer.
+			BufferError ___signal___: 'Object is not writable.']
+		do: aBlock
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> ___withWritableWindowOf: aBuffer argument: aPosition do: aBlock [
 	"aBlock's value for the { target. offset. length } a read into aBuffer --
 	readinto()'s argument at aPosition -- must write to.  An object that
@@ -2579,6 +3565,54 @@ os >> ___writePipe___: n contents: aByteArray [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___xattr___: aName path: aPath follow: follow with: anArray ifFail: aBlock [
+	"Call the extended attribute function aName on aPath: its own form for a
+	path, the l form when a symbolic link is not followed, the f form for a
+	descriptor.  A failure is raised naming the path, unless aBlock takes its
+	errno."
+
+	| path function |
+	(self ___isDescriptorArgument___: aPath) ifTrue: [
+		follow ifFalse: [
+			^ ValueError ___signal___: aName @env0:asString
+				@env0:, ': cannot use fd and follow_symlinks together'].
+		^ self ___libc: ('f' @env0:, aName @env0:asString) @env0:asSymbol
+			with: { self ___pathDescriptor___: aPath } @env0:, anArray
+			ifFail: [:errno | (aBlock @env0:value: errno)
+				ifFalse: [^ self ___signalErrno: errno filename: aPath]. -1]].
+	path := self ___fsPathChecked___: aPath for: aName @env0:asString arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	function := follow ifTrue: [aName] ifFalse: [('l' @env0:, aName @env0:asString) @env0:asSymbol].
+	^ self ___libc: function with: { self ___cPathFor: path } @env0:, anArray
+		ifFail: [:errno | (aBlock @env0:value: errno)
+			ifFalse: [^ self ___signalErrno: errno filename: path]. -1]
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___xattrBytes___: aName path: aPath follow: follow with: anArray sizes: sizes [
+	"What getxattr or listxattr writes, into a buffer of each of sizes in turn
+	while the one before is too small (ERANGE, 34)."
+
+	sizes @env0:do: [:size | | buffer got |
+		buffer := CByteArray @env0:gcMalloc: size.
+		got := self ___xattr___: aName path: aPath follow: follow
+			with: anArray @env0:, { buffer. size }
+			ifFail: [:errno | errno @env0:= 34 and: [size @env0:~= sizes @env0:last]].
+		got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
+		got @env0:> 0 ifTrue: [^ buffer @env0:byteArrayFrom: 0 numBytes: got]]
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___xattrName___: anObject for: aFunctionName [
+	"The name of an extended attribute, as C takes it."
+
+	^ self ___cPathFor: (self ___fsPathChecked___: anObject for: aFunctionName arg: 'attribute')
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___zeroPad___: anInteger width: aWidth [
 	"anInteger as a decimal string, left-padded with zeroes to aWidth.  Only
@@ -2599,32 +3633,50 @@ os >> _access: positional kw: kwargs [
 	(F_OK, or any of R_OK, W_OK and X_OK)?  True or False, never an OSError,
 	as in CPython: a missing file is simply False.
 
-	The keyword-only arguments are refused rather than ignored when they ask
-	for anything but the default, as os.stat refuses dir_fd: CPython honours
-	each of them through faccessat(2), and answering for the wrong directory,
-	the effective ids or the link's target would be a wrong answer rather than
-	a missing feature.  os.supports_dir_fd, supports_effective_ids and
-	supports_follow_symlinks stay empty, so code that checks them first (as
-	the stdlib does) never asks.
+	effective_ids asks about the effective user instead, and
+	follow_symlinks=False about a link itself: faccessat(2).
 
 	shutil.which is the reason it exists: it tests each candidate with
 	``os.access(name, os.F_OK | os.X_OK)'' (#1511)."
 
-	| path mode |
+	| path mode flags darwin dirFd |
+	flags := 0.
 	path := self ___requiredArgument: 'path' at: 1 in: positional kw: kwargs for: 'access'.
 	mode := self ___requiredArgument: 'mode' at: 2 in: positional kw: kwargs for: 'access'.
 	kwargs notNil ifTrue: [
-		(kwargs @env0:at: 'dir_fd' ifAbsent: [None]) ~~ None
-			ifTrue: [^ NotImplementedError ___signal___: (self @env0:class ___dirFdUnavailableMessage: 'access')].
+		dirFd := self ___dirFd___: (kwargs @env0:at: 'dir_fd' ifAbsent: [None]).
+		darwin := self @env0:class ___isDarwin.
+		"AT_EACCESS."
 		(kwargs @env0:at: 'effective_ids' ifAbsent: [false]) ___isTruthy___
-			ifTrue: [^ NotImplementedError ___signal___: 'access: effective_ids unavailable on this platform'].
+			ifTrue: [flags := darwin ifTrue: [16r10] ifFalse: [16r200]].
 		(kwargs @env0:at: 'follow_symlinks' ifAbsent: [true]) ___isTruthy___
-			ifFalse: [^ NotImplementedError ___signal___: 'access: follow_symlinks unavailable on this platform']].
+			ifFalse: [flags := flags @env0:+ self ___noFollowFlag___]].
 	path := self ___fsPathChecked___: path for: 'access' arg: 'path'.
 	mode := self ___asCInt: mode.
+	(flags @env0:= 0 and: [dirFd == nil]) ifFalse: [
+		dirFd == nil ifTrue: [dirFd := self @env0:class ___atCwd___].
+		^ (self ___libc: #faccessat
+			with: { dirFd. self ___cPathFor: path. mode. flags }
+			ifFail: [:errno | ^ false]) @env0:= 0].
 	^ (self ___libc: #access
 		with: { self ___cPathFor: path. mode }
 		ifFail: [:errno | ^ false]) @env0:= 0
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _chflags: positional kw: kwargs [
+	"os.chflags(path, flags, follow_symlinks=True) -- macOS's file flags.
+	Linux has none, nor the function: initialize takes it away there."
+
+	| args |
+	args := self ___arguments___: #('path' 'flags' 'follow_symlinks')
+		defaults: { #(). #(). { true } }
+		positional: positional kw: kwargs for: 'chflags'.
+	^ self ___libc: ((args @env0:at: 3) ___isTruthy___ ifTrue: [#chflags] ifFalse: [#lchflags])
+		path: (args @env0:at: 1)
+		with: { (args @env0:at: 2) ___asIndex___ @env0:bitAnd: 16rFFFFFFFF }
+		for: 'chflags'
 
 ]
 
@@ -2637,25 +3689,11 @@ os >> _chmod: positional kw: kwargs [
 	file or a directory.  os.stat().st_mode afterwards reports the value asked
 	for.
 
-	follow_symlinks=False is NOT implemented, and raises NotImplementedError.
-	That is CPython's own answer on Linux, where lchmod(2) does not exist:
-	``os.chmod in os.supports_follow_symlinks'' is False there and copystat
-	skips the call.  (macOS CPython does have lchmod and does support it, so
-	this is a deviation from CPython-on-macOS and a match for CPython-on-Linux,
-	which is the platform CI measures.)  The reason not to fake it is that the
-	two chmod(1) implementations disagree: BSD chmod has ``-h'', GNU chmod has
-	no such flag at all, so the command would silently follow the link on Linux
-	and change the WRONG file's permissions.  Refusing is the only answer that
-	is not a security bug on one of the two platforms.
+	path may be a descriptor (fchmod).
 
-	dir_fd is not implemented either, for the reason os.utime gives: CPython
-	honours it on both platforms, so resolving the path against the process's
-	cwd instead would be a wrong answer rather than a missing feature.
-
-	os.chmod is deliberately NOT added to os.supports_follow_symlinks -- both
-	because it does not support it, and because membership there is tested by
-	object identity and an attribute load here builds a fresh BoundMethod each
-	time.
+	follow_symlinks=False is lchmod on macOS.  Linux cannot change a link's
+	mode: there it raises NotImplementedError for a link and otherwise does what
+	True does, as CPython's fchmodat(2) does.  That call takes a dir_fd too.
 
 	A failure to apply the mode raises PermissionError with EPERM, which is
 	what CPython raises for the usual cause, not owning the file.
@@ -2663,7 +3701,8 @@ os >> _chmod: positional kw: kwargs [
 	read-only filesystem (EROFS in CPython, a plain OSError) is reported the
 	same way."
 
-	| n path mode |
+	| n path mode follow dirFd |
+	follow := true.
 	n := positional @env0:size.
 	n @env0:< 2 ifTrue: [
 		TypeError ___signal___:
@@ -2688,14 +3727,108 @@ os >> _chmod: positional kw: kwargs [
 						('chmod() got an unexpected keyword argument '''
 							@env0:, key @env0:, '''')].
 			key @env0:= 'dir_fd' ifTrue: [
-				(kwargs @env0:at: k) == None ifFalse: [
-					NotImplementedError ___signal___:
-						'chmod: dir_fd unavailable on this platform']].
+				dirFd := self ___dirFd___: (kwargs @env0:at: k)].
 			key @env0:= 'follow_symlinks' ifTrue: [
-				(kwargs @env0:at: k) ___isTruthy___ ifFalse: [
-					NotImplementedError ___signal___:
-						'chmod: follow_symlinks unavailable on this platform']]]].
-	^ self ___applyChmod___: path mode: mode
+				follow := (kwargs @env0:at: k) ___isTruthy___]]].
+	(self ___isDescriptorArgument___: path) ifTrue: [
+		self ___libc: #fchmod
+			with: { self ___pathDescriptor___: path. self ___mode___: mode }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
+	(follow and: [dirFd == nil]) ifTrue: [^ self ___applyChmod___: path mode: mode].
+	(dirFd == nil and: [self @env0:class ___isDarwin]) ifTrue: [
+		^ self ___libc: #lchmod path: path with: { self ___mode___: mode } for: 'chmod'].
+	path := self ___fsPathChecked___: path for: 'chmod' arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	self ___libc: #fchmodat
+		with: { dirFd == nil ifTrue: [self @env0:class ___atCwd___] ifFalse: [dirFd].
+			self ___cPathFor: path. self ___mode___: mode.
+			follow ifTrue: [0] ifFalse: [self ___noFollowFlag___] }
+		ifFail: [:errno |
+			"EOPNOTSUPP or ENOTSUP: path is a link."
+			(follow not and: [#(95 45 102) @env0:includes: errno]) ifTrue: [
+				dirFd == nil ifFalse: [
+					^ ValueError ___signal___: 'chmod: cannot use dir_fd and follow_symlinks together'].
+				^ NotImplementedError ___signal___:
+					'chmod: follow_symlinks unavailable on this platform'].
+			^ self ___signalErrno: errno filename: path].
+	^ None
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _chown: positional kw: kwargs [
+	"os.chown(path, uid, gid, *, dir_fd=None, follow_symlinks=True).  path may
+	be a descriptor."
+
+	| args path ids follow dirFd |
+	args := self
+		___arguments___: #('path' 'uid' 'gid' 'dir_fd' 'follow_symlinks')
+		defaults: { #(). #(). #(). { None. true }. { true. true } }
+		positional: positional kw: kwargs for: 'chown'.
+	path := args @env0:at: 1.
+	(self ___isDescriptorArgument___: path)
+		ifTrue: [path := self ___fileDescriptorArgument___: path]
+		ifFalse: [
+			path := self ___fsPathChecked___: path for: 'chown' arg: 'path'
+				accepting: self @env0:class ___pathOrDescriptorKinds].
+	ids := {
+		self ___ownerId___: (args @env0:at: 2) named: 'uid'.
+		self ___ownerId___: (args @env0:at: 3) named: 'gid' }.
+	follow := (args @env0:at: 5) ___isTruthy___.
+	(path @env0:isKindOf: Integer) ifTrue: [
+		(args @env0:at: 4) == None ifFalse: [
+			^ ValueError ___signal___: 'chown: can''t specify both dir_fd and fd'].
+		follow ifFalse: [
+			^ ValueError ___signal___: 'chown: cannot use fd and follow_symlinks together'].
+		self ___libc: #fchown with: { self ___pathDescriptor___: (args @env0:at: 1) } @env0:, ids
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: (args @env0:at: 1)].
+		^ None].
+	dirFd := self ___dirFd___: (args @env0:at: 4).
+	dirFd == nil ifFalse: [
+		self ___libc: #fchownat
+			with: ({ dirFd. self ___cPathFor: path } @env0:, ids)
+				@env0:, { follow ifTrue: [0] ifFalse: [self ___noFollowFlag___] }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
+	^ self ___libc: (follow ifTrue: [#chown] ifFalse: [#lchown])
+		path: path with: ids for: 'chown'
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _copy_file_range: positional kw: kwargs [
+	"os.copy_file_range(src, dst, count, offset_src=None, offset_dst=None) --
+	copy count bytes at most between two files inside the kernel, and answer
+	how many it copied."
+
+	| args source target count |
+	args := self ___arguments___: #('src' 'dst' 'count' 'offset_src' 'offset_dst') defaults: { #(). #(). #(). { None }. { None } }
+		positional: positional kw: kwargs for: 'copy_file_range'.
+	source := self ___asCInt: (args @env0:at: 1).
+	target := self ___asCInt: (args @env0:at: 2).
+	count := self ___copyCount___: (args @env0:at: 3).
+	^ self ___libc: #copy_file_range with: {
+		self ___fd: source.
+		self ___offsetPointer___: (args @env0:at: 4).
+		self ___fd: target.
+		self ___offsetPointer___: (args @env0:at: 5).
+		count.
+		0 }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _device_encoding: positional kw: kwargs [
+	"os.device_encoding(fd) -- the locale's encoding when fd is a terminal,
+	else None.  Grail's is UTF-8."
+
+	| args fd |
+	args := self ___arguments___: #('fd') defaults: #(#())
+		positional: positional kw: kwargs for: 'device_encoding'.
+	fd := self ___asCInt: (args @env0:at: 1).
+	^ ((self @env0:class ___fdCallouts @env0:at: #isatty) @env0:callWith: { fd }) @env0:= 1
+		ifTrue: ['UTF-8'] ifFalse: [None]
 
 ]
 
@@ -2724,6 +3857,52 @@ os >> _dup2: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> _eventfd_read: positional kw: kwargs [
+	"os.eventfd_read(fd) -- take the counter's value, waiting while it is 0 as
+	a read of an empty pipe waits."
+
+	| args fd value |
+	args := self ___arguments___: #('fd') defaults: #(#())
+		positional: positional kw: kwargs for: 'eventfd_read'.
+	fd := self ___fd: (args @env0:at: 1).
+	value := CByteArray @env0:gcMalloc: 8.
+	self ___awaitPipe___: fd for: 1.
+	self ___libc: #eventfd_read with: { fd. value }.
+	^ value @env0:uint64At: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _eventfd_write: positional kw: kwargs [
+	"os.eventfd_write(fd, value) -- add value to the counter."
+
+	| args fd value |
+	args := self ___arguments___: #('fd' 'value') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'eventfd_write'.
+	fd := self ___asCInt: (args @env0:at: 1).
+	value := self ___unsigned___: (args @env0:at: 2) bits: 64.
+	fd := self ___fd: fd.
+	self ___awaitPipe___: fd for: 4.
+	self ___libc: #eventfd_write with: { fd. value }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _eventfd: positional kw: kwargs [
+	"os.eventfd(initval, flags=EFD_CLOEXEC) -- a descriptor that holds a
+	counter, for one thread or process to wake another."
+
+	| args value flags |
+	args := self ___arguments___: #('initval' 'flags') defaults: { #(). { 524288 } }
+		positional: positional kw: kwargs for: 'eventfd'.
+	value := self ___unsigned___: (args @env0:at: 1) bits: 32.
+	flags := self ___asCInt: (args @env0:at: 2).
+	^ self ___newDescriptor___: (self ___libc: #eventfd with: { value. flags }) isPipe: true
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> _exit: n [
 	"os._exit(n) -- end the process now, with status n: no atexit handlers, no
@@ -2739,6 +3918,74 @@ os >> _exit: n [
 	(CCallout @env0:library: (CLibrary @env0:named: self @env0:class ___libcName)
 		name: '_exit' result: #void args: #(#'int32'))
 			@env0:callWith: { status }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _fchdir: positional kw: kwargs [
+	"os.fchdir(fd) -- make the directory fd is open on the current one."
+
+	| args |
+	args := self ___arguments___: #('fd') defaults: #(#())
+		positional: positional kw: kwargs for: 'fchdir'.
+	self ___libc: #fchdir
+		with: { self ___fd: (self ___fileDescriptorOf___: (args @env0:at: 1)) }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _fchmod: positional kw: kwargs [
+	"os.fchmod(fd, mode)."
+
+	| args fd mode |
+	args := self ___arguments___: #('fd' 'mode') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'fchmod'.
+	fd := self ___asCInt: (args @env0:at: 1).
+	mode := self ___mode___: (args @env0:at: 2).
+	self ___libc: #fchmod with: { self ___fd: fd. mode }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _fchown: positional kw: kwargs [
+	"os.fchown(fd, uid, gid)."
+
+	| args fd ids |
+	args := self ___arguments___: #('fd' 'uid' 'gid') defaults: #(#() #() #())
+		positional: positional kw: kwargs for: 'fchown'.
+	fd := self ___asCInt: (args @env0:at: 1).
+	ids := {
+		self ___ownerId___: (args @env0:at: 2) named: 'uid'.
+		self ___ownerId___: (args @env0:at: 3) named: 'gid' }.
+	self ___libc: #fchown with: { self ___fd: fd } @env0:, ids.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _fcopyfile: inFd _: outFd _: flags [
+	"posix._fcopyfile(in_fd, out_fd, flags) -- macOS's fcopyfile(3), which copies
+	what flags names from one open file to another.  shutil.copyfile uses it."
+
+	self ___libc: #fcopyfile
+		with: { self ___asCInt: inFd. self ___asCInt: outFd. nil. self ___asCInt: flags }.
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _fdatasync: positional kw: kwargs [
+	"os.fdatasync(fd) -- write a file's data to its device, and only as much
+	of its metadata as reading it back needs."
+
+	| args  |
+	args := self ___arguments___: #('fd') defaults: #(#())
+		positional: positional kw: kwargs for: 'fdatasync'.
+	self ___libc: #fdatasync
+		with: { self ___fd: (self ___fileDescriptorOf___: (args @env0:at: 1)) }.
 	^ None
 
 ]
@@ -2797,6 +4044,119 @@ os >> _getpgid: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _getpriority: positional kw: kwargs [
+	"os.getpriority(which, who) -- the scheduling priority of a process, a
+	group or a user."
+
+	| args |
+	args := self ___arguments___: #('which' 'who') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'getpriority'.
+	^ self ___libcAnswer: #getpriority with: {
+		self ___asCInt: (args @env0:at: 1).
+		(self ___asCInt: (args @env0:at: 2)) @env0:bitAnd: 16rFFFFFFFF }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _getrandom: positional kw: kwargs [
+	"os.getrandom(size, flags=0) -- size random bytes at most from the kernel."
+
+	| args size flags buffer got |
+	args := self ___arguments___: #('size' 'flags') defaults: { #(). { 0 } }
+		positional: positional kw: kwargs for: 'getrandom'.
+	size := self ___size___: (args @env0:at: 1).
+	flags := self ___asCInt: (args @env0:at: 2).
+	size @env0:< 0 ifTrue: [^ self ___signalErrno: 22].
+	buffer := CByteArray @env0:gcMalloc: (size @env0:max: 1).
+	got := self ___libc: #getrandom with: { buffer. size. flags @env0:bitAnd: 16rFFFFFFFF }.
+	got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
+	^ buffer @env0:byteArrayFrom: 0 numBytes: got
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _getxattr: positional kw: kwargs [
+	"os.getxattr(path, attribute, *, follow_symlinks=True) -- the value of an
+	extended attribute.  path may be a descriptor."
+
+	| args  |
+	args := self ___arguments___: #('path' 'attribute' 'follow_symlinks') defaults: { #(). #(). { true. true } }
+		positional: positional kw: kwargs for: 'getxattr'.
+	^ self ___xattrBytes___: #getxattr path: (args @env0:at: 1)
+		follow: (args @env0:at: 3) ___isTruthy___
+		with: { self ___xattrName___: (args @env0:at: 2) for: 'getxattr' }
+		sizes: #(128 65536)
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _lchflags: positional kw: kwargs [
+	"os.lchflags(path, flags) -- chflags of a symbolic link itself.  macOS's
+	only, as chflags is."
+
+	| args |
+	args := self ___arguments___: #('path' 'flags') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'lchflags'.
+	^ self ___libc: #lchflags path: (args @env0:at: 1)
+		with: { (args @env0:at: 2) ___asIndex___ @env0:bitAnd: 16rFFFFFFFF }
+		for: 'lchflags'
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _lchmod: positional kw: kwargs [
+	"os.lchmod(path, mode) -- chmod of a symbolic link itself.  macOS's only,
+	as chflags is."
+
+	| args |
+	args := self ___arguments___: #('path' 'mode') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'lchmod'.
+	^ self ___libc: #lchmod path: (args @env0:at: 1)
+		with: { self ___mode___: (args @env0:at: 2) } for: 'lchmod'
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _lchown: positional kw: kwargs [
+	"os.lchown(path, uid, gid) -- chown of a symbolic link itself."
+
+	| args |
+	args := self ___arguments___: #('path' 'uid' 'gid') defaults: #(#() #() #())
+		positional: positional kw: kwargs for: 'lchown'.
+	^ self ___libc: #lchown path: (args @env0:at: 1)
+		with: {
+			self ___ownerId___: (args @env0:at: 2) named: 'uid'.
+			self ___ownerId___: (args @env0:at: 3) named: 'gid' }
+		for: 'lchown'
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _link: positional kw: kwargs [
+	"os.link(src, dst, *, src_dir_fd=None, dst_dir_fd=None,
+	follow_symlinks=True) -- another name for the file src.  linkat(2) both
+	ways, as CPython calls it: plain link(2) follows a symbolic link on macOS
+	and not on Linux (bpo-41355)."
+
+	| args src dst srcFd dstFd |
+	args := self
+		___arguments___: #('src' 'dst' 'src_dir_fd' 'dst_dir_fd' 'follow_symlinks')
+		defaults: { #(). #(). { None. true }. { None. true }. { true. true } }
+		positional: positional kw: kwargs for: 'link'.
+	src := self ___fsPathChecked___: (args @env0:at: 1) for: 'link' arg: 'src'.
+	dst := self ___fsPathChecked___: (args @env0:at: 2) for: 'link' arg: 'dst'.
+	srcFd := self ___dirFdOrCwd___: (args @env0:at: 3).
+	dstFd := self ___dirFdOrCwd___: (args @env0:at: 4).
+	self ___libc: #linkat
+		with: { srcFd. self ___cPathFor: src. dstFd. self ___cPathFor: dst.
+			(args @env0:at: 5) ___isTruthy___
+				ifTrue: [self @env0:class ___atSymlinkFollow___] ifFalse: [0] }
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: src filename2: dst].
+	^ None
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _listdir: positional kw: kwargs [
 	"os.listdir([path]) — list directory contents. 0-arg uses cwd."
@@ -2807,6 +4167,11 @@ os >> _listdir: positional kw: kwargs [
 	in CPython, for its own path may be longer than the system takes (#3695).
 	An error then names no file."
 	named := actualPath ~~ None.
+	(named and: [self ___isDescriptorArgument___: actualPath]) ifTrue: [
+		result := list ___new___.
+		(self ___entriesOfDirectory___: actualPath) @env0:do: [:each |
+			result append: (self fsdecode: (bytes @env0:withAll: (each @env0:at: 1)))].
+		^ result].
 	named ifFalse: [actualPath := '.'].
 	"listdir: routes its 1-arg fast path through here, so this one
 	coercion covers both spellings."
@@ -2815,6 +4180,8 @@ os >> _listdir: positional kw: kwargs [
 		for: 'listdir'
 		arg: 'path'
 		accepting: self @env0:class ___pathOrNoneKinds.
+	"The primitive lists the current directory for an empty path."
+	actualPath @env0:isEmpty ifTrue: [^ self ___signalErrno: 2 filename: actualPath].
 	"GsFile>>contentsOfDirectory: expands a PATTERN; it does not open a
 	directory, so it answers something plausible for two paths CPython
 	refuses outright, and neither answer looked like an error:
@@ -2883,6 +4250,43 @@ os >> _listdir: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> _listxattr: positional kw: kwargs [
+	"os.listxattr(path=None, *, follow_symlinks=True) -- the names of the
+	extended attributes of path, which may be a descriptor; None is the current
+	directory."
+
+	| args path names start |
+	args := self ___arguments___: #('path' 'follow_symlinks') defaults: { { None }. { true. true } }
+		positional: positional kw: kwargs for: 'listxattr'.
+	path := args @env0:at: 1.
+	path == None ifTrue: [path := '.'].
+	names := self ___xattrBytes___: #listxattr path: path
+		follow: (args @env0:at: 2) ___isTruthy___ with: #() sizes: #(256 65536).
+	args := list ___new___.
+	start := 1.
+	1 @env0:to: names @env0:size do: [:i |
+		(names @env0:at: i) @env0:= 0 ifTrue: [
+			args append: (self fsdecode: (names @env0:copyFrom: start to: i @env0:- 1)).
+			start := i @env0:+ 1]].
+	^ args
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> _lstat: positional kw: kwargs [
+	"os.lstat(path, *, dir_fd=None)."
+
+	| args dirFd |
+	args := self ___arguments___: #('path' 'dir_fd') defaults: { #(). { None. true } }
+		positional: positional kw: kwargs for: 'lstat'.
+	dirFd := self ___dirFd___: (args @env0:at: 2).
+	dirFd == nil ifTrue: [^ self lstat: (args @env0:at: 1)].
+	^ self ___statOfPath___: (self ___fsPathChecked___: (args @env0:at: 1) for: 'lstat' arg: 'path')
+		in: dirFd follow: false for: 'lstat'
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _makedirs: positional kw: kwargs [
 	"os.makedirs(name, mode=0o777, exist_ok=False), for a call that passes any
@@ -2904,32 +4308,112 @@ os >> _makedirs: positional kw: kwargs [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> _memfd_create: positional kw: kwargs [
+	"os.memfd_create(name, flags=MFD_CLOEXEC) -- a file that lives in memory."
+
+	| args name flags |
+	args := self ___arguments___: #('name' 'flags') defaults: { #(). { 1 } }
+		positional: positional kw: kwargs for: 'memfd_create'.
+	name := self fsencode: (args @env0:at: 1).
+	(name @env0:includes: 0) ifTrue: [^ ValueError ___signal___: 'embedded null byte'].
+	flags := self ___unsigned___: (args @env0:at: 2) bits: 32.
+	^ self
+		___newDescriptor___: (self ___libc: #memfd_create
+			with: { CByteArray @env0:withAll: name nullTerminate: true. flags })
+		isPipe: false
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _mkdir: positional kw: kwargs [
+	"os.mkdir(path, mode=0o777, *, dir_fd=None)."
+
+	| args dirFd path |
+	args := self ___arguments___: #('path' 'mode' 'dir_fd')
+		defaults: { #(). #(8r777). { None. true } }
+		positional: positional kw: kwargs for: 'mkdir'.
+	dirFd := self ___dirFd___: (args @env0:at: 3).
+	dirFd == nil ifTrue: [^ self mkdir: (args @env0:at: 1) _: (args @env0:at: 2)].
+	path := self ___fsPathChecked___: (args @env0:at: 1) for: 'mkdir' arg: 'path'.
+	self ___libc: #mkdirat
+		with: { dirFd. self ___cPathFor: path. self ___mode___: (args @env0:at: 2) }
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+	^ None
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _mkfifo: positional kw: kwargs [
+	"os.mkfifo(path, mode=0o666, *, dir_fd=None).  Its OSError names no file,
+	in CPython either."
+
+	| args path mode dirFd |
+	args := self ___arguments___: #('path' 'mode' 'dir_fd')
+		defaults: { #(). #(8r666). { None. true } }
+		positional: positional kw: kwargs for: 'mkfifo'.
+	path := self ___fsPathChecked___: (args @env0:at: 1) for: 'mkfifo' arg: 'path'.
+	mode := self ___mode___: (args @env0:at: 2).
+	dirFd := self ___dirFd___: (args @env0:at: 3).
+	dirFd == nil
+		ifTrue: [self ___libc: #mkfifo with: { self ___cPathFor: path. mode }]
+		ifFalse: [
+			self ___has___: #mkfifoat for: 'mkfifo'.
+			self ___libc: #mkfifoat with: { dirFd. self ___cPathFor: path. mode }].
+	^ None
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _mknod: positional kw: kwargs [
+	"os.mknod(path, mode=0o600, device=0, *, dir_fd=None).  Its OSError names
+	no file, in CPython either."
+
+	| args path mode device dirFd |
+	args := self ___arguments___: #('path' 'mode' 'device' 'dir_fd')
+		defaults: { #(). #(8r600). #(0). { None. true } }
+		positional: positional kw: kwargs for: 'mknod'.
+	path := self ___fsPathChecked___: (args @env0:at: 1) for: 'mknod' arg: 'path'.
+	mode := self ___mode___: (args @env0:at: 2).
+	device := self ___device___: (args @env0:at: 3).
+	(device @env0:< 0 and: [self @env0:class ___isDarwin @env0:not])
+		ifTrue: [device := device @env0:bitAnd: 16rFFFFFFFFFFFFFFFF].
+	dirFd := self ___dirFd___: (args @env0:at: 4).
+	dirFd == nil
+		ifTrue: [self ___libc: #mknod with: { self ___cPathFor: path. mode. device }]
+		ifFalse: [
+			self ___has___: #mknodat for: 'mknod'.
+			self ___libc: #mknodat with: { dirFd. self ___cPathFor: path. mode. device }].
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> _open: positional kw: kwargs [
 	"os.open(path, flags, mode=0o777, *, dir_fd=None) -- open(2), answering the
 	new descriptor.  The flags are this platform's own (see ___openFlags), and
 	libc sees the path exactly as given: none of the ``$'' expansion the GsFile
-	primitives apply.
+	primitives apply."
 
-	dir_fd is refused, as os.stat refuses it: resolving the path against the
-	wrong directory would open a different file."
-
-	| path flags mode fd |
+	| path flags mode fd dirFd |
 	path := self ___requiredArgument: 'path' at: 1 in: positional kw: kwargs for: 'open'.
 	flags := self ___requiredArgument: 'flags' at: 2 in: positional kw: kwargs for: 'open'.
 	mode := positional @env0:size @env0:>= 3
 		ifTrue: [positional @env0:at: 3]
 		ifFalse: [(kwargs isNil) ifTrue: [8r777] ifFalse: [kwargs @env0:at: 'mode' ifAbsent: [8r777]]].
-	(kwargs notNil and: [(kwargs @env0:at: 'dir_fd' ifAbsent: [None]) ~~ None])
-		ifTrue: [^ NotImplementedError ___signal___: (self @env0:class ___dirFdUnavailableMessage: 'open')].
+	dirFd := kwargs isNil ifFalse: [self ___dirFd___: (kwargs @env0:at: 'dir_fd' ifAbsent: [None])].
 	flags := self ___asCInt: flags.
 	mode := self ___asCInt: mode.
 	"Close-on-exec whatever the caller asked, as CPython's os.open makes every
 	descriptor (PEP 446): os.get_inheritable answers False for it, and
 	os.set_inheritable(fd, True) is how a caller hands one to a child."
 	flags := flags @env0:bitOr: (self @env0:class ___openFlags @env0:at: #O_CLOEXEC).
-	fd := self ___libc: #open
-		with: { self ___cPathFor: path. flags. #'int32'. mode }
-		ifFail: [:errno | ^ self ___signalErrno: errno filename: (self ___fsPath___: path)].
+	path := self ___pathOfType___: path for: 'open' arg: 'path' accepting: self @env0:class ___pathKinds.
+	"This refuses one with a NUL in it."
+	self ___cPathFor: path.
+	(self ___waitsToOpen___: path in: dirFd flags: flags) ifTrue: [
+		^ self ___openNamedPipe___: path in: dirFd flags: flags mode: mode].
+	fd := self ___open___: (self ___cPathFor: path) in: dirFd flags: flags mode: mode
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
 	self @env0:class ___openFds @env0:add: fd.
 	^ fd
 
@@ -2943,77 +4427,296 @@ os >> _pathconf: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> _pidfd_open: positional kw: kwargs [
+	"os.pidfd_open(pid, flags=0) -- a descriptor that stands for a process.
+	The C library has had a function for it only since 2.36, so this is the
+	system call itself, 434 on every architecture."
+
+	| args pid flags |
+	args := self ___arguments___: #('pid' 'flags') defaults: { #(). { 0 } }
+		positional: positional kw: kwargs for: 'pidfd_open'.
+	pid := self ___asCInt: (args @env0:at: 1).
+	flags := self ___unsigned___: (args @env0:at: 2) bits: 32.
+	^ self
+		___newDescriptor___: (self ___libc: #syscall with: { 434. pid. flags })
+		isPipe: false
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> _readlink: positional kw: kwargs [
+	"os.readlink(path, *, dir_fd=None)."
+
+	| args |
+	args := self ___arguments___: #('path' 'dir_fd') defaults: { #(). { None. true } }
+		positional: positional kw: kwargs for: 'readlink'.
+	^ self ___readlink___: (args @env0:at: 1) in: (self ___dirFdOrCwd___: (args @env0:at: 2))
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _remove: positional kw: kwargs [
+	"os.remove(path, *, dir_fd=None)."
+
+	^ self ___unlink___: positional kw: kwargs for: #remove
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _removexattr: positional kw: kwargs [
+	"os.removexattr(path, attribute, *, follow_symlinks=True)."
+
+	| args  |
+	args := self ___arguments___: #('path' 'attribute' 'follow_symlinks') defaults: { #(). #(). { true. true } }
+		positional: positional kw: kwargs for: 'removexattr'.
+	self ___xattr___: #removexattr path: (args @env0:at: 1)
+		follow: (args @env0:at: 3) ___isTruthy___
+		with: { self ___xattrName___: (args @env0:at: 2) for: 'removexattr' }
+		ifFail: [:errno | false].
+	^ None
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _rename: positional kw: kwargs [
+	"os.rename(src, dst, *, src_dir_fd=None, dst_dir_fd=None)."
+
+	^ self ___rename___: positional kw: kwargs for: 'rename'
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _replace: positional kw: kwargs [
+	"os.replace(src, dst, *, src_dir_fd=None, dst_dir_fd=None)."
+
+	^ self ___rename___: positional kw: kwargs for: 'replace'
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _rmdir: positional kw: kwargs [
+	"os.rmdir(path, *, dir_fd=None)."
+
+	^ self ___unlink___: positional kw: kwargs for: #rmdir
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _scandir: positional kw: kwargs [
-	"os.scandir(path='.') -- an iterator of DirEntry, one per directory entry.
+	"os.scandir(path='.') -- an iterator of DirEntry, one per directory entry,
+	each holding the inode and the type the listing gave.
 
 	The entries are read EAGERLY here rather than block by block as CPython's
-	does, because GsFile answers a whole directory listing in one call and
-	there is no partial-read primitive under it.  What that costs is memory on
-	a very large directory; what it does NOT cost is the interface, which is
-	why this still answers an iterator object rather than a list -- ``with
-	os.scandir(p) as it:'' is the spelling CPython's own library uses.
+	does.  What that costs is memory on a very large directory; what it does
+	NOT cost is the interface, which is why this still answers an iterator
+	object rather than a list -- ``with os.scandir(p) as it:'' is the spelling
+	CPython's own library uses."
 
-	Errors come from listdir, which raises FileNotFoundError for a missing
-	path and NotADirectoryError for a file, so scandir inherits CPython's
-	behaviour for both without restating it."
-
-	| target names entries |
-	target := (positional @env0:size @env0:>= 1)
-		ifTrue: [positional @env0:at: 1]
-		ifFalse: [
-			((kwargs @env0:isNil) @env0:not and: [kwargs @env0:includesKey: 'path'])
-				ifTrue: [kwargs @env0:at: 'path']
-				ifFalse: ['.']].
+	| target entries dirFd fd cls |
+	target := self ___walkArgAt___: positional at: 1 kw: kwargs name: 'path' default: None.
 	target == None ifTrue: [target := '.'].
+	entries := OrderedCollection @env0:new.
+	cls := self @env0:class.
+	(self ___isDescriptorArgument___: target) ifTrue: [
+		"The entries look themselves up in that directory (os_DirEntry)."
+		dirFd := self ___fileDescriptorArgument___: target.
+		(self ___entriesOfDirectory___: dirFd) @env0:do: [:each |
+			entries @env0:addLast: (os_DirEntry
+				@env0:name: (self fsdecode: (bytes @env0:withAll: (each @env0:at: 1)))
+				in: dirFd inode: (each @env0:at: 2) type: (each @env0:at: 3))].
+		^ os_ScandirIterator @env0:onEntries: entries].
 	target := self
 		___fsPathChecked___: target
 		for: 'scandir'
 		arg: 'path'
-		accepting: self @env0:class ___pathOrNoneKinds.
-	names := self listdir: target.
-	entries := OrderedCollection @env0:new.
-	names @env0:do: [:name |
-		entries @env0:addLast:
-			(os_DirEntry
-				@env0:name: name
-				path: ((os_path instance) join: target _: name))].
+		accepting: cls ___pathOrNoneKinds.
+	(cls ___fdCallouts @env0:at: #fdopendir otherwise: nil) == nil ifTrue: [
+		"An Intel Mac.  Its entries ask lstat for what they are."
+		(self listdir: target) @env0:do: [:name |
+			entries @env0:addLast: (os_DirEntry
+				@env0:name: name path: ((os_path instance) join: target _: name)
+				inode: nil type: 0)].
+		^ os_ScandirIterator @env0:onEntries: entries].
+	"O_NONBLOCK, as opendir(3) has it: a named pipe is refused, not waited on."
+	fd := self ___open___: (self ___cPathFor: target) in: nil
+		flags: ((cls ___openFlags @env0:at: #O_CLOEXEC)
+			@env0:bitOr: ((cls ___openFlags @env0:at: #O_DIRECTORY)
+			@env0:bitOr: self ___nonblockFlag___))
+		mode: 0
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: target].
+	cls ___openFds @env0:add: fd.
+	[
+		(self ___entriesOfDirectory___: fd) @env0:do: [:each | | name |
+			name := bytes @env0:withAll: (each @env0:at: 1).
+			(target isKindOf: ByteArray) ifFalse: [name := self fsdecode: name].
+			entries @env0:addLast: (os_DirEntry
+				@env0:name: name path: ((os_path instance) join: target _: name)
+				inode: (each @env0:at: 2) type: (each @env0:at: 3))]
+	] @env0:ensure: [self close: fd].
 	^ os_ScandirIterator @env0:onEntries: entries
 
 ]
 
-{ #category : 'Grail-File and Directory Operations' }
+{ #category : 'Grail-Process Management' }
+os >> _sched_get_priority_max: positional kw: kwargs [
+	"os.sched_get_priority_max(policy) -- the highest priority policy has."
+
+	| args |
+	args := self ___arguments___: #('policy') defaults: #(#())
+		positional: positional kw: kwargs for: 'sched_get_priority_max'.
+	^ self ___libcAnswer: #sched_get_priority_max with: { self ___asCInt: (args @env0:at: 1) }
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _sched_get_priority_min: positional kw: kwargs [
+	"os.sched_get_priority_min(policy) -- the lowest priority policy has."
+
+	| args |
+	args := self ___arguments___: #('policy') defaults: #(#())
+		positional: positional kw: kwargs for: 'sched_get_priority_min'.
+	^ self ___libcAnswer: #sched_get_priority_min with: { self ___asCInt: (args @env0:at: 1) }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _setxattr: positional kw: kwargs [
+	"os.setxattr(path, attribute, value, flags=0, *, follow_symlinks=True)."
+
+	| args name value |
+	args := self ___arguments___: #('path' 'attribute' 'value' 'flags' 'follow_symlinks') defaults: { #(). #(). #(). { 0 }. { true. true } }
+		positional: positional kw: kwargs for: 'setxattr'.
+	name := self ___xattrName___: (args @env0:at: 2) for: 'setxattr'.
+	value := ByteArray ___bytesOfBuffer___: (args @env0:at: 3).
+	self ___xattr___: #setxattr path: (args @env0:at: 1)
+		follow: (args @env0:at: 5) ___isTruthy___
+		with: {
+			name.
+			CByteArray @env0:withAll: value nullTerminate: true.
+			value @env0:size.
+			self ___asCInt: (args @env0:at: 4) }
+		ifFail: [:errno | false].
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _splice: positional kw: kwargs [
+	"os.splice(src, dst, count, offset_src=None, offset_dst=None, flags=0) --
+	move count bytes at most between a pipe and another descriptor."
+
+	| args source target count from to flags |
+	args := self ___arguments___: #('src' 'dst' 'count' 'offset_src' 'offset_dst' 'flags') defaults: { #(). #(). #(). { None }. { None }. { 0 } }
+		positional: positional kw: kwargs for: 'splice'.
+	source := self ___asCInt: (args @env0:at: 1).
+	target := self ___asCInt: (args @env0:at: 2).
+	count := self ___copyCount___: (args @env0:at: 3).
+	flags := self ___unsigned___: (args @env0:at: 6) bits: 32.
+	from := self ___offsetPointer___: (args @env0:at: 4).
+	to := self ___offsetPointer___: (args @env0:at: 5).
+	source := self ___fd: source.
+	target := self ___fd: target.
+	"SPLICE_F_NONBLOCK is 2."
+	(flags @env0:bitAnd: 2) @env0:= 0 ifTrue: [
+		self ___awaitPipe___: source for: 1.
+		self ___awaitPipe___: target for: 4].
+	^ self ___libc: #splice with: { source. from. target. to. count. flags }
+
+]
+
+{ #category : 'Grail-Filesystem' }
 os >> _stat: positional kw: kwargs [
 	"os.stat(path, *, dir_fd=None, follow_symlinks=True), for a call that passes
-	a keyword.  CPython's pathlib stats with ``os.stat(path,
-	follow_symlinks=...)'', so Path.stat() matched no selector at all before
-	this.  follow_symlinks=False IS lstat, as CPython defines it.
+	a keyword.  follow_symlinks=False IS lstat, as CPython defines it, and path
+	may be a descriptor, which takes neither."
 
-	dir_fd is refused rather than ignored: os.supports_dir_fd is empty on
-	purpose, and silently statting a path relative to the wrong directory
-	would answer about a different file."
-
-	| path |
-
-	path := self ___requiredArgument: 'path' at: 1 in: positional kw: kwargs for: 'stat'.
-	(kwargs notNil and: [(kwargs @env0:at: 'dir_fd' ifAbsent: [None]) ~~ None])
-		ifTrue: [^ NotImplementedError ___signal___: (self @env0:class ___dirFdUnavailableMessage: 'stat')].
-	(self ___followsSymlinks: kwargs) ifFalse: [^ self lstat: path].
-	^ self stat: path
+	| args path dirFd follow |
+	args := self ___arguments___: #('path' 'dir_fd' 'follow_symlinks')
+		defaults: { #(). { None. true }. { true. true } }
+		positional: positional kw: kwargs for: 'stat'.
+	path := args @env0:at: 1.
+	dirFd := self ___dirFd___: (args @env0:at: 2).
+	follow := (args @env0:at: 3) ___isTruthy___.
+	(follow and: [dirFd == nil]) ifTrue: [^ self stat: path].
+	(self ___isDescriptorArgument___: path) ifTrue: [
+		dirFd == nil ifFalse: [
+			^ ValueError ___signal___: 'stat: can''t specify dir_fd without matching path'].
+		^ ValueError ___signal___: 'stat: cannot use fd and follow_symlinks together'].
+	path := self ___fsPathChecked___: path for: 'stat' arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	dirFd == nil ifTrue: [^ self ___statOfPath___: path isLstat: true].
+	^ self ___statOfPath___: path in: dirFd follow: follow for: 'stat'
 
 ]
 
 { #category : 'Grail-File and Directory Operations' }
+os >> _statvfs: positional kw: kwargs [
+	"os.statvfs(path) -- the filesystem path is on, which may be a descriptor."
+
+	| args path |
+	args := self ___arguments___: #('path') defaults: #(#())
+		positional: positional kw: kwargs for: 'statvfs'.
+	path := args @env0:at: 1.
+	(self ___isDescriptorArgument___: path) ifTrue: [
+		^ self ___statvfs___: (self @env0:class ___isDarwin ifTrue: [#fstatfs] ifFalse: [#fstatvfs])
+			with: (self ___fileDescriptorArgument___: path)
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path]].
+	path := self ___fsPathChecked___: path for: 'statvfs' arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	^ self ___statvfs___: (self @env0:class ___isDarwin ifTrue: [#statfs] ifFalse: [#statvfs])
+		with: (self ___cPathFor: path)
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: path]
+
+]
+
+{ #category : 'Grail-Filesystem' }
 os >> _symlink: positional kw: kwargs [
-	"os.symlink(src, dst, target_is_directory=False).
+	"os.symlink(src, dst, target_is_directory=False, *, dir_fd=None).
 
 	target_is_directory is accepted and IGNORED, which is what CPython does on
 	POSIX too -- it exists for Windows, where the two kinds of link differ."
 
-	positional @env0:size @env0:< 2 ifTrue: [
-		TypeError ___signal___:
-			'symlink() missing required argument: ''dst'''].
-	^ self symlink: (positional @env0:at: 1) _: (positional @env0:at: 2)
+	| args src dst dirFd |
+	args := self ___arguments___: #('src' 'dst' 'target_is_directory' 'dir_fd')
+		defaults: { #(). #(). { false }. { None. true } }
+		positional: positional kw: kwargs for: 'symlink'.
+	src := args @env0:at: 1.
+	dst := args @env0:at: 2.
+	dirFd := self ___dirFd___: (args @env0:at: 4).
+	dirFd == nil ifTrue: [^ self symlink: src _: dst].
+	src := self ___fsPathChecked___: src for: 'symlink' arg: 'src'.
+	dst := self ___fsPathChecked___: dst for: 'symlink' arg: 'dst'.
+	self ___libc: #symlinkat with: { self ___cPathFor: src. dirFd. self ___cPathFor: dst }
+		ifFail: [:errno | ^ self ___signalErrno: errno filename: src filename2: dst].
+	^ None
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _truncate: positional kw: kwargs [
+	"os.truncate(path, length).  path may be a descriptor."
+
+	| args path length |
+	args := self ___arguments___: #('path' 'length') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'truncate'.
+	path := args @env0:at: 1.
+	(self ___isDescriptorArgument___: path)
+		ifTrue: [path := self ___fileDescriptorArgument___: path]
+		ifFalse: [
+			path := self ___fsPathChecked___: path for: 'truncate' arg: 'path'
+				accepting: self @env0:class ___pathOrDescriptorKinds].
+	length := self ___offset___: (args @env0:at: 2).
+	(path @env0:isKindOf: Integer) ifTrue: [^ self ftruncate: path _: length].
+	^ self ___libc: #truncate path: path with: { length } for: 'truncate'
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> _unlink: positional kw: kwargs [
+	"os.unlink(path, *, dir_fd=None)."
+
+	^ self ___unlink___: positional kw: kwargs for: #unlink
 
 ]
 
@@ -3021,93 +4724,36 @@ os >> _symlink: positional kw: kwargs [
 os >> _utime: positional kw: kwargs [
 	"os.utime(path, times=None, *, ns=..., dir_fd=None, follow_symlinks=True).
 
-	WHAT A CALLER CAN RELY ON.  The times are REALLY SET -- ___applyUtime___
-	reads them back and raises if they did not take -- to WHOLE SECONDS.  Any
-	sub-second part of the argument is floored away, matching os.stat here,
-	whose float st_mtime is always a whole number of seconds (GsFileStat
-	exposes whole seconds only).  So a round trip through os.utime + os.stat
-	agrees with CPython on math.floor(st_mtime) and not on st_mtime itself.
+	The times are set to the nanosecond, as far as the filesystem keeps them.
+	times=None, or none given, means NOW, by the system's own clock.  Giving both
+	times and ns is CPython's ValueError.  path may be a descriptor."
 
-	times=None (or omitted) means NOW, and ``now'' is read from the gem's
-	clock and then set explicitly rather than left to touch's own default, so
-	that the read-back check above has something to compare against.
-
-	ns=(atime_ns, mtime_ns) is accepted and floored to seconds by the same
-	rule; it is not rejected, because rejecting it would push callers onto
-	times= for no gain when the truncation is the same either way.  Giving
-	both times= and ns= is CPython's ValueError.
-
-	follow_symlinks=False is IMPLEMENTED (touch -h).  dir_fd is not, and says
-	so with NotImplementedError rather than accepting and ignoring it: on
-	Linux and macOS CPython honours dir_fd, so silently resolving the path
-	against the wrong directory would be a wrong answer, not a missing
-	feature.  os.utime is deliberately NOT added to os.supports_follow_symlinks
-	-- membership there is tested by object identity, and an attribute load of
-	a module method here builds a fresh BoundMethod each time, so the set could
-	only ever answer false.
-
-	A failure to apply the times raises PermissionError, which is CPython's
-	class for the usual causes: not owning the file, or not being allowed to
-	write it.  performOnServer: hands back no exit status to tell the causes
-	apart, so the errno is always EPERM, and a read-only filesystem (EROFS
-	in CPython, a plain OSError) is reported the same way."
-
-	| n path times ns timesGiven nsGiven follow at mt pair |
-	n := positional @env0:size.
-	n @env0:< 1 ifTrue: [
-		TypeError ___signal___: 'utime() missing required argument ''path'' (pos 1)'].
-	n @env0:> 2 ifTrue: [
-		TypeError ___signal___: ('utime() takes at most 2 positional arguments ('
-			@env0:, (n @env0:printString) @env0:, ' given)')].
-	path := positional @env0:at: 1.
-	times := None.
-	timesGiven := false.
-	nsGiven := false.
-	follow := true.
-	n @env0:= 2 ifTrue: [
-		times := positional @env0:at: 2.
-		timesGiven := true].
-	(kwargs @env0:isNil @env0:or: [kwargs @env0:isEmpty]) ifFalse: [
-		kwargs @env0:keysDo: [:k | | key |
-			key := k @env0:asString.
-			(#( 'times' 'ns' 'dir_fd' 'follow_symlinks' ) @env0:includes: key)
-				ifFalse: [
-					TypeError ___signal___:
-						('utime() got an unexpected keyword argument '''
-							@env0:, key @env0:, '''')].
-			key @env0:= 'times' ifTrue: [
-				timesGiven ifTrue: [
-					TypeError ___signal___:
-						'utime() got multiple values for argument ''times'''].
-				times := kwargs @env0:at: k.
-				timesGiven := true].
-			key @env0:= 'ns' ifTrue: [
-				ns := kwargs @env0:at: k.
-				nsGiven := true].
-			key @env0:= 'dir_fd' ifTrue: [
-				(kwargs @env0:at: k) == None ifFalse: [
-					NotImplementedError ___signal___:
-						'utime: dir_fd unavailable on this platform']].
-			key @env0:= 'follow_symlinks' ifTrue: [
-				follow := (kwargs @env0:at: k) ___isTruthy___]]].
-	(nsGiven @env0:and: [timesGiven @env0:and: [times ~~ None]]) ifTrue: [
+	| args path times ns nsGiven follow at mt pair dirFd |
+	args := self ___arguments___: #('path' 'times' 'ns' 'dir_fd' 'follow_symlinks')
+		defaults: { #(). { None }. { nil. true }. { None. true }. { true. true } }
+		positional: positional kw: kwargs for: 'utime'.
+	path := args @env0:at: 1.
+	times := args @env0:at: 2.
+	ns := args @env0:at: 3.
+	nsGiven := ns ~~ nil.
+	dirFd := self ___dirFd___: (args @env0:at: 4).
+	follow := (args @env0:at: 5) ___isTruthy___.
+	(nsGiven and: [times ~~ None]) ifTrue: [
 		ValueError ___signal___:
 			'utime: you may specify either ''times'' or ''ns'' but not both'].
 	nsGiven
 		ifTrue: [
 			pair := self ___utimePair___: ns name: 'ns' integersOnly: true.
-			at := (pair @env0:at: 1) @env0:// 1000000000.
-			mt := (pair @env0:at: 2) @env0:// 1000000000]
+			at := pair @env0:at: 1.
+			mt := pair @env0:at: 2]
 		ifFalse: [
-			(timesGiven @env0:and: [times ~~ None])
+			times ~~ None
 				ifTrue: [
 					pair := self ___utimePair___: times name: 'times' integersOnly: false.
-					at := (pair @env0:at: 1) @env0:floor.
-					mt := (pair @env0:at: 2) @env0:floor]
-				ifFalse: [
-					at := System @env0:timeGmt.
-					mt := at]].
-	^ self ___applyUtime___: path atime: at mtime: mt follow: follow
+					at := self ___nanosecondsOf___: (pair @env0:at: 1).
+					mt := self ___nanosecondsOf___: (pair @env0:at: 2)]
+				ifFalse: [at := nil]].
+	^ self ___applyUtime___: path atime: at mtime: mt in: dirFd follow: follow
 
 ]
 
@@ -3140,10 +4786,10 @@ os >> _walk: positional kw: kwargs [
 	have meant a nested generator, and so a forked GsProcess, per directory."
 
 	| top topdown onerror followlinks linksAreFiles |
-	positional @env0:size @env0:< 1 ifTrue: [
+	top := self ___walkArgAt___: positional at: 1 kw: kwargs name: 'top' default: nil.
+	top == nil ifTrue: [
 		TypeError ___signal___:
 			'walk() missing 1 required positional argument: ''top'''].
-	top := positional @env0:at: 1.
 	topdown := self ___walkArgAt___: positional at: 2 kw: kwargs
 		name: 'topdown' default: true.
 	onerror := self ___walkArgAt___: positional at: 3 kw: kwargs
@@ -3213,10 +4859,17 @@ os >> access: aPath _: mode [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> chdir: aPath [
-	"os.chdir(path) — change the current working directory."
+	"os.chdir(path) — change the current working directory.  path may be a
+	descriptor open on a directory."
 
 	| result path |
-	path := self ___fsPathChecked___: aPath for: 'chdir' arg: 'path'.
+	(self ___isDescriptorArgument___: aPath) ifTrue: [
+		self ___libc: #fchdir
+			with: { self ___pathDescriptor___: aPath }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: aPath].
+		^ None].
+	path := self ___fsPathChecked___: aPath for: 'chdir' arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
 	"The primitive answers 0 on success and the ERRNO on failure, never nil --
 	the one answer this tested for, so a chdir to a missing directory changed
 	nothing and said nothing, exactly as os.rename did (see Issues.md)."
@@ -3279,6 +4932,22 @@ os >> close: fd [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> closerange: low _: high [
+	"os.closerange(low, high) -- close every descriptor from low up to high,
+	whatever fails.  Of this session's own (___openFds) and no others: the
+	rest are the gem's, its connection to the database among them."
+
+	| first last |
+	first := self ___asCInt: low.
+	last := self ___asCInt: high.
+	self @env0:class ___openFds @env0:asArray @env0:do: [:fd |
+		(fd @env0:>= first and: [fd @env0:< last]) ifTrue: [
+			[self close: fd] @env0:on: OSError do: [:ex | ex @env0:return: nil]]].
+	^ None
+
+]
+
 { #category : 'Grail-System Configuration' }
 os >> confstr: name [
 	"os.confstr(name) -- a configuration string, or None when the system has the
@@ -3322,6 +4991,17 @@ os >> cpu_count [
 	(n isKindOf: Integer) ifFalse: [^ None].
 	n @env0:<= 0 ifTrue: [^ None].
 	^ n
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> ctermid [
+	"os.ctermid() -- the name of the controlling terminal."
+
+	| buffer |
+	buffer := CByteArray @env0:gcMalloc: 1024.
+	self ___libc: #ctermid with: { buffer }.
+	^ self ___nameIn___: buffer at: 0
 
 ]
 
@@ -3471,20 +5151,26 @@ os >> fspath: path [
 
 { #category : 'Grail-File Descriptors' }
 os >> fstat: fd [
-	"os.fstat(fd) -- the kernel's own fstat primitive, which answers the same
-	GsFileStat os.stat wraps, so the two agree field for field."
+	"os.fstat(fd) -- os.stat of an open file."
 
-	| n result |
 	"NOT ___fd:, which admits only descriptors os.open handed out.  That
 	guard exists so os.close / os.write cannot reach the gem's own
 	descriptors; fstat only READS, and the descriptor it is usually given is
 	a Python file's own -- ``os.fstat(f.fileno())'', which http.server's
 	send_head does for every file it serves -- which os.open never saw.  A
-	closed or bogus descriptor still answers EBADF, from the primitive."
-	n := self ___asCInt: fd.
-	result := self ___fstatOrErrno___: n.
-	(result @env0:isKindOf: GsFileStat) ifTrue: [^ PyStatResult @env0:on: result].
-	^ self ___signalErrno: result
+	closed or bogus descriptor still answers EBADF."
+	^ self ___statOfDescriptor___: (self ___asCInt: fd)
+		ifFail: [:errno | self ___signalErrno: errno]
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> fstatvfs: fd [
+	"os.fstatvfs(fd) -- the filesystem fd is open on."
+
+	^ self ___statvfs___: (self @env0:class ___isDarwin ifTrue: [#fstatfs] ifFalse: [#fstatvfs])
+		with: (self ___asCInt: fd)
+		ifFail: [:errno | ^ self ___signalErrno: errno]
 
 ]
 
@@ -3531,6 +5217,29 @@ os >> get_inheritable: fd [
 	| flags |
 	flags := self ___libc: #fcntl with: { self ___asCInt: fd. 1. #'int32'. 0 }.
 	^ (flags @env0:bitAnd: 1) @env0:= 0
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> get_terminal_size [
+	"os.get_terminal_size() -- standard output's."
+
+	^ self get_terminal_size: 1
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> get_terminal_size: fd [
+	"os.get_terminal_size(fd) -- the terminal's columns and lines, from
+	ioctl(TIOCGWINSZ)."
+
+	| window |
+	window := CByteArray @env0:gcMalloc: 8.
+	self ___libc: #ioctl with: { self ___asCInt: fd.
+		self @env0:class ___isDarwin ifTrue: [16r40087468] ifFalse: [16r5413]. #ptr. window }.
+	^ PyTerminalSize
+		@env0:___sequence___: { window @env0:uint16At: 2. window @env0:uint16At: 0 }
+		named: nil
 
 ]
 
@@ -3599,6 +5308,77 @@ os >> getgid [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> getgrouplist: user _: group [
+	"os.getgrouplist(user, group) -- the groups user is in, with group.
+	getgrouplist(3) answers -1 while the array is too small.  On macOS it works
+	in ints, and CPython shows a negative one as 64 unsigned bits."
+
+	| name base count size buffer isMac |
+	user @env0:___isPyStr___ ifFalse: [
+		^ TypeError ___signal___: ('getgrouplist() argument 1 must be str, not '
+			@env0:, (user == None ifTrue: ['None'] ifFalse: [bytes ___pyTypeNameOf___: user]))].
+	isMac := self @env0:class ___isDarwin.
+	base := isMac
+		ifTrue: [(self ___asCInt: group) @env0:bitAnd: 16rFFFFFFFF]
+		ifFalse: [self ___ownerId___: group named: 'gid'].
+	name := self ___pathBytes___: user.
+	(name @env0:includes: 0) ifTrue: [^ ValueError ___signal___: 'embedded null character'].
+	name := CByteArray @env0:withAll: name nullTerminate: true.
+	count := CByteArray @env0:gcMalloc: 4.
+	size := 256.
+	[
+		buffer := CByteArray @env0:gcMalloc: size @env0:* 4.
+		count @env0:int32At: 0 put: size.
+		((self @env0:class ___fdCallouts @env0:at: #getgrouplist)
+			@env0:callWith: { name. base. buffer. count }) @env0:= -1
+	] @env0:whileTrue: [size := size @env0:* 2].
+	size := count @env0:int32At: 0.
+	isMac ifFalse: [^ self ___groups___: buffer count: size].
+	^ (self ___groups___: buffer count: size) @env0:collect: [:each |
+		each @env0:> 16r7FFFFFFF ifTrue: [each @env0:+ 16rFFFFFFFF00000000] ifFalse: [each]]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getgroups [
+	"os.getgroups() -- the groups this process is in."
+
+	| count buffer |
+	count := self ___libc: #getgroups with: { 0. nil }.
+	count @env0:= 0 ifTrue: [^ list @env0:new].
+	buffer := CByteArray @env0:gcMalloc: count @env0:* 4.
+	count := self ___libc: #getgroups with: { count. buffer }.
+	^ self ___groups___: buffer count: count
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getloadavg [
+	"os.getloadavg() -- the load over the last 1, 5 and 15 minutes."
+
+	| loads |
+	loads := CByteArray @env0:gcMalloc: 24.
+	((self @env0:class ___fdCallouts @env0:at: #getloadavg) @env0:callWith: { loads. 3 })
+		@env0:= 3 ifFalse: [^ OSError ___signal___: 'Load averages are unobtainable'].
+	^ tuple @env0:withAll: (#(0 8 16) @env0:collect: [:offset | loads @env0:doubleAt: offset])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getlogin [
+	"os.getlogin() -- the name the user logged in with.  An OSError where the
+	process has no login session, as a service has none."
+
+	| buffer errno |
+	buffer := CByteArray @env0:gcMalloc: 256.
+	errno := (self @env0:class ___fdCallouts @env0:at: #getlogin_r)
+		@env0:callWith: { buffer. 256 }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ self ___nameIn___: buffer at: 0
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> getmtime: aPath [
 	"os.path.getmtime(path) backing — modification time in seconds since the
@@ -3649,6 +5429,22 @@ os >> getppid [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> getresgid [
+	"os.getresgid() -- the real, effective and saved group ids."
+
+	^ self ___threeIds___: #getresgid
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getresuid [
+	"os.getresuid() -- the real, effective and saved user ids."
+
+	^ self ___threeIds___: #getresuid
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> getsid: pid [
 	"os.getsid(pid) -- pid's session; 0 is this process."
@@ -3672,7 +5468,11 @@ os >> getuid [
 
 { #category : 'Grail-Initialization' }
 os >> initialize [
+	"This module is CPython's posix, and os is os.py over it.  The class keeps
+	the name os: databases hold its instance."
+	self @env0:at: #'__name__' put: 'posix'.
 	self @env0:at: #name put: 'posix'.
+	self @env0:at: #error put: OSError.
 	#(#WNOHANG #WUNTRACED #WCONTINUED #WNOWAIT #WEXITED #WSTOPPED) @env0:do: [:each |
 		self @env0:at: each put: (self ___waitOption___: each)].
 	self @env0:at: #sep put: '/'.
@@ -3716,8 +5516,7 @@ os >> initialize [
 	self @env0:at: #linesep put: ((Character @env0:lf) @env0:asString).
 	"os.supports_* -- the sets CPython uses to advertise which os functions
 	accept a file DESCRIPTOR in place of a path, a dir_fd, follow_symlinks=False,
-	or effective ids.  Each holds exactly what Grail serves, and no more: os.stat
-	and os.pathconf take a descriptor, and nothing here takes a dir_fd.
+	or effective ids.  Each holds what Grail serves, and no more.
 
 	A caller probes these as sets -- ``os.utime in os.supports_fd'' -- and takes
 	its path-based branch when the answer is no, which is the branch that works.
@@ -3728,16 +5527,37 @@ os >> initialize [
 	self @env0:at: #supports_fd put: (set ___new___).
 	(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: #stat).
 	(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: #pathconf).
+	#(#chdir #chmod #chown #listdir #scandir #statvfs #truncate #utime) @env0:do: [:each |
+		(self @env0:at: #supports_fd) add: (self ___pyAttrLoad___: each)].
 	self @env0:at: #supports_dir_fd put: (set ___new___).
+	#(#access #chmod #chown #link #lstat #mkdir #mkfifo #mknod #open #readlink #rename #rmdir #stat #symlink #unlink #utime)
+		@env0:do: [:each |
+			(self @env0:at: #supports_dir_fd) add: (self ___pyAttrLoad___: each)].
 	self @env0:at: #supports_follow_symlinks put: (set ___new___).
+	(self @env0:class ___isDarwin ifTrue: [#(#access #chflags #chmod #chown #link #stat #utime)] ifFalse: [#(#access #chown #link #stat #utime)])
+		@env0:do: [:each |
+			(self @env0:at: #supports_follow_symlinks) add: (self ___pyAttrLoad___: each)].
 	self @env0:at: #supports_effective_ids put: (set ___new___).
+	(self @env0:at: #supports_effective_ids) add: (self ___pyAttrLoad___: #access).
+	self @env0:class ___isDarwin ifFalse: [
+		#(#'_fcopyfile' #chflags #lchflags #lchmod) @env0:do: [:each | self ___markGlobalDeleted___: each]].
+	self @env0:class ___isDarwin ifTrue: [
+		#(#'copy_file_range' #eventfd #'eventfd_read' #'eventfd_write' #fdatasync #getrandom #getresgid
+			#getresuid #getxattr #listxattr #'memfd_create' #'pidfd_open' #pipe2 #'posix_fadvise'
+			#'posix_fallocate' #removexattr #'sched_getaffinity' #'sched_getscheduler'
+			#'sched_rr_get_interval' #setxattr #splice)
+				@env0:do: [:each | self ___markGlobalDeleted___: each]].
 	"``os._walk_symlinks_as_files'' is a bare sentinel OBJECT in CPython, and
 	is compared by identity.  Path.walk() passes it as os.walk's followlinks
 	for its own follow_symlinks=False, and it asks for a third behaviour that
 	neither Boolean gives: a symlink to a directory is reported as a FILE and
 	never descended into.  Private by name, and still part of the contract --
-	pathlib is the caller."
-	self @env0:at: #'_walk_symlinks_as_files' put: (object ___new___).
+	pathlib is the caller.
+
+	Here it is this class, because it has to be one object in every session.
+	os.py is deployed, so it keeps the sentinel of the session that installed
+	it, and an object made here would be another in each later one."
+	self @env0:at: #'_walk_symlinks_as_files' put: self @env0:class.
 	"No ``path'' entry: os.path is the posixpath module, which a session has to
 	import, so the os >> path accessor answers it (#2749)."
 	self @env0:at: #PathLike put: os_PathLike.
@@ -3752,11 +5572,12 @@ os >> initialize [
 	self @env0:at: #DirEntry put: os_DirEntry.
 	"``os.stat_result'' is the TYPE os.stat() answers.  CPython's pathlib reads
 	it in a class body -- ``hasattr(os.stat_result, 'st_flags')'' decides whether
-	_PosixPathInfo gets _bsd_flags -- so without it pathlib failed at import.
-	PyStatResult has no st_flags, which is Linux CPython's answer too."
+	_PosixPathInfo gets _bsd_flags -- so without it pathlib failed at import."
 	self @env0:at: #stat_result put: PyStatResult.
 	self @env0:at: #times_result put: PyTimesResult.
 	self @env0:at: #uname_result put: PyUnameResult.
+	self @env0:at: #statvfs_result put: PyStatvfsResult.
+	self @env0:at: #terminal_size put: PyTerminalSize.
 	"Pre-store fsdecode as a BoundMethod so ``from os import
 	fsdecode'' (werkzeug's file_storage) reads the callable
 	directly via the ImportFromAst __pyAttrLoad path."
@@ -3874,6 +5695,32 @@ os >> listdir: path [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> lockf: fd _: command _: length [
+	"os.lockf(fd, command, length) -- lock, unlock or test a section of a file.
+	F_LOCK, 1, waits for another process's lock.  Waiting inside lockf(3) would
+	stop every Python thread, so it asks with F_TLOCK, 2, whose refusal is
+	EACCES or EAGAIN, and lets the others run between the asks."
+
+	| n operation size pause refusals |
+	n := self ___asCInt: fd.
+	operation := self ___asCInt: command.
+	size := self ___offset___: length.
+	n := self ___fd: n.
+	operation @env0:= 1 ifFalse: [
+		self ___libc: #lockf with: { n. operation. size }.
+		^ None].
+	refusals := self @env0:class ___isDarwin ifTrue: [#(13 35)] ifFalse: [#(13 11)].
+	pause := 1.
+	[(self ___libc: #lockf with: { n. 2. size } ifFail: [:errno |
+		(refusals @env0:includes: errno) ifFalse: [^ self ___signalErrno: errno].
+		nil]) == nil] @env0:whileTrue: [
+			(Delay @env0:forMilliseconds: pause) @env0:wait.
+			pause := (pause @env0:* 2) @env0:min: 8].
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> lseek: fd _: position _: how [
 	"os.lseek(fd, pos, how) -- answering the new offset from the start."
 
@@ -3888,12 +5735,49 @@ os >> lseek: fd _: position _: how [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> lstat: aPath [
-	"os.lstat(path) — like stat but does not follow symlinks."
+	"os.lstat(path) -- like stat but does not follow symlinks."
 
-	| statResult path |
-	path := self ___fsPathChecked___: aPath for: 'lstat' arg: 'path'.
-	statResult := self ___statOrSignal___: path isLstat: true.
-	^ PyStatResult @env0:on: statResult
+	^ self ___statOfPath___: (self ___fsPathChecked___: aPath for: 'lstat' arg: 'path')
+		isLstat: true
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> major: device [
+	"os.major(device) -- the C library's major macro."
+
+	| d |
+	d := (self ___device___: device) @env0:bitAnd: 16rFFFFFFFFFFFFFFFF.
+	^ self ___deviceNumber___: (self @env0:class ___isDarwin
+		ifTrue: [(d @env0:bitShift: -24) @env0:bitAnd: 16rFF]
+		ifFalse: [
+			((d @env0:bitShift: -8) @env0:bitAnd: 16rFFF)
+				@env0:bitOr: ((d @env0:bitShift: -32) @env0:bitAnd: 16rFFFFF000)])
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> makedev: major _: minor [
+	"os.makedev(major, minor) -- the C library's makedev macro.  macOS shifts
+	the major number into a signed 32-bit dev_t."
+
+	| high low device |
+	high := self ___device___: major.
+	low := self ___device___: minor.
+	(high @env0:> 16rFFFFFFFF or: [low @env0:> 16rFFFFFFFF]) ifTrue: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C unsigned int'].
+	high := high @env0:bitAnd: 16rFFFFFFFF.
+	low := low @env0:bitAnd: 16rFFFFFFFF.
+	self @env0:class ___isDarwin
+		ifTrue: [
+			device := ((high @env0:bitShift: 24) @env0:bitOr: low) @env0:bitAnd: 16rFFFFFFFF.
+			device @env0:> 16r7FFFFFFF ifTrue: [device := device @env0:+ 16rFFFFFFFF00000000]]
+		ifFalse: [
+			device := (((high @env0:bitAnd: 16rFFF) @env0:bitShift: 8)
+				@env0:bitOr: ((high @env0:bitAnd: 16rFFFFF000) @env0:bitShift: 32))
+				@env0:bitOr: ((low @env0:bitAnd: 16rFF)
+					@env0:bitOr: ((low @env0:bitAnd: 16rFFFFFF00) @env0:bitShift: 12))].
+	^ device @env0:= 16rFFFFFFFFFFFFFFFF ifTrue: [-1] ifFalse: [device]
 
 ]
 
@@ -3937,6 +5821,20 @@ os >> makedirs: aPath [
 		]
 	].
 	^ None
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> minor: device [
+	"os.minor(device) -- the C library's minor macro."
+
+	| d |
+	d := (self ___device___: device) @env0:bitAnd: 16rFFFFFFFFFFFFFFFF.
+	^ self ___deviceNumber___: (self @env0:class ___isDarwin
+		ifTrue: [d @env0:bitAnd: 16rFFFFFF]
+		ifFalse: [
+			(d @env0:bitAnd: 16rFF)
+				@env0:bitOr: ((d @env0:bitShift: -12) @env0:bitAnd: 16rFFFFFF00)])
 
 ]
 
@@ -4071,6 +5969,93 @@ os >> pipe [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+os >> pipe2: flags [
+	"os.pipe2(flags) -- (read end, write end) of a new pipe, with flags set on
+	both.  Unlike os.pipe's they are inheritable unless flags has O_CLOEXEC."
+
+	| buffer number |
+	number := self ___asCInt: flags.
+	buffer := CByteArray @env0:gcMalloc: 8.
+	self ___libc: #pipe2 with: { buffer. number }.
+	^ tuple @env0:withAll: (#(0 4) @env0:collect: [:offset |
+		self ___newDescriptor___: (buffer @env0:int32At: offset) isPipe: true])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> posix_fadvise: fd _: offset _: length _: advice [
+	"os.posix_fadvise(fd, offset, length, advice) -- how a part of a file will
+	be read.  It answers the errno rather than setting it."
+
+	| n start size errno |
+	n := self ___asCInt: fd.
+	start := self ___offset___: offset.
+	size := self ___offset___: length.
+	errno := self ___asCInt: advice.
+	errno := self ___libc: #posix_fadvise with: { self ___fd: n. start. size. errno }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> posix_fallocate: fd _: offset _: length [
+	"os.posix_fallocate(fd, offset, length) -- make sure the disk has room for a
+	part of a file.  It answers the errno rather than setting it."
+
+	| n start size errno |
+	n := self ___asCInt: fd.
+	start := self ___offset___: offset.
+	size := self ___offset___: length.
+	errno := self ___libc: #posix_fallocate with: { self ___fd: n. start. size }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pread: fd _: length _: offset [
+	"os.pread(fd, length, offset) -- at most length bytes from offset on,
+	leaving the descriptor's own position where it is."
+
+	| n count start |
+	n := self ___fd: fd.
+	count := length ___asIndex___.
+	start := self ___offset___: offset.
+	count @env0:< 0 ifTrue: [^ self ___signalErrno: 22].
+	^ self ___pread___: n count: count at: start flags: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> preadv: fd _: buffers _: offset [
+	"os.preadv(fd, buffers, offset) -- os.readv from offset on, leaving the
+	descriptor's own position where it is."
+
+	^ self preadv: fd _: buffers _: offset _: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> preadv: fd _: buffers _: offset _: flags [
+	"os.preadv(fd, buffers, offset, flags).  macOS has no flags."
+
+	| start how parts n |
+	start := self ___offset___: offset.
+	how := self ___asCInt: flags.
+	parts := self ___bufferSequence___: buffers
+		for: 'preadv2()'.
+	(self ___vectorFlags___: how for: 'preadv2') ifFalse: [^ nil].
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	(how @env0:= 0 and: [start @env0:= -1 and: [self @env0:class ___isDarwin @env0:not]])
+		ifTrue: [^ self readv: n _: parts].
+	^ self ___scatter___: parts reading: [:count |
+		self ___pread___: n count: count at: start flags: how]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 os >> process_cpu_count [
 	"os.process_cpu_count() (3.13) — the CPUs THIS process may use.  CPython
 	reads the affinity mask where the OS has one and otherwise answers
@@ -4087,6 +6072,45 @@ os >> putenv: name _: value [
 
 	os_Environ @env0:___envRawPut___: name value: value.
 	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pwrite: fd _: data _: offset [
+	"os.pwrite(fd, data, offset) -- write data at offset, leaving the
+	descriptor's own position where it is."
+
+	| contents |
+	contents := ByteArray ___bytesOfBuffer___: data.
+	^ self ___pwrite___: (self ___fd: fd) contents: contents
+		at: (self ___offset___: offset) flags: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pwritev: fd _: buffers _: offset [
+	"os.pwritev(fd, buffers, offset) -- os.writev at offset, leaving the
+	descriptor's own position where it is."
+
+	^ self pwritev: fd _: buffers _: offset _: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pwritev: fd _: buffers _: offset _: flags [
+	"os.pwritev(fd, buffers, offset, flags).  macOS has no flags."
+
+	| start how parts contents n |
+	start := self ___offset___: offset.
+	how := self ___asCInt: flags.
+	parts := self ___bufferSequence___: buffers for: 'pwritev()'.
+	(self ___vectorFlags___: how for: 'pwritev2') ifFalse: [^ nil].
+	contents := self ___gather___: parts.
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	(how @env0:= 0 and: [start @env0:= -1 and: [self @env0:class ___isDarwin @env0:not]])
+		ifTrue: [^ self write: n _: contents].
+	^ self ___pwrite___: n contents: contents at: start flags: how
 
 ]
 
@@ -4133,36 +6157,24 @@ os >> readinto: fd _: aBuffer [
 
 ]
 
-{ #category : 'Grail-File and Directory Operations' }
+{ #category : 'Grail-Filesystem' }
 os >> readlink: aPath [
-	"os.readlink(path) -- the path a symbolic link points at, VERBATIM: a
-	relative target is answered relative, not resolved against the link's
-	directory.  That is CPython's contract, and os.path.realpath is what
-	resolves.  Bytes for a bytes path, as CPython answers; a str is decoded
-	as os.fsdecode decodes, so a target that is not UTF-8 comes back
-	surrogate-escaped and still names it.
+	"os.readlink(path)."
 
-	readlink(2) through libc, with the path's exact bytes (___cPathFor:).  This
-	ran readlink(1) through the shell, which could neither name a link whose
-	name is not UTF-8 nor return a target that is not, and answered str for a
-	bytes path -- so posixpath.realpath(b'...') mixed the two and raised
-	TypeError wherever a component was a link (/tmp is one on macOS).  The
-	system call's own errno is CPython's: ENOENT for nothing there, EINVAL for
-	something that is not a link.  It does not NUL-terminate and answers the
-	length; a full buffer may mean the target was cut short, so it is asked
-	again with a bigger one, as CPython does."
+	^ self ___readlink___: aPath in: self @env0:class ___atCwd___
 
-	| path cPath size buf n raw |
-	path := self ___fsPathChecked___: aPath for: 'readlink' arg: 'path'.
-	cPath := self ___cPathFor: path.
-	size := 1024.
-	[buf := CByteArray @env0:gcMalloc: size.
-	 n := self ___libc: #readlink with: { cPath. buf. size }
-		ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
-	 n @env0:< size] @env0:whileFalse: [size := size @env0:* 2].
-	raw := bytes @env0:withAll: (buf @env0:byteArrayFrom: 0 numBytes: n).
-	(path @env0:isKindOf: ByteArray) ifTrue: [^ raw].
-	^ self fsdecode: raw
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> readv: fd _: buffers [
+	"os.readv(fd, buffers) -- read into each of buffers in turn, answering how
+	many bytes came."
+
+	| parts n |
+	parts := self ___bufferSequence___: buffers for: 'readv()'.
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	^ self ___scatter___: parts reading: [:count | self read: n _: count]
 
 ]
 
@@ -4268,6 +6280,56 @@ os >> scandir: aPath [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_getaffinity: pid [
+	"os.sched_getaffinity(pid) -- the set of processors pid may run on; 0 is
+	this process.  The mask has a bit for each of 32,768."
+
+	| mask cpus |
+	mask := CByteArray @env0:gcMalloc: 4096.
+	mask @env0:memset: 0 from: 0 to: 4095.
+	self ___libc: #sched_getaffinity with: { self ___asCInt: pid. 4096. mask }.
+	cpus := set ___new___.
+	0 @env0:to: 4095 do: [:i | | byte |
+		byte := mask @env0:uint8At: i.
+		byte @env0:= 0 ifFalse: [
+			0 @env0:to: 7 do: [:bit |
+				(byte @env0:bitAnd: (1 @env0:bitShift: bit)) @env0:= 0
+					ifFalse: [cpus add: (i @env0:* 8) @env0:+ bit]]]].
+	^ cpus
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_getscheduler: pid [
+	"os.sched_getscheduler(pid) -- the scheduling policy of pid; 0 is this
+	process."
+
+	^ self ___libc: #sched_getscheduler with: { self ___asCInt: pid }
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_rr_get_interval: pid [
+	"os.sched_rr_get_interval(pid) -- the seconds SCHED_RR lets pid run at a
+	time; 0 is this process."
+
+	| time |
+	time := CByteArray @env0:gcMalloc: 16.
+	self ___libc: #sched_rr_get_interval with: { self ___asCInt: pid. time }.
+	^ (time @env0:int64At: 0) @env0:asFloat @env0:+ ((time @env0:int64At: 8) @env0:/ 1.0e9)
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_yield [
+	"os.sched_yield() -- let another process run."
+
+	self ___libc: #sched_yield with: #().
+	^ None
+
+]
+
 { #category : 'Grail-Constants' }
 os >> sep [
 	^ self ___dataGlobalAt___: #sep
@@ -4319,14 +6381,17 @@ os >> set_inheritable: fd _: inheritable [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> stat: aPath [
-	"os.stat(path) — get file status.  An integer, or anything else with
+	"os.stat(path) -- get file status.  An integer, or anything else with
 	__index__, is a file DESCRIPTOR, as CPython's os.stat takes it."
 
-	"Answer CPython's os.stat_result, not the raw GsFileStat: the fields are the
-	same but Python code reads them as ``st_size'' / ``st_mtime'' (linecache does
-	so on every source lookup, django's session and file-storage backends too),
-	and a GsFileStat only answers GemStone names.  See PyStatResult."
-	^ PyStatResult @env0:on: (self ___statOfPathOrDescriptor___: aPath)
+	| path |
+	(self ___isDescriptorArgument___: aPath) ifTrue: [
+		path := self ___fileDescriptorArgument___: aPath.
+		^ self ___statOfDescriptor___: path
+			ifFail: [:errno | self ___signalErrno: errno filename: path]].
+	path := self ___fsPathChecked___: aPath for: 'stat' arg: 'path'
+		accepting: self @env0:class ___pathOrDescriptorKinds.
+	^ self ___statOfPath___: path isLstat: false
 
 ]
 
@@ -4364,6 +6429,15 @@ os >> symlink: src _: dst [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> sync [
+	"os.sync() -- write what the system has buffered to its disks."
+
+	self ___libc: #sync with: #().
+	^ None
+
+]
+
 { #category : 'Grail-System Configuration' }
 os >> sysconf: name [
 	"os.sysconf(name) -- a system limit, -1 when there is none."
@@ -4378,6 +6452,14 @@ os >> system: command [
 	"os.system(command) — execute command in a subshell."
 
 	^ System @env0:performOnServer: command
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> tcgetpgrp: fd [
+	"os.tcgetpgrp(fd) -- the foreground process group of the terminal fd is."
+
+	^ self ___libc: #tcgetpgrp with: { self ___asCInt: fd }
 
 ]
 
@@ -4397,6 +6479,20 @@ os >> times [
 		@env0:___sequence___: ((#(0 8 16 24) @env0:collect: [:offset | (process @env0:int64At: offset) @env0:/ ticks])
 			@env0:, { elapsed @env0:/ ticks })
 		named: nil
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ttyname: fd [
+	"os.ttyname(fd) -- the terminal device fd is open on.  Any descriptor, for
+	this only reads."
+
+	| buffer errno |
+	buffer := CByteArray @env0:gcMalloc: 1024.
+	errno := (self @env0:class ___fdCallouts @env0:at: #ttyname_r)
+		@env0:callWith: { self ___asCInt: fd. buffer. 1024 }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ self ___nameIn___: buffer at: 0
 
 ]
 
@@ -4674,6 +6770,19 @@ os >> write: fd _: data [
 	(self ___waitsOnPipe___: n for: 4) ifTrue: [^ self ___writePipe___: n contents: contents].
 	^ self ___libc: #write
 		with: { n. CByteArray @env0:withAll: contents nullTerminate: false. contents @env0:size }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> writev: fd _: buffers [
+	"os.writev(fd, buffers) -- write each of buffers in turn, as one write."
+
+	| parts n contents |
+	parts := self ___bufferSequence___: buffers for: 'writev()'.
+	contents := self ___gather___: parts.
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	^ self write: n _: contents
 
 ]
 

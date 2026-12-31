@@ -538,6 +538,23 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___firstNotFoundOf___: nameParts [
+	"The module to report when the import of the dotted name nameParts spells
+	failed: the first package on the way that is not there, or else the name
+	itself.  CPython imports a module's parents before it looks for the module,
+	so ``import a.b.c'' with no ``a'' says that there is no module named 'a'
+	(#3809)."
+
+	| path |
+	path := (nameParts @env0:at: 1) @env0:asString.
+	2 @env0:to: nameParts @env0:size do: [:i |
+		(self lookupModule: path) @env0:== nil ifTrue: [^ path].
+		path := (path @env0:, '.') @env0:, (nameParts @env0:at: i) @env0:asString].
+	^ path
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___grailBundledRoots___ [
 	"The root holding the THIRD-PARTY packages Grail ships -- flask, werkzeug,
 	jinja2, markupsafe, django and the rest, each with its dist-info -- searched
@@ -916,7 +933,6 @@ importlib class >> ___loadedModuleFor___: args [
 	(found == nil or: [found == None]) ifTrue: [^ nil].
 	attr == nil ifFalse: [
 		(found @env0:isKindOf: module) ifFalse: [^ nil].
-		found @env0:class == os ifTrue: [found ___registerPathModule___].
 		(self ___isPackageForFromlist___: found) ifTrue: [
 			(attr @env0:size @env0:= 0 or: [attr @env0:size @env0:> 1024])
 				ifTrue: [^ nil].
@@ -928,7 +944,6 @@ importlib class >> ___loadedModuleFor___: args [
 						ifTrue: [^ nil]].
 		self @env0:___noteImport___: modName fromlist: fromlist.
 		^ found].
-	found @env0:class == os ifTrue: [found ___registerPathModule___].
 	dot := modName @env0:indexOf: $. .
 	top := found.
 	"``import a.b'' answers a."
@@ -1955,7 +1970,10 @@ importlib class >> lookupModule: aName [
 	deliberately not containing them (see install.gs's SHIM_LIB_PATH
 	comment)."
 	(CPythonShim @env0:builtinModuleNames @env0:includes: sym) ifTrue: [^ nil].
-	classKey := sym.
+	"posix is the one module whose class has another name: os (os >>
+	initialize).  sys seeds it, so this is for a program that took it out of
+	sys.modules."
+	classKey := sym == #posix ifTrue: [#os] ifFalse: [sym].
 	cls := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: classKey.
 	((cls @env0:isNil) and: [aName @env0:includes: $.]) ifTrue: [
 		classKey := (aName @env0:copyReplaceAll: '.' with: '_') @env0:asSymbol.
@@ -1979,7 +1997,8 @@ importlib class >> lookupModule: aName [
 	(cls @env0:notNil and: [cls == pmCls]) ifTrue: [^ nil].
 	((cls @env0:notNil)
 		and: [(cls isKindOf: Behavior)
-		and: [cls @env0:inheritsFrom: module]]) ifTrue: [
+		and: [(cls @env0:inheritsFrom: module)
+		and: [cls @env0:___standsForAModule___]]]) ifTrue: [
 		inst := cls @env0:___instance___.
 		"THROUGH registerModule:with:, not a bare ``at:put:''.  This is the
 		SECOND way a module reaches sys.modules, and until #1068's follow-up it
@@ -2213,12 +2232,6 @@ importlib >> ___import__: positional kw: kwargs [
 	parents, as in CPython."
 	moduleInstance := self @env0:class ___registeredModule___: absoluteName ifAbsent: [nil].
 	alreadyLoaded := moduleInstance @env0:notNil.
-	"``import os'' puts os.path in sys.modules, as os.py's body does in CPython
-	(#3388).  Grail's os is native and seeded, so its import finds it here and
-	no body runs: os >> ___registerPathModule___ does the registering, once a
-	session.  An identity test on the class, so no other import pays more."
-	(alreadyLoaded and: [moduleInstance @env0:class == os])
-		ifTrue: [moduleInstance ___registerPathModule___].
 
 	"A name of more than 1024 characters that sys.modules does not hold: the
 	searches below would each make it a Symbol, which GemStone refuses with an
@@ -2357,11 +2370,12 @@ importlib >> ___import__: positional kw: kwargs [
 				 compare against to tell THIS module's absence from a transitive
 				 one.  ___signal___: builds the instance with args alone, so the
 				 attribute read None."
-				| mnfe msg |
-				msg := self @env0:class @env0:___moduleNotFoundMessage___: absoluteName.
+				| mnfe msg missing |
+				missing := self @env0:class ___firstNotFoundOf___: nameParts.
+				msg := self @env0:class @env0:___moduleNotFoundMessage___: missing.
 				mnfe := ModuleNotFoundError @env1:___new___.
 				mnfe @env1:___args___: { msg }.
-				mnfe @env0:dynamicInstVarAt: #'name' put: absoluteName @env0:asString.
+				mnfe @env0:dynamicInstVarAt: #'name' put: missing.
 				mnfe @env1:___signal___: msg
 			]
 			]

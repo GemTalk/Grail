@@ -214,7 +214,7 @@ BaseException class >> ___isInFlight___: excValue [
 
 { #category : 'Grail-Argument Binding' }
 BaseException class >> ___liveQualifiedName___: qname [
-	"The name a missing-argument error gives the function being called.  CPython
+	"The name an argument error gives the function being called.  CPython
 	names func.__qualname__ as it is NOW, and dataclasses depends on that: it
 	builds __init__ as a nested def of ``__create_fn__'' and then assigns
 	``__init__.__qualname__ = 'A.__init__''', so ``A()'' reads ``A.__init__()
@@ -222,7 +222,7 @@ BaseException class >> ___liveQualifiedName___: qname [
 	test_dataclasses_qualnames).  The def bakes qname in at compile time, the
 	name ``__create_fn__.<locals>.__init__''.
 
-	The function is the first frame above this class's own helpers.  When it is a
+	The function is the first frame above the helpers here and in TypeError.  When it is a
 	nested def, the frame's receiver is the ExecBlock itself -- the function
 	object -- and an assigned __qualname__ is stamped on it.  A method or a
 	module-level def has no such frame (its receiver is the instance or the
@@ -235,7 +235,8 @@ BaseException class >> ___liveQualifiedName___: qname [
 	[(fc := GsProcess @env0:_frameContentsAt: level) ~~ nil
 		and: [level @env0:< 10]] whileTrue: [
 			meth := fc @env0:at: 1.
-			(meth ~~ nil and: [(meth @env0:inClass) == (BaseException @env0:class)]) ifFalse: [
+			(meth ~~ nil and: [(meth @env0:inClass) == (BaseException @env0:class)
+				or: [(meth @env0:inClass) == (TypeError @env0:class)]]) ifFalse: [
 				rcvr := fc @env0:at: 10.
 				((rcvr @env0:isKindOf: ExecBlock) and: [rcvr @env0:method == meth]) ifFalse: [^ qname].
 				stamped := (ExecBlock @env0:___pyAttrsClass___) @env0:slotAt: rcvr attr: '__qualname__'.
@@ -625,6 +626,15 @@ BaseException class >> ___signal___: message [
 ]
 
 { #category : 'Grail-Argument Binding' }
+BaseException class >> ___signalArgumentError___: text of: qname [
+	"Raise an argument error of a def, ``Q.f() takes 2 positional arguments but
+	3 were given''.  text is what follows the name the function has now."
+
+	^ self ___signal___: (self ___liveQualifiedName___: qname) @env0:, text
+
+]
+
+{ #category : 'Grail-Argument Binding' }
 BaseException class >> ___signalMissingArguments___: names kind: kind qualifiedName: qname [
 	"Raise the missing-argument TypeError for an already-determined list of
 	names.  The per-parameter binding fallbacks emitted by FunctionDefAst and
@@ -947,7 +957,10 @@ BaseException >> ___applyImplicitContext___ [
 	arrived at its handler with __traceback__ None (test_contextlib_async
 	test_contextmanager_traceback's StopIteration / StopAsyncIteration cases).
 	A chain built in except clauses still releases at every link, which is the
-	case the quadratic bound is about."
+	case the quadratic bound is about.
+
+	Reading __traceback__ builds it for an exception a finally is running for,
+	which goes no further if the new one leaves the clause (#3698)."
 	current __traceback__ == None ifFalse: [
 		current @env0:___releaseCapturedStack___].
 	^ self
@@ -1787,6 +1800,8 @@ BaseException >> __traceback__ [
 	is in ___pythonValueAttrs___ so ___pyAttrLoad___ returns THIS value
 	rather than BoundMethod-wrapping the selector."
 
+	"A finally clause running for it can look at it."
+	self @env0:___tracebackToFinally___.
 	^ tracebackObj ifNil: [ None ]
 
 ]

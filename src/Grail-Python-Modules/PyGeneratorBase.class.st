@@ -343,6 +343,7 @@ PyGeneratorBase >> _forkBody [
 					THIS side's frames a second time in place of the consumer's:
 					``[f@yield, body@raise]'' where CPython reports
 					``[body@raise]''."
+					BaseException ___saveFramesUnwoundTo___: nil in: self by: ex.
 					BaseException ___stashGeneratorStack___:
 						(BaseException ___payloadOf___: ex).
 					ex _gsStack: nil.

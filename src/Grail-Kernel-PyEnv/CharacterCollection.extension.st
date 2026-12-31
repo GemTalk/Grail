@@ -2123,7 +2123,7 @@ CharacterCollection >> ___strEncode___: encoding _: errors [
 	reaches the registry, and the vendored encodings/idna.py, below."
 	((enc @env0:= 'ascii') or: [(enc @env0:= 'us-ascii')
 		or: [(enc @env0:= 'latin1') or: [(enc @env0:= 'latin-1')
-		or: [enc @env0:= 'iso-8859-1']]]]) ifTrue: [
+		or: [enc @env0:= 'iso-8859-1' or: [enc @env0:= 'iso8859-1']]]]]) ifTrue: [
 		| max ws |
 		max := ((enc @env0:= 'ascii') or: [enc @env0:= 'us-ascii'])
 			ifTrue: [127] ifFalse: [255].

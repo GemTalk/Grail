@@ -7,6 +7,7 @@
 # facilities Grail stubs.  Keep this minimal; grow it as new modules import
 # more names (the harness ERROR detail names the missing symbol).
 
+import contextlib
 import os
 import re
 import stat
@@ -95,8 +96,8 @@ class temp_dir:
 
     def __exit__(self, *exc):
         if self._created:
-            import shutil
-            shutil.rmtree(self.path, ignore_errors=True)
+            # As CPython's: this restores permissions a test took away.
+            rmtree(self.path)
         return False
 
 
@@ -558,6 +559,20 @@ def _longpath(path):
 
 def subst_drive(path):
     raise unittest.SkipTest('ctypes or kernel32 is not available')
+
+
+@contextlib.contextmanager
+def open_dir_fd(path):
+    """Open a file descriptor to a directory."""
+    assert os.path.isdir(path)
+    flags = os.O_RDONLY
+    if hasattr(os, "O_DIRECTORY"):
+        flags |= os.O_DIRECTORY
+    dir_fd = os.open(path, flags)
+    try:
+        yield dir_fd
+    finally:
+        os.close(dir_fd)
 
 
 def make_bad_fd():

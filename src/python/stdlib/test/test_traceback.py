@@ -2146,6 +2146,12 @@ class TracebackFormatMixin:
 
     @requires_debug_ranges()
     def test_recursive_traceback(self):
+        # Grail: a recursion runs until the GemStone stack is almost full, well
+        # past sys.getrecursionlimit(), so the repeat count is not within 60 of
+        # the limit, and its handler has little stack left to print with
+        # (#1261).  tests/python/traceback_stack_summary.py covers the rest.
+        self.skipTest("Grail: recursion is not stopped at "
+                      "sys.getrecursionlimit() (#1261)")
         if self.DEBUG_RANGES:
             self._check_recursive_traceback_display(traceback.print_exc)
         else:

@@ -106,16 +106,35 @@ Set >> ___asElementSet___: other [
 Set >> ___elementsRepr___ [
 	"The elements' reprs joined by ``, '' -- ``repr(list(self))[1:-1]'', which
 	set_repr wraps in braces and, for any but an exact set, in the type's name.
-	Empty for an empty set."
+	Empty for an empty set.
 
-	| stream first |
+	Nil when this set's repr is already being made: an element's __repr__ came
+	back to it, and set_repr then prints ``set(...)''.  The guard is the session's
+	#GrailReprSeen set, which the list, tuple and dict reprs share.  Without it
+	a set that reached itself through an element recursed until the session
+	died."
+
+	| stream first seen |
+	seen := SessionTemps @env0:current @env0:at: #GrailReprSeen otherwise: nil.
+	seen @env0:isNil ifTrue: [
+		seen := IdentitySet @env0:new.
+		SessionTemps @env0:current @env0:at: #GrailReprSeen put: seen].
+	(seen @env0:includes: self) ifTrue: [^ nil].
+	seen @env0:size @env0:> 200 ifTrue: [
+		RecursionError ___signal___: 'maximum recursion depth exceeded while getting the repr of an object'].
+	seen @env0:add: self.
+	^ [[
 	stream := AppendStream @env0:on: (Unicode7 ___new___).
 	first := true.
 	self @env0:do: [:each |
 		first ifFalse: [stream @env0:nextPutAll: ', '].
 		stream @env0:nextPutAll: each __repr__ @env0:___reprResult___.
 		first := false].
-	^ stream @env0:contents
+	stream @env0:contents]
+		@env0:on: (AlmostOutOfStack @env0:, AlmostOutOfStackError) do: [:ex |
+			"The stack ran out before the depth check above fired."
+			RecursionError ___signal___: 'maximum recursion depth exceeded while getting the repr of an object']]
+		@env0:ensure: [seen @env0:remove: self otherwise: nil]
 
 ]
 

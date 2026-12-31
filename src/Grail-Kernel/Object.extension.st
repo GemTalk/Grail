@@ -218,11 +218,10 @@ Object class >> ___grailClassSideSelectorsForPythonName___: aSymbol [
 	walker := self.
 	[walker ~~ nil and: [walker @env1:___grailIsPythonClass___]] @env0:whileTrue: [ | meta |
 		meta := walker @env0:class.
-		(meta @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
+		(self ___grailSelectorsOf___: meta spelling: pyName) @env0:do: [:sel |
 			((seen @env0:includes: sel) not
-				and: [(self ___grailSelectorMatchesPythonName___: sel name: pyName)
 				and: [self @env1:___isPythonSourceMethodCategory___:
-					(object @env0:___grailDefCategoryOf___: sel on: meta)]]) ifTrue: [
+					(object @env0:___grailDefCategoryOf___: sel on: meta)]) ifTrue: [
 						seen @env0:add: sel.
 						found @env0:add: { sel. meta }]].
 		walker := walker @env0:superclass].
@@ -347,19 +346,17 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 				@env0:___grailOwnsProperty___: sym setter: setterSym]) ifTrue: [
 				seen @env0:add: sym; add: setterSym;
 					add: ('_' @env0:, pyName @env0:, ':kw:') @env0:asSymbol].
-		(walker @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
+		(self ___grailSelectorsOf___: walker spelling: pyName) @env0:do: [:sel |
 			(seen @env0:includes: sel) ifFalse: [
-				(self ___grailSelectorMatchesPythonName___: sel name: pyName)
+				| category |
+				category := object @env0:___grailDefCategoryOf___: sel on: walker.
+				((self @env1:___isPythonSourceMethodCategory___: category)
+					or: [(special not and: [category == #'Grail-Protocol Forwarders'])
+					or: [(object @env0:___grailModuleFunctionIsPatchable___: sel on: walker)
+					or: [object @env0:___grailKernelSelectorIsPatchable___: sel on: walker for: self]]])
 					ifTrue: [
-						| category |
-						category := object @env0:___grailDefCategoryOf___: sel on: walker.
-						((self @env1:___isPythonSourceMethodCategory___: category)
-							or: [(special not and: [category == #'Grail-Protocol Forwarders'])
-							or: [(object @env0:___grailModuleFunctionIsPatchable___: sel on: walker)
-							or: [object @env0:___grailKernelSelectorIsPatchable___: sel on: walker for: self]]])
-							ifTrue: [
-								seen @env0:add: sel.
-								found @env0:add: { sel. walker }]]]].
+						seen @env0:add: sel.
+						found @env0:add: { sel. walker }]]].
 		walker := walker @env0:superclass].
 	^ found @env0:asArray
 
@@ -941,10 +938,15 @@ Object class >> ___grailInstallRecordedSelfSendOverrides___ [
 	refused (importlib ___irCopyRefused___:site:onto:, P2.3b).  That costs
 	the override its dispatcher, as a raise at the store does, and must not
 	cost the session its first Python execution."
-	reg @env0:keysAndValuesDo: [:cls :names |
+	"Each class's selectors are listed and taken apart once for the whole of it
+	(___grailSelectorsOf___:spelling:).  Done again for every name, that was four
+	fifths of a new session's start when the record held 2,500 names (#2454)."
+	temps @env0:at: #'GrailSelectorsByPythonName' put: IdentityKeyValueDictionary @env0:new.
+	[reg @env0:keysAndValuesDo: [:cls :names |
 		names @env0:asIdentitySet @env0:do: [:sym |
 			[cls ___grailInstallSelfSendDispatchers___: sym]
-				@env0:on: Error, TypeError do: [:e | e @env0:return: nil]]].
+				@env0:on: Error, TypeError do: [:e | e @env0:return: nil]]]]
+		@env0:ensure: [temps @env0:removeKey: #'GrailSelectorsByPythonName' ifAbsent: []].
 	^ self
 
 ]
@@ -1000,6 +1002,11 @@ Object class >> ___grailInstallSelfSendDispatchers___: aSymbol [
 	classPairs @env0:do: [:each |
 		self ___grailInstallOneDispatcher___: (each @env0:at: 1)
 			definedIn: (each @env0:at: 2) name: sym on: self @env0:class].
+	"This class has selectors it did not have, so an index of it is out of date."
+	(SessionTemps @env0:current @env0:at: #'GrailSelectorsByPythonName' otherwise: nil)
+		@env0:ifNotNil: [:index |
+			index @env0:removeKey: self ifAbsent: [].
+			index @env0:removeKey: self @env0:class ifAbsent: []].
 	(self @env0:inheritsFrom: NativeModule) ifTrue: [
 		self ___grailRelinkNativeShadows___: pairs].
 	self ___grailRecordSelfSendOverride___: sym.
@@ -1667,6 +1674,70 @@ Object class >> ___grailSelectorMatchesPythonName___: aSelector name: pyName [
 		part := keywords @env0:at: i.
 		(part @env0:isEmpty or: [part @env0:= '_']) ifFalse: [^ false]].
 	^ true
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailSelectorsByPythonNameOf___: aClass [
+	"aClass's own env-1 selectors, by the Python name each spells:
+	___grailSelectorMatchesPythonName___:name: turned round, so that one pass
+	serves every name."
+
+	| index |
+	index := KeyValueDictionary @env0:new.
+	(aClass @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
+		| s size colon plain i pyName |
+		s := sel @env0:asString.
+		size := s @env0:size.
+		colon := s @env0:indexOf: $:.
+		pyName := nil.
+		colon @env0:= 0
+			ifTrue: [pyName := s]
+			ifFalse: [
+				"``spam:_:_:'': the name, then only ``_'' keywords."
+				plain := true.
+				i := colon @env0:+ 1.
+				[plain and: [i @env0:<= size]] @env0:whileTrue: [
+					plain := (s @env0:at: i) == $_
+						and: [i @env0:< size and: [(s @env0:at: i @env0:+ 1) == $:]].
+					i := i @env0:+ 2].
+				plain
+					ifTrue: [pyName := s @env0:copyFrom: 1 to: colon @env0:- 1]
+					ifFalse: [
+						"``_spam:kw:'', the calling-convention spelling of ``spam''."
+						((s @env0:at: 1) == $_
+							and: [colon @env0:> 2
+							and: [colon @env0:= (size @env0:- 3)
+							and: [(s @env0:copyFrom: colon to: size) @env0:= ':kw:']]])
+								ifTrue: [pyName := s @env0:copyFrom: 2 to: colon @env0:- 1]]].
+		pyName == nil ifFalse: [
+			(index @env0:at: pyName otherwise: nil)
+				@env0:ifNil: [index @env0:at: pyName put: (OrderedCollection @env0:with: sel)]
+				ifNotNil: [:sels | sels @env0:add: sel]]].
+	^ index
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailSelectorsOf___: aClass spelling: pyName [
+	"aClass's own env-1 selectors that the Python def pyName compiles to
+	(___grailSelectorMatchesPythonName___:name:).
+
+	While the recorded dispatchers are being installed, from an index of the
+	class kept for the rest of them: a few names recur for hundreds of classes
+	with the same superclasses.  A single store looks through the class's
+	selectors, which costs less than an index used once."
+
+	| indexes index |
+	indexes := SessionTemps @env0:current @env0:at: #'GrailSelectorsByPythonName' otherwise: nil.
+	indexes == nil ifTrue: [
+		^ (aClass @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
+			self ___grailSelectorMatchesPythonName___: sel name: pyName]].
+	index := indexes @env0:at: aClass otherwise: nil.
+	index == nil ifTrue: [
+		index := self ___grailSelectorsByPythonNameOf___: aClass.
+		indexes @env0:at: aClass put: index].
+	^ index @env0:at: pyName otherwise: #()
 
 ]
 
@@ -3488,7 +3559,9 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 					(root @env1:___classChainAttrLookup___: pyName @env0:asSymbol)
 						@env0:ifNil: [self @env1:___classAttrOverlayLookup___: root
 							name: pyName @env0:asSymbol]]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+				@env0:on: AbstractException do: [:ex |
+					BaseException @env0:___passStackOverflow___: ex.
+					ex @env0:return: nil]].
 		held @env0:notNil ifTrue: [ | fn |
 			fn := self @env1:___pyAttrLoad___: pyName @env0:asSymbol.
 			^ varargs

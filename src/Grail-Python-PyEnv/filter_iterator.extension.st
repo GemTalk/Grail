@@ -7,7 +7,8 @@ filter_iterator class >> ___construct___: positional kw: kwargs [
 	which is iter()-ed now; filter takes no keywords
 	(Python/bltinmodule.c:502-531, filter_new)."
 
-	TypeError @env0:___refuseKeywordsIn___: kwargs for: 'filter'.
+	self ___grailInheritsPythonInit___ ifFalse: [
+		TypeError @env0:___refuseKeywordsIn___: kwargs for: 'filter'].
 	positional @env0:size @env0:= 2 ifFalse: [
 		^ TypeError ___signal___: 'filter expected 2 arguments, got '
 			@env0:, positional @env0:size @env0:printString].

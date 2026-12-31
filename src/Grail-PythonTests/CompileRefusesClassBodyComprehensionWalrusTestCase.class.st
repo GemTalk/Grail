@@ -4,7 +4,7 @@ it: the walrus would bind in the class namespace, which a comprehension cannot
 write to.  Grail raised it only from code generation
 (NamedExprAst >> ___checkNotInClassBodyComprehension___), which compile() never
 reaches for a class body; the parser's validation pass now raises it
-(PythonParser >> ___checkClassBodyComprehension___:), after the
+(PythonParser >> ___checkNamedExprTarget___:scopes:), after the
 comprehension's own PEP 572 rules, as CPython orders them.
 
 The tests load tests/python/compile_refuses_a_class_body_comprehension_walrus.py

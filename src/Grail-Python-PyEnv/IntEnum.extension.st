@@ -120,21 +120,9 @@ IntEnum class >> __bool__ [
 
 { #category : 'Grail-Enum Metaclass' }
 IntEnum class >> __contains__: aValue [
-	| rec |
-	"Any instance of this enum class -- including Flag composites and
-	aliases, which are not in the canonical members list -- is in
-	(membership by instance, CPython 3.12)."
-	(aValue isKindOf: self) ifTrue: [^ true].
-	rec := Enum ___grailRecordFor: self.
-	rec @env0:isNil ifTrue: [^ false].
-	((rec @env0:at: 3) @env0:includesIdentical: aValue) ifTrue: [^ true].
-	((rec @env0:at: 1) @env0:includesKey: aValue) ifTrue: [^ true].
-	((aValue isKindOf: Integer)
-		and: [Enum ___grailIsFlagClass: self]) ifTrue: [
-		| mask |
-		mask := Enum ___grailFlagMask: self.
-		^ (aValue @env0:bitAnd: mask) @env0:= aValue].
-	^ false
+	"As Enum class's, which this metaclass does not inherit."
+
+	^ Enum ___grailEnum: self contains: aValue
 
 ]
 

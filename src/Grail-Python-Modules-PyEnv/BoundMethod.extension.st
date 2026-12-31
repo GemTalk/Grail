@@ -264,13 +264,14 @@ BoundMethod class >> ___grailPinSelector___: aSelector in: aClass [
 		byClass := IdentityKeyValueDictionary @env0:new.
 		pins @env0:at: aSelector @env0:asSymbol put: byClass].
 	byClass @env0:at: aClass put: gen.
-	"EVICT THE INTERNED UNBOUND HANDLES for this selector.  ``Cls.m'' is
+	"EVICT THE INTERNED UNBOUND HANDLES for this selector, aClass's and its
+	subclasses'.  ``Cls.m'' is
 	interned per (class, selector), so without this there is only ever ONE
 	handle and the generation stamp cannot separate a capture taken before the
 	change from a lookup made after it -- the pre-change object would simply be
 	handed back, still carrying its old stamp, and a fresh ``Cls.m'' would
 	wrongly resolve to the shadow."
-	UnboundMethod ___grailForgetInterned___: aSelector @env0:asSymbol.
+	UnboundMethod ___grailForgetInterned___: aSelector @env0:asSymbol in: aClass.
 	^ aSelector
 
 ]
@@ -1535,7 +1536,9 @@ BoundMethod >> ___pyAttrLoad___: aSym [
 		do: [:ex |
 			((receiver @env0:isKindOf: Behavior) or: [self ___isPythonBoundMethod___])
 				ifTrue: [
-					fn := [self __func__] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+					fn := [self __func__] @env0:on: AbstractException do: [:e |
+						BaseException @env0:___passStackOverflow___: e.
+						e @env0:return: nil].
 					(fn @env0:notNil and: [fn ~~ self]) ifTrue: [
 						val := [fn @env1:___pyAttrLoad___: aSym]
 							@env0:on: AttributeError

@@ -232,7 +232,9 @@ AugAssignAst >> ___emitIRDoitGlobalAugOn___: aBuilder [
 	key := NameAst ___bindingKeyFor___: target id.
 	aBuilder atNode: self.
 	readSend := aBuilder
-		send: #'___resolveDoitGlobal___:scope:'
+		send: (target ___readsDeclaredGlobalPastDoitLocals___
+			ifTrue: [#'___resolveDoitGlobalPastLocals___:scope:']
+			ifFalse: [#'___resolveDoitGlobal___:scope:'])
 		to: (aBuilder globalNamed: #NameError)
 		with: { aBuilder obj: key. aBuilder doitGlobalsVar }
 		env: 0.

@@ -1,5 +1,18 @@
 Extension { #name : 'bytearray' }
 
+{ #category : 'Grail-Constructors' }
+bytearray class >> ___coerceByteValue___: obj [
+	"An item of a bytearray (_getbytevalue): through __index__, and with
+	``byte must be'' for one out of range, where bytes() says ``bytes''."
+
+	| v |
+	v := (obj isKindOf: Integer) ifTrue: [obj] ifFalse: [obj ___asIndex___].
+	((v @env0:< 0) or: [v @env0:> 255]) ifTrue: [
+		ValueError ___signal___: 'byte must be in range(0, 256)'].
+	^ v
+
+]
+
 { #category : 'Grail-Introspection' }
 bytearray class >> __doc__ [
 	"``bytearray.__doc__'' -- CPython's constructor docstring (bytes supplies
@@ -32,55 +45,9 @@ bytearray class >> __new__ [
 
 { #category : 'Grail-Private' }
 bytearray >> ___bytesFind___: rawSub _: start _: end [
-	"find(sub, start, end) → first index in [start, end) where ``sub``
-	matches, or -1.  Single-int ``sub`` searches for that byte value;
-	a sequence ``sub`` searches for the contiguous run."
+	"find(sub, start, end), as for bytes."
 
-	| size lo hi subSize sub |
-	sub := self ___searchOperand___: rawSub.
-	size := self @env0:size.
-	"CPython bound handling (bytearray overrides find; bytes inherits the rest
-	of the search family and normalizes there): None == the default bound, and
-	a negative index counts from the end (size + i, floored at 0)."
-	lo := start. hi := end.
-	(lo @env0:== None) ifTrue: [lo := 0].
-	(hi @env0:== None) ifTrue: [hi := size].
-	"Through __index__ before the env-0 comparisons below, which on anything
-	else are an uncatchable error (a str bound, or an object with __index__)."
-	lo := lo ___asSliceIndex___. hi := hi ___asSliceIndex___.
-	lo @env0:< 0 ifTrue: [lo := (size @env0:+ lo) @env0:max: 0].
-	hi @env0:< 0 ifTrue: [hi := (size @env0:+ hi) @env0:max: 0].
-	"Clamp only hi to size: a start past the end must miss (an empty sub
-	included), so leave lo unclamped and let the ``lo > hi'' guards reject it."
-	hi := hi @env0:min: size.
-	"Single byte value (range-checked): linear scan."
-	(sub isKindOf: Integer) ifTrue: [
-		self ___checkByteValue___: sub.
-		lo @env0:+ 1 @env0:to: hi do: [:i |
-			(self @env0:at: i) @env0:= sub ifTrue: [
-				^ i @env0:- 1
-			]
-		].
-		^ -1
-	].
-	"Sub-sequence: O(n*m) scan.  ``sub`` is itself a bytes /
-	bytearray / sequence of ints."
-	subSize := sub @env0:size.
-	"Empty sub matches at lo, but only if lo is within the window (a start
-	past the end -- lo > hi -- misses)."
-	subSize @env0:= 0 ifTrue: [^ lo @env0:<= hi ifTrue: [lo] ifFalse: [-1]].
-	subSize @env0:> (hi @env0:- lo) ifTrue: [^ -1].
-	lo @env0:+ 1 @env0:to: hi @env0:- subSize @env0:+ 1 do: [:i |
-		| match |
-		match := true.
-		1 @env0:to: subSize do: [:j |
-			(self @env0:at: i @env0:+ j @env0:- 1) @env0:= (sub @env0:at: j) ifFalse: [
-				match := false
-			]
-		].
-		match ifTrue: [^ i @env0:- 1]
-	].
-	^ -1
+	^ super ___bytesFind___: rawSub _: start _: end
 
 ]
 
@@ -561,7 +528,7 @@ bytearray >> __setitem__: index _: value [
 
 	"Coerce + range-check the value via __index__ (CPython order: after the
 	index bounds check)."
-	val := bytes ___coerceByteValue___: value.
+	val := bytearray ___coerceByteValue___: value.
 
 	"Re-check bounds: coercing the value may have run __index__ that shrank
 	self (gh-91153).  idx is already non-negative here, so only the upper
@@ -592,7 +559,7 @@ bytearray >> append: item [
 	goes through __index__ (so Indexable(65) appends 'A') and is range-checked,
 	so a str/bytes argument is a TypeError and 256 is a ValueError."
 
-	self @env0:add: (bytes ___coerceByteValue___: item).
+	self @env0:add: (bytearray ___coerceByteValue___: item).
 	^ None
 
 ]
@@ -678,7 +645,7 @@ bytearray >> extend: iterable [
 	vals := list __new__: iterable.
 	coerced := OrderedCollection @env0:new.
 	1 @env0:to: vals @env0:size do: [:i |
-		coerced @env0:add: (bytes ___coerceByteValue___: (vals @env0:at: i))].
+		coerced @env0:add: (bytearray ___coerceByteValue___: (vals @env0:at: i))].
 	coerced @env0:do: [:b | self append: b].
 	^ None
 
@@ -716,7 +683,7 @@ bytearray >> insert: index _: item [
 	| idx size val |
 	size := self @env0:size.
 	idx := bytes ___coerceIndex___: index.
-	val := bytes ___coerceByteValue___: item.
+	val := bytearray ___coerceByteValue___: item.
 
 	"Negative counts from the end; then clamp into [0, size]."
 	(idx @env0:< 0) ifTrue: [idx := size @env0:+ idx].
@@ -782,7 +749,7 @@ bytearray >> remove: value [
 	as in CPython."
 
 	| val size |
-	val := bytes ___coerceByteValue___: value.
+	val := bytearray ___coerceByteValue___: value.
 	size := self @env0:size.
 
 	1 @env0:to: size do: [:i |

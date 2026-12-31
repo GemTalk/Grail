@@ -228,12 +228,12 @@ StdlibLongTailTestCase >> testGetproxiesEnvironmentSeesAnInheritedProxyVariable 
 
 	| temps saved seen |
 	temps := SessionTemps current.
-	saved := temps at: #'___GrailOsEnviron___' ifAbsent: [nil].
+	saved := temps at: #'___GrailOsEnvironKnown___' ifAbsent: [nil].
 	System gemEnvironmentVariable: 'ftp_proxy' put: 'http://seeded:1'.
 	System gemEnvironmentVariable: 'zope_proxy' put: 'http://unseeded:1'.
-	"Drop the memoised view so the seed scan runs again against the environment
+	"Drop the names it knows so the seed scan runs again against the environment
 	 as it now stands."
-	temps removeKey: #'___GrailOsEnviron___' ifAbsent: [].
+	temps removeKey: #'___GrailOsEnvironKnown___' ifAbsent: [].
 	seen := [ self eval: 'from urllib.request import getproxies_environment
 _p = getproxies_environment()
 (_p.get("ftp"), _p.get("zope"))' ]
@@ -241,8 +241,8 @@ _p = getproxies_environment()
 			System gemEnvironmentVariable: 'ftp_proxy' put: nil.
 			System gemEnvironmentVariable: 'zope_proxy' put: nil.
 			saved == nil
-				ifTrue: [ temps removeKey: #'___GrailOsEnviron___' ifAbsent: [] ]
-				ifFalse: [ temps at: #'___GrailOsEnviron___' put: saved ] ].
+				ifTrue: [ temps removeKey: #'___GrailOsEnvironKnown___' ifAbsent: [] ]
+				ifFalse: [ temps at: #'___GrailOsEnvironKnown___' put: saved ] ].
 	self assert: (seen @env1:__getitem__: 0) equals: 'http://seeded:1'.
 	self assert: (seen @env1:__getitem__: 1) == None
 
@@ -387,17 +387,20 @@ StdlibLongTailTestCase >> testMaketransTwoArgumentForm [
 
 { #category : 'Grail-Tests - os' }
 StdlibLongTailTestCase >> testOsSupportsSetsListOnlyWhatGrailServes [
-	"The HONEST answer, not a placeholder: os.stat and os.pathconf are the Grail
-	os functions that take a file descriptor, and none takes a dir_fd.  filelock probes
-	``os.utime in os.supports_fd'' at import time, and a no both lets it import
-	AND steers it onto the path-based branch, which is the branch Grail can
-	serve."
+	"The HONEST answer, not a placeholder: these are the Grail os functions that
+	take a file descriptor, follow_symlinks=False or a dir_fd.
+	filelock probes os.supports_fd at import time.  macOS alone has chflags and
+	lchmod."
 
 	| result |
-	result := self eval: 'import os
-(os.supports_fd == {os.stat, os.pathconf} and len(os.supports_dir_fd) == 0
- and len(os.supports_follow_symlinks) == 0
- and len(os.supports_effective_ids) == 0)'.
+	result := self eval: 'import os, sys
+follow = {os.access, os.chown, os.link, os.stat, os.utime}
+if sys.platform == "darwin":
+    follow |= {os.chflags, os.chmod}
+(os.supports_fd == {os.chdir, os.chmod, os.chown, os.listdir, os.pathconf, os.scandir, os.stat, os.statvfs, os.truncate, os.utime}
+ and os.supports_dir_fd == {os.access, os.chmod, os.chown, os.link, os.lstat, os.mkdir, os.mkfifo, os.mknod, os.open, os.readlink, os.rename, os.rmdir, os.stat, os.symlink, os.unlink, os.utime}
+ and os.supports_follow_symlinks == follow
+ and os.supports_effective_ids == {os.access})'.
 	self assert: result
 
 ]

@@ -3,9 +3,11 @@ reached g while the exec ran (#3516): through a __globals__ read of a
 function the exec made, or another exec into the same dict.  It stayed in g,
 and the next exec into g bound it again.
 
+The dict is a live view of the scope the source runs in now, so a read of it
+while the exec runs sees each binding and deletion too (#3530).
+
 The test loads tests/python/exec_delete_after_sync.py and compares every
-check with CPython's answer; testThePinnedDifferencesStillHold checks what
-Grail still answers differently (#3530)."
+check with CPython's answer."
 Class {
 	#name : 'ExecDeleteAfterSyncTestCase',
 	#superclass : 'CPythonFixtureTestCase',
@@ -15,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ExecDeleteAfterSyncTestCase >> fixtureCheckCount [
 
-	^ 15
+	^ 17
 
 ]
 
@@ -37,23 +39,5 @@ ExecDeleteAfterSyncTestCase >> fixturePath [
 ExecDeleteAfterSyncTestCase >> fixtureResultsName [
 
 	^ #'r'
-
-]
-
-{ #category : 'Grail-Tests' }
-ExecDeleteAfterSyncTestCase >> testThePinnedDifferencesStillHold [
-	"A read of the dict while the exec runs still misses what the source bound
-	or deleted since the last sync, as KNOWN_DIVERGENCES says (#3530).  One
-	that changes has been fixed, and belongs in EXPECTED."
-
-	| mod stale |
-	self ___forget___.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/' , self fixturePath
-		name: self fixtureModuleName.
-	stale := (mod @env1:___pyAttrLoad___: #'stale_pins') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: stale size = 0
-		description: ((1 to: stale size) collect: [:i | (stale at: i) asString]) printString
 
 ]

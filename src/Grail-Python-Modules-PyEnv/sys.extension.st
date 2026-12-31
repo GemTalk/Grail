@@ -234,7 +234,9 @@ sys class >> initializeBuiltinModules [
 		"random deliberately NOT seeded, as fractions and ipaddress are not:
 		``import random'' resolves to the vendored CPython random.py, over the
 		native _random (MT19937) -- see _random_module.gs."
-		@env0:at: #os 			put: os 		instance;
+		"os is CPython's os.py (src/python/stdlib/os.py), over this module, which
+		it knows as posix.  The Smalltalk class keeps the name os."
+		@env0:at: #posix 		put: os 		instance;
 		"Grail's Smalltalk ports of posixpath's functions, which posixpath.py
 		puts in place of its own (its GRAIL ADAPTATION).  os.path is that
 		posixpath module, as in CPython (#2749), not this one."
@@ -1036,6 +1038,15 @@ sys >> _exit: positional kw: kwargs [
 	^ (positional __len__ @env0:> 0)
 		ifTrue: [self ___raiseSystemExitFor___: (positional @env0:at: 1)]
 		ifFalse: [SystemExit ___signalNew___: #() kw: nil]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+sys >> _get_cpu_count_config [
+	"The processor count given to python with -X cpu_count, or -1.  Grail takes
+	no such option.  os.py asks it where os.sched_getaffinity exists."
+
+	^ -1
 
 ]
 
@@ -1991,8 +2002,8 @@ sys >> initialize_runtime_info [
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
 		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_random'.
 		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_subprocess'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
-		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
-		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
+		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'itertools'. 'math'.
+		'numbers'. 'posix'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
 	the interpreter, not a runtime scan of the stdlib directory, so vendoring the

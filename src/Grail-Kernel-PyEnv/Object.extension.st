@@ -6171,8 +6171,10 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	ClassDefAst emits this before the metaclass hook and before the class is
 	bound to its name, so a refusal leaves the name unbound, as CPython's
 	does.  boundNames is the body's own bindings -- its assignments, defs,
-	nested classes and imports, but not a bare annotation -- which is what
-	``conflicts with class variable'' is about.
+	nested classes and imports, but not a bare annotation or a name the body
+	also deletes -- which is what ``conflicts with class variable'' is about.
+	The binding record adds what only running the body tells: the names a
+	block bound, and __module__ (#3717).
 
 	Except under a metaclass that constructs: CPython makes that check in
 	type.__new__, against the namespace the metaclass hands it, and a
@@ -6185,14 +6187,26 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	The slots are then laid out, unless the compiler could read the value and
 	has done it (___grailLayOutSlots___:bases:, #2722)."
 
-	| slots ns meta bases |
-	slots := self ___classBodyValueAt___: #'__slots__'.
+	| slots ns meta bases record |
+	"This class's own, whichever home the body gave it.  A body that binds the
+	name in a block may not have run it, and the read below would then find a
+	base's."
+	record := self ___classBodyBindingRecord___.
+	(record == nil
+		or: [((record @env0:at: 1) @env0:includesKey: #'__slots__')
+		or: [self @env0:class @env0:includesSelector: #'__slots__' environmentId: 1]])
+			ifFalse: [^ self].
+	slots := self ___classBodyDynamicRead___: #'__slots__'.
+	slots == nil ifTrue: [slots := self ___classBodyValueAt___: #'__slots__'].
 	slots == nil ifTrue: [^ self].
 	ns := dict @env0:new.
 	meta := self ___grailMetaclass___.
 	((meta notNil and: [meta isKindOf: Behavior])
 			and: [self ___grailMetaclassConstructs___: meta]) ifFalse: [
-		boundNames @env0:do: [:n | ns @env1:__setitem__: n @env0:asString _: None]].
+		boundNames @env0:do: [:n | ns @env1:__setitem__: n @env0:asString _: None].
+		record == nil ifFalse: [
+			(record @env0:at: 1) @env0:keysDo: [:n |
+				ns @env1:__setitem__: n @env0:asString _: None]]].
 	ns @env1:__setitem__: '__slots__' _: slots.
 	bases := self ___pyAttrLoad___: #'__bases__'.
 	self
@@ -6447,6 +6461,8 @@ Object class >> ___moduleAttrIdentityTable___ [
 		"os.times_result, whose module CPython reports as ``posix''."
 		t @env0:at: #'PyTimesResult' put: #('times_result' 'posix').
 		t @env0:at: #'PyUnameResult' put: #('uname_result' 'posix').
+		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
+		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
 		"struct.  ``error'' and ``Struct'' are too generic to claim as
@@ -6488,6 +6504,9 @@ Object class >> ___moduleAttrIdentityTable___ [
 		c_make_encoder."
 		t @env0:at: #'PyJsonScanner' put: #('Scanner' '_json').
 		t @env0:at: #'PyJsonEncoder' put: #('Encoder' '_json').
+		"itertools' types, each a class named after it."
+		#('_grouper' '_tee' '_tee_dataobject' 'accumulate' 'batched' 'chain' 'combinations' 'combinations_with_replacement' 'compress' 'count' 'cycle' 'dropwhile' 'filterfalse' 'groupby' 'islice' 'pairwise' 'permutations' 'product' 'repeat' 'starmap' 'takewhile' 'zip_longest') @env0:do: [:each |
+			t @env0:at: ('itertools_' @env0:, each) @env0:asSymbol put: { each. 'itertools' }].
 		"io.UnsupportedOperation: _iomodule.c sets its __module__ to io."
 		t @env0:at: #'UnsupportedOperation' put: #('UnsupportedOperation' 'io').
 
@@ -7280,6 +7299,43 @@ Object class >> ___pythonBuiltinExceptionNames___ [
 ]
 
 { #category : 'Grail-Introspection' }
+Object class >> ___pythonBuiltinOwnNames___ [
+	"The classes ___pythonBuiltinTypeModule___ puts in builtins under their own
+	Smalltalk names, exceptions included.  Session-local, like
+	___pythonBuiltinTypeNameTable___.
+
+	NoneType, ellipsis and NotImplementedType too: CPython's
+	``type(None).__module__'' is 'builtins', and typing's _type_repr reads it
+	-- ``repr(Callable[..., None])'' raised AttributeError without it.  map,
+	filter, zip and reversed too, under their Smalltalk names: builtins binds
+	the iterator classes as those types (builtins >> initialize).  And the
+	iterator and view types iter(), reversed() and a dict's keys(), values()
+	and items() answer, and module (types.ModuleType), all of which CPython
+	defines in builtins: pickle binds them as module globals (_TUPLE_ITER =
+	type(iter(())), _ModuleType), and a module scan
+	that asks each global class for its __module__, as test_pyclbr's does,
+	raised AttributeError on the first one.  json's encoder names an object's
+	type by its __module__ and __qualname__ too, in the note it adds (``when
+	serializing module object'')."
+
+	^ SessionTemps @env0:current @env0:at: #'GrailPythonBuiltinOwnNames' ifAbsentPut: [
+		| names |
+		names := IdentitySet @env0:new.
+		names @env0:addAll: #( #bool #bytearray #bytes #complex #dict #enumerate #float #frozenset
+		#int #list #mappingproxy #memoryview #object #property #range #set #slice
+		#str #tuple #type #NoneType #ellipsis #NotImplementedType
+		#map_iterator #filter_iterator #zip_iterator #reversed_iterator
+		#tuple_iterator #list_iterator #str_iterator #range_iterator #set_iterator
+		#seq_iterator #callable_iterator
+		#dict_keyiterator #dict_valueiterator #dict_itemiterator
+		#dict_reversekeyiterator #dict_reversevalueiterator #dict_reverseitemiterator
+		#dict_keys #dict_values #dict_items #module ).
+		names @env0:addAll: self ___pythonBuiltinExceptionNames___.
+		names]
+
+]
+
+{ #category : 'Grail-Introspection' }
 Object class >> ___pythonBuiltinTypeModule___ [
 	"Answer 'builtins' when self is one of Python's built-in TYPE objects —
 	the classes exposed in the builtins module by builtins>>initialize — else
@@ -7313,32 +7369,11 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	id := self ___pythonModuleAttrIdentity___.
 	id @env0:notNil ifTrue: [
 		(id @env0:at: 2) @env0:ifNotNil: [:___mod | ^ ___mod]].
-	nm := self @env0:name @env0:asString @env0:asSymbol.
-	"NoneType, ellipsis and NotImplementedType too: CPython's
-	``type(None).__module__'' is 'builtins', and typing's _type_repr reads it
-	-- ``repr(Callable[..., None])'' raised AttributeError without it.  map,
-	filter, zip and reversed too, under their Smalltalk names: builtins binds
-	the iterator classes as those types (builtins >> initialize).  And the
-	iterator and view types iter(), reversed() and a dict's keys(), values()
-	and items() answer, and module (types.ModuleType), all of which CPython
-	defines in builtins: pickle binds them as module globals (_TUPLE_ITER =
-	type(iter(())), _ModuleType), and a module scan
-	that asks each global class for its __module__, as test_pyclbr's does,
-	raised AttributeError on the first one.  json's encoder names an object's
-	type by its __module__ and __qualname__ too, in the note it adds (``when
-	serializing module object'')."
-	((#( #bool #bytearray #bytes #complex #dict #enumerate #float #frozenset
-		#int #list #mappingproxy #memoryview #object #property #range #set #slice
-		#str #tuple #type #NoneType #ellipsis #NotImplementedType
-		#map_iterator #filter_iterator #zip_iterator #reversed_iterator
-		#tuple_iterator #list_iterator #str_iterator #range_iterator #set_iterator
-		#seq_iterator #callable_iterator
-		#dict_keyiterator #dict_valueiterator #dict_itemiterator
-		#dict_reversekeyiterator #dict_reversevalueiterator #dict_reverseitemiterator
-		#dict_keys #dict_values #dict_items #module )
-		@env0:includes: nm)
-		@env0:or: [(self ___pythonBuiltinExceptionNames___) @env0:includes: nm])
-		@env0:ifFalse: [^ nil].
+	nm := self @env0:name.
+	nm @env0:isSymbol ifFalse: [
+		nm := Symbol @env0:_existingWithAll: nm @env0:asString.
+		nm == nil ifTrue: [^ nil]].
+	(object ___pythonBuiltinOwnNames___ @env0:includes: nm) ifFalse: [^ nil].
 	pd := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'Python'.
 	pd @env0:isNil ifTrue: [^ nil].
 	((pd @env0:at: nm otherwise: nil) == self) ifTrue: [^ 'builtins'].
@@ -7370,137 +7405,155 @@ Object class >> ___pythonBuiltinTypeName___ [
 	stamp is the exact question, as it is for pickle's _is_python_subclass."
 	(self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		ifTrue: [^ nil].
-	n := self @env0:name @env0:asString.
-	(#('Object') @env0:includes: n) ifTrue: [^ 'object'].
-	(#('Integer' 'SmallInteger' 'LargeInteger' 'LargePositiveInteger'
-		'LargeNegativeInteger' 'AbstractPyInt') @env0:includes: n) ifTrue: [^ 'int'].
-	(#('Boolean') @env0:includes: n) ifTrue: [^ 'bool'].
-	(#('Float' 'SmallDouble' 'AbstractPyFloat') @env0:includes: n) ifTrue: [^ 'float'].
-	"PyStrSurrogate is named explicitly rather than inherited: this test is
-	keyed by class NAME so that no class-global resolution is needed, which
-	means an AbstractPyStr SUBCLASS does not pick the answer up for free."
-	(#('Unicode7' 'Unicode16' 'Unicode32' 'String' 'DoubleByteString'
-		'QuadByteString' 'AbstractPyStr' 'PyStrSurrogate') @env0:includes: n)
-			ifTrue: [^ 'str'].
-	(#('ByteArray') @env0:includes: n) ifTrue: [^ 'bytes'].
-	(#('OrderedCollection') @env0:includes: n) ifTrue: [^ 'list'].
-	"The live dict VIEWS belong here too: CPython's ``obj.__dict__'' and
-	``globals()'' ARE dicts, and ``type(obj.__dict__).__name__'' is ''dict''.
-	Grail backs them with view classes so a write reaches the object's real
-	slots, and without these the Smalltalk class name leaked -- an instance
-	__dict__ reported ``PyInstanceDict''.  ___isInstanceSingle___ already counts
-	both as dict; this is the same widening for the NAME.
+	"One lookup, not a compare for each name in the table: this runs on every
+	call of a built-in's method through its class, ``list.append(x, 1)''."
+	n := self @env0:name.
+	n @env0:isSymbol ifFalse: [
+		n := Symbol @env0:_existingWithAll: n @env0:asString.
+		n == nil ifTrue: [^ nil]].
+	^ object ___pythonBuiltinTypeNameTable___ @env0:at: n otherwise: nil
 
-	sys.modules is one too: CPython's is a plain dict, and Grail's
-	PySysModules is a PyDict subclass only so that it can normalise the
-	Symbol probes Smalltalk callers still make (PySysModules.gs).  Without
-	this entry ``type(sys.modules).__name__'' leaked the Smalltalk name --
-	as it did, reading ``SymbolDictionary'', for as long as the registry
-	was one."
-	(#('PyDict' 'KeyValueDictionary' 'PyInstanceDict' 'PyModuleDict'
-		'PySysModules')
-		@env0:includes: n) ifTrue: [^ 'dict'].
-	(#('Interval') @env0:includes: n) ifTrue: [^ 'range'].
-	"``property'' is PropertyDescriptor -- class-named for the Smalltalk side,
-	since AbstractPropertyDescriptor's other subclass (enum.property) must not
-	share its name.  Without this ``property.__name__'' read
-	'PropertyDescriptor' and ``property.__module__'' raised, so pickle could
-	not name the builtin (test_pickle's test_builtin_types)."
-	(#('PropertyDescriptor') @env0:includes: n) ifTrue: [^ 'property'].
-	"The console streams sys.stdin / stdout / stderr answer ARE CPython's
-	io.TextIOWrapper as far as Python can tell -- their repr already says so --
-	and code dispatches on the name: reprlib looks up ``repr_TextIOWrapper''
-	(test_reprlib's test_custom_repr)."
-	(#('PyConsoleStream') @env0:includes: n) ifTrue: [^ 'TextIOWrapper'].
-	"The bases of the files open() answers are CPython's, which
-	``type(f).__mro__'' shows (#2782)."
-	(#('GrailIOBase') @env0:includes: n) ifTrue: [^ '_IOBase'].
-	(#('GrailRawIOBase') @env0:includes: n) ifTrue: [^ '_RawIOBase'].
-	(#('GrailBufferedIOBase') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
-	(#('GrailTextIOBase') @env0:includes: n) ifTrue: [^ '_TextIOBase'].
-	"sys.stdin.buffer, sys.stdout.buffer and sys.stderr.buffer are CPython's
-	BufferedReader and BufferedWriter, over its _BufferedIOBase (#2764)."
-	(#('PyConsoleBuffer') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
-	(#('PyConsoleBufferedReader') @env0:includes: n) ifTrue: [^ 'BufferedReader'].
-	(#('PyConsoleBufferedWriter') @env0:includes: n) ifTrue: [^ 'BufferedWriter'].
-	"ScaledDecimal is NOT in this table, deliberately, and the absence is the
-	point.  It used to answer 'Decimal', from when install.gs bound the Python
-	name ``Decimal'' to it and GemStone's class WAS Grail's decimal.Decimal.
-	decimal is now CPython's own pure-Python module (stdlib/_pydecimal.py), so
-	that entry would leave TWO unrelated classes answering to one name: a
-	ScaledDecimal crossing into Python would report ``Decimal'' in
-	``type(x).__name__'' and in every TypeError built from the type name,
-	while ``isinstance(x, decimal.Decimal)'' is False -- a name that lies about
-	what the value is, and lies quietly.  Falling through to nil is what makes
-	it report ``ScaledDecimal'', which is what it is: a GemStone kernel numeric
-	that Python code can compute with (Python/Decimal.gs), not the
-	Python type.  This is issue #856 for Decimal.
+]
 
-	GsNMethod below is the other non-builtin in this block and is knowingly
-	left alone -- ``builtin_function_or_method'' is a real CPython type name
-	and GsNMethod is a genuine stand-in for it, so it is not the same
-	two-classes-one-name problem.  Issue #856 stays open for it."
-	(#('GsNMethod') @env0:includes: n) ifTrue: [^ 'builtin_function_or_method'].
-	"A nested def, a lambda, and a method read through its class are all just
-	FUNCTIONS in Python 3 -- ``type(f).__name__'' says 'function' for every
-	one of them, and @deprecated quotes that name in its misuse error
-	(test_only_strings_allowed regex-matches ``not 'function'``).  The
-	ExecBlock family is enumerated concretely because this test is keyed by
-	class NAME with no inheritance walk.  BoundMethod stays unmapped, and
-	honestly so: one Smalltalk class carries both CPython 'function'
-	(module-level def) and 'method' (instance-bound), and a name keyed by
-	class cannot split them.  The tests that used to pin the Smalltalk
-	spellings moved with this change -- they were documenting the leak, not
-	depending on it."
-	(#('ExecBlock' 'ExecBlock0' 'ExecBlock1' 'ExecBlock2' 'ExecBlock3'
-		'ExecBlock4' 'ExecBlock5' 'ExecBlockN' 'UnboundMethod')
-		@env0:includes: n) ifTrue: [^ 'function'].
-	"The lazy call results of the three def kinds.  CPython's type names are
-	``generator'' / ``coroutine'' / ``async_generator'' -- the underscored
-	spelling; the spaced ``async generator'' is runtime-message prose, not the
-	type name (PythonGenerator >> ___pyKindWords___ carries that one).  The
-	Smalltalk spellings leaked into every type(x).__name__, every default
-	repr, and every TypeError built from the type name; the known-gap pin in
-	coroutine_objects.py moved into EXPECTED with this entry, exactly as its
-	comment promised."
-	(#('PythonGenerator') @env0:includes: n) ifTrue: [^ 'generator'].
-	(#('PythonCoroutine') @env0:includes: n) ifTrue: [^ 'coroutine'].
-	(#('PythonAsyncGenerator') @env0:includes: n) ifTrue: [^ 'async_generator'].
-	"What coro.__await__() answers -- CPython's _PyCoroWrapper_Type.
-	test_func_11 greps the repr for exactly this name."
-	(#('PyCoroutineWrapper') @env0:includes: n) ifTrue: [^ 'coroutine_wrapper'].
-	"PyCell backs Python's closure-cell type, whose CPython spelling is
-	``cell'' -- test_funcattrs' test___closure__ asserts exactly
-	``type(c).__name__ == 'cell'''.  Named PyCell in Smalltalk only because
-	``cell'' is too generic a name to claim in the flat Python dictionary."
-	(#('PyCell') @env0:includes: n) ifTrue: [^ 'cell'].
-	"``f_locals'' on a LIVE frame is CPython's FrameLocalsProxy (PEP 667), and
-	PyFrameLocals is Grail's.  Deliberately NOT in the ``dict'' list above: the
-	proxy is not a dict in CPython either, and ``type(f.f_locals).__name__'' is
-	the one place the difference is visible.  (Grail's IS a PyDict subclass, so
-	isinstance(f_locals, dict) stays True where CPython says False -- which is
-	what f_locals answered before it became a view, so nothing regressed by it.)"
-	(#('PyFrameLocals') @env0:includes: n) ifTrue: [^ 'FrameLocalsProxy'].
-	"``Super'' backs Python's ``super'' type.  It is the one Grail-DEFINED
-	built-in type whose Smalltalk name differs from its Python name, and for a
-	reason that cannot be worked around: ``super'' is a Smalltalk
-	pseudo-variable, so it cannot be a class name.  (The same asymmetry is why
-	builtins had to bind #super explicitly rather than resolving it from the
-	Python dictionary.)
+{ #category : 'Grail-Introspection' }
+Object class >> ___pythonBuiltinTypeNameTable___ [
+	"The Python type names ___pythonBuiltinTypeName___ answers, by Smalltalk
+	class name.  Session-local, like ___moduleAttrIdentityTable___: it pins
+	nothing, and the next session sees a reinstall that edits it."
 
-	This one entry answers three questions at once, which is why it belongs here
-	rather than being spelled out three times: ``type(s).__name__'' becomes
-	``super'', __module__ answers 'builtins' (the first test in this method's
-	caller is exactly ``___pythonBuiltinTypeName___ notNil''), and pickle can
-	then save a super object BY REFERENCE as builtins.super instead of reporting
-	``Can't pickle <class 'Super'>: module '__main__' not found''."
-	(#('Super') @env0:includes: n) ifTrue: [^ 'super'].
-	"``type'' needs no entry: the Smalltalk class IS called type, so its own
-	name is already the Python one.  It was PyType for two releases and had a
-	mapping here; renaming it to match tuple / list / complex / dict retired
-	both.  PyDict and PyCell keep theirs because those two names really are
-	claimed elsewhere."
-	^ nil
+	^ SessionTemps @env0:current @env0:at: #'GrailPythonBuiltinTypeNames' ifAbsentPut: [
+		| t answers |
+		t := IdentityKeyValueDictionary @env0:new.
+		answers := [:names :pythonName |
+			names @env0:do: [:each | t @env0:at: each put: pythonName]].
+
+		answers @env0:value: #( #Object ) @env0:value: 'object'.
+		answers @env0:value: #( #Integer #SmallInteger #LargeInteger #LargePositiveInteger
+				 #LargeNegativeInteger #AbstractPyInt ) @env0:value: 'int'.
+		answers @env0:value: #( #Boolean ) @env0:value: 'bool'.
+		answers @env0:value: #( #Float #SmallDouble #AbstractPyFloat ) @env0:value: 'float'.
+		"PyStrSurrogate is named explicitly rather than inherited: this test is
+		keyed by class NAME so that no class-global resolution is needed, which
+		means an AbstractPyStr SUBCLASS does not pick the answer up for free."
+		answers @env0:value: #( #Unicode7 #Unicode16 #Unicode32 #String #DoubleByteString
+				 #QuadByteString #AbstractPyStr #PyStrSurrogate ) @env0:value: 'str'.
+		answers @env0:value: #( #ByteArray ) @env0:value: 'bytes'.
+		answers @env0:value: #( #OrderedCollection ) @env0:value: 'list'.
+		"The live dict VIEWS belong here too: CPython's ``obj.__dict__'' and
+		``globals()'' ARE dicts, and ``type(obj.__dict__).__name__'' is ''dict''.
+		Grail backs them with view classes so a write reaches the object's real
+		slots, and without these the Smalltalk class name leaked -- an instance
+		__dict__ reported ``PyInstanceDict''.  ___isInstanceSingle___ already counts
+		both as dict; this is the same widening for the NAME.
+
+		sys.modules is one too: CPython's is a plain dict, and Grail's
+		PySysModules is a PyDict subclass only so that it can normalise the
+		Symbol probes Smalltalk callers still make (PySysModules.gs).  Without
+		this entry ``type(sys.modules).__name__'' leaked the Smalltalk name --
+		as it did, reading ``SymbolDictionary'', for as long as the registry
+		was one."
+		answers @env0:value: #( #PyDict #KeyValueDictionary #PyInstanceDict #PyModuleDict
+				 #PySysModules #PyExecGlobals ) @env0:value: 'dict'.
+		answers @env0:value: #( #Interval ) @env0:value: 'range'.
+		"``property'' is PropertyDescriptor -- class-named for the Smalltalk side,
+		since AbstractPropertyDescriptor's other subclass (enum.property) must not
+		share its name.  Without this ``property.__name__'' read
+		'PropertyDescriptor' and ``property.__module__'' raised, so pickle could
+		not name the builtin (test_pickle's test_builtin_types)."
+		answers @env0:value: #( #PropertyDescriptor ) @env0:value: 'property'.
+		"The console streams sys.stdin / stdout / stderr answer ARE CPython's
+		io.TextIOWrapper as far as Python can tell -- their repr already says so --
+		and code dispatches on the name: reprlib looks up ``repr_TextIOWrapper''
+		(test_reprlib's test_custom_repr)."
+		answers @env0:value: #( #PyConsoleStream ) @env0:value: 'TextIOWrapper'.
+		"The bases of the files open() answers are CPython's, which
+		``type(f).__mro__'' shows (#2782)."
+		answers @env0:value: #( #GrailIOBase ) @env0:value: '_IOBase'.
+		answers @env0:value: #( #GrailRawIOBase ) @env0:value: '_RawIOBase'.
+		answers @env0:value: #( #GrailBufferedIOBase ) @env0:value: '_BufferedIOBase'.
+		answers @env0:value: #( #GrailTextIOBase ) @env0:value: '_TextIOBase'.
+		"sys.stdin.buffer, sys.stdout.buffer and sys.stderr.buffer are CPython's
+		BufferedReader and BufferedWriter, over its _BufferedIOBase (#2764)."
+		answers @env0:value: #( #PyConsoleBuffer ) @env0:value: '_BufferedIOBase'.
+		answers @env0:value: #( #PyConsoleBufferedReader ) @env0:value: 'BufferedReader'.
+		answers @env0:value: #( #PyConsoleBufferedWriter ) @env0:value: 'BufferedWriter'.
+		"ScaledDecimal is NOT in this table, deliberately, and the absence is the
+		point.  It used to answer 'Decimal', from when install.gs bound the Python
+		name ``Decimal'' to it and GemStone's class WAS Grail's decimal.Decimal.
+		decimal is now CPython's own pure-Python module (stdlib/_pydecimal.py), so
+		that entry would leave TWO unrelated classes answering to one name: a
+		ScaledDecimal crossing into Python would report ``Decimal'' in
+		``type(x).__name__'' and in every TypeError built from the type name,
+		while ``isinstance(x, decimal.Decimal)'' is False -- a name that lies about
+		what the value is, and lies quietly.  Falling through to nil is what makes
+		it report ``ScaledDecimal'', which is what it is: a GemStone kernel numeric
+		that Python code can compute with (Python/Decimal.gs), not the
+		Python type.  This is issue #856 for Decimal.
+
+		GsNMethod below is the other non-builtin in this block and is knowingly
+		left alone -- ``builtin_function_or_method'' is a real CPython type name
+		and GsNMethod is a genuine stand-in for it, so it is not the same
+		two-classes-one-name problem.  Issue #856 stays open for it."
+		answers @env0:value: #( #GsNMethod ) @env0:value: 'builtin_function_or_method'.
+		"A nested def, a lambda, and a method read through its class are all just
+		FUNCTIONS in Python 3 -- ``type(f).__name__'' says 'function' for every
+		one of them, and @deprecated quotes that name in its misuse error
+		(test_only_strings_allowed regex-matches ``not 'function'``).  The
+		ExecBlock family is enumerated concretely because this test is keyed by
+		class NAME with no inheritance walk.  BoundMethod stays unmapped, and
+		honestly so: one Smalltalk class carries both CPython 'function'
+		(module-level def) and 'method' (instance-bound), and a name keyed by
+		class cannot split them.  The tests that used to pin the Smalltalk
+		spellings moved with this change -- they were documenting the leak, not
+		depending on it."
+		answers @env0:value: #( #ExecBlock #ExecBlock0 #ExecBlock1 #ExecBlock2 #ExecBlock3
+				 #ExecBlock4 #ExecBlock5 #ExecBlockN #UnboundMethod ) @env0:value: 'function'.
+		"The lazy call results of the three def kinds.  CPython's type names are
+		``generator'' / ``coroutine'' / ``async_generator'' -- the underscored
+		spelling; the spaced ``async generator'' is runtime-message prose, not the
+		type name (PythonGenerator >> ___pyKindWords___ carries that one).  The
+		Smalltalk spellings leaked into every type(x).__name__, every default
+		repr, and every TypeError built from the type name; the known-gap pin in
+		coroutine_objects.py moved into EXPECTED with this entry, exactly as its
+		comment promised."
+		answers @env0:value: #( #PythonGenerator ) @env0:value: 'generator'.
+		answers @env0:value: #( #PythonCoroutine ) @env0:value: 'coroutine'.
+		answers @env0:value: #( #PythonAsyncGenerator ) @env0:value: 'async_generator'.
+		"What coro.__await__() answers -- CPython's _PyCoroWrapper_Type.
+		test_func_11 greps the repr for exactly this name."
+		answers @env0:value: #( #PyCoroutineWrapper ) @env0:value: 'coroutine_wrapper'.
+		"PyCell backs Python's closure-cell type, whose CPython spelling is
+		``cell'' -- test_funcattrs' test___closure__ asserts exactly
+		``type(c).__name__ == 'cell'''.  Named PyCell in Smalltalk only because
+		``cell'' is too generic a name to claim in the flat Python dictionary."
+		answers @env0:value: #( #PyCell ) @env0:value: 'cell'.
+		"``f_locals'' on a LIVE frame is CPython's FrameLocalsProxy (PEP 667), and
+		PyFrameLocals is Grail's.  Deliberately NOT in the ``dict'' list above: the
+		proxy is not a dict in CPython either, and ``type(f.f_locals).__name__'' is
+		the one place the difference is visible.  (Grail's IS a PyDict subclass, so
+		isinstance(f_locals, dict) stays True where CPython says False -- which is
+		what f_locals answered before it became a view, so nothing regressed by it.)"
+		answers @env0:value: #( #PyFrameLocals ) @env0:value: 'FrameLocalsProxy'.
+		"``Super'' backs Python's ``super'' type.  It is the one Grail-DEFINED
+		built-in type whose Smalltalk name differs from its Python name, and for a
+		reason that cannot be worked around: ``super'' is a Smalltalk
+		pseudo-variable, so it cannot be a class name.  (The same asymmetry is why
+		builtins had to bind #super explicitly rather than resolving it from the
+		Python dictionary.)
+
+		This one entry answers three questions at once, which is why it belongs here
+		rather than being spelled out three times: ``type(s).__name__'' becomes
+		``super'', __module__ answers 'builtins' (the first test in this method's
+		caller is exactly ``___pythonBuiltinTypeName___ notNil''), and pickle can
+		then save a super object BY REFERENCE as builtins.super instead of reporting
+		``Can't pickle <class 'Super'>: module '__main__' not found''."
+		answers @env0:value: #( #Super ) @env0:value: 'super'.
+		"``type'' needs no entry: the Smalltalk class IS called type, so its own
+		name is already the Python one.  It was PyType for two releases and had a
+		mapping here; renaming it to match tuple / list / complex / dict retired
+		both.  PyDict and PyCell keep theirs because those two names really are
+		claimed elsewhere."
+		t]
 
 ]
 
@@ -10999,7 +11052,8 @@ Object >> ___classDict___ [
 							wrapping: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol)])]].
 		"The class methods only some types have, listed by the type's Python
 		name: __class_getitem__ on the generic containers, __prepare__ on type,
-		and the alternate constructors of datetime's date, datetime and time.
+		and the alternate constructors of datetime's date, datetime and time and
+		of itertools.chain.
 		CPython 3.14 keeps each as a classmethod_descriptor.  Grail writes them
 		on the class side, on the instance side (``set >> __class_getitem__:''),
 		or not at all where Object class's serves.  So the entry was a
@@ -11035,7 +11089,8 @@ Object >> ___classDict___ [
 				'fromtimestamp' 'strptime' 'today')
 			#('datetime.datetime' 'combine' 'fromisoformat' 'fromtimestamp' 'now'
 				'strptime' 'utcfromtimestamp' 'utcnow')
-			#('datetime.time' 'fromisoformat' 'strptime') )
+			#('datetime.time' 'fromisoformat' 'strptime')
+			#('itertools.chain' '__class_getitem__' 'from_iterable') )
 				@env0:detect: [:row | (row @env0:at: 1) @env0:= key] ifNone: [#()].
 		2 @env0:to: names @env0:size do: [:i | | nm owner |
 			nm := names @env0:at: i.
@@ -12435,7 +12490,9 @@ Object >> ___grailBasesProvideInstanceSlot___: aName [
 
 	| bases |
 	bases := [self ___pyAttrLoad___: #'__bases__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: #()].
 	bases @env0:do: [:b |
 		(b ___grailProvidesInstanceSlot___: aName) ifTrue: [^ true]].
 	^ false
@@ -12518,9 +12575,15 @@ Object >> ___grailBuiltinNewOwner___ [
 	because their __new__ was MEASURED to behave the same called either way:
 	``int.__new__(S, x)'' and ``S.__new__(S, x)'' give the same answer for
 	each of them.  ``object'' already reads as object's own handle
-	(UnboundMethod class >> ___forClassRead___:)."
+	(UnboundMethod class >> ___forClassRead___:).
+
+	A function STORED as a class's __new__ -- ``C.__new__ = f'', or the one
+	CPython's namedtuple gives type() -- is defined there too, though no method
+	is compiled: it read as the built-in's."
 
 	| c name canon |
+	((self ___classAttrOverlayLookup___: self name: #'__new__') ~~ nil
+		or: [(self ___classChainAttrLookup___: #'__new__') ~~ nil]) ifTrue: [^ nil].
 	c := self.
 	[c ~~ nil and: [(c @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 			environmentId: 1) ~~ nil]] whileTrue: [
@@ -12562,6 +12625,13 @@ Object >> ___grailBuiltinStorage___ [
 	storage == PythonInstance ifTrue: [^ Object].
 	^ ((Python @env0:at: #importlib) @env0:___exposedBuiltinFor___: storage) @env0:ifNil: [storage]
 
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailBuiltinTypeRead___: aSym [
+	"Nothing: the receiver is not a class.  See Behavior's."
+
+	^ nil
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -13472,6 +13542,16 @@ Object >> ___grailEnumMemberNamesForDict___ [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailForgetMetaclassCalls___ [
+	"``__call__'' was stored on, or deleted from, some class.  It may be a
+	metaclass, so what its classes' calls run has to be looked up again
+	(___grailMetaclassCallHandler___)."
+
+	SessionTemps @env0:current @env0:removeKey: #'GrailMetaclassCall' ifAbsent: []
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailForwardsCall___: aSelector in: aBehavior [
 	"Is the method aBehavior answers aSelector with one Grail generated to
@@ -13725,6 +13805,22 @@ Object >> ___grailInheritsObjectInitAndNew___ [
 		owner := self @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1.
 		(owner == nil or: [owner == objectMeta]) ifFalse: [^ false]].
 	(self ___dynamicClassAttr___: #'__new__') == nil ifFalse: [^ false].
+	^ true
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailInheritsTypeCall___: meta [
+	"Is the only ``__call__'' that the metaclass meta has the one of type?  That
+	one (type >> ___call__:kw:) performs the ordinary construction, so the
+	caller can do it directly.  Every class with a metaclass went through it,
+	and an instance of an ABC cost about 40 microseconds more than a plain one."
+
+	((meta @env0:isKindOf: Behavior) and: [meta @env0:inheritsFrom: type]) ifFalse: [^ false].
+	({ #'__call__' } @env0:, (self ___selectorFamilyFor___: #'__call__' string: '__call__')) @env0:do: [:sel |
+		| owner |
+		owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+		(owner ~~ nil and: [owner @env0:inheritsFrom: type]) ifTrue: [^ false]].
 	^ true
 
 ]
@@ -14206,8 +14302,10 @@ Object >> ___grailIteratesItsOwnWay___ [
 	"Whether a Python class has given this sequence an __iter__ of its own.  Then
 	unpacking it has to iterate, as CPython's unpack_iterable takes every list
 	or tuple that is not exactly one by its iterator: platform's uname_result
-	is a tuple of five that iterates six values.  An exact list or tuple is
-	answered first, as it is what nearly every unpacking unpacks."
+	is a tuple of five that iterates six values.  So too when it gave one a
+	__getitem__: the values are read by index otherwise, and CPython's iterator
+	does not call it.  An exact list or tuple is answered first, as it is what
+	nearly every unpacking unpacks."
 
 	| sequenceClass owner |
 
@@ -14216,6 +14314,8 @@ Object >> ___grailIteratesItsOwnWay___ [
 		@env0:or: [sequenceClass == tuple @env0:or: [sequenceClass == Array]])
 			@env0:ifTrue: [^ false].
 	owner := sequenceClass @env0:whichClassIncludesSelector: #'__iter__' environmentId: 1.
+	(owner ~~ nil @env0:and: [owner ___grailIsPythonClass___]) @env0:ifTrue: [^ true].
+	owner := sequenceClass @env0:whichClassIncludesSelector: #'__getitem__:' environmentId: 1.
 	^ owner ~~ nil @env0:and: [owner ___grailIsPythonClass___]
 
 ]
@@ -14496,7 +14596,8 @@ Object >> ___grailMetaclassCallHandler___ [
 	-- far too much to repeat per object.  A class's metaclass does not change
 	after the class is built, so the answer is computed once and kept; the
 	nil answer is cached too, as the ___noMetaCall___ marker, because the
-	common case is the one that must not pay twice."
+	common case is the one that must not pay twice.  A store or a delete of
+	``__call__'' on any class drops the cache (___grailForgetMetaclassCalls___)."
 
 	| tbl found handler |
 	tbl := SessionTemps @env0:current
@@ -14517,15 +14618,18 @@ Object >> ___grailMetaclassCallHandler___ [
 	(self ___grailMetaclass___) @env0:ifNotNil: [:meta | | v |
 		"Raw, as the class dict holds it: the binding below is CPython's, and
 		the chain lookup's own would have unwrapped a staticmethod first."
-		v := (meta ___grailMetaclassClassAttr___: #'__call__')
-			@env0:ifNil: [meta ___classChainRawLookup___: #'__call__'].
+		"The session overlay first, as every class-attribute read does: a store
+		on an imported module's class goes there."
+		v := (meta ___classAttrOverlayLookup___: meta name: #'__call__')
+			@env0:ifNil: [(meta ___grailMetaclassClassAttr___: #'__call__')
+			@env0:ifNil: [meta ___classChainRawLookup___: #'__call__']].
 		"A @classmethod or @staticmethod def is neither: it compiles onto the
 		metaclass's own class side, with an instance-side forwarder that the
 		method probe below would find and run against the wrong class."
 		v @env0:isNil ifTrue: [v := self ___grailMetaclassClassSideCall___: meta].
 		v @env0:notNil ifTrue: [
 			handler := self ___grailMetaclassCallBinding___: v meta: meta]].
-	handler @env0:isNil ifTrue: [
+	(handler @env0:isNil and: [(self ___grailInheritsTypeCall___: self ___grailMetaclass___) not]) ifTrue: [
 		handler := self ___metaclassMethodFor___: #'__call__'].
 	tbl @env0:at: self put: (handler @env0:ifNil: [#'___noMetaCall___']).
 	^ handler
@@ -16087,7 +16191,9 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 			or: [self ___grailBasesProvideInstanceSlot___: aName]].
 	((self @env0:== GrailIOBase) or: [self @env0:inheritsFrom: GrailIOBase]) ifTrue: [^ true].
 	nm := [(self ___pyAttrLoad___: #'__name__') @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: ''].
 	(#('type' 'OrderedDict' 'StringIO' 'BytesIO') @env0:includes: nm) ifTrue: [^ true].
 	aName @env0:= '__dict__' ifTrue: [
 		^ (self @env0:== BaseException) or: [self @env0:inheritsFrom: BaseException]].
@@ -18781,7 +18887,7 @@ Object >> ___matchNativeCollectionFlag___ [
 	class := self @env0:class.
 	(class == list or: [class == tuple]) ifTrue: [^ 32].
 	((self isKindOf: range) or: [self isKindOf: memoryview]) ifTrue: [^ 32].
-	(class == dict or: [self isKindOf: mappingproxy]) ifTrue: [^ 64].
+	(class == dict or: [(self isKindOf: PyExecGlobals) or: [self isKindOf: mappingproxy]]) ifTrue: [^ 64].
 	((self isKindOf: PythonInstance)
 		or: [(self isKindOf: list) or: [(self isKindOf: tuple) or: [self isKindOf: dict]]])
 			ifTrue: [^ nil].
@@ -19750,7 +19856,9 @@ Object >> ___pyAttrCallGetattr___: s [
 			(metaCls @env0:whichClassIncludesSelector: #'__getattr__' environmentId: 1)
 				notNil ifTrue: [
 					getattrFn := [self @env0:class @env0:perform: #'__getattr__' env: 1]
-						@env0:on: Error do: [:e | nil]]].
+						@env0:on: Error do: [:e |
+							BaseException @env0:___passStackOverflow___: e.
+							nil]]].
 		(getattrFn == nil or: [getattrFn == None]) ifFalse: [
 			^ [(self ___typeAttrBound___: getattrFn) value: { s } value: nil]
 				@env0:on: AttributeError
@@ -19786,6 +19894,7 @@ Object >> ___pyAttrDelete___: aName [
 		^ self ___grailEmptyNameDelete___].
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
+		sym @env0:== #'__call__' ifTrue: [self ___grailForgetMetaclassCalls___].
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
 		type's __dict__ getset has no setter, and CPython words a delete the
 		same way (#1699)."
@@ -19795,6 +19904,9 @@ Object >> ___pyAttrDelete___: aName [
 		(sym @env0:== #'__text_signature__' and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
+		((aName @env0:asString @env0:= '__flags__')
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+				^ AttributeError ___signal___: 'readonly attribute'].
 		"``del Cls.x'' through a metaclass @property's deleter, as ``Cls.x = v''
 		goes through its setter (___pyAttrStore___:put:).  Grail had no such
 		branch, so the delete fell to the class's own dict and missed."
@@ -20222,6 +20334,11 @@ Object >> ___pyAttrLoad___: aSym [
 		(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
 		dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
 		dynValue == nil ifFalse: [^ dynValue]].
+	"A method of a built-in type, read off the type (``dict.__setitem__''), is
+	one object for the session: Behavior >> ___grailBuiltinTypeRead___:.  One
+	send, which answers nil for every receiver that is not a class."
+	dynValue := self ___grailBuiltinTypeRead___: aSym.
+	dynValue == nil ifFalse: [^ dynValue].
 	"``__class_getitem__'' is read as the subscript would find it
 	(___grailClassGetitemRead___).  Tested by SIZE first, as __weakref__ is, so
 	the common read pays one comparison."
@@ -20682,6 +20799,10 @@ Object >> ___pyAttrLoad___: aSym [
 		(aSym == #'__text_signature__'
 			or: [s @env0:size == 18 and: [s @env0:= '__text_signature__']])
 				ifTrue: [^ self ___grailTextSignature___].
+		"``__flags__'' is type's member descriptor, a data descriptor too."
+		(aSym == #'__flags__'
+			or: [s @env0:size == 9 and: [s @env0:= '__flags__']])
+				ifTrue: [^ self ___grailTypeFlags___].
 		"A METACLASS reaches neither accessor: __name__ and __qualname__ are
 		written on ``object class'', and a metaclass's own class chain runs to
 		Metaclass3 rather than through it -- the same asymmetry the __module__
@@ -21876,6 +21997,9 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
+		((aName @env0:asString @env0:= '__flags__')
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+				^ AttributeError ___signal___: 'readonly attribute'].
 		"Installing __hash__ on a class at runtime has to become visible to
 		hash(), which reaches Object >> __hash__ by an ordinary message send and
 		so cannot see a dynamic class attribute.  Record that one exists; that
@@ -21883,6 +22007,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		for every program that never does this."
 		(aName @env0:asString @env0:= '__hash__') ifTrue: [
 			SessionTemps @env0:current @env0:at: #'GrailDynamicHashSeen' put: true].
+		(aName @env0:asString @env0:= '__call__') ifTrue: [self ___grailForgetMetaclassCalls___].
 		"``C.__annotate__ = f'' / ``C.__annotations__ = d'' -- the setters of the
 		class-only PEP 649 pair; see object class >> ___pyClassAnnotate___."
 		(((aName @env0:asString @env0:= '__annotate__')
@@ -21953,6 +22078,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		___grailModuleStoreDropsFirstLineno___."
 		(aName @env0:asString @env0:= '__module__')
 			ifTrue: [self ___grailModuleStoreDropsFirstLineno___].
+		"A metaclass's check decides again for every ABC, and answers kept for
+		them were ABCMeta's (builtins >> ___abcAnswer___:for:)."
+		((aName @env0:asString @env0:= '__instancecheck__')
+			or: [aName @env0:asString @env0:= '__subclasscheck__'])
+				ifTrue: [SessionTemps @env0:current @env0:removeKey: #'GrailAbcAnswers' ifAbsent: []].
 		"(Enum member-reassignment is guarded in __setattr__:_:, the single
 		store entry point, BEFORE the accessor-setter dispatch.)"
 		"``C.m = f'' HAS TO REACH ``self.m()'' in C's own methods, and a self-send
@@ -22596,7 +22726,7 @@ Object >> ___pyKwargsSplatFor___: aCallee [
 	"Grail's own dictionaries -- a dict, any Smalltalk dictionary Grail's
 	runtime builds keywords in (datetime's replace() hands a Dictionary), and
 	the globals() view -- are what callees already read keywords from."
-	self @env0:class == dict ifTrue: [^ self].
+	(self @env0:class == dict or: [self @env0:isKindOf: PyExecGlobals]) ifTrue: [^ self].
 	"An instance of a PYTHON subclass of dict becomes a plain dict, as CPython
 	always hands the callee.  Passed through, the callee's binding copied it
 	with its class and instVars, so an OrderedDict's kwargs SHARED the
@@ -24273,7 +24403,7 @@ Object >> ___unpackByIteration___: nBefore star: hasStar after: nAfter [
 	done := false.
 	[it @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true. ex @env0:return: nil].
 	done @env0:ifFalse: [
-		(self @env0:class == PyDict) @env0:ifTrue: [
+		(self @env0:class == PyDict @env0:or: [self @env0:isKindOf: PyExecGlobals]) @env0:ifTrue: [
 			ValueError ___signal___: ('too many values to unpack (expected '
 				@env0:, nBefore @env0:printString @env0:, ', got '
 				@env0:, self @env0:size @env0:printString @env0:, ')')].
@@ -24813,12 +24943,12 @@ Object >> __dir__ [
 	__mro__ -- so they were missing exactly where CPython lists them, and
 	rlcompleter, which adds dir(type(cls)) to a class's completions, offered no
 	``CompleteMe.__name__'' (test_rlcompleter test_attr_matches).  Only the
-	names Grail answers: CPython's __basicsize__, __flags__ and their kin have
-	no Grail value, and a listed name every read of refuses would be worse."
+	names Grail answers: CPython's __basicsize__, __dictoffset__ and their kin
+	have no Grail value, and a listed name every read of refuses would be worse."
 	(self @env0:isBehavior and: [(self == type) or: [self @env0:inheritsFrom: type]]) ifTrue: [
 		| names |
 		names := result @env0:asSet.
-		#('__base__' '__bases__' '__call__' '__module__' '__mro__' '__name__' '__or__'
+		#('__base__' '__bases__' '__call__' '__flags__' '__module__' '__mro__' '__name__' '__or__'
 			'__prepare__' '__qualname__' '__ror__' '__type_params__') @env0:do: [:name |
 				(names @env0:includes: name) ifFalse: [result := result @env0:copyWith: name]]].
 	"``new'' is a raw Smalltalk class-side selector (Object class>>new)

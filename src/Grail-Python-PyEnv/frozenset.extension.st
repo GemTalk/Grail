@@ -62,14 +62,29 @@ frozenset >> __dict__ [
 
 { #category : 'Grail-Hashing' }
 frozenset >> __hash__ [
-	"Return a hash value. frozenset is hashable because it's immutable."
+	"CPython's hash of a frozenset (Objects/setobject.c, frozenset_hash), which
+	collections.abc's Set._hash computes too: a class that uses it can equal a
+	frozenset, and then has to hash like one.  Each element's hash is spread over
+	64 bits before it joins the others.  A plain bitXor: of the hashes gave the
+	1,024 subsets of range(10) only 16 values between them (#3751)."
 
-	| hash |
+	| hash mask count |
+	mask := 16rFFFFFFFFFFFFFFFF.
 	hash := 0.
-	self @env0:do: [:each |
-		hash := hash @env0:bitXor: each __hash__
-	].
-	^ hash
+	count := 0.
+	self @env0:___elementsAndHashesDo___: [:each :stored | | h |
+		h := stored == true ifTrue: [each __hash__] ifFalse: [stored].
+		count := count @env0:+ 1.
+		hash := hash @env0:bitXor:
+			((((h @env0:bitXor: (h @env0:bitShift: 16)) @env0:bitXor: 89869747)
+				@env0:* 3644798167) @env0:bitAnd: mask)].
+	hash := hash @env0:bitXor: (((count @env0:+ 1) @env0:* 1927868237) @env0:bitAnd: mask).
+	hash := hash @env0:bitXor:
+		((hash @env0:bitShift: -11) @env0:bitXor: (hash @env0:bitShift: -25)).
+	hash := ((hash @env0:* 69069) @env0:+ 907133923) @env0:bitAnd: mask.
+	hash @env0:> 16r7FFFFFFFFFFFFFFF ifTrue: [hash := hash @env0:- 16r10000000000000000].
+	"-1 is CPython's error value, so no hash is."
+	^ hash @env0:= -1 ifTrue: [590923713] ifFalse: [hash]
 
 ]
 
@@ -81,6 +96,7 @@ frozenset >> __repr__ [
 
 	| elements |
 	elements := self ___elementsRepr___.
+	elements == nil ifTrue: [^ self ___pyTypeNameForError___ @env0:, '(...)'].
 	elements @env0:isEmpty ifTrue: [^ self ___pyTypeNameForError___ @env0:, '()'].
 	^ self ___pyTypeNameForError___ @env0:, '({' @env0:, elements @env0:, '})'
 

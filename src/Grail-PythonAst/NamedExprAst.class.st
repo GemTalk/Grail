@@ -54,7 +54,7 @@ NamedExprAst >> ___checkNotInClassBodyComprehension___ [
 	s]'' in a class body are this SyntaxError in CPython too (#2345).
 
 	The parser now refuses every such program first
-	(PythonParser >> ___checkClassBodyComprehension___:), so compile() raises
+	(PythonParser >> ___checkNamedExprTarget___:scopes:), so compile() raises
 	it as well (#2356); this stays as the emitter's own guard for a tree that
 	did not come through that pass."
 

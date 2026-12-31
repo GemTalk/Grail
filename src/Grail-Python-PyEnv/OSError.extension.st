@@ -289,6 +289,22 @@ OSError >> ___osFieldAt___: aName [
 
 ]
 
+{ #category : 'Grail-Python Attribute Access' }
+OSError >> ___pyAttrDelete___: aName [
+	"Deleting one of the four fields unsets it: it reads as None again, and
+	__str__ no longer shows it, where a filename set to None is shown."
+
+	| name |
+	name := aName @env0:asString @env0:asSymbol.
+	(#(#errno #strerror #filename #filename2) @env0:includes: name)
+		ifFalse: [^ super ___pyAttrDelete___: aName].
+	(self ___pyInstanceDescriptorDelete___: aName) ifTrue: [^ None].
+	(self ___osFieldAt___: name) @env0:isNil
+		ifFalse: [self @env0:removeDynamicInstVar: name].
+	^ None
+
+]
+
 { #category : 'Grail-Initialization' }
 OSError >> __init__ [
 	self ___initIsANoOp ifTrue: [^ None].
@@ -318,20 +334,23 @@ OSError >> __str__ [
 	The filename parts use Python repr, not str -- CPython formats them with
 	%R, so the name arrives quoted."
 
-	| e f f2 b stream |
+	| e s f f2 b stream |
 	e := self ___osFieldAt___: #'errno'.
-	"Absent, not None: the errno form was not used at all."
-	e @env0:isNil ifTrue: [^ super __str__].
+	s := self ___osFieldAt___: #'strerror'.
+	f := self ___osFieldAt___: #'filename'.
+	"nil is absent, which is not None.  A filename that is set is always shown,
+	also one assigned later to an error made from a message alone; without one,
+	the errno form needs both of its parts."
+	(f @env0:isNil @env0:and: [e @env0:isNil @env0:or: [s @env0:isNil]])
+		ifTrue: [^ super __str__].
 
 	b := builtins instance.
 	stream := AppendStream @env0:on: (Unicode7 ___new___).
 	stream @env0:nextPutAll: '[Errno '.
-	stream @env0:nextPutAll: ((str __new__: e) @env0:asString).
+	stream @env0:nextPutAll: ((str __new__: (e @env0:ifNil: [None])) @env0:asString).
 	stream @env0:nextPutAll: '] '.
-	stream @env0:nextPutAll:
-		((str __new__: (self ___osFieldAt___: #'strerror')) @env0:asString).
+	stream @env0:nextPutAll: ((str __new__: (s @env0:ifNil: [None])) @env0:asString).
 
-	f := self ___osFieldAt___: #'filename'.
 	f @env0:isNil ifTrue: [^ stream @env0:contents].
 	stream @env0:nextPutAll: ': '.
 	stream @env0:nextPutAll: ((b repr: f) @env0:asString).

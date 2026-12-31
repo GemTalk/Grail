@@ -198,6 +198,42 @@ def onerror_may_abort():
 
 rec('onerror_may_reraise', onerror_may_abort)
 
+
+def onerror_runs_while_the_error_is_handled():
+    # CPython calls onerror inside the except clause that caught the error, so
+    # a bare ``raise'' there raises it again, as shutil.rmtree's does.
+    import sys
+    same = []
+
+    def again(error):
+        same.append(sys.exception() is error)
+        raise
+
+    try:
+        list(os.walk(MISSING, onerror=again))
+        return 'no error', same
+    except OSError as e:
+        return type(e).__name__, e.__context__, same
+
+
+rec('onerror_may_raise_bare', onerror_runs_while_the_error_is_handled)
+
+
+def onerror_raises_another():
+    import sys
+
+    def other(error):
+        raise ValueError('other')
+
+    try:
+        list(os.walk(MISSING, onerror=other))
+    except ValueError as e:
+        chained = type(e.__context__).__name__
+    return chained, sys.exception()
+
+
+rec('onerror_raising_another_is_chained', onerror_raises_another)
+
 # ...and the two os.listdir errors os.walk's error handling rests on.  GsFile's
 # directory listing EXPANDS A PATTERN rather than opening a directory, so before
 # this both of these answered a plausible non-error: [] for a missing path, and
@@ -261,7 +297,9 @@ EXPECTED = {
     'listdir_on_a_file': ('NotADirectoryError', True),
     'missing_top_yields_nothing': [],
     'onerror_is_called': ([], ['FileNotFoundError']),
+    'onerror_may_raise_bare': ('FileNotFoundError', None, [True]),
     'onerror_may_reraise': 'FileNotFoundError',
+    'onerror_raising_another_is_chained': ('FileNotFoundError', None),
     'pruned': [('.', ['a', 'b'], ['f0.txt']),
                ('a', ['ab'], ['f1.txt']),
                ('a/ab', [], []),

@@ -1,12 +1,26 @@
-# GRAIL collections - subset matching the Werkzeug / Flask / blinker
-# touchpoints: defaultdict (kept from the prior stub), OrderedDict,
-# deque, namedtuple, Counter, ChainMap.
+# GRAIL collections.
 #
-# Grail's regular dict already preserves insertion order (it inherits
-# from KeyValueDictionary, which itself uses ordered insertion), so
-# OrderedDict is a thin dict subclass adding the few unique methods
-# (move_to_end, popitem(last=False)).  Counter is a dict-with-counts
-# subclass.  ChainMap is a wrapper around a list of dicts.
+# namedtuple, Counter, ChainMap, UserDict, UserList and UserString are CPython
+# 3.14.8's (Lib/collections/__init__.py), and so is OrderedDict, with the
+# differences listed above it.  defaultdict, deque and _tuplegetter are C types
+# in CPython, written here in Python.
+#
+# Where a class is CPython's, each line that differs is marked GRAIL.  Those in
+# Counter and ChainMap are for speed only: an exception costs about 100 us here,
+# where CPython's cost next to nothing, and a bound method kept in a local costs
+# more to call than ``self.get(...)`` does.
+
+__all__ = [
+    'ChainMap',
+    'Counter',
+    'OrderedDict',
+    'UserDict',
+    'UserList',
+    'UserString',
+    'defaultdict',
+    'deque',
+    'namedtuple',
+]
 
 import sys as _sys
 import grail as _grail
@@ -14,7 +28,9 @@ import grail as _grail
 from .abc import Mapping, MutableMapping, MutableSequence, Sequence
 from .abc import ItemsView as _ItemsView, KeysView as _KeysView
 from .abc import ValuesView as _ValuesView
+from keyword import iskeyword as _iskeyword
 from operator import eq as _eq
+from operator import itemgetter as _itemgetter
 from reprlib import recursive_repr as _recursive_repr
 from _grail_session import SessionDict as _SessionDict
 
@@ -36,6 +52,14 @@ class defaultdict(dict):
             raise TypeError("first argument must be callable or None")
         self.default_factory = default_factory
         super().__init__(*args, **kwargs)
+
+    # CPython's default_factory is a C member (Py_T_OBJECT), which reads as
+    # None once deleted; a slot would raise AttributeError.
+    def __delattr__(self, name):
+        if name == 'default_factory':
+            self.default_factory = None
+        else:
+            super().__delattr__(name)
 
     # As CPython's defdict_missing (Modules/_collectionsmodule.c:2230): the
     # value is stored with setdefault semantics, so a factory that itself
@@ -944,42 +968,13 @@ class deque:
             deque._repr_running.pop(id(self), None)
 
 
-import keyword as _keyword
-
-
-_TUPLEGETTER_DOCS = {}
-
-
-def _tuplegetter_doc(index):
-    """CPython interns ``f'Alias for field number {index}'`` so that two
-    namedtuples built with the same arity SHARE the string object
-    (test_collections.TestNamedTuple.test_field_doc_reuse asserts
-    ``P.m.__doc__ is Q.o.__doc__``).  Grail has no ``sys.intern``, so the
-    strings are cached here instead, which buys the same identity."""
-    doc = _TUPLEGETTER_DOCS.get(index)
-    if doc is None:
-        doc = 'Alias for field number ' + str(index)
-        _TUPLEGETTER_DOCS[index] = doc
-    return doc
-
-
 class _tuplegetter:
     """CPython's per-field namedtuple descriptor, in Python.
 
-    ``Point.x`` on the CLASS is the descriptor itself; on an INSTANCE it is
-    that instance's tuple slot.  Grail used to have neither -- fields were
-    read through a ``__getattr__`` fallback on the instance, which left the
-    class with no attribute of that name at all, so ``Point.x`` raised
-    AttributeError.  Real code depends on the class attribute existing:
-    bleach's vendored urllib.parse writes ``_DefragResultBase.url.__doc__ =
-    ...`` at module scope, and that AttributeError was what stopped
-    ``import bleach``.
-
-    ``__doc__`` is a plain instance attribute, so it is writable per field
-    exactly as upstream's is.  ``__set__`` is spelled out to match CPython's
-    read-only descriptor, but note Grail's attribute-STORE path does not
-    consult a data descriptor; what actually makes a field read-only on an
-    instance is ``_NT.__setattr__`` below."""
+    ``Point.x`` on the CLASS is the descriptor itself, whose ``__doc__`` is
+    writable; on an INSTANCE it is that instance's tuple slot.  Being a data
+    descriptor it also shadows a tuple method of the same name (``index`` and
+    ``count``) and refuses a store."""
 
     def __init__(self, index, doc):
         self._index = index
@@ -1002,27 +997,13 @@ class _tuplegetter:
 
 
 class _NtFieldOrTupleMethod:
-    """Bound to the two names a namedtuple field can collide with.
-
-    A namedtuple IS a tuple, so ``tuple.index`` and ``tuple.count`` are real
-    compiled methods on it -- and ordinary attribute lookup finds a method
-    before it reaches the ``__getattr__`` fields are otherwise read through.
-    So ``T = namedtuple('T', 'index desc'); T(3, 'x').index`` answered the
-    METHOD, not 3.  CPython has no such problem: it binds every field to a
-    ``_tuplegetter`` class attribute, which shadows the method by construction.
-
-    The class STATEMENT cannot spell one attribute per field -- the names are
-    only known at factory-call time -- so instead the two names that CAN
-    collide are bound unconditionally, and this decides per class which of
-    the two things the name means.  ``count`` and ``index`` are the whole
-    list: tuple has no other public method, and every other name on it starts
-    with an underscore, which namedtuple already refuses as a field name.
-
-    The factory now binds a real ``_tuplegetter`` over every field once the
-    class exists, so when the name IS a field the descriptor below is
-    replaced and CPython's own shadowing applies.  What is left for this to
-    do is the other case: answering tuple's method when the name is not a
-    field."""
+    # GRAIL: nothing here uses this class.  An earlier Grail put two instances
+    # of it on every namedtuple class, as ``index`` and ``count``, and a
+    # database keeps those classes with whatever is stored against them.  A
+    # deployed module may not stop defining a class that has stored instances,
+    # so without it no install over such a database could rebuild collections.
+    # It answers for those classes as it always has: the field of that name,
+    # or tuple's method.
 
     def __init__(self, name):
         self._name = name
@@ -1041,291 +1022,179 @@ class _NtFieldOrTupleMethod:
         return '<namedtuple field-or-method ' + self._name + '>'
 
 
-def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
-    """Lightweight namedtuple factory.  Returns a REAL ``tuple`` subclass
-    with named fields, ``_fields``, ``_field_defaults``, ``_make``,
-    ``_asdict()`` and ``_replace(**kwargs)`` -- so ``isinstance(nt,
-    tuple)`` holds, and equality, ordering and hashing are tuple's own
-    rather than hand-written imitations of them.
+def namedtuple(typename, field_names, *, rename=False, defaults=None, module=None):
+    """Returns a new subclass of tuple with named fields.
 
-    ``rename``/``defaults``/``module`` are keyword-only in real CPython
-    (a bare ``*`` in the signature) -- Grail's def-codegen doesn't support
-    the keyword-only marker (confirmed: ``def f(a, *, b=1)`` mis-binds
-    ``b``), so they're ordinary keyword-or-positional parameters here;
-    ``namedtuple('NT', fields, True)`` (rename passed positionally) does
-    NOT raise TypeError as it does upstream
-    (test_collections.TestNamedTuple.test_keyword_only_arguments).
+    >>> Point = namedtuple('Point', ['x', 'y'])
+    >>> Point.__doc__                   # docstring for the new class
+    'Point(x, y)'
+    >>> p = Point(11, y=22)             # instantiate with positional args or keywords
+    >>> p[0] + p[1]                     # indexable like a plain tuple
+    33
+    >>> x, y = p                        # unpack like a regular tuple
+    >>> x, y
+    (11, 22)
+    >>> p.x + p.y                       # fields also accessible by name
+    33
+    >>> d = p._asdict()                 # convert to a dictionary
+    >>> d['x']
+    11
+    >>> Point(**d)                      # convert from a dictionary
+    Point(x=11, y=22)
+    >>> p._replace(x=100)               # _replace() is like str.replace() but targets named fields
+    Point(x=100, y=22)
 
-    field_names may be a string ('x y' or 'x,y') or a sequence."""
+    """
 
+    # Validate the field names.  At the user's option, either generate an error
+    # message or automatically replace the field name with a valid name.
     if isinstance(field_names, str):
-        if ',' in field_names:
-            fields = [f.strip() for f in field_names.split(',')]
-        else:
-            fields = field_names.split()
-    else:
-        fields = [str(f) for f in field_names]
-
-    typename = str(typename)
+        field_names = field_names.replace(',', ' ').split()
+    field_names = list(map(str, field_names))
+    typename = _sys.intern(str(typename))
 
     if rename:
         seen = set()
-        for index in range(len(fields)):
-            name = fields[index]
+        for index, name in enumerate(field_names):
             if (not name.isidentifier()
-                    or _keyword.iskeyword(name)
-                    or name.startswith('_')
-                    or name in seen):
-                fields[index] = '_' + str(index)
+                or _iskeyword(name)
+                or name.startswith('_')
+                or name in seen):
+                field_names[index] = f'_{index}'
             seen.add(name)
 
-    for name in [typename] + fields:
-        if not isinstance(name, str):
+    for name in [typename] + field_names:
+        if type(name) is not str:
             raise TypeError('Type names and field names must be strings')
         if not name.isidentifier():
-            raise ValueError(
-                'Type names and field names must be valid identifiers: '
-                + repr(name))
-        if _keyword.iskeyword(name):
-            raise ValueError(
-                'Type names and field names cannot be a keyword: '
-                + repr(name))
+            raise ValueError('Type names and field names must be valid '
+                             f'identifiers: {name!r}')
+        if _iskeyword(name):
+            raise ValueError('Type names and field names cannot be a '
+                             f'keyword: {name!r}')
 
     seen = set()
-    for name in fields:
+    for name in field_names:
         if name.startswith('_') and not rename:
-            raise ValueError(
-                'Field names cannot start with an underscore: '
-                + repr(name))
+            raise ValueError('Field names cannot start with an underscore: '
+                             f'{name!r}')
         if name in seen:
-            raise ValueError('Encountered duplicate field name: ' + repr(name))
+            raise ValueError(f'Encountered duplicate field name: {name!r}')
         seen.add(name)
 
-    fields = tuple(fields)
-
-    if defaults is None:
-        default_values = ()
-    else:
-        default_values = tuple(defaults)
-    if len(default_values) > len(fields):
-        raise TypeError('Got more default values than field names')
     field_defaults = {}
-    for i in range(len(default_values)):
-        field_defaults[fields[len(fields) - len(default_values) + i]] = default_values[i]
+    if defaults is not None:
+        defaults = tuple(defaults)
+        if len(defaults) > len(field_names):
+            raise TypeError('Got more default values than field names')
+        field_defaults = dict(reversed(list(zip(reversed(field_names),
+                                                reversed(defaults)))))
 
-    # The class below is built by this CALL, not by a class statement of the
-    # caller's module, so nothing would give it the same identity the next time
-    # that module is rebuilt -- and since every install rebuilds deployed modules,
-    # every stored instance would be left on a class nothing names (#1802).  The
-    # claim keys the very next class created -- _NT -- by the module whose body is
-    # running and the typename, the way a module-level class statement is keyed,
-    # so a rebuild hands back the class it built before.  Outside a module body
-    # (a call at run time) it claims nothing, and the class is new, as in CPython.
+    # Variables used in the methods and docstrings
+    field_names = tuple(map(_sys.intern, field_names))
+    num_fields = len(field_names)
+    arg_list = ', '.join(field_names)
+    if num_fields == 1:
+        arg_list += ','
+    repr_fmt = '(' + ', '.join(f'{name}=%r' for name in field_names) + ')'
+    tuple_new = tuple.__new__
+    _dict, _tuple, _len, _map, _zip = dict, tuple, len, map, zip
+
+    # Create all the named tuple methods to be added to the class namespace
+
+    namespace = {
+        '_tuple_new': tuple_new,
+        '__builtins__': {},
+        '__name__': f'namedtuple_{typename}',
+    }
+    # GRAIL: the defaults are part of the lambda, because assigning __defaults__
+    # to a function compiled without them does not bind them (#1714).
+    params = arg_list
+    if defaults:
+        namespace['_defaults'] = defaults
+        required = num_fields - len(defaults)
+        params = ', '.join(
+            name if i < required else f'{name}=_defaults[{i - required}]'
+            for i, name in enumerate(field_names))
+    code = f'lambda _cls, {params}: _tuple_new(_cls, ({arg_list}))'
+    __new__ = eval(code, namespace)
+    __new__.__name__ = '__new__'
+    __new__.__doc__ = f'Create new instance of {typename}({arg_list})'
+
+    @classmethod
+    def _make(cls, iterable):
+        result = tuple_new(cls, iterable)
+        if _len(result) != num_fields:
+            raise TypeError(f'Expected {num_fields} arguments, got {len(result)}')
+        return result
+
+    _make.__func__.__doc__ = (f'Make a new {typename} object from a sequence '
+                              'or iterable')
+
+    def _replace(self, /, **kwds):
+        result = self._make(_map(kwds.pop, field_names, self))
+        if kwds:
+            raise TypeError(f'Got unexpected field names: {list(kwds)!r}')
+        return result
+
+    _replace.__doc__ = (f'Return a new {typename} object replacing specified '
+                        'fields with new values')
+
+    def __repr__(self):
+        'Return a nicely formatted representation string'
+        return self.__class__.__name__ + repr_fmt % self
+
+    def _asdict(self):
+        'Return a new dict which maps field names to their values.'
+        return _dict(_zip(self._fields, self))
+
+    def __getnewargs__(self):
+        'Return self as a plain tuple.  Used by copy and pickle.'
+        return _tuple(self)
+
+    # Modify function metadata to help with introspection and debugging
+    for method in (
+        __new__,
+        _make.__func__,
+        _replace,
+        __repr__,
+        _asdict,
+        __getnewargs__,
+    ):
+        method.__qualname__ = f'{typename}.{method.__name__}'
+
+    # Build-up the class namespace dictionary
+    # and use type() to build the result class
+    class_namespace = {
+        '__doc__': f'{typename}({arg_list})',
+        '__slots__': (),
+        '_fields': field_names,
+        '_field_defaults': field_defaults,
+        '__new__': __new__,
+        '_make': _make,
+        '__replace__': _replace,
+        '_replace': _replace,
+        '__repr__': __repr__,
+        '_asdict': _asdict,
+        '__getnewargs__': __getnewargs__,
+        '__match_args__': field_names,
+    }
+    for index, name in enumerate(field_names):
+        doc = _sys.intern(f'Alias for field number {index}')
+        class_namespace[name] = _tuplegetter(index, doc)
+
+    # GRAIL: a module body that is rebuilt gets back the class it built before,
+    # keyed by the module and the typename, so instances already stored keep a
+    # class that is in use (#1802).  At run time this claims nothing.
     _grail._claim_built_class(typename)
-
-    class _NT(tuple):
-        """The instance IS the tuple of its values, exactly as CPython's is.
-
-        It was not always: values used to live in a ``_values`` instVar with
-        the sequence protocol spelled out in front of them, because Grail
-        could not pipe constructor arguments through to tuple storage when a
-        class overrode ``__new__``.  It can now, and the workaround cost
-        real conformance -- ``isinstance(nt, tuple)`` was False, which is
-        the one thing every consumer of a namedtuple assumes, and it forced
-        hand-written ``__eq__``/``__lt__``/``__hash__`` that had to
-        re-implement tuple's own rules.  Those are all gone: the base
-        supplies them, and supplies them right.
-        """
-
-        _fields = fields
-        _typename = typename
-        _field_defaults = field_defaults
-        __match_args__ = fields
-
-        # ``cls, /'': a field may be NAMED cls (or self), and its keyword must
-        # reach **kwargs rather than collide with the receiver.
-        #
-        # This and _make, _replace and __repr__ read the fields the factory
-        # was called with, not the class's: CPython generates them from
-        # field_names, so a subclass that declares more _fields -- platform's
-        # uname_result adds 'processor' -- is still built from the base's.
-        def __new__(cls, /, *args, **kwargs):
-            nfields = len(fields)
-            tname = typename
-            if len(args) > nfields:
-                raise TypeError(
-                    tname + '() takes ' + str(nfields)
-                    + ' positional arguments but ' + str(len(args))
-                    + ' were given')
-            values = list(args)
-            for i in range(len(args), nfields):
-                name = fields[i]
-                if name in kwargs:
-                    values.append(kwargs.pop(name))
-                elif name in field_defaults:
-                    values.append(field_defaults[name])
-                else:
-                    raise TypeError(
-                        tname + '() missing required argument: '
-                        + repr(name))
-            for name in kwargs:
-                if name not in fields:
-                    raise TypeError(
-                        tname
-                        + '() got an unexpected keyword argument: '
-                        + repr(name))
-                idx = fields.index(name)
-                if idx < len(args):
-                    raise TypeError(
-                        tname
-                        + '() got multiple values for argument: '
-                        + repr(name))
-            return tuple.__new__(cls, values)
-
-        # ``index`` / ``count`` name a FIELD on some namedtuples and tuple's
-        # own method on the rest; _NtFieldOrTupleMethod decides which, and
-        # falls back to these when the name is not a field.  They are spelled
-        # out rather than delegating to ``tuple.index(self, ...)`` only
-        # because the descriptor has to hand back something already bound.
-        def _nt_tuple_index(self, value, start=0, stop=None):
-            size = len(self)
-            if stop is None or stop > size:
-                stop = size
-            for i in range(start, stop):
-                if tuple.__getitem__(self, i) == value:
-                    return i
-            raise ValueError('tuple.index(x): x not in tuple')
-
-        def _nt_tuple_count(self, value):
-            found = 0
-            for i in range(len(self)):
-                if tuple.__getitem__(self, i) == value:
-                    found = found + 1
-            return found
-
-        index = _NtFieldOrTupleMethod('index')
-        count = _NtFieldOrTupleMethod('count')
-
-        def __getattr__(self, name):
-            """Field access of last resort.
-
-            Every field is bound to a ``_tuplegetter`` once the factory has
-            finished building the class, so ordinary lookup answers first
-            and this is now unreachable for a namedtuple the factory made.
-            It is kept for a class that grows ``_fields`` afterwards without
-            installing the matching descriptors, which nothing in the tree
-            does deliberately but which a hand-written subclass may.
-            __getattr__ only runs after ordinary lookup has missed, so a
-            method or a class attribute still wins."""
-            fields = type(self)._fields
-            if name in fields:
-                return tuple.__getitem__(self, fields.index(name))
-            raise AttributeError(
-                type(self).__name__ + ' object has no attribute '
-                + repr(name))
-
-        def __setattr__(self, name, value):
-            if name in type(self)._fields:
-                raise AttributeError("can't set attribute " + repr(name))
-            object.__setattr__(self, name, value)
-
-        def __delattr__(self, name):
-            if name in type(self)._fields:
-                raise AttributeError("can't delete attribute " + repr(name))
-            object.__delattr__(self, name)
-
-        def _asdict(self):
-            # The class's _fields, zipped with the values as iterating gives
-            # them, as CPython's is: a subclass with more _fields than values
-            # stops at the shorter, and one with its own __iter__ is read
-            # through it.
-            return dict(zip(self._fields, self))
-
-        def __getnewargs__(self):
-            return tuple(self)
-
-        @classmethod
-        def _make(cls, iterable):
-            """Build a new instance from any iterable of the right length.
-
-            Goes STRAIGHT to tuple storage rather than through ``cls(...)``,
-            as CPython's ``_make`` does (it is ``cls._tuple_new(cls,
-            iterable)``).  That is what lets ``_replace`` work on a subclass
-            whose ``__new__`` takes a different signature -- urllib3's
-            ``Url.__new__(cls, scheme=None, auth=None, ...)`` normalises its
-            arguments, and re-running it on already-normalised values is
-            both wasteful and, for a subclass that validates, wrong."""
-            values = list(iterable)
-            if len(values) != len(fields):
-                raise TypeError(
-                    typename + '._make expected ' + str(len(fields))
-                    + ' values, got ' + str(len(values))
-                )
-            return tuple.__new__(cls, values)
-
-        def _replace(self, /, **kwargs):
-            extra = [k for k in kwargs if k not in fields]
-            if extra:
-                raise TypeError('Got unexpected field names: ' + repr(extra))
-            values = list(self)
-            for k in kwargs:
-                values[fields.index(k)] = kwargs[k]
-            return type(self)._make(values)
-
-        # Python 3.13's copy.replace() protocol; _replace is its older name
-        # and the two are documented to be the same operation.
-        def __replace__(self, **kwargs):
-            return self._replace(**kwargs)
-
-        def __repr__(self):
-            # The class now carries the typename as its own __name__, so a
-            # direct namedtuple and a REAL subclass (``class B(A): pass'')
-            # are both answered by asking the class.
-            parts = []
-            for i in range(len(fields)):
-                parts.append(
-                    fields[i] + '=' + repr(tuple.__getitem__(self, i)))
-            return type(self).__name__ + '(' + ', '.join(parts) + ')'
-
-    # Taken by _NT; cleared in case something else was created in its place.
+    result = type(typename, (tuple,), class_namespace)
     _grail._claim_built_class(None)
 
-    # Bind each field name to its own descriptor over the tuple slot, which
-    # is how CPython does field access and is the only way the name exists as
-    # a CLASS attribute -- ``Point.x`` unbound, with its own writable
-    # __doc__.  The class STATEMENT above cannot spell these (the names are
-    # only known at factory-call time), so they are set afterwards; a
-    # descriptor set this way is honoured for both class-level and
-    # instance-level reads, and shadows the ``index``/``count`` bindings and
-    # the ``__getattr__`` fallback by ordinary lookup order.
-    for _idx in range(len(fields)):
-        setattr(_NT, fields[_idx], _tuplegetter(_idx, _tuplegetter_doc(_idx)))
-
-    # The class the factory built is named after the typename it was asked
-    # for, exactly as CPython's does.  The class STATEMENT above can only be
-    # spelled one way, so every namedtuple was called ``_NT'' -- which showed
-    # up in repr of subclasses and in error messages, and made the result
-    # impossible to pickle, since pickle saves a class by looking its name back
-    # up and ``collections._NT'' is not where it lives.
-    _NT.__name__ = typename
-    _NT.__qualname__ = typename
-
-    # ...and so are its methods, as CPython names them ("Modify function
-    # metadata to help with introspection and debugging"): ``P._make'', not
-    # the lexical ``namedtuple.<locals>._NT._make'' a def is named by (#2331).
-    _grail._methods_named_by_type(_NT)
-
-    # The CALLER's module, as CPython names it (Lib/collections/__init__.py
-    # :518-531): sys._getframemodulename(1), else the caller frame's
-    # f_globals['__name__'], and an explicit ``module='' wins.  Grail's sys
-    # answers both now, so a namedtuple belongs to the module that made it and
-    # pickle finds it there by name; it used to be None everywhere, which said
-    # "unknown" of every namedtuple.
-    #
-    # When neither can be read, __module__ is cleared rather than left as the
-    # class statement's ``collections'': pickle trusts a string __module__ and
-    # would look for ``collections.T'', where None hands the question to
-    # whichmodule(), which scans sys.modules for where the class is bound.
+    # For pickling to work, the __module__ variable needs to be set to the frame
+    # where the named tuple is created.  Bypass this step in environments where
+    # sys._getframe is not defined (Jython for example) or sys._getframe is not
+    # defined for arguments greater than 0 (IronPython), or where the user has
+    # specified a particular module.
     if module is None:
         try:
             module = _sys._getframemodulename(1) or '__main__'
@@ -1334,387 +1203,590 @@ def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
                 module = _sys._getframe(1).f_globals.get('__name__', '__main__')
             except (AttributeError, ValueError):
                 pass
-    _NT.__module__ = module
-    return _NT
+    if module is not None:
+        result.__module__ = module
+
+    return result
+
+
+heapq = None  # Lazily imported
+
+
+def _count_elements(mapping, iterable):
+    "Tally elements from the iterable."
+    for elem in iterable:
+        mapping[elem] = mapping.get(elem, 0) + 1
 
 
 class Counter(dict):
-    """Dict subclass for counting hashable objects.  Missing keys
-    return 0 instead of raising KeyError."""
+    '''Dict subclass for counting hashable items.  Sometimes called a bag
+    or multiset.  Elements are stored as dictionary keys and their counts
+    are stored as dictionary values.
 
-    def __init__(self, *args, **kwargs):
+    When constructed from a Mapping or Counter, the original object's
+    values will be used as the initial counts.
+
+    >>> c = Counter('abcdeabcdabcaba')  # count elements from a string
+
+    >>> c.most_common(3)                # three most common elements
+    [('a', 5), ('b', 4), ('c', 3)]
+    >>> sorted(c)                       # list all unique elements
+    ['a', 'b', 'c', 'd', 'e']
+    >>> ''.join(sorted(c.elements()))   # list elements with repetitions
+    'aaaaabbbbcccdde'
+    >>> sum(c.values())                 # total of all counts
+    15
+
+    >>> c['a']                          # count of letter 'a'
+    5
+    >>> for elem in 'shazam':           # update counts from an iterable
+    ...     c[elem] += 1                # by adding 1 to each element's count
+    >>> c['a']                          # now there are seven 'a'
+    7
+    >>> del c['b']                      # remove all 'b'
+    >>> c['b']                          # now there are zero 'b'
+    0
+
+    >>> d = Counter('simsalabim')       # make another counter
+    >>> c.update(d)                     # add in the second counter
+    >>> c['a']                          # now there are nine 'a'
+    9
+
+    >>> c.clear()                       # empty the counter
+    >>> c
+    Counter()
+
+    Note:  If a count is set to zero or reduced to zero, it will remain
+    in the counter until the entry is deleted or the counter is cleared:
+
+    >>> c = Counter('aaabbc')
+    >>> c['b'] -= 2                     # reduce the count of 'b' by two
+    >>> c.most_common()                 # 'b' is still in, but its count is zero
+    [('a', 3), ('c', 1), ('b', 0)]
+
+    '''
+    # References:
+    #   http://en.wikipedia.org/wiki/Multiset
+    #   http://www.gnu.org/software/smalltalk/manual-base/html_node/Bag.html
+    #   http://www.java2s.com/Tutorial/Cpp/0380__set-multiset/Catalog0380__set-multiset.htm
+    #   http://code.activestate.com/recipes/259174/
+    #   Knuth, TAOCP Vol. II section 4.6.3
+
+    def __init__(self, iterable=None, /, **kwds):
+        '''Create a new, empty Counter object.  And if given, count elements
+        from an input iterable.  Or, initialize the count from another mapping
+        of elements to their counts.
+
+        >>> c = Counter()                           # a new, empty counter
+        >>> c = Counter('gallahad')                 # a new counter from an iterable
+        >>> c = Counter({'a': 4, 'b': 2})           # a new counter from a mapping
+        >>> c = Counter(a=4, b=2)                   # a new counter from keyword args
+
+        '''
         super().__init__()
-        if len(args) > 1:
-            raise TypeError(
-                'expected at most 1 arguments, got ' + str(len(args)))
-        if args:
-            iterable = args[0]
-            if iterable is not None:
-                self.update(iterable)
-        if kwargs:
-            self.update(kwargs)
+        self.update(iterable, **kwds)
 
     def __missing__(self, key):
-        # dict's own __getitem__ calls this for a missing key, as CPython's
-        # does.  Counter defines no __getitem__ of its own: an override costs
-        # every c[k] a Python call plus a super() lookup (~31 us, against
-        # ~1.5 us for dict's), which bpe_tokeniser pays on every increment.
+        'The count of elements not in the Counter is zero.'
+        # Needed so that self[missing_item] does not raise KeyError
         return 0
 
-    def __delitem__(self, key):
-        """Like dict.__delitem__ but does not raise KeyError for a
-        missing key (test_basics: ``del c['c']`` twice in a row)."""
-        if key in self:
-            super().__delitem__(key)
+    def total(self):
+        'Sum of the counts'
+        return sum(self.values())
 
-    def update(self, *args, **kwargs):
-        # Real CPython's ``iterable`` parameter is positional-only (``/``),
-        # letting ``update(iterable=42)`` land the literal key 'iterable'
-        # in **kwds instead of binding the parameter -- Grail's codegen
-        # doesn't support ``/``, so this takes the count via *args instead.
-        if len(args) > 1:
-            raise TypeError(
-                'expected at most 1 arguments, got ' + str(len(args)))
-        if args:
-            iterable = args[0]
-            if iterable is not None:
-                if isinstance(iterable, dict):
-                    if self:
-                        for k in iterable:
-                            self[k] = self[k] + iterable[k]
-                    else:
-                        # Fast path when self is empty: a direct set (no
-                        # addition) so e.g. Counter(iterable=None) sets the
-                        # count to None rather than computing 0 + None.
-                        # NOT ``dict.update(self, iterable)`` -- Grail's
-                        # dict primitives assume the receiver's own kernel
-                        # representation, which a Python-level dict
-                        # subclass (Counter) doesn't share, and crash
-                        # (MessageNotUnderstood: #associationAt:).
-                        for k in iterable:
-                            self[k] = iterable[k]
-                else:
-                    for item in iterable:
-                        self[item] = self[item] + 1
-        if kwargs:
-            self.update(kwargs)
+    def most_common(self, n=None):
+        '''List the n most common elements and their counts from the most
+        common to the least.  If n is None, then list all element counts.
 
-    def subtract(self, *args, **kwargs):
-        """Subtract counts from an iterable / mapping.  Both inputs and
-        outputs may be zero or negative — unlike ``__sub__`` which
-        drops non-positive counts."""
-        if len(args) > 1:
-            raise TypeError(
-                'expected at most 1 arguments, got ' + str(len(args)))
-        if args:
-            iterable = args[0]
-            if iterable is not None:
-                if isinstance(iterable, dict):
-                    for k in iterable:
-                        self[k] = self[k] - iterable[k]
-                else:
-                    for item in iterable:
-                        self[item] = self[item] - 1
-        if kwargs:
-            self.subtract(kwargs)
+        >>> Counter('abracadabra').most_common(3)
+        [('a', 5), ('b', 2), ('r', 2)]
 
-    def copy(self):
-        """dict.copy() always returns a plain dict, dropping subclass-ness
-        (test_copy_subclass expects type(d.copy()) == type(c))."""
-        return self.__class__(self)
+        '''
+        # Emulate Bag.sortedByCount from Smalltalk
+        if n is None:
+            return sorted(self.items(), key=_itemgetter(1), reverse=True)
 
-    __copy__ = copy
+        # Lazy import to speedup Python startup time
+        global heapq
+        if heapq is None:
+            import heapq
+
+        return heapq.nlargest(n, self.items(), key=_itemgetter(1))
+
+    def elements(self):
+        '''Iterator over elements repeating each as many times as its count.
+
+        >>> c = Counter('ABCABC')
+        >>> sorted(c.elements())
+        ['A', 'A', 'B', 'B', 'C', 'C']
+
+        Knuth's example for prime factors of 1836:  2**2 * 3**3 * 17**1
+
+        >>> import math
+        >>> prime_factors = Counter({2: 2, 3: 3, 17: 1})
+        >>> math.prod(prime_factors.elements())
+        1836
+
+        Note, if an element's count has been set to zero or is a negative
+        number, elements() will ignore it.
+
+        '''
+        # Emulate Bag.do from Smalltalk and Multiset.begin from C++.
+        # GRAIL: a generator, not chain.from_iterable(starmap(repeat, ...)),
+        # where every element would end its own repeat() with a StopIteration.
+        for elem, count in self.items():
+            for _ in range(count):
+                yield elem
+
+    # Override dict methods where necessary
 
     @classmethod
     def fromkeys(cls, iterable, v=None):
-        # No equivalent method for counters -- semantics would be ambiguous
-        # (Counter.fromkeys('aaabbc', v=2)?).  Zero is already the default
-        # lookup value; use Counter(set(iterable)) for all-ones.
+        # There is no equivalent method for counters because the semantics
+        # would be ambiguous in cases such as Counter.fromkeys('aaabbc', v=2).
+        # Initializing counters to zero values isn't necessary because zero
+        # is already the default value for counter lookups.  Initializing
+        # to one is easily accomplished with Counter(set(iterable)).  For
+        # more exotic cases, create a dictionary first using a dictionary
+        # comprehension or dict.fromkeys().
         raise NotImplementedError(
             'Counter.fromkeys() is undefined.  Use Counter(iterable) instead.')
 
-    def most_common(self, n=None):
-        # list.sort(key=...) varargs is missing in Grail; do a simple
-        # selection-sort on count descending (fine for the small Counter
-        # sizes Werkzeug / itsdangerous see).  Tuple-swap with subscript
-        # targets isn't supported in codegen either, so swap via a temp.
-        pairs = list(self.items())
-        size = len(pairs)
-        for i in range(size):
-            best = i
-            for j in range(i + 1, size):
-                if pairs[j][1] > pairs[best][1]:
-                    best = j
-            if best != i:
-                tmp = pairs[i]
-                pairs[i] = pairs[best]
-                pairs[best] = tmp
-        if n is None:
-            return pairs
-        return pairs[:n]
+    def update(self, iterable=None, /, **kwds):
+        '''Like dict.update() but add counts instead of replacing them.
 
-    def total(self):
-        result = 0
-        for v in self.values():
-            result = result + v
-        return result
+        Source can be an iterable, a dictionary, or another Counter instance.
 
-    def elements(self):
-        result = []
-        for k in self:
-            for _ in range(self[k]):
-                result.append(k)
-        return result
+        >>> c = Counter('which')
+        >>> c.update('witch')           # add elements from another iterable
+        >>> d = Counter('watch')
+        >>> c.update(d)                 # add elements from another counter
+        >>> c['h']                      # four 'h' in which, witch, and watch
+        4
 
-    # Arithmetic operators — Counter algebra per CPython.  ``+'' / ``-''
-    # drop zero and negative counts from the result; ``&'' / ``|'' do
-    # not (they produce element-wise min / max regardless of sign).
+        '''
+        # The regular dict.update() operation makes no sense here because the
+        # replace behavior results in some of the original untouched counts
+        # being mixed-in with all of the other counts for a mismash that
+        # doesn't have a straight-forward interpretation in most counting
+        # contexts.  Instead, we implement straight-addition.  Both the inputs
+        # and outputs are allowed to contain zero and negative counts.
 
-    def __add__(self, other):
-        result = Counter()
-        for k in self:
-            v = self[k] + other[k]
-            if v > 0:
-                result[k] = v
-        for k in other:
-            if k not in self:
-                v = other[k]
-                if v > 0:
-                    result[k] = v
-        return result
+        if iterable is not None:
+            if isinstance(iterable, Mapping):
+                if self:
+                    for elem, count in iterable.items():
+                        self[elem] = count + self.get(elem, 0)  # GRAIL
+                else:
+                    # fast path when counter is empty
+                    super().update(iterable)
+            else:
+                _count_elements(self, iterable)
+        if kwds:
+            self.update(kwds)
 
-    def __sub__(self, other):
-        result = Counter()
-        for k in self:
-            v = self[k] - other[k]
-            if v > 0:
-                result[k] = v
-        for k in other:
-            if k not in self:
-                v = other[k]
-                if v < 0:
-                    result[k] = 0 - v
-        return result
+    def subtract(self, iterable=None, /, **kwds):
+        '''Like dict.update() but subtracts counts instead of replacing them.
+        Counts can be reduced below zero.  Both the inputs and outputs are
+        allowed to contain zero and negative counts.
 
-    def __and__(self, other):
-        # element-wise min, drop zero/negative
-        result = Counter()
-        for k in self:
-            if k in other:
-                a = self[k]
-                b = other[k]
-                v = a if a < b else b
-                if v > 0:
-                    result[k] = v
-        return result
+        Source can be an iterable, a dictionary, or another Counter instance.
 
-    def __or__(self, other):
-        # element-wise max, drop zero/negative
-        result = Counter()
-        for k in self:
-            a = self[k]
-            b = other[k]
-            v = a if a > b else b
-            if v > 0:
-                result[k] = v
-        for k in other:
-            if k not in self:
-                v = other[k]
-                if v > 0:
-                    result[k] = v
-        return result
+        >>> c = Counter('which')
+        >>> c.subtract('witch')             # subtract elements from another iterable
+        >>> c.subtract(Counter('watch'))    # subtract elements from another counter
+        >>> c['h']                          # 2 in which, minus 1 in witch, minus 1 in watch
+        0
+        >>> c['w']                          # 1 in which, minus 1 in witch, minus 1 in watch
+        -1
 
-    def __pos__(self):
-        """Adds an empty counter, stripping negative and zero counts."""
-        return self + Counter()
+        '''
+        if iterable is not None:
+            if isinstance(iterable, Mapping):
+                for elem, count in iterable.items():
+                    self[elem] = self.get(elem, 0) - count  # GRAIL
+            else:
+                for elem in iterable:
+                    self[elem] = self.get(elem, 0) - 1  # GRAIL
+        if kwds:
+            self.subtract(kwds)
 
-    def __neg__(self):
-        """Subtracts from an empty counter, stripping positive and zero
-        counts and flipping the sign on negative counts."""
-        return Counter() - self
+    def copy(self):
+        'Return a shallow copy.'
+        return self.__class__(self)
 
-    def _keep_positive(self):
-        nonpositive = [k for k in self if not self[k] > 0]
-        for k in nonpositive:
-            del self[k]
-        return self
+    def __reduce__(self):
+        return self.__class__, (dict(self),)
 
-    def __iadd__(self, other):
-        for k in other:
-            self[k] = self[k] + other[k]
-        return self._keep_positive()
-
-    def __isub__(self, other):
-        for k in other:
-            self[k] = self[k] - other[k]
-        return self._keep_positive()
-
-    def __ior__(self, other):
-        for k in other:
-            other_count = other[k]
-            if other_count > self[k]:
-                self[k] = other_count
-        return self._keep_positive()
-
-    def __iand__(self, other):
-        for k in list(self):
-            other_count = other[k]
-            if other_count < self[k]:
-                self[k] = other_count
-        return self._keep_positive()
-
-    # Multiset comparisons — every element's count in ``self`` compares to
-    # its count in ``other`` (missing keys read as 0 via __getitem__), per
-    # CPython's Counter.  NOT the same as dict equality: zero/absent counts
-    # compare equal, so Counter(a=1, b=0) == Counter(a=1).
-    def __eq__(self, other):
-        if not isinstance(other, Counter):
-            return NotImplemented
-        for k in self:
-            if self[k] != other[k]:
-                return False
-        for k in other:
-            if self[k] != other[k]:
-                return False
-        return True
-
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        if result is NotImplemented:
-            return result
-        return not result
-
-    def __le__(self, other):
-        if not isinstance(other, Counter):
-            return NotImplemented
-        for k in self:
-            if self[k] > other[k]:
-                return False
-        for k in other:
-            if self[k] > other[k]:
-                return False
-        return True
-
-    def __lt__(self, other):
-        if not isinstance(other, Counter):
-            return NotImplemented
-        return self.__le__(other) and self != other
-
-    def __ge__(self, other):
-        if not isinstance(other, Counter):
-            return NotImplemented
-        for k in self:
-            if self[k] < other[k]:
-                return False
-        for k in other:
-            if self[k] < other[k]:
-                return False
-        return True
-
-    def __gt__(self, other):
-        if not isinstance(other, Counter):
-            return NotImplemented
-        return self.__ge__(other) and self != other
+    def __delitem__(self, elem):
+        'Like dict.__delitem__() but does not raise KeyError for missing values.'
+        if elem in self:
+            super().__delitem__(elem)
 
     def __repr__(self):
         if not self:
-            return self.__class__.__name__ + '()'
+            return f'{self.__class__.__name__}()'
         try:
-            items = self.most_common()
+            # dict() preserves the ordering returned by most_common()
+            d = dict(self.most_common())
         except TypeError:
-            items = list(self.items())
-        return self.__class__.__name__ + '(' + repr(dict(items)) + ')'
+            # handle case where values are not orderable
+            d = dict(self)
+        return f'{self.__class__.__name__}({d!r})'
+
+    # Multiset-style mathematical operations discussed in:
+    #       Knuth TAOCP Volume II section 4.6.3 exercise 19
+    #       and at http://en.wikipedia.org/wiki/Multiset
+    #
+    # Outputs guaranteed to only include positive counts.
+    #
+    # To strip negative and zero counts, add-in an empty counter:
+    #       c += Counter()
+    #
+    # Results are ordered according to when an element is first
+    # encountered in the left operand and then by the order
+    # encountered in the right operand.
+    #
+    # When the multiplicities are all zero or one, multiset operations
+    # are guaranteed to be equivalent to the corresponding operations
+    # for regular sets.
+    #     Given counter multisets such as:
+    #         cp = Counter(a=1, b=0, c=1)
+    #         cq = Counter(c=1, d=0, e=1)
+    #     The corresponding regular sets would be:
+    #         sp = {'a', 'c'}
+    #         sq = {'c', 'e'}
+    #     All of the following relations would hold:
+    #         set(cp + cq) == sp | sq
+    #         set(cp - cq) == sp - sq
+    #         set(cp | cq) == sp | sq
+    #         set(cp & cq) == sp & sq
+    #         (cp == cq) == (sp == sq)
+    #         (cp != cq) == (sp != sq)
+    #         (cp <= cq) == (sp <= sq)
+    #         (cp < cq) == (sp < sq)
+    #         (cp >= cq) == (sp >= sq)
+    #         (cp > cq) == (sp > sq)
+
+    def __eq__(self, other):
+        'True if all counts agree. Missing counts are treated as zero.'
+        if not isinstance(other, Counter):
+            return NotImplemented
+        return all(self[e] == other[e] for c in (self, other) for e in c)
+
+    def __ne__(self, other):
+        'True if any counts disagree. Missing counts are treated as zero.'
+        if not isinstance(other, Counter):
+            return NotImplemented
+        return not self == other
+
+    def __le__(self, other):
+        'True if all counts in self are a subset of those in other.'
+        if not isinstance(other, Counter):
+            return NotImplemented
+        return all(self[e] <= other[e] for c in (self, other) for e in c)
+
+    def __lt__(self, other):
+        'True if all counts in self are a proper subset of those in other.'
+        if not isinstance(other, Counter):
+            return NotImplemented
+        return self <= other and self != other
+
+    def __ge__(self, other):
+        'True if all counts in self are a superset of those in other.'
+        if not isinstance(other, Counter):
+            return NotImplemented
+        return all(self[e] >= other[e] for c in (self, other) for e in c)
+
+    def __gt__(self, other):
+        'True if all counts in self are a proper superset of those in other.'
+        if not isinstance(other, Counter):
+            return NotImplemented
+        return self >= other and self != other
+
+    def __add__(self, other):
+        '''Add counts from two counters.
+
+        >>> Counter('abbb') + Counter('bcc')
+        Counter({'b': 4, 'c': 2, 'a': 1})
+
+        '''
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            newcount = count + other[elem]
+            if newcount > 0:
+                result[elem] = newcount
+        for elem, count in other.items():
+            if elem not in self and count > 0:
+                result[elem] = count
+        return result
+
+    def __sub__(self, other):
+        ''' Subtract count, but keep only results with positive counts.
+
+        >>> Counter('abbbc') - Counter('bccd')
+        Counter({'b': 2, 'a': 1})
+
+        '''
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            newcount = count - other[elem]
+            if newcount > 0:
+                result[elem] = newcount
+        for elem, count in other.items():
+            if elem not in self and count < 0:
+                result[elem] = 0 - count
+        return result
+
+    def __or__(self, other):
+        '''Union is the maximum of value in either of the input counters.
+
+        >>> Counter('abbb') | Counter('bcc')
+        Counter({'b': 3, 'c': 2, 'a': 1})
+
+        '''
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            other_count = other[elem]
+            newcount = other_count if count < other_count else count
+            if newcount > 0:
+                result[elem] = newcount
+        for elem, count in other.items():
+            if elem not in self and count > 0:
+                result[elem] = count
+        return result
+
+    def __and__(self, other):
+        ''' Intersection is the minimum of corresponding counts.
+
+        >>> Counter('abbb') & Counter('bcc')
+        Counter({'b': 1})
+
+        '''
+        if not isinstance(other, Counter):
+            return NotImplemented
+        result = Counter()
+        for elem, count in self.items():
+            other_count = other[elem]
+            newcount = count if count < other_count else other_count
+            if newcount > 0:
+                result[elem] = newcount
+        return result
+
+    def __pos__(self):
+        'Adds an empty counter, effectively stripping negative and zero counts'
+        result = Counter()
+        for elem, count in self.items():
+            if count > 0:
+                result[elem] = count
+        return result
+
+    def __neg__(self):
+        '''Subtracts from an empty counter.  Strips positive and zero counts,
+        and flips the sign on negative counts.
+
+        '''
+        result = Counter()
+        for elem, count in self.items():
+            if count < 0:
+                result[elem] = 0 - count
+        return result
+
+    def _keep_positive(self):
+        '''Internal method to strip elements with a negative or zero count'''
+        nonpositive = [elem for elem, count in self.items() if not count > 0]
+        for elem in nonpositive:
+            del self[elem]
+        return self
+
+    def __iadd__(self, other):
+        '''Inplace add from another counter, keeping only positive counts.
+
+        >>> c = Counter('abbb')
+        >>> c += Counter('bcc')
+        >>> c
+        Counter({'b': 4, 'c': 2, 'a': 1})
+
+        '''
+        for elem, count in other.items():
+            self[elem] += count
+        return self._keep_positive()
+
+    def __isub__(self, other):
+        '''Inplace subtract counter, but keep only results with positive counts.
+
+        >>> c = Counter('abbbc')
+        >>> c -= Counter('bccd')
+        >>> c
+        Counter({'b': 2, 'a': 1})
+
+        '''
+        for elem, count in other.items():
+            self[elem] -= count
+        return self._keep_positive()
+
+    def __ior__(self, other):
+        '''Inplace union is the maximum of value from either counter.
+
+        >>> c = Counter('abbb')
+        >>> c |= Counter('bcc')
+        >>> c
+        Counter({'b': 3, 'c': 2, 'a': 1})
+
+        '''
+        for elem, other_count in other.items():
+            count = self[elem]
+            if other_count > count:
+                self[elem] = other_count
+        return self._keep_positive()
+
+    def __iand__(self, other):
+        '''Inplace intersection is the minimum of corresponding counts.
+
+        >>> c = Counter('abbb')
+        >>> c &= Counter('bcc')
+        >>> c
+        Counter({'b': 1})
+
+        '''
+        for elem, count in self.items():
+            other_count = other[elem]
+            if other_count < count:
+                self[elem] = other_count
+        return self._keep_positive()
+
+
+_marker = object()                      # GRAIL: see ChainMap.__getitem__
 
 
 class ChainMap(MutableMapping):
-    """View over a sequence of mappings; reads consult them in order,
-    writes target the first mapping."""
+    ''' A ChainMap groups multiple dicts (or other mappings) together
+    to create a single, updateable view.
+
+    The underlying mappings are stored in a list.  That list is public and can
+    be accessed or updated using the *maps* attribute.  There is no other
+    state.
+
+    Lookups search the underlying mappings successively until a key is found.
+    In contrast, writes, updates, and deletions only operate on the first
+    mapping.
+
+    '''
 
     def __init__(self, *maps):
-        if not maps:
-            self.maps = [{}]
-        else:
-            self.maps = list(maps)
+        '''Initialize a ChainMap by setting *maps* to the given mappings.
+        If no mappings are provided, a single empty dictionary is used.
 
-    def __getitem__(self, key):
-        for m in self.maps:
-            if key in m:
-                return m[key]
-        return self.__missing__(key)
+        '''
+        self.maps = list(maps) or [{}]          # always at least one map
 
     def __missing__(self, key):
         raise KeyError(key)
 
+    def __getitem__(self, key):
+        for mapping in self.maps:
+            # GRAIL: a plain dict, which has no __missing__ to consult, answers
+            # for itself whether it has the key; a KeyError costs far more.
+            if type(mapping) is dict:
+                value = mapping.get(key, _marker)
+                if value is not _marker:
+                    return value
+                continue
+            try:
+                return mapping[key]             # can't use 'key in mapping' with defaultdict
+            except KeyError:
+                pass
+        return self.__missing__(key)            # support subclasses that define __missing__
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default    # needs to make use of __contains__
+
+    def __len__(self):
+        return len(set().union(*self.maps))     # reuses stored hash values if possible
+
+    def __iter__(self):
+        d = {}
+        for mapping in map(dict.fromkeys, reversed(self.maps)):
+            d |= mapping                        # reuses stored hash values if possible
+        return iter(d)
+
+    def __contains__(self, key):
+        for mapping in self.maps:
+            if key in mapping:
+                return True
+        return False
+
+    def __bool__(self):
+        return any(self.maps)
+
+    @_recursive_repr()
     def __repr__(self):
-        return (self.__class__.__name__ + '('
-                + ', '.join([repr(m) for m in self.maps]) + ')')
+        return f'{self.__class__.__name__}({", ".join(map(repr, self.maps))})'
+
+    @classmethod
+    def fromkeys(cls, iterable, value=None, /):
+        'Create a new ChainMap with keys from iterable and values set to value.'
+        return cls(dict.fromkeys(iterable, value))
+
+    def copy(self):
+        'New ChainMap or subclass with a new copy of maps[0] and refs to maps[1:]'
+        return self.__class__(self.maps[0].copy(), *self.maps[1:])
+
+    __copy__ = copy
+
+    def new_child(self, m=None, **kwargs):      # like Django's Context.push()
+        '''New ChainMap with a new map followed by all previous maps.
+        If no map is provided, an empty dict is used.
+        Keyword arguments update the map or new empty dict.
+        '''
+        if m is None:
+            m = kwargs
+        elif kwargs:
+            m.update(kwargs)
+        return self.__class__(m, *self.maps)
+
+    @property
+    def parents(self):                          # like Django's Context.pop()
+        'New ChainMap from maps[1:].'
+        return self.__class__(*self.maps[1:])
 
     def __setitem__(self, key, value):
         self.maps[0][key] = value
 
     def __delitem__(self, key):
-        if key not in self.maps[0]:
-            raise KeyError(key)
-        del self.maps[0][key]
+        try:
+            del self.maps[0][key]
+        except KeyError:
+            raise KeyError(f'Key not found in the first mapping: {key!r}')
 
-    def __contains__(self, key):
-        for m in self.maps:
-            if key in m:
-                return True
-        return False
+    def popitem(self):
+        'Remove and return an item pair from maps[0]. Raise KeyError is maps[0] is empty.'
+        try:
+            return self.maps[0].popitem()
+        except KeyError:
+            raise KeyError('No keys found in the first mapping.')
 
-    def __len__(self):
-        keys = set()
-        for m in self.maps:
-            for k in m:
-                keys.add(k)
-        return len(keys)
+    def pop(self, key, *args):
+        'Remove *key* from maps[0] and return its value. Raise KeyError if *key* not in maps[0].'
+        try:
+            return self.maps[0].pop(key, *args)
+        except KeyError:
+            raise KeyError(f'Key not found in the first mapping: {key!r}')
 
-    def __iter__(self):
-        # Combined order matches a series of dict updates from LAST map to
-        # FIRST (not first-map-first) -- build a plain dict by updating
-        # with each map in reverse, so an earlier map's keys/positions win
-        # (dict.update reordering rules), matching CPython's actual
-        # ChainMap.__iter__ (test_collections.TestChainMap.test_ordering /
-        # test_order_preservation).
-        d = {}
-        for m in reversed(self.maps):
-            d.update(dict.fromkeys(m))
-        return iter(d)
+    def clear(self):
+        'Clear maps[0], leaving maps[1:] intact.'
+        self.maps[0].clear()
 
-    def get(self, key, default=None):
-        for m in self.maps:
-            if key in m:
-                return m[key]
-        return default
-
-    def keys(self):
-        return list(iter(self))
-
-    def values(self):
-        return [self[k] for k in self]
-
-    def items(self):
-        return [(k, self[k]) for k in self]
-
-    def new_child(self, m=None, **kwargs):
-        if m is None:
-            m = kwargs
-        elif kwargs:
-            m.update(kwargs)
-        child = self.__class__()
-        # Replace the auto-created empty dict with our prepended view.
-        child.maps = [m]
-        for old in self.maps:
-            child.maps.append(old)
-        return child
-
-    def copy(self):
-        """New ChainMap or subclass with a new copy of maps[0] and
-        refs to maps[1:]."""
-        return self.__class__(self.maps[0].copy(), *self.maps[1:])
-
-    __copy__ = copy
+    def __ior__(self, other):
+        self.maps[0].update(other)
+        return self
 
     def __or__(self, other):
         if not isinstance(other, Mapping):
@@ -1727,119 +1799,42 @@ class ChainMap(MutableMapping):
         if not isinstance(other, Mapping):
             return NotImplemented
         m = dict(other)
-        for mapping in reversed(self.maps):
-            m.update(mapping)
+        for child in reversed(self.maps):
+            m.update(child)
         return self.__class__(m)
 
-    def __ior__(self, other):
-        self.maps[0].update(other)
-        return self
 
-    # CPython exposes ``parents'' as a property; Grail's property
-    # codegen on a class-body method is incomplete, so expose it as a
-    # plain unary method.  Returns a fresh ChainMap over self.maps[1:]
-    # (drops the first / writable map).
-    def parents(self):
-        result = ChainMap()
-        result.maps = list(self.maps[1:])
-        if not result.maps:
-            result.maps = [{}]
-        return result
-
-    def pop(self, key, *args):
-        """Pop from the first map; KeyError if absent.  Optional default
-        suppresses the KeyError."""
-        if key in self.maps[0]:
-            v = self.maps[0][key]
-            del self.maps[0][key]
-            return v
-        if args:
-            return args[0]
-        raise KeyError(key)
-
-    def popitem(self):
-        """Pop an arbitrary (key, value) pair from the first map.
-        Raises KeyError if the first map is empty."""
-        if not self.maps[0]:
-            raise KeyError('No keys found in the first mapping.')
-        # dict.popitem returns the last-inserted pair (LIFO since 3.7);
-        # rely on the first map's own popitem.
-        return self.maps[0].popitem()
-
-    def clear(self):
-        """Clear only the first map — other maps in the chain are
-        untouched, mirroring CPython semantics."""
-        self.maps[0].clear()
-
-
-__all__ = [
-    'defaultdict', 'OrderedDict', 'deque', 'namedtuple',
-    'Counter', 'ChainMap',
-]
-
+# GRAIL: CPython's UserList, UserDict and UserString derive from the abstract
+# classes.  Here they are registered with them, below, and the few methods they
+# would inherit are written out at the end of each.  An earlier Grail's had no
+# base, and a class whose bases change is a new class: a database that holds an
+# instance would have to migrate it before it could load collections again.
 
 class UserList:
-    """List wrapper with .data — subclassed by django.utils.datastructures
-    and forms.utils.ErrorList."""
-    __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
+    """A more or less complete user-defined wrapper around list objects."""
 
     def __init__(self, initlist=None):
         self.data = []
         if initlist is not None:
-            if isinstance(initlist, UserList):
+            # XXX should this accept an arbitrary sequence?
+            if type(initlist) == type(self.data):
+                self.data[:] = initlist
+            elif isinstance(initlist, UserList):
                 self.data[:] = initlist.data[:]
             else:
-                self.data[:] = list(initlist)
+                self.data = list(initlist)
 
     def __repr__(self):
         return repr(self.data)
-
-    def __contains__(self, item):
-        return item in self.data
-
-    def __len__(self):
-        return len(self.data)
-
-    def __getitem__(self, i):
-        if isinstance(i, slice):
-            result = self.__class__()
-            result.data = self.data[i]
-            return result
-        return self.data[i]
-
-    def __setitem__(self, i, item):
-        self.data[i] = item
-
-    def __delitem__(self, i):
-        del self.data[i]
-
-    def __iter__(self):
-        # Iterate THROUGH __getitem__ (like CPython's Sequence mixin, which
-        # UserList inherits) rather than over self.data directly, so a
-        # subclass overriding __getitem__ is honoured by iteration
-        # (test_userlist test_getitemoverwriteiter).
-        i = 0
-        try:
-            while True:
-                v = self[i]
-                yield v
-                i += 1
-        except IndexError:
-            return
-
-    def __reversed__(self):
-        # Grail's reversed() builtin prefers __reversed__ and otherwise falls
-        # back to the env-0 #reverseDo:, which a UserList does not understand.
-        return reversed(self.data)
-
-    def __eq__(self, other):
-        return self.data == self.__cast(other)
 
     def __lt__(self, other):
         return self.data < self.__cast(other)
 
     def __le__(self, other):
         return self.data <= self.__cast(other)
+
+    def __eq__(self, other):
+        return self.data == self.__cast(other)
 
     def __gt__(self, other):
         return self.data > self.__cast(other)
@@ -1850,50 +1845,62 @@ class UserList:
     def __cast(self, other):
         return other.data if isinstance(other, UserList) else other
 
-    def __add__(self, other):
-        result = self.__class__()
-        if isinstance(other, UserList):
-            result.data = self.data + other.data
+    def __contains__(self, item):
+        return item in self.data
+
+    def __len__(self):
+        return len(self.data)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return self.__class__(self.data[i])
         else:
-            result.data = self.data + list(other)
-        return result
+            return self.data[i]
+
+    def __setitem__(self, i, item):
+        self.data[i] = item
+
+    def __delitem__(self, i):
+        del self.data[i]
+
+    def __add__(self, other):
+        if isinstance(other, UserList):
+            return self.__class__(self.data + other.data)
+        elif isinstance(other, type(self.data)):
+            return self.__class__(self.data + other)
+        return self.__class__(self.data + list(other))
 
     def __radd__(self, other):
-        # Reached when ``other + self`` and other (list/str/tuple/an iterator)
-        # does not know how to add a UserList, so Python tries the reflected
-        # form here (test_userlist test_mixed_add).
-        result = self.__class__()
         if isinstance(other, UserList):
-            result.data = other.data + self.data
-        else:
-            result.data = list(other) + self.data
-        return result
+            return self.__class__(other.data + self.data)
+        elif isinstance(other, type(self.data)):
+            return self.__class__(other + self.data)
+        return self.__class__(list(other) + self.data)
 
     def __iadd__(self, other):
-        # In place: keep object identity (``u += x; u is u2``) — test_iadd /
-        # test_mixed_iadd assert the augmented target is the same object.
         if isinstance(other, UserList):
             self.data += other.data
+        elif isinstance(other, type(self.data)):
+            self.data += other
         else:
             self.data += list(other)
         return self
 
     def __mul__(self, n):
-        result = self.__class__()
-        result.data = self.data * n
-        return result
+        return self.__class__(self.data * n)
 
-    def __rmul__(self, n):
-        return self.__mul__(n)
+    __rmul__ = __mul__
 
     def __imul__(self, n):
-        """``ul *= n`` mutates IN PLACE and answers self, as CPython's UserList
-        does.  Without it, ``*=`` fell back to __mul__ and rebound the name to a
-        new object, so ``id(ul)`` changed -- which list_tests' test_imul asserts
-        it must not.  That test passed only by luck, when the discarded object's
-        recycled identityHash happened to match the new one."""
         self.data *= n
         return self
+
+    def __copy__(self):
+        inst = self.__class__.__new__(self.__class__)
+        inst.__dict__.update(self.__dict__)
+        # Create a copy and avoid triggering descriptors
+        inst.__dict__["data"] = self.__dict__["data"][:]
+        return inst
 
     def append(self, item):
         self.data.append(item)
@@ -1911,19 +1918,7 @@ class UserList:
         self.data.clear()
 
     def copy(self):
-        result = self.__class__()
-        result.data = list(self.data)
-        return result
-
-    def __copy__(self):
-        # Unlike ``.copy()'' above, ``copy.copy()'' must carry over ANY
-        # instance attribute the caller added (test_collections'
-        # TestUserObjects._copy_test sets ``obj.test`` and expects the
-        # copy to keep it), not just ``.data''.
-        inst = self.__class__()
-        inst.__dict__.update(self.__dict__)
-        inst.data = list(self.data)
-        return inst
+        return self.__class__(self)
 
     def count(self, item):
         return self.data.count(item)
@@ -1934,7 +1929,7 @@ class UserList:
     def reverse(self):
         self.data.reverse()
 
-    def sort(self, *args, **kwds):
+    def sort(self, /, *args, **kwds):
         self.data.sort(*args, **kwds)
 
     def extend(self, other):
@@ -1943,27 +1938,29 @@ class UserList:
         else:
             self.data.extend(other)
 
+    # GRAIL: from Sequence and MutableSequence.
 
-class UserDict:
-    """Dict wrapper with .data."""
+    def __iter__(self):
+        i = 0
+        try:
+            while True:
+                v = self[i]
+                yield v
+                i += 1
+        except IndexError:
+            return
+
+    def __reversed__(self):
+        for i in reversed(range(len(self))):
+            yield self[i]
+
     __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
 
-    # Upstream's UserDict subclasses MutableMapping and inherits this marker
-    # from Mapping; Grail's is standalone, so it has to say so itself.  ``None''
-    # means "not reversible" -- without it reversed(UserDict(...)) fell through
-    # to the SEQUENCE protocol, which __len__ and __getitem__ make it look like,
-    # and asked for key 1: ``KeyError: 1'' where CPython raises ``TypeError:
-    # 'UserDict' object is not reversible''.
-    __reversed__ = None
 
+class UserDict:
+
+    # Start by filling-out the abstract methods
     def __init__(self, dict=None, /, **kwargs):
-        # ``/`` makes self and dict POSITIONAL-ONLY, as upstream.  Without it,
-        # UserDict(dict=42) and UserDict(self=42) bound the parameters instead
-        # of becoming data keys -- so ``UserDict(dict=[('one', 1)])`` built
-        # {'one': 1} rather than {'dict': [('one', 1)]}, and UserDict(self=42)
-        # silently produced an empty mapping (test_userdict test_init /
-        # test_update / test_all).  Any name is a legal dict key, which is
-        # exactly why upstream fences the parameters off.
         self.data = {}
         if dict is not None:
             self.update(dict)
@@ -1989,70 +1986,21 @@ class UserDict:
     def __iter__(self):
         return iter(self.data)
 
+    # Modify __contains__ and get() to work like dict
+    # does when __missing__ is present.
     def __contains__(self, key):
         return key in self.data
 
+    def get(self, key, default=None):
+        if key in self:
+            return self[key]
+        return default
+
+
+    # Now, add the methods in dicts but not in MutableMapping
     def __repr__(self):
         return repr(self.data)
 
-    def __eq__(self, other):
-        # CPython's UserDict inherits Mapping.__eq__
-        # (``isinstance(other, Mapping) and dict(self) == dict(other)``); this
-        # simplified stand-in has no ABC base, so compare .data directly.  A
-        # UserDict compares equal to a plain dict with the same items
-        # (test_dict test_fromkeys: mydict.__new__ returns a UserDict).
-        if isinstance(other, UserDict):
-            return self.data == other.data
-        return self.data == other
-
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        if result is NotImplemented:
-            return result
-        return not result
-
-    __hash__ = None  # mappings are unhashable, as in CPython
-
-    def get(self, key, default=None):
-        if key in self.data:
-            return self.data[key]
-        return default
-
-    def keys(self):
-        return self.data.keys()
-
-    def values(self):
-        return self.data.values()
-
-    def items(self):
-        return self.data.items()
-
-    def update(self, other=None, /, **kwargs):
-        # ``/`` for the same reason as __init__: upstream's MutableMapping.update
-        # is ``update(self, other=(), /, **kwds)'', so d.update(self=42) and
-        # d.update(other=42) set DATA keys (test_userdict test_update).
-        if other is not None:
-            if hasattr(other, "keys"):
-                for k in other.keys():
-                    self.data[k] = other[k]
-            else:
-                for k, v in other:
-                    self.data[k] = v
-        for k, v in kwargs.items():
-            self.data[k] = v
-
-    def setdefault(self, key, default=None):
-        if key in self.data:
-            return self.data[key]
-        self.data[key] = default
-        return default
-
-    # PEP 584 dict union.  ``|`` builds a NEW mapping of the LEFT operand's
-    # class (so UserDict | UserDictSubclass is a UserDict), while ``|=`` updates
-    # in place and returns self.  NotImplemented for anything that is neither a
-    # UserDict nor a dict, which is what lets the reflected __ror__ run and keeps
-    # ``dict | UserDict`` answering a UserDict (test_userdict test_mixed_or /
-    # test_mixed_ior).
     def __or__(self, other):
         if isinstance(other, UserDict):
             return self.__class__(self.data | other.data)
@@ -2074,26 +2022,25 @@ class UserDict:
             self.data |= other
         return self
 
-    def pop(self, key, *args):
-        return self.data.pop(key, *args)
-
-    def popitem(self):
-        return self.data.popitem()
-
-    def clear(self):
-        self.data.clear()
+    def __copy__(self):
+        inst = self.__class__.__new__(self.__class__)
+        inst.__dict__.update(self.__dict__)
+        # Create a copy and avoid triggering descriptors
+        inst.__dict__["data"] = self.__dict__["data"].copy()
+        return inst
 
     def copy(self):
-        result = self.__class__()
-        result.data = dict(self.data)
-        return result
-
-    def __copy__(self):
-        # See UserList.__copy__: must carry over ad-hoc instance attrs too.
-        inst = self.__class__()
-        inst.__dict__.update(self.__dict__)
-        inst.data = dict(self.data)
-        return inst
+        if self.__class__ is UserDict:
+            return UserDict(self.data.copy())
+        import copy
+        data = self.data
+        try:
+            self.data = {}
+            c = copy.copy(self)
+        finally:
+            self.data = data
+        c.update(self)
+        return c
 
     @classmethod
     def fromkeys(cls, iterable, value=None):
@@ -2102,14 +2049,93 @@ class UserDict:
             d[key] = value
         return d
 
+    # GRAIL: from Mapping and MutableMapping.
+
+    def keys(self):
+        "D.keys() -> a set-like object providing a view on D's keys"
+        return _KeysView(self)
+
+    def items(self):
+        "D.items() -> a set-like object providing a view on D's items"
+        return _ItemsView(self)
+
+    def values(self):
+        "D.values() -> an object providing a view on D's values"
+        return _ValuesView(self)
+
+    def __eq__(self, other):
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return dict(self.items()) == dict(other.items())
+
+    __reversed__ = None
+
+    __marker = object()
+
+    def pop(self, key, default=__marker):
+        '''D.pop(k[,d]) -> v, remove specified key and return the corresponding value.
+          If key is not found, d is returned if given, otherwise KeyError is raised.
+        '''
+        try:
+            value = self[key]
+        except KeyError:
+            if default is self.__marker:
+                raise
+            return default
+        else:
+            del self[key]
+            return value
+
+    def popitem(self):
+        '''D.popitem() -> (k, v), remove and return some (key, value) pair
+           as a 2-tuple; but raise KeyError if D is empty.
+        '''
+        try:
+            key = next(iter(self))
+        except StopIteration:
+            raise KeyError from None
+        value = self[key]
+        del self[key]
+        return key, value
+
+    def clear(self):
+        'D.clear() -> None.  Remove all items from D.'
+        try:
+            while True:
+                self.popitem()
+        except KeyError:
+            pass
+
+    def update(self, other=(), /, **kwds):
+        ''' D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F.
+            If E present and has a .keys() method, does:     for k in E.keys(): D[k] = E[k]
+            If E present and lacks .keys() method, does:     for (k, v) in E: D[k] = v
+            In either case, this is followed by: for k, v in F.items(): D[k] = v
+        '''
+        if isinstance(other, Mapping):
+            for key in other:
+                self[key] = other[key]
+        elif hasattr(other, "keys"):
+            for key in other.keys():
+                self[key] = other[key]
+        else:
+            for key, value in other:
+                self[key] = value
+        for key, value in kwds.items():
+            self[key] = value
+
+    def setdefault(self, key, default=None):
+        'D.setdefault(k[,d]) -> D.get(k,d), also set D[k]=d if k not in D'
+        try:
+            return self[key]
+        except KeyError:
+            self[key] = default
+        return default
+
+    __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
+
 
 class UserString:
-    """String wrapper with .data -- CPython's full UserString.
-
-    A plain class registered as a Sequence (below) rather than a Sequence
-    subclass, like UserList and UserDict here; every method the Sequence
-    mixin would add (index, count, __iter__ via __getitem__, reversed)
-    is either defined below or reached through the sequence protocol."""
 
     def __init__(self, seq):
         if isinstance(seq, str):
@@ -2360,18 +2386,28 @@ class UserString:
     def zfill(self, width):
         return self.__class__(self.data.zfill(width))
 
+    # GRAIL: from Sequence.
 
-Sequence.register(UserString)
-# CPython registers deque with MutableSequence (Lib/collections/__init__.py:49)
-# and defines UserList and UserDict as MutableSequence and MutableMapping
-# subclasses.  Registering gives the same isinstance and issubclass answers --
-# which a sequence or mapping pattern asks -- without changing their MRO.
+    def __iter__(self):
+        i = 0
+        try:
+            while True:
+                v = self[i]
+                yield v
+                i += 1
+        except IndexError:
+            return
+
+    def __reversed__(self):
+        for i in reversed(range(len(self))):
+            yield self[i]
+
+    __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
+
+
+# CPython registers deque with MutableSequence (Lib/collections/__init__.py:49).
 MutableSequence.register(deque)
+# GRAIL: CPython's derive from these; see UserList.
 MutableSequence.register(UserList)
 MutableMapping.register(UserDict)
-
-
-def _count_elements(mapping, iterable):
-    # CPython's C-accelerated Counter helper; pure-Python equivalent.
-    for elem in iterable:
-        mapping[elem] = mapping.get(elem, 0) + 1
+Sequence.register(UserString)
