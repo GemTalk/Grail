@@ -4697,8 +4697,7 @@ PythonParser >> ___parseParenExpr___ [
 			from: startTok to: self lastToken ; yourself
 	].
 
-	(self atOp: '**') ifTrue: [
-		^ self ___syntaxError___: 'cannot use double starred expression here' at: self peek].
+	(self atOp: '**') ifTrue: [^ self ___refuseDoubleStarredGroup___].
 	"A YIELD EXPRESSION IS A WHOLE GROUP: CPython's group is ``'(' (yield_expr
 	| named_expression) ')''', one of the few places a yield may start -- see
 	___parseStarExpressionsOrYield___.  An f-string field arrives here too,
@@ -5925,6 +5924,33 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 		bad isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad]].
 	^ self ___invalidSyntaxAt___: (self ___tokenAfterDelTargetsFrom___: start)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___refuseDoubleStarredGroup___ [
+	"Refuse the ``**'' at the cursor, which opens a parenthesis.  CPython's
+	invalid_group is ``'(' a='**' expression ')''', and only that whole group
+	is ``cannot use double starred expression here''.  It parses the
+	expression with the error rules on, so an error in it is the one raised:
+	``(**b c)'' is the missing comma.  Anything else, ``(**b, c)'', is plain
+	invalid syntax at the ``**'' (#3514)."
+
+	| start named applies |
+	start := position.
+	(self ___errorRulesAreOff___ or: [openExpressions notEmpty
+		and: [self ___stringRuleHides___: openExpressions last]])
+			ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+	applies := self ___lookAheadAt___: start + 1 do: [
+		[self ___withWalrus___: #leave do: [self parseExpression].
+		self ___signalRuleErrorBefore___: self peek.
+		self atOp: ')'] on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+			ex return: false]].
+	named isNil ifFalse: [
+		^ self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)].
+	applies ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+	^ self ___syntaxError___: 'cannot use double starred expression here' at: self peek
 
 ]
 
