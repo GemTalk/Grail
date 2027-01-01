@@ -110,13 +110,6 @@ int PyType_Freeze(PyTypeObject *t) {
     return 0;
 }
 
-int PyObject_GenericSetDict(PyObject *obj, PyObject *value, void *context) {
-    (void)obj; (void)value; (void)context;
-    STUBLOG("PyObject_GenericSetDict");
-    PyErr_SetString(PyExc_TypeError, "__dict__ assignment is not supported by the Grail shim");
-    return -1;
-}
-
 /* ====================================================================
  * Calls
  * ==================================================================== */

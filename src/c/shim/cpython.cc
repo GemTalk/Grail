@@ -4346,19 +4346,112 @@ static PyObject *cache_type_descr(PyTypeObject *owner, const char *name,
    looped -- PyObject_GenericGetDict asked PyObject_GetAttrString, which found
    the type's __dict__ getset, which is PyObject_GenericGetDict -- until the
    C stack ran out.  A type object, a Grail wrapper and a type with no dict
-   have none (NULL). */
+   have none (NULL).
+
+   A type with Py_TPFLAGS_MANAGED_DICT leaves the dict's place to the
+   interpreter: CPython keeps the pointer in front of the object, and its
+   tp_dictoffset is -1.  Cython's function type is one, and abc.abstractmethod
+   stores __isabstractmethod__ on such a function while numpy.random is being
+   imported.  Here the pointer is in a table keyed by the object, filled on
+   the first store, and dropped by PyObject_ClearManagedDict or when the
+   object's block is freed. */
 extern "C" int PyObject_GenericSetAttr(PyObject *, PyObject *, PyObject *);
 extern "C" int PyDict_DelItemString(PyObject *, const char *);  /* shim_numpy.cc */
 
-static PyObject **foreign_dict_slot(PyObject *obj) {
-    if (!is_foreign(obj) || is_foreign_type(obj)) return NULL;
+typedef struct ManagedDict {
+    PyObject *obj, *dict;
+    struct ManagedDict *next;
+} ManagedDict;
+static ManagedDict **g_managed = NULL;
+static size_t g_managed_buckets = 0, g_managed_count = 0;   /* a power of 2 */
+
+static inline size_t managed_bucket(PyObject *obj, size_t buckets) {
+    return (((uintptr_t)obj >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (buckets - 1);
+}
+
+static void managed_grow(void) {
+    size_t n = g_managed_buckets ? g_managed_buckets * 2 : 64;
+    ManagedDict **to = (ManagedDict **)calloc(n, sizeof(*to));
+    if (to == NULL) return;             /* longer chains, still right */
+    for (size_t i = 0; i < g_managed_buckets; i++)
+        for (ManagedDict *e = g_managed[i], *next; e != NULL; e = next) {
+            next = e->next;
+            size_t b = managed_bucket(e->obj, n);
+            e->next = to[b];
+            to[b] = e;
+        }
+    free(g_managed);
+    g_managed = to;
+    g_managed_buckets = n;
+}
+
+/* The place of obj's managed dict, or NULL when it has none yet and create
+   is false (or there is no memory for one). */
+static PyObject **managed_dict_slot(PyObject *obj, int create) {
+    if (g_managed_count > 0)
+        for (ManagedDict *e = g_managed[managed_bucket(obj, g_managed_buckets)]; e != NULL; e = e->next)
+            if (e->obj == obj) return &e->dict;
+    if (!create) return NULL;
+    if (g_managed_count >= g_managed_buckets) managed_grow();
+    ManagedDict *e = g_managed != NULL ? (ManagedDict *)malloc(sizeof(*e)) : NULL;
+    if (e == NULL) { PyErr_NoMemory(); return NULL; }
+    size_t b = managed_bucket(obj, g_managed_buckets);
+    e->obj = obj;
+    e->dict = NULL;
+    e->next = g_managed[b];
+    g_managed[b] = e;
+    g_managed_count++;
+    return &e->dict;
+}
+
+/* obj's entry goes, and its dict with it.  The entry is unlinked first:
+   releasing the dict can run any code. */
+extern "C" void _grail_managed_dict_drop(void *obj) {
+    if (g_managed_count == 0) return;
+    for (ManagedDict **at = &g_managed[managed_bucket((PyObject *)obj, g_managed_buckets)];
+            *at != NULL; at = &(*at)->next)
+        if ((*at)->obj == obj) {
+            ManagedDict *e = *at;
+            PyObject *d = e->dict;
+            *at = e->next;
+            g_managed_count--;
+            free(e);
+            Py_XDECREF(d);
+            return;
+        }
+}
+
+extern "C" void PyObject_ClearManagedDict(PyObject *obj) { _grail_managed_dict_drop(obj); }
+
+extern "C" int PyObject_VisitManagedDict(PyObject *obj, visitproc visit, void *arg) {
+    PyObject **slot = managed_dict_slot(obj, 0);
+    return slot != NULL && *slot != NULL ? visit(*slot, arg) : 0;
+}
+
+/* Has obj a place for an instance dict, filled or not? */
+static int foreign_has_dict(PyObject *obj) {
+    if (!is_foreign(obj) || is_foreign_type(obj)) return 0;
     PyTypeObject *t = obj->ob_type;
-    if (t == NULL || t->tp_dictoffset <= 0) return NULL;
+    return t != NULL && (t->tp_dictoffset > 0 || (t->tp_flags & Py_TPFLAGS_MANAGED_DICT) != 0);
+}
+
+static PyObject **foreign_dict_slot(PyObject *obj, int create) {
+    if (!foreign_has_dict(obj)) return NULL;
+    PyTypeObject *t = obj->ob_type;
+    if (t->tp_flags & Py_TPFLAGS_MANAGED_DICT) return managed_dict_slot(obj, create);
     return (PyObject **)((char *)obj + t->tp_dictoffset);
 }
 
+/* A managed dict is inherited, and shows as a __dictoffset__ of -1: CPython's
+   type_ready_managed_dict. */
+static void ready_managed_dict(PyTypeObject *type) {
+    if (type->tp_base != NULL && type->tp_dictoffset <= 0)
+        type->tp_flags |= type->tp_base->tp_flags & Py_TPFLAGS_MANAGED_DICT;
+    if (type->tp_flags & Py_TPFLAGS_MANAGED_DICT) type->tp_dictoffset = -1;
+}
+
 static PyObject *foreign_instance_dict(PyObject *obj, int create) {
-    PyObject **slot = foreign_dict_slot(obj);
+    PyObject **slot = foreign_dict_slot(obj, create);
     if (slot == NULL) return NULL;
     if (*slot == NULL && create) *slot = PyDict_New();
     return *slot;
@@ -6953,7 +7046,10 @@ extern "C" PyVarObject *_PyObject_NewVar(PyTypeObject *type, Py_ssize_t nitems) 
 
 extern "C" void PyObject_GC_Track(void *op)   { (void)op; }
 extern "C" void PyObject_GC_UnTrack(void *op)  { (void)op; }
-extern "C" void PyObject_GC_Del(void *op)      { if (!_grail_dealloc_keeps(op)) free(op); }
+extern "C" void PyObject_GC_Del(void *op) {
+    _grail_managed_dict_drop(op);
+    if (!_grail_dealloc_keeps(op)) free(op);
+}
 
 /* ====================================================================
  * CPython API — Integer (additional)
@@ -8954,6 +9050,7 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
 #undef INHERIT_SLOT
         clear_text_slots(type);
     }
+    ready_managed_dict(type);
     /* object's default allocator — every type needs a working tp_alloc. */
     if (type->tp_alloc == NULL)
         type->tp_alloc = PyType_GenericAlloc;
@@ -9261,6 +9358,7 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
             type->tp_as_buffer = type->tp_base->tp_as_buffer;
     }
 
+    ready_managed_dict(type);
     note_own_slots(type);
     /* The allocator, as type_ready inherits it: a spec with no Py_tp_alloc
        slot gets its base's, and object's is PyType_GenericAlloc.  It was
@@ -9912,7 +10010,7 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
         Py_XDECREF(old);
         return OOP_TRUE;
     }
-    if (is_foreign(obj) && !is_foreign_type(obj) && foreign_dict_slot(obj) == NULL
+    if (is_foreign(obj) && !is_foreign_type(obj) && !foreign_has_dict(obj)
             && !foreign_has_data_descr(obj->ob_type, name)
             && (obj->ob_type->tp_setattro == NULL
                 || obj->ob_type->tp_setattro == PyObject_GenericSetAttr)) {
@@ -10554,6 +10652,35 @@ extern "C" PyObject *PyObject_GenericGetDict(PyObject *obj, void *context) {
         return d;
     }
     return PyObject_GetAttrString(obj, "__dict__");
+}
+
+/* ``obj.__dict__ = value'' through the getset a C type names it in. */
+extern "C" int PyObject_GenericSetDict(PyObject *obj, PyObject *value, void *context) {
+    (void)context;
+    if (value == NULL) {
+        PyErr_SetString(PyExc_TypeError, "cannot delete __dict__");
+        return -1;
+    }
+    if (!is_foreign(obj)) {
+        PyErr_SetString(PyExc_TypeError, "__dict__ assignment is not supported by the Grail shim");
+        return -1;
+    }
+    if (!foreign_has_dict(obj)) {
+        PyErr_SetString(PyExc_AttributeError, "This object has no __dict__");
+        return -1;
+    }
+    if (!PyDict_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "__dict__ must be set to a dictionary, not a '%.200s'",
+                     Py_TYPE(value)->tp_name);
+        return -1;
+    }
+    PyObject **slot = foreign_dict_slot(obj, 1);
+    if (slot == NULL) return -1;
+    PyObject *old = *slot;
+    Py_INCREF(value);
+    *slot = value;
+    Py_XDECREF(old);
+    return 0;
 }
 
 /* isinstance / issubclass, the protocol PyO3 uses for every downcast it

@@ -604,9 +604,11 @@ extern "C" PyObject * PyObject_Format(PyObject *obj, PyObject *format_spec) {
     return grail_call_builtin("format", "OO", obj, format_spec);
 }
 extern "C" int _grail_dealloc_keeps(void *p);   /* cpython.cc */
+extern "C" void _grail_managed_dict_drop(void *obj);   /* cpython.cc */
 /* free(), except for the object a quarantined _Py_Dealloc is releasing,
    whose block is kept and poisoned (docs/Shim_Memory.md, Step 1). */
 extern "C" void PyObject_Free(void *ptr) {
+    _grail_managed_dict_drop(ptr);
     if (_grail_dealloc_keeps(ptr)) return;
     free(ptr);
 }
@@ -1239,12 +1241,6 @@ extern "C" PyObject **_PyObject_GetDictPtr(PyObject *obj) {
     PyTypeObject *t = Py_TYPE(obj);
     if (t == NULL || t->tp_dictoffset <= 0) return NULL;
     return (PyObject **)((char *)obj + t->tp_dictoffset);
-}
-/* Managed dicts (Py_TPFLAGS_MANAGED_DICT) are not laid out by the shim. */
-extern "C" void PyObject_ClearManagedDict(PyObject *obj) { (void)obj; }
-extern "C" int PyObject_VisitManagedDict(PyObject *obj, visitproc visit, void *arg) {
-    (void)obj; (void)visit; (void)arg;
-    return 0;
 }
 /* PyType_FromModuleAndSpec under a metaclass: the type is built, then given
    the metaclass as its type. */
