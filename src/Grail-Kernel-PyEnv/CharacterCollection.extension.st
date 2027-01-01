@@ -1913,9 +1913,8 @@ CharacterCollection >> ___pySplitLimit___: maxsplit [
 	more than the receiver could ever need."
 
 	| k |
-	(maxsplit == nil or: [maxsplit == None])
-		ifTrue: [^ self @env0:size @env0:+ 1].
-	k := maxsplit ___asIndex___.
+	maxsplit == nil ifTrue: [^ self @env0:size @env0:+ 1].
+	k := maxsplit ___asSsizeT___.
 	k @env0:< 0 ifTrue: [^ self @env0:size @env0:+ 1].
 	^ k
 
@@ -3120,7 +3119,7 @@ CharacterCollection >> _expandtabs: positional kw: kwargs [
 	| arguments |
 	arguments := TypeError @env0:___argumentsOf___: positional keywords: kwargs
 		named: #('tabsize') positionalOnly: 0 required: 0 for: 'expandtabs'.
-	^ self ___expandtabs: ((arguments @env0:at: 1) ifNil: [8])
+	^ self ___expandtabs: ((arguments @env0:at: 1) ifNil: [8]) ___asCInt___
 
 ]
 
@@ -3211,7 +3210,7 @@ CharacterCollection >> _replace: positional kw: kwargs [
 		@env0:ifFalse: [((kwargs @env0:isNil @env0:not) @env0:and: [kwargs @env0:includesKey: 'count'])
 			@env0:ifTrue: [kwargs @env0:at: 'count'] @env0:ifFalse: [nil]].
 	"nil count (neither positional nor keyword) -> replace all, matching the
-	2-arg form; the 3-arg form also treats nil/None/negative as ``all''."
+	2-arg form; the 3-arg form also treats nil and a negative as ``all''."
 	^ self replace: old _: new _: count
 
 ]
@@ -3362,7 +3361,7 @@ CharacterCollection >> center: width [
 	"str.center(width) -- centered in a field of the given width, padded with
 	spaces.  center(width, fillchar) supplies a different fill."
 
-	^ self ___padCentered___: width fill: $ 
+	^ self ___padCentered___: width ___asSsizeT___ fill: $ 
 
 ]
 
@@ -3372,7 +3371,7 @@ CharacterCollection >> center: width _: fillchar [
 	every call raised ``center() takes a different number of arguments'' --
 	which is what kept CPython's test_decimal from importing at all."
 
-	^ self ___padCentered___: width fill: (self ___fillCharacterOf___: fillchar)
+	^ self ___padCentered___: width ___asSsizeT___ fill: (self ___fillCharacterOf___: fillchar)
 
 ]
 
@@ -3462,7 +3461,7 @@ CharacterCollection >> expandtabs: tabsize [
 	"str.expandtabs(tabsize) -> copy with tabs expanded to the next
 	multiple of tabsize columns; tabsize <= 0 deletes tabs."
 
-	^ self ___expandtabs: tabsize
+	^ self ___expandtabs: tabsize ___asCInt___
 
 ]
 
@@ -3776,7 +3775,7 @@ CharacterCollection >> join: iterable [
 CharacterCollection >> ljust: width [
 	"str.ljust(width) -- left-justified, padded with spaces."
 
-	^ self ___padLeftJustified___: width fill: $ 
+	^ self ___padLeftJustified___: width ___asSsizeT___ fill: $ 
 
 ]
 
@@ -3784,7 +3783,7 @@ CharacterCollection >> ljust: width [
 CharacterCollection >> ljust: width _: fillchar [
 	"str.ljust(width, fillchar)."
 
-	^ self ___padLeftJustified___: width
+	^ self ___padLeftJustified___: width ___asSsizeT___
 		fill: (self ___fillCharacterOf___: fillchar)
 
 ]
@@ -3901,13 +3900,11 @@ CharacterCollection >> replace: old _: new [
 CharacterCollection >> replace: old _: new _: count [
 	"replace(old, new, count) -- replace at most ``count'' leftmost
 	occurrences (negative count means all).  django's WSGIRequest
-	path handling uses ``path_info.replace('/', '', 1)''.  A nil/None count
+	path handling uses ``path_info.replace('/', '', 1)''.  A nil count
 	is also ``all'': _replace:kw: passes nil when no count was given."
 
 	| n |
-	n := (count == nil or: [count == None])
-		ifTrue: [nil]
-		ifFalse: [count ___asIndex___].
+	n := count == nil ifTrue: [nil] ifFalse: [count ___asSsizeT___].
 	(n @env0:~~ nil and: [n @env0:< 0]) ifTrue: [n := nil].
 	^ self ___pyReplace___: old _: new _: n
 
@@ -3966,7 +3963,7 @@ CharacterCollection >> rindex: sub _: start _: stop [
 CharacterCollection >> rjust: width [
 	"str.rjust(width) -- right-justified, padded with spaces."
 
-	^ self ___padRightJustified___: width fill: $ 
+	^ self ___padRightJustified___: width ___asSsizeT___ fill: $ 
 
 ]
 
@@ -3974,7 +3971,7 @@ CharacterCollection >> rjust: width [
 CharacterCollection >> rjust: width _: fillchar [
 	"str.rjust(width, fillchar)."
 
-	^ self ___padRightJustified___: width
+	^ self ___padRightJustified___: width ___asSsizeT___
 		fill: (self ___fillCharacterOf___: fillchar)
 
 ]
@@ -4223,11 +4220,12 @@ CharacterCollection >> upper [
 CharacterCollection >> zfill: width [
 	"Pad a numeric string with zeros on the left, to fill a field of the given width."
 
-	| stream mySize padding hasSign firstChar |
+	| stream mySize padding hasSign firstChar field |
 	self @env0:___isExactPyStr___ ifFalse: [^ self ___asExactStr___ zfill: width].
+	field := width ___asSsizeT___.
 	mySize := self @env0:size.
-	(width @env0:<= mySize) ifTrue: [ ^ self ].
-	self @env0:class ___refuseUnbuildableLength___: width.
+	(field @env0:<= mySize) ifTrue: [ ^ self ].
+	self @env0:class ___refuseUnbuildableLength___: field.
 
 	"Check if string starts with + or -"
 	hasSign := false.
@@ -4236,7 +4234,7 @@ CharacterCollection >> zfill: width [
 		hasSign := ((firstChar == $+) @env0:| (firstChar == $-)).
 	].
 
-	padding := (width @env0:- (mySize)).
+	padding := (field @env0:- (mySize)).
 	stream := WriteStream @env0:on: (Unicode7 ___new___).
 
 	hasSign ifTrue: [

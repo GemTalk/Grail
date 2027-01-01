@@ -8735,6 +8735,18 @@ Object >> ___allocateInstance___: positional kw: keywords [
 ]
 
 { #category : 'Grail-Numeric Protocol' }
+Object >> ___asCInt___ [
+	"An integer argument CPython reads as a C int: ___asIndex___, and an
+	OverflowError for one that does not fit."
+
+	| v |
+	v := self ___asIndex___.
+	(v @env0:between: -2147483648 and: 2147483647) ifTrue: [^ v].
+	OverflowError ___signal___: 'Python int too large to convert to C int'
+
+]
+
+{ #category : 'Grail-Numeric Protocol' }
 Object >> ___asIndex___ [
 	"This object as an integer index, honoring __index__ (PEP 357) -- CPython's
 	PyNumber_AsSsize_t / operator.index().
@@ -8840,6 +8852,20 @@ Object >> ___asSliceIndex___ [
 	((self isKindOf: Integer) or: [self ___hasIndexDunder___]) ifFalse: [
 		^ TypeError ___signal___: TypeError @env0:___sliceIndexMessage___].
 	^ self ___asIndex___
+
+]
+
+{ #category : 'Grail-Numeric Protocol' }
+Object >> ___asSsizeT___ [
+	"An integer argument CPython reads as a Py_ssize_t, as a str method's width,
+	count and maxsplit are: ___asIndex___, and an OverflowError for one that
+	does not fit.  Handed on uncoerced, a str ended the process in the first
+	comparison and a float was accepted (#3009)."
+
+	| v |
+	v := self ___asIndex___.
+	(v @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifTrue: [^ v].
+	OverflowError ___signal___: 'Python int too large to convert to C ssize_t'
 
 ]
 
@@ -10434,6 +10460,22 @@ Object >> ___classBodyOpenBindingRecord___ [
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: { seq. 4 }.
 	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___classBodyOwnRead___: aSym [
+	"A class-body read of a name the body binds and somewhere deletes: the
+	receiver class's own value, by the accessor pair while the class has one and
+	by its holder otherwise, or nil -- the caller then reads the globals, as
+	CPython's LOAD_NAME does (#2392)."
+
+	| meta |
+	meta := self @env0:class.
+	((meta @env0:whichClassIncludesSelector: aSym environmentId: 1) == meta
+		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifTrue: [^ self @env0:perform: aSym env: 1].
+	^ self ___classBodyDynamicRead___: aSym
 
 ]
 
