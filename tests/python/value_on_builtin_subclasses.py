@@ -97,6 +97,21 @@ for name, obj in (('int', i), ('float', f), ('str', s)):
     r[name + ': state'] = obj.__getstate__()
 
 
+class PlainB(bytes):
+    pass
+
+
+class NoDict(str):
+    __slots__ = ()
+
+
+r['vars of a plain value'] = [outcome(vars, x) for x in (1, 1.5, 'a', b'a', None, True, NoDict('a'))]
+b = PlainB(b'xy')
+b.value = 1
+r['vars of a bytes subclass'] = (vars(b), bytes(b))
+vars(b)['other'] = 2
+r['vars is the __dict__'] = (b.other, vars(b) == b.__dict__)
+
 class N(enum.IntEnum):
     A = 1
     B = 2
@@ -191,6 +206,12 @@ EXPECTED = {
         ("'abc'", ['abc'], {'value': ['abc']}),
     'str: state':
         {'value': ['abc']},
+    'vars of a plain value':
+        ['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError'],
+    'vars of a bytes subclass':
+        ({'value': 1, 'other': 2}, b'xy'),
+    'vars is the __dict__':
+        (2, True),
     'IntEnum':
         (1, 2, '<N.B: 2>', 2, True, 2),
     'IntFlag':
