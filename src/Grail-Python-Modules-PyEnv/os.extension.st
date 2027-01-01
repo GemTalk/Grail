@@ -327,8 +327,12 @@ os class >> ___fdCallouts [
 					#(#posix_fallocate #int32 #(#int32 #int64 #int64))
 					#(#removexattr #int32 #(#ptr #ptr))
 					#(#sched_getaffinity #int32 #(#int32 #uint64 #ptr))
+					#(#sched_getparam #int32 #(#int32 #ptr))
 					#(#sched_getscheduler #int32 #(#int32))
 					#(#sched_rr_get_interval #int32 #(#int32 #ptr))
+					#(#sched_setaffinity #int32 #(#int32 #uint64 #ptr))
+					#(#sched_setparam #int32 #(#int32 #ptr))
+					#(#sched_setscheduler #int32 #(#int32 #int32 #ptr))
 					#(#setxattr #int32 #(#ptr #ptr #ptr #uint64 #int32))
 					#(#splice #int64 #(#int32 #ptr #int32 #ptr #uint64 #uint32))
 					#(#syscall #int64 #(#int64 #int32 #uint32)))]) @env0:do: [:each |
@@ -2783,6 +2787,27 @@ os >> ___scatter___: buffers reading: aBlock [
 					to: offset @env0:+ count with: data startingAt: done @env0:+ 1].
 			done := done @env0:+ count]].
 	^ done
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___schedParam___: param [
+	"The C struct of param, or the errors of convert_sched_param
+	(Modules/posixmodule.c): exactly a sched_param, whose priority is not
+	looked at before it is used."
+
+	| priority bytes |
+	param @env0:class @env0:== PySchedParam ifFalse: [
+		TypeError ___signal___: 'must have a sched_param object'].
+	priority := (param @env0:at: 1) ___asIndex___.
+	(priority @env0:between: -9223372036854775808 and: 9223372036854775807) ifFalse: [
+		OverflowError ___signal___: 'Python int too large to convert to C long'].
+	(priority @env0:between: -2147483648 and: 2147483647) ifFalse: [
+		OverflowError ___signal___: 'sched_priority out of range'].
+	bytes := CByteArray @env0:gcMalloc: 64.
+	bytes @env0:memset: 0 from: 0 to: 63.
+	bytes @env0:int32At: 0 put: priority.
+	^ bytes
 
 ]
 
@@ -5677,8 +5702,8 @@ os >> initialize [
 	self @env0:class ___isDarwin ifTrue: [
 		#(#'copy_file_range' #eventfd #'eventfd_read' #'eventfd_write' #fdatasync #getrandom #getresgid
 			#getresuid #getxattr #listxattr #'memfd_create' #'pidfd_open' #pipe2 #'posix_fadvise'
-			#'posix_fallocate' #removexattr #'sched_getaffinity' #'sched_getscheduler'
-			#'sched_rr_get_interval' #setxattr #splice)
+			#'posix_fallocate' #removexattr #'sched_getaffinity' #'sched_getparam' #'sched_getscheduler'
+			#'sched_rr_get_interval' #'sched_setaffinity' #'sched_setparam' #'sched_setscheduler' #setxattr #splice)
 				@env0:do: [:each | self ___markGlobalDeleted___: each]].
 	"``os._walk_symlinks_as_files'' is a bare sentinel OBJECT in CPython, and
 	is compared by identity.  Path.walk() passes it as os.walk's followlinks
@@ -5706,6 +5731,7 @@ os >> initialize [
 	self @env0:at: #statvfs_result put: PyStatvfsResult.
 	self @env0:at: #'waitid_result' put: PyWaitidResult.
 	self @env0:at: #terminal_size put: PyTerminalSize.
+	self @env0:class ___isDarwin ifFalse: [self @env0:at: #'sched_param' put: PySchedParam].
 	"Pre-store fsdecode as a BoundMethod so ``from os import
 	fsdecode'' (werkzeug's file_storage) reads the callable
 	directly via the ImportFromAst __pyAttrLoad path."
@@ -6430,6 +6456,18 @@ os >> sched_getaffinity: pid [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+os >> sched_getparam: pid [
+	"os.sched_getparam(pid) -- the scheduling parameters of pid; 0 is this
+	process.  The struct is one int, the priority."
+
+	| param |
+	param := CByteArray @env0:gcMalloc: 64.
+	self ___libc: #sched_getparam with: { self ___asCInt: pid. param }.
+	^ PySchedParam __new__: (param @env0:int32At: 0)
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 os >> sched_getscheduler: pid [
 	"os.sched_getscheduler(pid) -- the scheduling policy of pid; 0 is this
 	process."
@@ -6447,6 +6485,64 @@ os >> sched_rr_get_interval: pid [
 	time := CByteArray @env0:gcMalloc: 16.
 	self ___libc: #sched_rr_get_interval with: { self ___asCInt: pid. time }.
 	^ (time @env0:int64At: 0) @env0:asFloat @env0:+ ((time @env0:int64At: 8) @env0:/ 1.0e9)
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_setaffinity: pid _: mask [
+	"os.sched_setaffinity(pid, mask) -- let pid run on the processors mask
+	iterates over, and no other; 0 is this process.  The errors are those of
+	os_sched_setaffinity_impl (Modules/posixmodule.c)."
+
+	| n cpus size bits |
+	n := self ___asCInt: pid.
+	cpus := mask @env0:___pyStarToArray___ @env0:collect: [:each | | cpu |
+		each ___hasIndexDunder___ ifFalse: [
+			TypeError ___signal___: 'expected an iterator of ints, but iterator yielded '
+				@env0:, (builtins instance type: each) __repr__].
+		cpu := each ___asIndex___.
+		cpu @env0:< 0 ifTrue: [ValueError ___signal___: 'negative CPU number'].
+		cpu @env0:> 2147483646 ifTrue: [
+			OverflowError ___signal___: (cpu @env0:> 9223372036854775807
+				ifTrue: ['Python int too large to convert to C long']
+				ifFalse: ['CPU number too large'])].
+		cpu].
+	"As CPython's mask: 64 processors, doubled until the largest number fits."
+	size := 8.
+	cpus @env0:do: [:cpu | [size @env0:* 8 @env0:<= cpu] @env0:whileTrue: [size := size @env0:* 2]].
+	bits := CByteArray @env0:gcMalloc: size.
+	bits @env0:memset: 0 from: 0 to: size @env0:- 1.
+	cpus @env0:do: [:cpu | | at |
+		at := cpu @env0:// 8.
+		bits @env0:uint8At: at
+			put: ((bits @env0:uint8At: at) @env0:bitOr: (1 @env0:bitShift: cpu @env0:\\ 8))].
+	self ___libc: #sched_setaffinity with: { n. size. bits }.
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_setparam: pid _: param [
+	"os.sched_setparam(pid, param) -- give pid the priority of param, a
+	sched_param; 0 is this process."
+
+	| n |
+	n := self ___asCInt: pid.
+	self ___libc: #sched_setparam with: { n. self ___schedParam___: param }.
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_setscheduler: pid _: policy _: param [
+	"os.sched_setscheduler(pid, policy, param) -- give pid a scheduling policy
+	and the priority of param, a sched_param; 0 is this process."
+
+	| n p |
+	n := self ___asCInt: pid.
+	p := self ___asCInt: policy.
+	self ___libc: #sched_setscheduler with: { n. p. self ___schedParam___: param }.
+	^ None
 
 ]
 
