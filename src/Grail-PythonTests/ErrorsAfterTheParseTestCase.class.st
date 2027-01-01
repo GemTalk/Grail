@@ -1,5 +1,6 @@
 "
 A compile-time error does not hide a syntax error further on, nor stop ast.parse
+(issue #3254).
 "
 Class {
 	#name : 'ErrorsAfterTheParseTestCase',
@@ -10,7 +11,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ErrorsAfterTheParseTestCase >> fixtureCheckCount [
 
-	^ 484
+	^ 485
 
 ]
 

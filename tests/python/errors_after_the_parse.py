@@ -76,6 +76,7 @@ def fields(source):
     r['tree of ' + source] = ast.dump(ast.parse(source).body[0].value)
 fields("f'{*a}'")
 fields("f'{*a!r:>{*b}}'")
+fields("t'{*a}'")
 
 EXPECTED = {
     'argument then nothing': ["duplicate argument 'a' in function definition", 1, 10, 1, 11, None],
@@ -562,6 +563,7 @@ EXPECTED = {
     'def f(a, b=lambda c, c: 1, *a): pass, tree': 'ok',
     "tree of f'{*a}'": "JoinedStr(values=[FormattedValue(value=Starred(value=Name(id='a', ctx=Load()), ctx=Load()), conversion=-1)])",
     "tree of f'{*a!r:>{*b}}'": "JoinedStr(values=[FormattedValue(value=Starred(value=Name(id='a', ctx=Load()), ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>'), FormattedValue(value=Starred(value=Name(id='b', ctx=Load()), ctx=Load()), conversion=-1)]))])",
+    "tree of t'{*a}'": "TemplateStr(values=[Interpolation(value=Starred(value=Name(id='a', ctx=Load()), ctx=Load()), str='*a', conversion=-1)])",
 }
 
 
