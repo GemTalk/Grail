@@ -3018,7 +3018,7 @@ CharacterCollection >> __rmod__: other [
 	| template |
 	(other @env0:___isPyStr___) ifFalse: [^ NotImplemented].
 	template := other @env0:___pyPlainStr___.
-	^ (template @env0:== nil ifTrue: [other] ifFalse: [template]) __mod__: self
+	^ (template @env0:== nil ifTrue: [other] ifFalse: [template ___asExactStr___]) __mod__: self
 
 ]
 
