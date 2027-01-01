@@ -2132,6 +2132,29 @@ Object class >> ___new___: arg1 _: arg2 _: arg3 [
 
 ]
 
+{ #category : 'Grail-Attribute Room' }
+Object >> ___attributesBlockGrowthBy___: count [
+	"Whether adding count elements could take the receiver over the size at
+	which an object no longer fits in one page while it has two or more
+	dynamic instVars -- the attributes of an instance of a list, dict or
+	bytearray subclass.  The VM does that step wrongly (#4084): add: and size:
+	signal error 2484, which no Python except clause sees, and addAll: and
+	insertAll:at: damage the object, so that a later scavenge crashes the gem.
+
+	A page holds 2034 slots, or 8 bytes for each.  One dynamic instVar takes
+	two slots.  An object already past the limit grows correctly, and so does
+	one with a single dynamic instVar."
+
+	| perSlot used variables |
+	perSlot := self class isBytes ifTrue: [8] ifFalse: [1].
+	used := self _basicSize.
+	used > (2034 * perSlot) ifTrue: [^ false].
+	variables := self dynamicInstanceVariables size.
+	variables < 2 ifTrue: [^ false].
+	^ used + count + (self class instSize + (2 * variables) + 8 * perSlot) > (2034 * perSlot)
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object >> ___checkInitResult___ [
 	"Sent to what an __init__ answered, by every path that instantiates a
@@ -3394,6 +3417,44 @@ Object >> ___splatsDirectly___ [
 
 ]
 
+{ #category : 'Grail-Attribute Room' }
+Object >> ___storeAttributes___: names values: values [
+	"Store dynamic instVars that ___withoutAttributesDo___: took off.  They are
+	stored while the receiver is larger than a page, and an object that got
+	them then keeps the form with room for them when it returns to its own
+	size.  _basicSize: because bytearray refuses a size: while exported, and
+	the receiver ends with the size it had; a string's counts characters in one
+	direction and bytes in the other, so a string uses size:."
+
+	| isString own room |
+	isString := self isKindOf: CharacterCollection.
+	own := isString ifTrue: [self size] ifFalse: [self _basicSize].
+	room := self class isBytes ifTrue: [17000] ifFalse: [2100].
+	own < room ifTrue: [
+		isString ifTrue: [self size: room] ifFalse: [self _basicSize: room]].
+	1 to: names size do: [:i | self dynamicInstVarAt: (names at: i) put: (values at: i)].
+	own < room ifTrue: [
+		isString ifTrue: [self size: own] ifFalse: [self _basicSize: own]]
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___storeWithRoom___: aSymbol put: aValue [
+	"Store one more dynamic instVar after the VM refused it with ``size would
+	exceed max small object size''.  It goes in with the others while the
+	receiver is larger than a page: an object whose variables just fit takes
+	the small form again when it returns to its own size, and would refuse the
+	same one."
+
+	| names values |
+	names := self dynamicInstanceVariables.
+	values := names collect: [:each | self dynamicInstVarAt: each].
+	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
+	self ___storeAttributes___: (names copyWith: aSymbol)
+		values: (values copyWith: aValue)
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___strResult___ [
 	"Sent to what a __str__ answered, at every site that takes str(x):
@@ -3696,6 +3757,20 @@ Object >> ___valueFieldsHaveOldNames___ [
 	^ (self dynamicInstVarAt: #'___hour___') == nil
 		and: [(self dynamicInstVarAt: #'___year___') == nil
 		and: [(self dynamicInstVarAt: #'___days___') == nil]]
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___withoutAttributesDo___: growBlock [
+	"Evaluate growBlock, which makes the receiver larger, with the receiver's
+	dynamic instVars taken off, and put them back after.  For a growth that
+	___attributesBlockGrowthBy___: answers true for."
+
+	| names values |
+	names := self dynamicInstanceVariables.
+	values := names collect: [:each | self dynamicInstVarAt: each].
+	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
+	^ growBlock ensure: [self ___storeAttributes___: names values: values]
 
 ]
 

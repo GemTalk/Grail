@@ -16,8 +16,11 @@ a loop does on every pass.  test_queue's readers spin on ``q.get(False)'',
 which takes and releases the queue's mutex, and used to keep the writers from
 ever running again.
 
-Each check spins in the MAIN thread until a thread it has started sets a flag,
-and caps the spin, so a regression reads False rather than hanging.  Only the
+A thread's interval is its own: one that wakes another thread is not switched
+out for the time that thread had spent before it blocked.
+
+Most checks spin in the MAIN thread until a thread it has started sets a flag,
+and cap the spin, so a regression reads False rather than hanging.  Only the
 lock rows depend on a clock, the switch interval, and the cap allows far more
 than one interval of spinning.
 
@@ -124,6 +127,60 @@ t('a loop taking an RLock lets a started thread run',
 t('a loop on queue.get(False) of an empty queue lets a started thread run',
   lambda: spins_until_thread_runs(get_nowait))
 
+def looping_over_a_generator():
+    def releases():
+        while True:
+            with lock:
+                pass
+            yield
+
+    steps = releases()
+
+    def step():
+        next(steps)
+        with_lock()
+
+    return spins_until_thread_runs(step)
+
+
+t('a loop releasing a lock here and in a generator lets a started thread run',
+  looping_over_a_generator)
+
+
+def woken_thread_has_a_slice_of_its_own():
+    """The main thread spends its slice and then blocks.  The thread that wakes
+    it releases one more lock before it is done, and is not switched out there:
+    the time the main thread spent does not count against it."""
+    order = []
+    ready = threading.Lock()
+    ready.acquire()
+
+    def wakes_main():
+        time.sleep(0.02)
+        ready.release()
+        with_lock()
+        order.append('worker')
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(0.1)
+    try:
+        th = threading.Thread(target=wakes_main)
+        th.start()
+        with_lock()
+        end = time.perf_counter() + 0.15
+        while time.perf_counter() < end:
+            pass
+        ready.acquire()
+        order.append('main')
+        th.join()
+    finally:
+        sys.setswitchinterval(interval)
+    return order
+
+
+t('a thread that wakes another keeps the processor for its own slice',
+  woken_thread_has_a_slice_of_its_own)
+
 conn.close()
 cli.close()
 srv.close()
@@ -140,7 +197,9 @@ EXPECTED = {
     'a loop on queue.get(False) of an empty queue lets a started thread run': 'True',
     'a loop taking a Lock with "with" lets a started thread run': 'True',
     'a loop taking an RLock lets a started thread run': 'True',
+    'a loop releasing a lock here and in a generator lets a started thread run': 'True',
     'a sub-millisecond sleep lets a started thread run': 'True',
+    'a thread that wakes another keeps the processor for its own slice': "['worker', 'main']",
     'a zero-timeout select with nothing ready answers empty lists': '([], [], [])',
     'a zero-timeout select with nothing ready lets a started thread run': 'True',
     'select on a writable socket answers it': 'True',
