@@ -1552,7 +1552,7 @@ memoryview >> __exit__: excType _: excValue _: excTb [
 	"Leaving the ``with'' releases the view, as CPython does."
 
 	self release.
-	^ false
+	^ None
 
 ]
 

@@ -510,7 +510,7 @@ BytesIO >> __enter__ [
 { #category : 'Grail-Context manager' }
 BytesIO >> __exit__: a _: b _: c [
 	self close.
-	^ false
+	^ None
 
 ]
 
