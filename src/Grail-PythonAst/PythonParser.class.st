@@ -1005,6 +1005,20 @@ PythonParser >> ___checkAnnotationTarget___: expr [
 
 ]
 
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___checkArgumentsAfterGenerator___ [
+	"The parser is at the comma after a generator expression that is a call's
+	first argument.  Raise the error of its own that the arguments after the
+	comma have, if any (parseCallArgList:)."
+
+	self advance.
+	[self parseCallArgList: true]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: nil]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___checkBareLambdaStar___ [
 	"After a ``*'' among a lambda's parameters: CPython's
@@ -2224,7 +2238,9 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	error pass raised it.  That rule may read on (___ruleReadsToTheEndFrom___:
 	message:), and the rules this follows for plain invalid syntax read on
 	from where the parse stopped, the furthest token it read: ``x = a if b
-	{'' is the bracket, ``x = a if b f('' the missing else."
+	{'' is the bracket, ``x = a if b f('' the missing else.  The arguments
+	after a generator expression end at a second one's ``for'', which nothing
+	reads past (``f(a for a in b, c for c in d'', #3501)."
 
 	| other own at |
 	"Raised as soon as the operand parses, so what follows is not read."
@@ -2252,7 +2268,8 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 			or: [(self ___starredOperandReadsToTheEndBefore___: at)
 			or: [(self ___statementReadsToTheEndAt___: at)
 			or: [(self ___subscriptAsListReadsToTheEndBefore___: at)
-			or: [self ___argumentsReadComprehensionAt___: at]]]]])
+			or: [aString ~= 'Generator expression must be parenthesized'
+				and: [self ___argumentsReadComprehensionAt___: at]]]]]])
 				ifTrue: [^ true].
 	^ self ___errorRulesReadToTheEndAfter___: at
 
@@ -2567,6 +2584,23 @@ PythonParser >> ___exprName___: aNode [
 	(aNode isKindOf: IfExpAst) ifTrue: [^ 'conditional expression'].
 	(aNode isKindOf: NamedExprAst) ifTrue: [^ 'named expression'].
 	^ 'expression'
+
+]
+
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___failureOfArgumentClauses___ [
+	"The index of the token that stopped the comprehension's clauses at the
+	cursor, when not one of them parses; otherwise nil.  A lookahead only."
+
+	| start |
+	start := position.
+	^ self ___lookAheadAt___: start do: [
+		[self parseComprehensions. nil] on: SyntaxError do: [:ex | | index |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			index := self ___tokenIndexOfError___: ex.
+			ex return: ((self ___endOfLongestRunFrom___: start before: index + 1
+				parsing: [self parseComprehensions]) isNil
+					ifTrue: [index] ifFalse: [nil])]]
 
 ]
 
@@ -3931,6 +3965,26 @@ PythonParser >> ___lastLineReadFor___: aFieldError [
 
 ]
 
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___lastTokenOfArgumentClauses___ [
+	"Read a comprehension's clauses after an argument that may not have any,
+	as a rule of invalid_arguments or invalid_kwarg does, and answer their last
+	token: the longest run that parses, ``for b in c'' of ``f(a, b for b in c
+	if)''.  Where none does, the error is plain invalid syntax at the ``for'',
+	which the first pass read no further than."
+
+	| start last |
+	start := position.
+	last := [self parseComprehensions. self lastToken] on: SyntaxError do: [:ex |
+		(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+		ex return: (self ___endOfLongestRunFrom___: start
+			before: (self ___tokenIndexOfError___: ex) + 1
+			parsing: [self parseComprehensions])].
+	last isNil ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: (tokens at: start)].
+	^ last
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	"The last token of the expression that starts at token anIndex, or nil
@@ -4421,6 +4475,18 @@ PythonParser >> ___newTokenizer___ [
 	asked to (___unclosedBracketPrecedes___:)."
 	defersUnclosedBracket == true ifTrue: [tokenizer deferUnclosedBracket].
 	^ tokenizer
+
+]
+
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___nodeOr___: aToken of: anExpr [
+	"Where anExpr begins: the node, as CPython has it, for the parentheses of
+	``((b) for b in c)'' are not part of it; or aToken, its first, where the
+	node has no position."
+
+	^ ((anExpr isKindOf: AbstractLocationNode) and: [anExpr position notNil])
+		ifTrue: [anExpr]
+		ifFalse: [aToken]
 
 ]
 
@@ -7764,9 +7830,6 @@ PythonParser >> ___ruleReadsToTheEndFrom___: anIndex message: aString [
 	end of the input past where Grail raised it?  Most rules read no further
 	than the token their parse stopped at.  These read on (Grammar/python.gram):
 
-	- invalid_arguments, after a generator expression that is a call's first
-	  argument and a comma, parses args (``f(x for x in y, ('', ``f(a for a
-	  in b, c'', ___itemsReadToTheEndFrom___:keywords:);
 	- invalid_comprehension parses a starred first item's clauses, or the
 	  items and clauses after a comma (``[*b for'', ``[b, c for'',
 	  ___invalidComprehensionReadsToTheEndFrom___:), and
@@ -7792,19 +7855,10 @@ PythonParser >> ___ruleReadsToTheEndFrom___: anIndex message: aString [
 	  (''); where the list ends short of that, the error stands (``case
 	  e(k=v, v, w) ('', #3354).
 
-	Grail raises the generator expression's error at the comma it peeked, the
-	furthest token it read; the others start where the rule's own tokens do,
-	and a class pattern's error read as far as the parse of its positional
-	patterns did."
+	The errors start where the rule's own tokens do, and a class pattern's
+	error read as far as the parse of its positional patterns did."
 
-	| stop comma start |
-	aString = 'Generator expression must be parenthesized' ifTrue: [
-		comma := anIndex max: furthestRead.
-		^ anIndex > 1
-			and: [((tokens at: anIndex - 1) isOp: '(')
-			and: [comma < tokens size
-			and: [((tokens at: comma) isOp: ',')
-			and: [self ___itemsReadToTheEndFrom___: comma + 1 keywords: true]]]]].
+	| stop start |
 	(#('iterable unpacking cannot be used in comprehension'
 		'did you forget parentheses around the comprehension target?') includes: aString)
 			ifTrue: [
@@ -8239,6 +8293,27 @@ PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFie
 			token: aTok field: aFieldStart tokenAt: (fieldTokens at: prefixEnd + 2) at: anExpressionStart].
 	^ self ___fstringError___: 'expecting ''='', or ''!'', or '':'', or ''}'''
 		token: aTok field: aFieldStart tokenAt: stray at: anExpressionStart
+
+]
+
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___signalGeneratorArgumentFrom___: startTokOrNode [
+	"After an argument: if a comprehension's clauses follow, read them and
+	raise that the generator expression must be parenthesized, from
+	startTokOrNode to the last clause.  With nil there are not two positional
+	arguments, so the error is plain invalid syntax at the ``for'', but an
+	error a rule gives in the clauses comes first.  Where CPython read the call
+	with the error rules off, no rule looks at the clauses."
+
+	| clauses last |
+	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifFalse: [^ self].
+	clauses := self peek.
+	(self ___errorRulesAreOff___ or: [self ___trailerWasReadWithRulesOff___])
+		ifTrue: [^ self ___invalidSyntaxAt___: clauses].
+	last := self ___lastTokenOfArgumentClauses___.
+	startTokOrNode isNil ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: clauses].
+	self ___signalSyntaxError___: 'Generator expression must be parenthesized'
+		from: startTokOrNode to: last
 
 ]
 
@@ -11181,7 +11256,22 @@ PythonParser >> parseBytesLiteral [
 PythonParser >> parseCallArgList [
 	"Parse function call arguments. Returns an Array of {positional. keywords}."
 
-	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok pending failedAt extra |
+	^ self parseCallArgList: false
+
+]
+
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> parseCallArgList: afterGenerator [
+	"parseCallArgList, or with afterGenerator what CPython's invalid_arguments
+	parses after a generator expression and a comma, before it raises
+	``Generator expression must be parenthesized'': args.  An error inside
+	that is the one raised (``f(a for a in b, c d)'' is the missing comma,
+	#3501).  But args is a part of the argument list, so the errors
+	invalid_arguments has for a whole one are not raised from in here, nor is
+	a comprehension after an argument read: where it stops, it raises plain
+	invalid syntax, which the caller drops."
+
+	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok pending failedAt extra lastArgument |
 	"The ``('' the caller has just consumed (a call's, or a class's bases'):
 	a generator expression that is the sole argument spans from it (#2950)."
 	openTok := self lastToken.
@@ -11215,6 +11305,8 @@ PythonParser >> parseCallArgList [
 						self advance.
 						^ self ___syntaxError___: 'cannot assign to keyword argument unpacking'
 							from: argStartTok to: self ___endOfNextExpression___].
+					(pending isNil and: [afterGenerator not]) ifTrue: [
+						self ___signalGeneratorArgumentFrom___: (args size > 1 ifTrue: [lastArgument] ifFalse: [nil])].
 					kwargs add: (KeywordAst new
 						arg: nil;
 						value: kwValue;
@@ -11226,6 +11318,9 @@ PythonParser >> parseCallArgList [
 					"``*x'' fills positional slots, so it may follow a keyword
 					(``f(a=1, *b)'' is legal) but NOT ``**'' unpacking."
 					| commaTok starValue |
+					"args has no ``*'' after a ``**'', and ends before it."
+					(afterGenerator and: [sawKwargsUnpack]) ifTrue: [
+						^ self ___invalidSyntaxAt___: self peek].
 					commaTok := self lastToken.
 					self advance.
 					"CPython's ``'*' expression'', which takes no walrus (#3454)."
@@ -11245,7 +11340,15 @@ PythonParser >> parseCallArgList [
 						^ self ___signalUnpackingAfterKeywordsFrom___: commaTok
 							in: openTok star: (tokens indexOf: argStartTok)].
 					((self atOp: ',') or: [self atOp: ')']) ifFalse: [
-						self ___signalStarredTrailerErrorFrom___: (tokens indexOf: argStartTok) + 1].
+						self ___signalStarredTrailerErrorFrom___: (tokens indexOf: argStartTok) + 1.
+						"invalid_arguments' ``args for_if_clauses'', which names the last
+						of two positional arguments or more, starred ones among them
+						(_PyPegen_nonparen_genexp_in_call): ``f(a, *b for b in c)'', and
+						the ``*b'' of ``f(a, *b, **k for c in d)''.  One alone is plain
+						invalid syntax at the ``for'' (#3947)."
+						(pending isNil and: [afterGenerator not]) ifTrue: [
+							self ___signalGeneratorArgumentFrom___: (args isEmpty ifTrue: [nil] ifFalse: [argStartTok])]].
+					lastArgument := argStartTok.
 					args add: (StarredAst new
 						value: starValue;
 						ctx: self loadCtx;
@@ -11273,6 +11376,7 @@ PythonParser >> parseCallArgList [
 						on: SyntaxError do: [:ex |
 							(firstPositional and: [(self ___messageOf___: ex) = 'invalid syntax'])
 								ifFalse: [ex pass].
+							afterGenerator ifTrue: [ex pass].
 							exprFailedAt := self ___tokenIndexOfError___: ex.
 							ex return: nil].
 					exprFailedAt isNil ifFalse: [
@@ -11313,7 +11417,7 @@ PythonParser >> parseCallArgList [
 							last alternative, so not with a positional argument
 							pending: ``f(k=a, b, c=)'' is that argument, at the
 							``)''."
-							pending isNil ifFalse: [
+							(pending isNil and: [afterGenerator not]) ifFalse: [
 								^ self ___syntaxError___: 'invalid syntax' at: self peek].
 							^ self ___syntaxError___: 'expected argument value expression'
 								from: exprStartTok to: eqTok].
@@ -11343,6 +11447,7 @@ PythonParser >> parseCallArgList [
 						``='' (Grammar/python.gram:1213-1214).  Grail reported a bare
 						``invalid syntax'' at the ``for''."
 						((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
+							self ___lastTokenOfArgumentClauses___.
 							^ self ___syntaxError___:
 								'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
 								from: exprStartTok to: eqTok].
@@ -11353,14 +11458,18 @@ PythonParser >> parseCallArgList [
 							value: value;
 							from: exprStartTok to: self lastToken ; yourself).
 					] ifFalse: [
-						| atComprehension |
+						| atComprehension isWalrus |
 						atComprehension := (self atKeyword: 'for') or: [self atKeyword: 'async'].
+						isWalrus := (expr isKindOf: NamedExprAst)
+							and: [(tokens at: exprStart + 1) isOp: ':='].
 						"A bare positional argument may not follow a keyword or
 						``**'' unpacking: the error is pending from here.  Not when
 						a comprehension follows: invalid_arguments tries that
 						alternative first, so ``f(k=a, b for b in c)'' is the
-						unparenthesized generator expression, below."
-						(firstPositional and: [atComprehension not]) ifTrue: [
+						unparenthesized generator expression, below.  But it takes
+						an ``expression'', which a walrus is not, so ``f(k=a, b := 1
+						for b in c)'' is the positional argument (#3948)."
+						(firstPositional and: [atComprehension not or: [isWalrus]]) ifTrue: [
 							pending := self ___positionalArgumentMessage___: sawKwargsUnpack].
 						"Check for comprehension in generator expression — either ``for`` or ``async for``"
 						atComprehension ifTrue: [
@@ -11368,8 +11477,17 @@ PythonParser >> parseCallArgList [
 							"After the pending argument the generator expression
 							alternatives cannot span it, so the ``for'' is where the
 							second args stopped: ``f(k=a, b, c for c in d)''."
-							pending isNil ifFalse: [
+							(pending isNil and: [afterGenerator not]) ifFalse: [
 								^ self ___syntaxError___: 'invalid syntax' at: self peek].
+							(args isEmpty and: [kwargs isEmpty]) ifFalse: [
+								firstPositional ifTrue: [
+									"Where no clause parses it is the positional argument
+									after all, at the token that stopped the clauses."
+									failedAt := self ___failureOfArgumentClauses___.
+									failedAt isNil ifFalse: [
+										^ self ___syntaxErrorAtLastToken___: (self ___positionalArgumentMessage___: sawKwargsUnpack)
+											at: (tokens at: (failedAt min: tokens size))]].
+								self ___signalGeneratorArgumentFrom___: (self ___nodeOr___: exprStartTok of: expr)].
 							generators := self parseComprehensions.
 							genEndTok := self lastToken.
 							"A BARE generator expression is legal only as the SOLE
@@ -11380,13 +11498,14 @@ PythonParser >> parseCallArgList [
 							 form is not obviously the one the author intended.
 							 Reported over the genexp's own extent, which is what
 							 CPython underlines."
-							(args isEmpty
-								and: [kwargs isEmpty
-									and: [(self peek notNil and: [self peek isOp: ',']) not]])
-								ifFalse: [
-									self ___signalSyntaxError___:
-										'Generator expression must be parenthesized'
-										from: exprStartTok to: genEndTok].
+							(self peek notNil and: [self peek isOp: ',']) ifTrue: [
+								"The rule for a first argument takes no walrus, and the
+								one that does needs two arguments."
+								isWalrus ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: self peek].
+								self ___checkArgumentsAfterGenerator___.
+								self ___signalSyntaxError___:
+									'Generator expression must be parenthesized'
+									from: (self ___nodeOr___: exprStartTok of: expr) to: genEndTok].
 							"CPython's node spans the call's parentheses, from the
 							 ``('' to the ``)'' that has to come next.  It used to be
 							 the clauses' last token alone, and its line is what the
@@ -11401,6 +11520,7 @@ PythonParser >> parseCallArgList [
 									ifFalse: [self lastToken]) ; yourself)).
 						] ifFalse: [
 							args add: expr.
+							lastArgument := self ___nodeOr___: exprStartTok of: expr.
 						].
 					].
 				]].
@@ -11425,6 +11545,7 @@ PythonParser >> parseCallArgList [
 				ex return: nil].
 	].
 	pending isNil ifFalse: [
+		afterGenerator ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: self peek].
 		^ self ___syntaxErrorAtLastToken___: pending
 			at: (tokens at: ((failedAt isNil ifTrue: [position] ifFalse: [failedAt]) min: tokens size))].
 	^Array with: args with: kwargs
