@@ -2130,6 +2130,26 @@ module >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___pyattrRecover___: aSelector args: anArray).
 	acc := System __sessionStateAt: 27.
 	acc == nil ifTrue: [acc := importlib ___attrAccessorsEnabled___].
+	"``m.g(1)'' where g has a default: no method takes just this many arguments,
+	and the def's own ``_g:kw:'' does.  Not when the name is no longer the def's.
+	The selector's parts are ___directCallRecover___:args:'s note of them; slot 27
+	is the accessors flag, without which a bare name is a read: see below."
+	(envId == 1 and: [anArray class == Array
+		and: [anArray notEmpty or: [acc == true]]]) ifTrue: [
+		val := System __sessionStateAt: 26.
+		val == nil ifTrue: [
+			val := IdentityKeyValueDictionary new.
+			System __sessionStateAt: 26 put: val].
+		s := val at: aSelector otherwise: nil.
+		s == nil ifTrue: [
+			s := object ___directCallParse___: aSelector.
+			val at: aSelector put: s].
+		(s ~~ #'___noRecover___'
+			and: [((s at: 2) or: [s at: 3]) not
+			and: [(self class whichClassIncludesSelector: (s at: 4) environmentId: 1) == self class
+			and: [(self ___reboundGlobalAt___: (s at: 1)) == nil
+			and: [(self @env1:___isDeletedGlobal___: (s at: 1)) not]]]])
+				ifTrue: [^ self perform: (s at: 4) env: 1 withArguments: { anArray. nil }]].
 	acc == true ifTrue: [
 		s := aSelector asString.
 		((anArray isNil or: [anArray isEmpty])
