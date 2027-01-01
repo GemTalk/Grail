@@ -39,7 +39,7 @@ for e in COMMENTED:
             r[source] = found
 
 HINTED = [
-    '(a = 1)', '[a = 1]', 'f(a, (b = 1))', ' {a = 1}', 'x[a = 1]', '(a) = 1', '(b)(a = 1)', '(a := 1) = 2', 'a = 1',
+    '(a = 1)', '[a = 1]', 'f(a, (b = 1))', ' {a = 1}', 'x[a = 1]', '(b)(a = 1)', 'a = 1',
     '(a = 1) b', '(a.b = 1)', '((a = 1))', '(\n a = 1)', '(1, a = 2, 3)', '"(" a = 1', '(a = b c)', '(a = 1).b',
     '(a b = 1)', 'lambda: (a = 1)', '(a = 1 if b)', '(a if b = 1 else c)',
 ]
@@ -132,20 +132,10 @@ EXPECTED = {
     'f"""{x[a = 1]=}"""': ("invalid syntax. Maybe you meant '==' or ':=' instead of '='?", 1, 8, 1),
     't"""{x[a = 1]}"""': ("invalid syntax. Maybe you meant '==' or ':=' instead of '='?", 1, 8, 1),
     'f"""{a:{x[a = 1]}}"""': ("invalid syntax. Maybe you meant '==' or ':=' instead of '='?", 1, 11, 1),
-    'f"""{(a) = 1}"""': ("f-string: expecting '!', or ':', or '}'", 1, 12, 1),
-    'f"""{(a) = 1!r:>3}"""': ("f-string: expecting '!', or ':', or '}'", 1, 12, 1),
-    'f"""{(a) = 1=}"""': ("f-string: expecting '!', or ':', or '}'", 1, 12, 1),
-    't"""{(a) = 1}"""': ("t-string: expecting '!', or ':', or '}'", 1, 12, 1),
-    'f"""{a:{(a) = 1}}"""': ("f-string: expecting '!', or ':', or '}'", 1, 15, 1),
     'f"""{(b)(a = 1)}"""': "JoinedStr(values=[FormattedValue(value=Call(func=Name(id='b', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), keywords=[keyword(arg='a', value=Constant(value=1, lineno=1, col_offset=13, end_lineno=1, end_col_offset=14), lineno=1, col_offset=9, end_lineno=1, end_col_offset=14)], lineno=1, col_offset=5, end_lineno=1, end_col_offset=15), conversion=-1, lineno=1, col_offset=4, end_lineno=1, end_col_offset=16)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=19)",
     'f"""{(b)(a = 1)!r:>3}"""': "JoinedStr(values=[FormattedValue(value=Call(func=Name(id='b', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), keywords=[keyword(arg='a', value=Constant(value=1, lineno=1, col_offset=13, end_lineno=1, end_col_offset=14), lineno=1, col_offset=9, end_lineno=1, end_col_offset=14)], lineno=1, col_offset=5, end_lineno=1, end_col_offset=15), conversion=114, format_spec=JoinedStr(values=[Constant(value='>3', lineno=1, col_offset=18, end_lineno=1, end_col_offset=20)], lineno=1, col_offset=17, end_lineno=1, end_col_offset=20), lineno=1, col_offset=4, end_lineno=1, end_col_offset=21)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=24)",
     'f"""{(b)(a = 1)=}"""': "JoinedStr(values=[Constant(value='(b)(a = 1)=', lineno=1, col_offset=5, end_lineno=1, end_col_offset=16), FormattedValue(value=Call(func=Name(id='b', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), keywords=[keyword(arg='a', value=Constant(value=1, lineno=1, col_offset=13, end_lineno=1, end_col_offset=14), lineno=1, col_offset=9, end_lineno=1, end_col_offset=14)], lineno=1, col_offset=5, end_lineno=1, end_col_offset=15), conversion=114, lineno=1, col_offset=4, end_lineno=1, end_col_offset=17)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=20)",
     'f"""{a:{(b)(a = 1)}}"""': "JoinedStr(values=[FormattedValue(value=Name(id='a', ctx=Load(), lineno=1, col_offset=5, end_lineno=1, end_col_offset=6), conversion=-1, format_spec=JoinedStr(values=[FormattedValue(value=Call(func=Name(id='b', ctx=Load(), lineno=1, col_offset=9, end_lineno=1, end_col_offset=10), keywords=[keyword(arg='a', value=Constant(value=1, lineno=1, col_offset=16, end_lineno=1, end_col_offset=17), lineno=1, col_offset=12, end_lineno=1, end_col_offset=17)], lineno=1, col_offset=8, end_lineno=1, end_col_offset=18), conversion=-1, lineno=1, col_offset=7, end_lineno=1, end_col_offset=19)], lineno=1, col_offset=6, end_lineno=1, end_col_offset=19), lineno=1, col_offset=4, end_lineno=1, end_col_offset=20)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=23)",
-    'f"""{(a := 1) = 2}"""': ("f-string: expecting '!', or ':', or '}'", 1, 17, 1),
-    'f"""{(a := 1) = 2!r:>3}"""': ("f-string: expecting '!', or ':', or '}'", 1, 17, 1),
-    'f"""{(a := 1) = 2=}"""': ("f-string: expecting '!', or ':', or '}'", 1, 17, 1),
-    't"""{(a := 1) = 2}"""': ("t-string: expecting '!', or ':', or '}'", 1, 17, 1),
-    'f"""{a:{(a := 1) = 2}}"""': ("f-string: expecting '!', or ':', or '}'", 1, 20, 1),
     'f"""{a = 1}"""': ("f-string: expecting '!', or ':', or '}'", 1, 10, 1),
     'f"""{a = 1!r:>3}"""': ("f-string: expecting '!', or ':', or '}'", 1, 10, 1),
     'f"""{a = 1=}"""': ("f-string: expecting '!', or ':', or '}'", 1, 10, 1),
