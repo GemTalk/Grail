@@ -1719,13 +1719,27 @@ module >> ___unboundDefAttrLoad___: aSym [
 	PEP 562's module ``__getattr__'' if m has one by now, else CPython's
 	AttributeError for a partially initialized module.  Reached from object >>
 	___pyAttrLoad___:'s slot probe, which costs every other read nothing more
-	than one send on a hit."
+	than one send on a hit -- and for a name deleted from m.
 
-	| hook nm |
+	The hook is a stored value or the module's def, a method of its class.  Not a
+	method written in Smalltalk: that one answers the names such a module imports
+	on first use, and a deleted one of those is gone."
+
+	| hook nm owner |
 	hook := self @env0:at: #'__getattr__' otherwise: nil.
 	hook @env0:isNil ifTrue: [
 		hook := self @env0:dynamicInstVarAt: #'__getattr__'.
-		hook @env0:___isGrailUnboundDef___ ifTrue: [hook := nil]].
+		hook @env0:___isGrailUnboundDef___
+			ifTrue: [hook := nil]
+			ifFalse: [
+				hook @env0:isNil ifTrue: [
+					owner := self @env0:class
+						@env0:whichClassIncludesSelector: #'__getattr__:' environmentId: 1.
+					(owner @env0:notNil
+						and: [(owner @env0:categoryOfSelector: #'__getattr__:' environmentId: 1)
+							== #'Grail-Methods'
+						and: [(self ___isDeletedGlobal___: #'__getattr__') @env0:not]])
+							ifTrue: [hook := BoundMethod receiver: self selector: #'__getattr__']]]].
 	hook @env0:isNil ifFalse: [
 		^ AttributeError @env0:___callGetattrHook___: hook name: aSym @env0:asString obj: self].
 	"A Smalltalk-implemented module keeps no __name__ entry -- its class names it

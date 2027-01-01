@@ -20989,12 +20989,12 @@ Object >> ___pyAttrLoad___: aSym [
 
 		AFTER the dynamic-instVar probe, so a later assignment REVIVES the
 		name: a store lands in that slot and is found above, which is why no
-		store hook is needed and none can be forgotten."
+		store hook is needed and none can be forgotten.
+
+		The read then misses as any absent name's does, by the module's own
+		__getattr__ if it has one."
 		(self ___isDeletedGlobal___: aSym @env0:asSymbol) ifTrue: [
-			^ AttributeError ___signal___: 'module ''' @env0:,
-				([self @env1:__name__] @env0:on: AbstractException
-					do: [:ex | ex @env0:return: '?']) @env0:asString @env0:,
-				''' has no attribute ''' @env0:, aSym @env0:asString @env0:, ''''].
+			^ self ___unboundDefAttrLoad___: aSym @env0:asSymbol].
 		"Repeated reads of the same module function answer the SAME object --
 		CPython functions are first-class module attributes with stable
 		identity (g.dispatch(int) is g_int) -- but caching the handle in the
@@ -21188,7 +21188,8 @@ Object >> ___pyAttrLoad___: aSym [
 				hook @env0:___isGrailUnboundDef___ ifTrue: [
 					^ self ___unboundDefAttrLoad___: s]].
 			(hook @env0:isNil
-				and: [self ___respondsTo___: #'__getattr__:'])
+				and: [(self ___respondsTo___: #'__getattr__:')
+				and: [(self ___isDeletedGlobal___: #'__getattr__') @env0:not]])
 					ifTrue: [hook := BoundMethod
 						receiver: self selector: #'__getattr__'].
 			hook @env0:isNil ifTrue: [
@@ -23474,6 +23475,7 @@ Object >> ___pyMethodToCall___: aSym [
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
+				plan @env0:class == BoundMethod ifTrue: [^ plan].
 				^ PyKnownCall @env0:on: self plan: plan table: table]]].
 	method := self ___pyAttrLoad___: aSym.
 	method @env0:class == BoundMethod ifTrue: [

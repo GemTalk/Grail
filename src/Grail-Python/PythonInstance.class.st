@@ -106,6 +106,29 @@ PythonInstance >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	such call would be misinterpreted as a setter."
 
 	| s metaOwner binOp dunderBase rec |
+	"A call of a def that takes defaults or ``*args'', whose class has no method
+	for this many arguments, or of a @classmethod or @staticmethod, arrives here
+	each time.  When the last full load of the name is remembered, the call is
+	what ___directCallRecover___:args: below would come to: see PyKnownCall >>
+	value:value:, whose tests these are.  Only the temps there are, for a
+	recursion goes through here."
+	(envId = 1
+		and: [(rec := System __sessionStateAt: 29) ~~ nil
+		and: [(rec := (rec at: 1) at: self class otherwise: nil) ~~ nil
+		and: [(s := System __sessionStateAt: 26) ~~ nil
+		and: [(s := s at: aSelector otherwise: nil) ~~ nil
+		and: [s ~~ #'___noRecover___'
+		and: [((s at: 2) or: [s at: 3]) not
+		and: [(rec := rec at: (s at: 1) otherwise: nil) ~~ nil
+		and: [(self dynamicInstVarAt: (s at: 1)) == nil
+		and: [anArray class == Array]]]]]]]]]) ifTrue: [
+			rec class == Array
+				ifFalse: [^ rec @env1:value: anArray value: nil].
+			(anArray size > 3
+				ifTrue: [rec at: 12]
+				ifFalse: [(rec at: 5) ~~ nil and: [(rec at: anArray size + 1) == (rec at: 5)]]) ifTrue: [
+					(self class whichClassIncludesSelector: (rec at: 5) environmentId: 1) == (rec at: 10)
+						ifTrue: [^ self perform: (rec at: 5) env: 1 withArguments: { anArray. nil }]]].
 	envId = 1 ifFalse: [
 		"NOTE: an env-0 arithmetic bridge here is DEAD CODE -- env-0
 		misses route through the kernel's 4-arg
