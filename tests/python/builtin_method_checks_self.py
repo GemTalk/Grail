@@ -161,4 +161,13 @@ def mismatches():
 
 
 if __name__ == '__main__':
-    print(mismatches() or 'ok')
+    import sys
+    if sys.argv[1:] == ['--emit']:
+        for k in sorted(r):
+            print('    %r: %r,' % (k, r[k]))
+    else:
+        for k in sorted(EXPECTED):
+            actual = r.get(k)
+            print('%-4s %s: %r' % ('OK' if actual == EXPECTED[k] else 'FAIL', k, actual))
+        for extra in sorted(set(r) - set(EXPECTED)):
+            print('FAIL %s is not in EXPECTED' % extra)
