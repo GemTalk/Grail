@@ -1,4 +1,4 @@
-"""select() over the scheduler's readiness events (see select.py)."""
+"""select() and selectors on sockets.  select_as_cpythons.py has the rest."""
 import errno
 import select
 import socket
@@ -48,14 +48,18 @@ R['writable_reported'] = (w == [conn])
 
 # --- both lists at once, and the original objects come back ------------------
 cli.sendall(b'again')
+select.select([conn], [], [], 2.0)    # until it has arrived
 r, w, x = select.select([conn, srv], [conn], [], 2.0)
 R['mixed_lists'] = (r == [conn] and w == [conn])
 conn.recv(5)
 
-# --- an object wrapping a socket resolves through .socket --------------------
+# --- an object wrapping a socket is watched by its fileno() ------------------
 class Wrapper:
     def __init__(self, s):
         self.socket = s
+
+    def fileno(self):
+        return self.socket.fileno()
 
 cli.sendall(b'z')
 wrapped = Wrapper(conn)
@@ -79,13 +83,6 @@ try:
 except OSError as e:
     R['closed_fd_ebadf'] = (e.errno == errno.EBADF)
 
-# --- empty lists with no timeout would hang: refused ------------------------
-try:
-    select.select([], [], [], None)
-    R['empty_forever_refused'] = False
-except ValueError:
-    R['empty_forever_refused'] = True
-
 R['empty_with_timeout_ok'] = (select.select([], [], [], 0) == ([], [], []))
 
 # --- selectors on top --------------------------------------------------------
@@ -107,15 +104,13 @@ R['selectors_write'] = (len(events) == 1
                         and (events[0][1] & selectors.EVENT_WRITE) != 0)
 sel.unregister(conn)
 R['selectors_unregister'] = (len(sel.get_map()) == 0)
-R['selectors_empty_returns_empty'] = (sel.select(timeout=None) == [])
+R['selectors_empty_returns_empty'] = (sel.select(timeout=0) == [])
 sel.close()
 
 sel2 = selectors.DefaultSelector()
 k = sel2.register(conn, selectors.EVENT_READ, data='d')
 fo, fd, ev, da = k
 R['selectorkey_unpacks'] = (fo is conn and ev == selectors.EVENT_READ and da == 'd')
-R['selector_aliases'] = (selectors.PollSelector is selectors.SelectSelector
-                         and selectors.BaseSelector is not None)
 sel2.close()
 
 conn.close()
