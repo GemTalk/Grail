@@ -507,9 +507,6 @@ PyTime >> ___new__: positional kw: kwargs [
 	allocates through `self ___fromFields___:' so the subclass is kept.
 	See PyDate>>___new__:kw: for the Enum-mixin rationale."
 
-	(Enum ___grailBuildingSet @env0:includes: self) ifTrue: [
-		^ TypeError @env1:___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ PyTime ___buildTime___: positional kw: kwargs for: self
 
 ]

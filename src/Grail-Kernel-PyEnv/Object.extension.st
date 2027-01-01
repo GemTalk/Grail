@@ -218,6 +218,26 @@ Object class >> ___clsFirstTypeFor___: cls [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___construct___: cls from: anObject [
+	"``X.__new__(cls, anObject)'' for a built-in type X: its constructor, making
+	an instance of cls.
+
+	An enum class answers ``__new__:'' with its by-value lookup.  So ``class
+	E(bytes, Enum)'', whose __new__ calls bytes.__new__(cls, x), was told that E
+	has no members (#3922): X's own method is run on it."
+
+	| own provider |
+	own := self @env0:class @env0:whichClassIncludesSelector: #'__new__:' environmentId: 1.
+	provider := cls @env0:class @env0:whichClassIncludesSelector: #'__new__:' environmentId: 1.
+	(provider == own
+		or: [(provider @env0:categoryOfSelector: #'__new__:' environmentId: 1) ~~ #'Grail-Enum Metaclass'])
+			ifTrue: [^ cls __new__: anObject].
+	^ cls @env0:with: anObject
+		performMethod: (own @env0:compiledMethodAt: #'__new__:' environmentId: 1)
+
+]
+
 { #category : 'Grail-Error Messages' }
 Object class >> ___cpythonDottedTypeNames___ [
 	"The stdlib types whose CPython tp_name names their module, as
