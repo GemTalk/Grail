@@ -753,11 +753,12 @@ OrderedCollection >> insert: index _: item [
 
 	| size idx temp |
 	self ___noteSortMutation.
-	size := self @env0:size.
 	"Coerced through __index__ (PEP 357): the negative test just below
 	is an env-0 send, which on a Python object is an uncatchable
-	MessageNotUnderstood rather than a TypeError a program can handle."
-	idx := index ___asIndex___.
+	MessageNotUnderstood rather than a TypeError a program can handle.
+	Before the size is read: an __index__ may change the list."
+	idx := index ___asSsizeT___.
+	size := self @env0:size.
 
 	"Handle negative indices"
 	(idx @env0:< 0) ifTrue: [
@@ -798,11 +799,13 @@ OrderedCollection >> pop: index [
 
 	| size idx item stIdx |
 	self ___noteSortMutation.
-	size := self @env0:size.
 	"Coerced through __index__ (PEP 357): the negative test just below
 	is an env-0 send, which on a Python object is an uncatchable
-	MessageNotUnderstood rather than a TypeError a program can handle."
-	idx := index ___asIndex___.
+	MessageNotUnderstood rather than a TypeError a program can handle.
+	Before the size is read: an __index__ may change the list."
+	idx := index ___asSsizeT___.
+	size := self @env0:size.
+	size == 0 ifTrue: [IndexError ___signal___: 'pop from empty list'].
 
 	"Handle negative indices"
 	(idx @env0:< 0) ifTrue: [

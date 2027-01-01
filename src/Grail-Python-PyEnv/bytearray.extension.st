@@ -681,9 +681,10 @@ bytearray >> insert: index _: item [
 	the end appends, matching CPython's list-style clamping."
 
 	| idx size val |
-	size := self @env0:size.
-	idx := bytes ___coerceIndex___: index.
+	idx := index ___asSsizeT___.
 	val := bytearray ___coerceByteValue___: item.
+	"After both, which may run Python code that changes the size."
+	size := self @env0:size.
 
 	"Negative counts from the end; then clamp into [0, size]."
 	(idx @env0:< 0) ifTrue: [idx := size @env0:+ idx].
@@ -716,11 +717,12 @@ bytearray >> pop: index [
 	"Remove and return byte at index"
 
 	| idx size byte |
-	size := self @env0:size.
 	"Coerced through __index__ (PEP 357): the negative test just below
 	is an env-0 send, which on a Python object is an uncatchable
 	MessageNotUnderstood rather than a TypeError a program can handle."
-	idx := bytes ___coerceIndex___: index.
+	idx := index ___asSsizeT___.
+	size := self @env0:size.
+	size == 0 ifTrue: [IndexError ___signal___: 'pop from empty bytearray'].
 
 	"Handle negative indices"
 	(idx @env0:< 0) ifTrue: [

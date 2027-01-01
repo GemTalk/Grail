@@ -226,13 +226,13 @@ ByteArray class >> ___newZeroed___: count [
 	allocated; without these guards GemStone's ``new:'' signalled an
 	uncatchable OutOfRange."
 
-	(count @env0:< 0) ifTrue: [
-		ValueError ___signal___: 'negative count'].
 	"Beyond sys.maxsize the count does not fit an index at all -- CPython's
-	OverflowError."
-	(count @env0:> 16r7FFFFFFFFFFFFFFF) ifTrue: [
+	OverflowError, for a negative one too."
+	(count @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
 		OverflowError ___signal___:
 			'cannot fit ''int'' into an index-sized integer'].
+	(count @env0:< 0) ifTrue: [
+		ValueError ___signal___: 'negative count'].
 	"A GemStone byte object cannot approach Py_ssize_t max; anything at that
 	scale is the MemoryError CPython raises for the same request."
 	(count @env0:> 1073741823) ifTrue: [
@@ -1899,6 +1899,18 @@ ByteArray >> ___decodeUTF8SurrogateEscape___ [
 			ifTrue: [cps @env0:add: cp. i := i @env0:+ len]
 			ifFalse: [cps @env0:add: 16rDC00 @env0:+ b. i := i @env0:+ 1]].
 	^ PyStrSurrogate @env0:___fromCodePoints___: cps
+
+]
+
+{ #category : 'Grail-Private' }
+ByteArray >> ___fieldWidth___: width [
+	"center, ljust, rjust and zfill's width as an integer (#3009), and a
+	MemoryError for a field that cannot be allocated, as bytes(n) raises."
+
+	| field |
+	field := width ___asSsizeT___.
+	field @env0:> 1073741823 ifTrue: [^ MemoryError ___signalNew___: #() kw: nil].
+	^ field
 
 ]
 
@@ -3727,14 +3739,14 @@ ByteArray >> capitalize [
 ByteArray >> center: width [
 	"bytes.center(width) -- centered in a field of the given width, padded
 	with spaces.  center(width, fillbyte) supplies a different fill."
-	^ self ___bytesCenter___: width _: self ___spaceByteString___
+	^ self ___bytesCenter___: (self ___fieldWidth___: width) _: self ___spaceByteString___
 
 ]
 
 { #category : 'Grail-Padding Methods' }
 ByteArray >> center: width _: fillchar [
 
-	^ self ___bytesCenter___: width _: fillchar
+	^ self ___bytesCenter___: (self ___fieldWidth___: width) _: fillchar
 
 ]
 
@@ -3812,7 +3824,7 @@ ByteArray >> expandtabs [
 { #category : 'Grail-String-like Methods' }
 ByteArray >> expandtabs: tabsize [
 
-	^ self ___bytesExpandtabs___: tabsize
+	^ self ___bytesExpandtabs___: tabsize ___asCInt___
 
 ]
 
@@ -4235,14 +4247,14 @@ ByteArray >> join: iterable [
 ByteArray >> ljust: width [
 	"bytes.ljust(width) -- left-justified in a field of the given width,
 	padded with spaces.  ljust(width, fillbyte) supplies a different fill."
-	^ self ___bytesLjust___: width _: self ___spaceByteString___
+	^ self ___bytesLjust___: (self ___fieldWidth___: width) _: self ___spaceByteString___
 
 ]
 
 { #category : 'Grail-String-like Methods' }
 ByteArray >> ljust: width _: fillchar [
 
-	^ self ___bytesLjust___: width _: fillchar
+	^ self ___bytesLjust___: (self ___fieldWidth___: width) _: fillchar
 
 ]
 
@@ -4427,20 +4439,21 @@ ByteArray >> replace: old _: new _: count [
 	occurrences (count < 0 = all, count = 0 = none).  Splitting at the first
 	``count'' separators then joining with ``new'' performs exactly ``count''
 	replacements."
-	| found |
-	(count @env0:< 0) ifTrue: [^ self ___bytesReplace___: old _: new].
-	(count @env0:= 0) ifTrue: [^ self ___unchangedResult___].
+	| found limit |
+	limit := count ___asSsizeT___.
+	(limit @env0:< 0) ifTrue: [^ self ___bytesReplace___: old _: new].
+	(limit @env0:= 0) ifTrue: [^ self ___unchangedResult___].
 	(old isKindOf: bytes) ifFalse: [TypeError ___signal___: 'first argument must be bytes'].
 	(new isKindOf: bytes) ifFalse: [TypeError ___signal___: 'second argument must be bytes'].
 	"Empty old: interleave new at the first ``count'' gaps (count > 0 here)."
-	(old @env0:size @env0:= 0) ifTrue: [^ self ___replaceEmptyOld___: new count: count].
+	(old @env0:size @env0:= 0) ifTrue: [^ self ___replaceEmptyOld___: new count: limit].
 	"Guard against a gigabyte-scale result: at most ``count'' replacements
 	happen.  None at all answers the receiver unchanged, as in CPython."
-	found := (self count: old) @env0:min: count.
+	found := (self count: old) @env0:min: limit.
 	found == 0 ifTrue: [^ self ___unchangedResult___].
 	self ___checkReplaceResultLen___:
 		(self @env0:size @env0:+ (found @env0:* (new @env0:size @env0:- old @env0:size))).
-	^ self ___asReceiverClass___: (new join: (self split: old _: count))
+	^ self ___asReceiverClass___: (new join: (self split: old _: limit))
 
 ]
 
@@ -4501,14 +4514,14 @@ ByteArray >> rindex: sub _: start _: end [
 ByteArray >> rjust: width [
 	"bytes.rjust(width) -- right-justified in a field of the given width,
 	padded with spaces.  rjust(width, fillbyte) supplies a different fill."
-	^ self ___bytesRjust___: width _: self ___spaceByteString___
+	^ self ___bytesRjust___: (self ___fieldWidth___: width) _: self ___spaceByteString___
 
 ]
 
 { #category : 'Grail-Padding Methods' }
 ByteArray >> rjust: width _: fillchar [
 
-	^ self ___bytesRjust___: width _: fillchar
+	^ self ___bytesRjust___: (self ___fieldWidth___: width) _: fillchar
 
 ]
 
@@ -4571,7 +4584,7 @@ ByteArray >> rsplit: sep [
 { #category : 'Grail-Splitting Methods' }
 ByteArray >> rsplit: rawSep _: maxsplit [
 
-	^ self ___bytesRsplit___: rawSep _: maxsplit
+	^ self ___bytesRsplit___: rawSep _: maxsplit ___asSsizeT___
 
 ]
 
@@ -4650,8 +4663,9 @@ ByteArray >> split: rawSep [
 ByteArray >> split: rawSep _: maxsplit [
 	"Split bytes by separator with maximum number of splits.  A None separator
 	splits on runs of ASCII whitespace (honoring maxsplit)."
-	| sepClass sepSize mySize sep |
-	(rawSep @env0:== None) ifTrue: [^ self ___splitWhitespace___: maxsplit].
+	| sepClass sepSize mySize sep limit |
+	limit := maxsplit ___asSsizeT___.
+	(rawSep @env0:== None) ifTrue: [^ self ___splitWhitespace___: limit].
 	sep := self ___searchOperand___: rawSep.
 	sepClass := sep @env0:class.
 
@@ -4669,7 +4683,7 @@ ByteArray >> split: rawSep _: maxsplit [
 	(sepSize == 0) ifTrue: [
 		ValueError ___signal___: 'empty separator'
 	].
-	^ self ___splitAtSep___: sep max: maxsplit
+	^ self ___splitAtSep___: sep max: limit
 
 ]
 
@@ -4923,16 +4937,17 @@ ByteArray >> zfill: width [
 	"Pad bytes with zeros on the left to fill width.  A leading ASCII sign
 	(``+'' / ``-'') stays in front of the zero fill (b'+1'.zfill(4) -> b'+01',
 	not b'0+1')."
-	| mySize result padding hasSign |
+	| mySize result padding hasSign field |
+	field := self ___fieldWidth___: width.
 	mySize := self @env0:size.
 
 	"If already wide enough, return copy"
-	(width @env0:<= mySize) ifTrue: [
+	(field @env0:<= mySize) ifTrue: [
 		^ self ___unchangedResult___
 	].
 
-	padding := width @env0:- (mySize).
-	result := self ___translateResultClass___ ___new___: width.
+	padding := field @env0:- (mySize).
+	result := self ___translateResultClass___ ___new___: field.
 
 	hasSign := (mySize @env0:> 0) and: [
 		| b | b := self @env0:at: 1. (b == 43) or: [b == 45]].
@@ -4940,10 +4955,10 @@ ByteArray >> zfill: width [
 		"Sign first, then the zero fill, then the digits after the sign."
 		result @env0:at: 1 put: (self @env0:at: 1).
 		result ___fillWith___: 48 from: 2 to: padding @env0:+ 1.
-		result @env0:replaceFrom: padding @env0:+ 2 to: width with: self startingAt: 2
+		result @env0:replaceFrom: padding @env0:+ 2 to: field with: self startingAt: 2
 	] ifFalse: [
 		result ___fillWith___: 48 "ASCII '0'" from: 1 to: padding.
-		result @env0:replaceFrom: padding @env0:+ 1 to: width with: self startingAt: 1
+		result @env0:replaceFrom: padding @env0:+ 1 to: field with: self startingAt: 1
 	].
 
 	^ result
