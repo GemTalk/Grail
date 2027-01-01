@@ -530,6 +530,18 @@ sys >> ___grailVenvSiteDirs___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+sys >> ___noteExitCallback___: anEntry _: isRegistered [
+	"For src/python/stdlib/atexit.py: it stored anEntry (isRegistered true) or
+	dropped it (importlib class >> ___noteExitCallback___:)."
+
+	isRegistered == true
+		ifTrue: [importlib @env0:___noteExitCallback___: anEntry]
+		ifFalse: [importlib @env0:___noteExitCallbackGone___: anEntry].
+	^ None
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 sys >> ___printExpression___: value [
 	"What an expression statement compiled in 'single' mode does with its

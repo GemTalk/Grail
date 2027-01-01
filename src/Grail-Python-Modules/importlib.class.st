@@ -137,7 +137,8 @@ importlib class >> ___adoptRecordedInstanceOf___: aModuleClass [
 		self ___restoreAllCanonicalMetaclasses___.
 		self ___restoreAllBodyClassAttrs___.
 		self ___restoreCanonicalFunctionSlots___.
-		inst ___replayDefaultsAssignments___].
+		inst ___replayDefaultsAssignments___.
+		self ___replayExitCallbacksOf___: aName].
 	self ___runSessionInit___: inst.
 	^ inst
 
@@ -867,7 +868,8 @@ importlib class >> ___bodyRecordKeys___ [
 
 	^ #(#'GrailCanonicalFunctionMeta' #'GrailCanonicalBodyClassAttrs'
 		#'GrailCanonicalBodyDeletedDefs' #'GrailCanonicalDirectMetaclasses'
-		#'GrailCanonicalFunctionSlots' #'GrailCanonicalFunctionHandles')
+		#'GrailCanonicalFunctionSlots' #'GrailCanonicalFunctionHandles'
+		#'GrailCanonicalExitCallbacks')
 
 ]
 
@@ -2328,6 +2330,7 @@ importlib class >> ___canonicalInstanceForModuleClass___: aModuleClass [
 				self ___restoreAllBodyClassAttrs___.
 				self ___restoreCanonicalFunctionSlots___.
 				inst ___replayDefaultsAssignments___.
+				self ___replayExitCallbacksOf___: aName.
 				self ___runSessionInit___: inst.
 				inst]]
 
@@ -4564,6 +4567,15 @@ importlib class >> ___exceptionLayoutBase___: bases [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___exitCallbacksRegistered___ [
+	"The names of the modules whose exit callbacks this session has: registered
+	by the body, or in its place (___replayExitCallbacksOf___:)."
+
+	^ SessionTemps current at: #'GrailExitCallbacksRegistered' ifAbsentPut: [Set new]
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___exposedBuiltinFor___: aClass [
 	"The class builtins exposes that aClass STANDS IN for -- AbstractPyInt for
@@ -4806,6 +4818,8 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___forgetFunctionSlotsOf___: modName.
 	self ___forgetFunctionHandlesOf___: modName.
+	(self ___grailNamespace___ at: #'GrailCanonicalExitCallbacks' otherwise: nil)
+		ifNotNil: [:callbacks | callbacks removeKey: modName ifAbsent: []].
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
 	"Class registry is keyed ``<module>.<class>''.  Collect the classes as we go:
@@ -12053,6 +12067,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			self ___bindBodySubmodulesOf___: moduleName.
 			"What the body did to its own functions' defaults (#1717)."
 			committedInstance ___replayDefaultsAssignments___.
+			"...and what it gave to atexit.register() (#3853)."
+			self ___replayExitCallbacksOf___: moduleName.
 			"Session tier (par.10.4): the body did not run, so this is the
 			one chance to re-bind per-session resources."
 			self ___runSessionInit___: committedInstance.
@@ -14101,6 +14117,43 @@ importlib class >> ___noteEditOf___: aModule global: aSymbol value: aValue remov
 				and: [ existing isRemoval not and: [ self ___text: existing newText sameAs: text ] ])
 				ifTrue: [ ^ self ].
 			registry markEdited: globalName in: modName text: text ]
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___noteExitCallback___: anEntry [
+	"atexit.register() was called, and anEntry is what it stored: a tuple of the
+	function, its arguments and its keywords.  Called while a module's body runs,
+	it is one more thing the body does only once: a session that binds the
+	deployed module does not run it, so ``logging'' registered its shutdown() in
+	the session that built it and in no other (#3853).  Recorded with the module,
+	and registered again by ___replayExitCallbacksOf___:.
+
+	Not for ``__main__'', whose body every run executes, in an app too, nor for
+	a session-local module, which nothing binds and which has no set of records."
+
+	| moduleName recs |
+	moduleName := self ___initializingModuleName___.
+	(moduleName isNil or: [moduleName = '__main__']) ifTrue: [^ self].
+	recs := self ___pendingBodyRecordsOf___: moduleName.
+	recs isNil ifTrue: [^ self].
+	"Registered here by the body: not once more for a module that imports this one."
+	self ___exitCallbacksRegistered___ add: moduleName.
+	(recs at: #'GrailCanonicalExitCallbacks' ifAbsent: [
+		recs at: #'GrailCanonicalExitCallbacks' put: OrderedCollection new.
+		recs at: #'GrailCanonicalExitCallbacks']) add: anEntry
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___noteExitCallbackGone___: anEntry [
+	"atexit dropped anEntry (unregister(), or it ran).  One registered by a body
+	that is still running is not to be registered in later sessions either."
+
+	(SessionTemps current at: #'GrailPendingBodyRecords' otherwise: nil) ifNotNil: [:pend |
+		pend do: [:entry |
+			((entry at: 2) at: #'GrailCanonicalExitCallbacks' otherwise: nil)
+				ifNotNil: [:list | list removeAllSuchThat: [:each | each == anEntry]]]]
+
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -16200,6 +16253,40 @@ importlib class >> ___reparent___: aClass to: aRoot [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___replayExitCallbacksOf___: aModuleName [
+	"This session binds the deployed module aModuleName and does not run its
+	body: register what the body gave to atexit.register()
+	(___noteExitCallback___:), once in a session.
+
+	Those of the modules it imports first, as CPython's import would: the
+	session may use this module without ever binding them, and a callback has to
+	run whether or not anything else of its module is used.
+
+	Straight into atexit's session state, whose shape src/python/stdlib/atexit.py
+	gives, so that binding a module does not import atexit."
+
+	| seen deps record state callbacks |
+	seen := self ___exitCallbacksRegistered___.
+	(seen includes: aModuleName asString) ifTrue: [^ self].
+	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
+		^ self ___grailInNamespaceOf___: aModuleName do: [
+			self ___replayExitCallbacksOf___: aModuleName]].
+	seen add: aModuleName asString.
+	deps := self ___canonicalModuleDeps___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	deps isNil ifFalse: [
+		(deps at: 2) do: [:pair | self ___replayExitCallbacksOf___: (pair at: 1)]].
+	record := self ___bodyRecord___: #'GrailCanonicalExitCallbacks' of: aModuleName.
+	(record isNil or: [record isEmpty]) ifTrue: [^ self].
+	state := (Python at: #gemstone) @env1:instance @env1:sessionDict: 'atexit'.
+	callbacks := state @env1:get: 'callbacks'.
+	(callbacks == nil or: [callbacks == None]) ifTrue: [
+		callbacks := OrderedCollection new.
+		state @env1:__setitem__: 'callbacks' _: callbacks].
+	record do: [:each | callbacks addFirst: each]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___resetClassAttrOverlay___: aClass [
 	"Warm-reuse hygiene (docs/Persistent_Modules_and_Classes.md par.7).  Drop
 	any session-local class-attr overlay entries recorded for aClass on a
@@ -16774,11 +16861,17 @@ importlib class >> ___runExitFunctions___ [
 	have dropped the module (``del sys.modules['atexit']'').  It reports a failing
 	callback itself, through sys.unraisablehook."
 
-	| state run |
+	| state callbacks run |
 	state := SessionTemps current at: #'___GrailSessionDict___atexit' otherwise: nil.
 	state == nil ifTrue: [^ self].
+	callbacks := state @env1:get: 'callbacks'.
+	(callbacks == nil or: [callbacks == None or: [callbacks isEmpty]]) ifTrue: [^ self].
 	run := state @env1:get: 'run'.
-	(run == nil or: [run == None]) ifTrue: [^ self].
+	"Nobody imported atexit: a deployed module's callbacks were registered when
+	the module was bound (___replayExitCallbacksOf___:)."
+	(run == nil or: [run == None]) ifTrue: [
+		run := (((Python at: #builtins) @env1:instance) @env1:___import__: { 'atexit' } kw: nil)
+			@env1:___pyAttrLoad___: #'_run_exitfuncs'].
 	run @env1:___pyCallValue___: #() kw: nil
 
 ]
