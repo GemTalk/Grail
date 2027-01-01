@@ -3447,7 +3447,7 @@ BaseException class >> ___liveFrameFilenameFor___: aMethod [
 				ifNone: [nil]]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	mod isNil ifTrue: [^ '<grail>'].
-	file := [importlib ___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__')]
+	file := [importlib ___moduleCodeFilename___: mod]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((file isNil) or: [(file isKindOf: CharacterCollection) @env0:not])
 		ifTrue: [^ '<grail>'].
@@ -8365,7 +8365,8 @@ BaseException >> ___formatInSmalltalk___ [
 	each exception's frames and final line.  Not linecache: a frame shows its
 	source only when the codegen recorded it (tb_line), and -- as traceback.py
 	does for a name linecache cannot read -- never for a bracketed filename such
-	as ``<grail>'', so the two renderers agree on evaluated code."
+	as ``<grail>'', so the two renderers agree on evaluated code.  The text of
+	./grail -c is shown, as CPython's -c shows it."
 
 	| stream render |
 	stream := WriteStream on: Unicode16 new.
@@ -8380,7 +8381,9 @@ BaseException >> ___formatInSmalltalk___ [
 				line := f at: 4.
 				((line isKindOf: CharacterCollection)
 					and: [((f at: 1) isKindOf: CharacterCollection)
-					and: [((f at: 1) beginsWith: '<') not]]) ifTrue: [
+					and: [((f at: 1) beginsWith: '<') not
+						or: [(f at: 1) = '<string>'
+							and: [importlib ___isCommandLine___: line at: (f at: 2)]]]]) ifTrue: [
 						line := line trimSeparators.
 						line isEmpty ifFalse: [stream nextPutAll: '    '; nextPutAll: line; lf]]]].
 		stream nextPutAll: exc ___pythonTypeNameForTraceback___.

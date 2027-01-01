@@ -18580,7 +18580,7 @@ Object >> ___isDescriptorCallable___: aValue [
 		binding it passed the iterator to the generator's __next__ (``takes a
 		different number of arguments''), so next() on every iterparse failed."
 		(rcvr isKindOf: module) ifFalse: [^ false].
-		^ (rcvr @env0:dynamicInstVarAt: #'__file__') ~~ nil].
+		^ (importlib @env0:___moduleCodeFilename___: rcvr) ~~ nil].
 	(aValue isKindOf: ExecBlock) ifTrue: [^ true].
 	"UnboundMethod -- what ``Cls.m'' answers, i.e. CPython's plain function
 	taking self first.  A decorator that returns its argument unchanged
