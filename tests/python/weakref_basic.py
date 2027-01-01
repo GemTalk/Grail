@@ -37,8 +37,18 @@ ref_is_none_after_collection = _dying_ref() is None
 
 # --- ref: equality / hash while alive ----------------------------------
 
-_pair_a = [7]
-_pair_b = [7]
+class _Seven:
+    # Equal by value and hashable, which a list is not: a reference hashes as
+    # its referent does.
+    def __eq__(self, other):
+        return isinstance(other, _Seven)
+
+    def __hash__(self):
+        return 7
+
+
+_pair_a = _Seven()
+_pair_b = _Seven()
 _ref_a = weakref.ref(_pair_a)
 _ref_b = weakref.ref(_pair_b)
 refs_equal_while_alive = _ref_a == _ref_b
@@ -66,7 +76,7 @@ wvd_get_missing_returns_default = (
 
 def _populate_weakset_and_drop():
     s = weakref.WeakSet()
-    s.add([1, 2, 3])
+    s.add(_Seven())
     return s
 
 
@@ -131,9 +141,8 @@ finalize_call_after_detach_is_inert = (
     _detach_info is not None and _detached() is None
     and _detached.alive is False)
 
-_fired_target = [1, 2, 3]
-_fired = weakref.finalize(_fired_target, lambda: 17)
-_fired._fire()
+_fired = _register_finalizer()
+weakref._collect()
 finalize_call_after_fire_is_inert = (
     _fired() is None and _fired.alive is False)
 

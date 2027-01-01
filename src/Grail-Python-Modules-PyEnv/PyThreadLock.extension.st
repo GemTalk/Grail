@@ -143,10 +143,12 @@ PyThreadLock >> ___acquireFor___: seconds [
 
 	| taken |
 	seconds @env0:< 0 ifTrue: [^ self acquire].
-	taken := seconds @env0:= 0
-		ifTrue: [self @env0:_sem @env0:tryLock]
-		ifFalse: [self @env0:_sem @env0:waitForMilliseconds: (seconds @env0:* 1000) @env0:ceiling].
+	taken := self @env0:_sem @env0:tryLock.
+	(taken or: [seconds @env0:= 0]) ifFalse: [
+		_thread @env0:___runPendingSignals___.
+		taken := self @env0:_sem @env0:waitForMilliseconds: (seconds @env0:* 1000) @env0:ceiling].
 	taken ifTrue: [PyThreadLock @env0:___hold___: self].
+	_thread @env0:___runPendingSignals___.
 	^ taken
 
 ]
@@ -195,10 +197,14 @@ PyThreadLock >> _acquire: positional kw: kwargs [
 
 { #category : 'Grail-Lock' }
 PyThreadLock >> acquire [
-	"Block until the lock is available, then take it.  Returns True."
+	"Block until the lock is available, then take it.  Returns True.  A signal
+	that is pending has its handler run before the wait, and not after it."
 
-	self @env0:_sem @env0:wait.
+	self @env0:_sem @env0:tryLock ifFalse: [
+		_thread @env0:___runPendingSignals___.
+		self @env0:_sem @env0:wait].
 	PyThreadLock @env0:___hold___: self.
+	_thread @env0:___runPendingSignals___.
 	^ true
 
 ]

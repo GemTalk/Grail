@@ -81,6 +81,21 @@ SysTestCase >> testAOneArgumentAuditCallIsAccepted [
 ]
 
 { #category : 'Grail-Tests - Runtime Info' }
+SysTestCase >> testArgumentDecoding [
+	"The VM answers an argument as its bytes; sys.argv has what os.fsdecode
+	makes of them (#3991)."
+
+	self assert: (sys @env1:___decodedArgument___: 'plain') equals: 'plain'.
+	self
+		assert: (sys @env1:___decodedArgument___: #[99 97 102 195 169] bytesIntoString)
+		equals: ('caf' , (String with: (Character codePoint: 233))).
+	self
+		assert: ((sys @env1:___decodedArgument___: #[97 255 98] bytesIntoString) @env1:__repr__)
+		equals: '''a\udcffb'''
+
+]
+
+{ #category : 'Grail-Tests - Runtime Info' }
 SysTestCase >> testArgv [
 	"Test sys.argv is a list"
 
@@ -89,6 +104,22 @@ SysTestCase >> testArgv [
 	result := s @env1:argv.
 
 	self assert: (result isKindOf: list)
+
+]
+
+{ #category : 'Grail-Tests - Runtime Info' }
+SysTestCase >> testArgvFromCommandLineCommand [
+	"``grail -c code a'' -- CPython's sys.argv[0] is '-c', and the code is not in
+	the list.  An argument '-c' of a script is the script's."
+
+	self
+		assert: (sys @env1:___argvFromCommandLine___:
+			#('topaz' '-lq' '-S' 'scripts/grail.tpz' '--' '-I' '-c' 'print(1)' 'a' '-c' 'b'))
+		equals: #('-c' 'a' '-c' 'b').
+	self
+		assert: (sys @env1:___argvFromCommandLine___:
+			#('topaz' '-lq' '-S' 'scripts/grail.tpz' '--' 'app.py' '-c' 'b'))
+		equals: #('app.py' '-c' 'b')
 
 ]
 

@@ -79,9 +79,14 @@ tuple class >> __new__: cls _: iterable [
 	(test_keywords_in_subclass's subclass_with_new).  Build an instance of
 	cls, which ___frozenInstance: leaves mutable so it can carry attributes.
 	Anything but an exact built-in sequence is iterated as tuple(iterable) does:
-	withAll: would store a str's Characters."
+	withAll: would store a str's Characters.
+
+	A first argument that is no class is the call ``tuple(a, b)'': tuple.__new__
+	checks its cls before it comes here (Object class >> ___staticNewOf___:_:)."
 
 	| ic |
+	(cls @env0:isKindOf: Behavior) ifFalse: [
+		^ TypeError ___signal___: 'tuple expected at most 1 argument, got 2'].
 	ic := iterable @env0:class.
 	((ic == tuple) or: [(ic == Array) or: [ic == OrderedCollection]])
 		ifTrue: [^ cls @env0:withAll: iterable].

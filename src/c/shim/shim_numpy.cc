@@ -386,17 +386,30 @@ extern "C" void PyEval_RestoreThread(PyThreadState *) {
 extern "C" PyThreadState * PyEval_SaveThread(void) {
     return 0;
 }
+extern "C" int _grail_is_c_exception(PyObject *o);                            /* cpython.cc */
+extern "C" void _grail_c_exception_set(PyObject *self, int field, PyObject *v);
+extern "C" void _grail_set_c_cause(PyObject *exc, PyObject *cause);
 extern "C" void PyException_SetCause(PyObject *exc, PyObject *cause) {
-    /* Steals cause; sets __suppress_context__, as raise ... from does. */
+    /* Steals cause; sets __suppress_context__, as raise ... from does.  An
+       exception C made keeps them in its struct. */
+    if (_grail_is_c_exception(exc)) { _grail_c_exception_set(exc, 1, cause); return; }
+    if (cause != NULL && _grail_is_c_exception(cause)) { _grail_set_c_cause(exc, cause); return; }
     if (PyObject_SetAttrString(exc, "__cause__", cause == NULL ? Py_None : cause) < 0
             || PyObject_SetAttrString(exc, "__suppress_context__", Py_True) < 0)
         PyErr_Clear();
 }
 extern "C" void PyException_SetContext(PyObject *exc, PyObject *ctx) {
+    if (_grail_is_c_exception(exc)) { _grail_c_exception_set(exc, 0, ctx); return; }
     if (PyObject_SetAttrString(exc, "__context__", ctx == NULL ? Py_None : ctx) < 0)
         PyErr_Clear();
 }
 extern "C" int PyException_SetTraceback(PyObject *exc, PyObject *tb) {
+    if (_grail_is_c_exception(exc)) {
+        if (tb == Py_None) tb = NULL;
+        Py_XINCREF(tb);
+        _grail_c_exception_set(exc, 2, tb);
+        return 0;
+    }
     return PyObject_SetAttrString(exc, "__traceback__", tb == NULL ? Py_None : tb);
 }
 extern "C" PyObject* PyFloat_FromString(PyObject *v) {

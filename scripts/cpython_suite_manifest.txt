@@ -1951,3 +1951,9 @@ test.test_shutil
 # a Mac, kqueue on Linux, /dev/poll on both).
 test.test_select
 test.test_selectors
+
+# --- test_thread (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim: _thread's start_new_thread, locks and
+# thread handles.  Skipped: the two that need os.fork.
+test.test_thread

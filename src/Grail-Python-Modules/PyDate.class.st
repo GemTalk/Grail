@@ -43,9 +43,9 @@ PyDate >> ___asDate___ [
 	"Materialise a GemStone Date for weekday / ordinal arithmetic."
 
 	^ Date
-		newDay: (self dynamicInstVarAt: #_day)
-		monthNumber: (self dynamicInstVarAt: #_month)
-		year: (self dynamicInstVarAt: #_year)
+		newDay: (self ___valueField___: #'___day___')
+		monthNumber: (self ___valueField___: #'___month___')
+		year: (self ___valueField___: #'___year___')
 
 ]
 
@@ -79,9 +79,9 @@ PyDate >> _year: y _month: m _day: d [
 				@env0:, ' must be in range 1..' @env0:, dim @env0:printString
 				@env0:, ' for month ' @env0:, m @env0:printString
 				@env0:, ' in year ' @env0:, y @env0:printString].
-	self dynamicInstVarAt: #_year put: y.
-	self dynamicInstVarAt: #_month put: m.
-	self dynamicInstVarAt: #_day put: d.
+	self dynamicInstVarAt: #'___year___' put: y.
+	self dynamicInstVarAt: #'___month___' put: m.
+	self dynamicInstVarAt: #'___day___' put: d.
 	^ self
 
 ]

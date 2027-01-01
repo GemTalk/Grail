@@ -364,11 +364,14 @@ _socket >> _poll_fds: fds _: masks _: timeoutMs _: wakeLock [
 	on each, 0 for nothing.  timeoutMs is None to wait without a limit.
 	wakeLock is None, or a _thread lock whose release ends the wait."
 
-	^ tuple @env0:withAll: (PyRawSocket
+	| happened |
+	happened := PyRawSocket
 		@env0:___poll___: fds @env0:asArray
 		events: masks @env0:asArray
 		ms: (timeoutMs == None ifTrue: [nil] ifFalse: [timeoutMs])
-		waker: (wakeLock == None ifTrue: [nil] ifFalse: [wakeLock]))
+		waker: (wakeLock == None ifTrue: [nil] ifFalse: [wakeLock]).
+	_thread @env0:___runPendingSignals___.
+	^ tuple @env0:withAll: happened
 
 ]
 
@@ -377,11 +380,14 @@ _socket >> _select_fds: readFds _: writeFds _: exceptFds _: timeoutMs [
 	"select.select's wait: a tuple of three lists of the 0-based indices that
 	are ready.  timeoutMs is None to wait without a limit."
 
-	^ PyRawSocket
+	| ready |
+	ready := PyRawSocket
 		@env0:___selectFds___: readFds @env0:asArray
 		writing: writeFds @env0:asArray
 		except: exceptFds @env0:asArray
-		ms: (timeoutMs == None ifTrue: [nil] ifFalse: [timeoutMs])
+		ms: (timeoutMs == None ifTrue: [nil] ifFalse: [timeoutMs]).
+	_thread @env0:___runPendingSignals___.
+	^ ready
 
 ]
 

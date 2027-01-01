@@ -20,9 +20,11 @@ import enum
 import fractions
 import logging
 import queue
+import struct
 import threading
 import types
 import typing
+import weakref
 
 # werkzeug.routing builds dataclasses with field(default_factory=...) at import
 # (matcher.State): its rebuild, by an install's redeploy, failed with
@@ -343,6 +345,11 @@ def build():
         'date': datetime.date(2024, 2, 29),
         'datetime': datetime.datetime(2024, 2, 29, 13, 45, 6, 789),
         'timedelta': datetime.timedelta(days=3, seconds=5),
+        # The names these keep their fields under changed in January 2027 (#3952).
+        'datetime_zone': datetime.datetime(2024, 10, 27, 1, 30, fold=1,
+                                           tzinfo=datetime.timezone.utc),
+        'time': datetime.time(13, 45, 6, 789, fold=1),
+        'struct': struct.Struct('<ih'),
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
         'ordered_moved': moved,
         'counter': collections.Counter('abracadabra'),
@@ -393,6 +400,14 @@ def build():
         'keyed_dict': keyed,
         'keyed_set': set(k for k, _ in key_values()),
         'logger': _make_logger(),
+        # Stored as Flask, zoneinfo and unittest store them.  What they refer to
+        # reads as dead after the commit; the objects must go on working.
+        'weak_set': weakref.WeakSet([acct]),
+        'weak_values': weakref.WeakValueDictionary({'k': acct}),
+        'weak_keys': weakref.WeakKeyDictionary({acct: 'v'}),
+        'weak_proxy': weakref.proxy(acct),
+        'weak_method': weakref.WeakMethod(acct.describe),
+        'finalizer': weakref.finalize(acct, module_func, 1),
         'queue': _make_queue(),
         'event': threading.Event(),
         'condition': threading.Condition(),
@@ -440,6 +455,8 @@ def expected_types():
         'tuple': tuple, 'list': list, 'dict': dict, 'set': set, 'frozenset': frozenset,
         'decimal': decimal.Decimal, 'fraction': fractions.Fraction,
         'date': datetime.date, 'datetime': datetime.datetime,
+        'datetime_zone': datetime.datetime, 'time': datetime.time,
+        'struct': struct.Struct,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
         'ordered_moved': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
@@ -454,11 +471,30 @@ def expected_types():
         'shape': Shape, 'weight': Weight,
         'pair': Pair, 'span': Span, 'typed_pair_obj': TypedPair, 'built': Built,
         'logger': logging.Logger,
+        'weak_set': weakref.WeakSet, 'weak_values': weakref.WeakValueDictionary,
+        'weak_keys': weakref.WeakKeyDictionary, 'weak_proxy': weakref.ProxyType,
+        'finalizer': weakref.finalize,
         'table': Table, 'stack': Stack, 'int_stack': IntStack,
         'shelf': Shelf, 'label': Label, 'int_shelf': IntShelf,
         'queue': queue.Queue, 'event': threading.Event,
         'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
+
+
+def _weak_containers(stored):
+    """What the stored weak containers do with an object of this session."""
+    key = Tagged('weak')
+    members, values, keys = (stored['weak_set'], stored['weak_values'],
+                             stored['weak_keys'])
+    members.add(key)
+    values['new'] = key
+    keys[key] = 'new'
+    found = [key in members, [m.value for m in members if m is key],
+             values['new'] is key, 'new' in values, 'absent' in values,
+             keys[key], key in keys]
+    members.discard(key)
+    del values['new'], keys[key]
+    return found + [key in members, 'new' in values, key in keys]
 
 
 def describe(stored):
@@ -485,6 +521,9 @@ def describe(stored):
         'date': s['date'].isoformat(),
         'datetime': s['datetime'].isoformat(),
         'timedelta': s['timedelta'].total_seconds(),
+        'datetime_zone': [s['datetime_zone'].isoformat(), s['datetime_zone'].fold],
+        'time': [s['time'].isoformat(), s['time'].fold],
+        'struct': [s['struct'].format, s['struct'].size, s['struct'].pack(1, 2).hex()],
         'ordereddict': list(s['ordereddict'].items()),
         'ordered_moved': list(s['ordered_moved'].items()),
         'counter': [sorted(s['counter'].items()), s['counter']['zz'],
@@ -544,6 +583,7 @@ def describe(stored):
         'keyed_dict': sorted(s['keyed_dict'].values()),
         'keyed_set': len(s['keyed_set']),
         'logger': _describe_logger(s['logger']),
+        'weak_containers': _weak_containers(s),
         'queue': [list(s['queue'].queue), s['queue'].qsize(), s['queue'].full()],
         'event': s['event'].is_set(),
     }
