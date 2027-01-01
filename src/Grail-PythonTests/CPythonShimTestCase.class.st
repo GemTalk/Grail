@@ -35,8 +35,9 @@ CPythonShimTestCase >> testA128BitIntRoundTripsTheAbi3Way [
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testABuiltinTypeCalledFromCReadsItsArgument [
 	"list(x) and dict(x) called from C answered an empty one: the call went
-	through the type's tp_new, which leaves the arguments to tp_init.  Values
-	are CPython's."
+	through the type's tp_new, which leaves the arguments to tp_init.  set,
+	frozenset, slice and bytearray, with no tp_new, could not be called at
+	all.  Values are CPython's."
 
 	| shim call |
 	shim := CPythonShim current.
@@ -55,6 +56,10 @@ CPythonShimTestCase >> testABuiltinTypeCalledFromCReadsItsArgument [
 		#('bytes' '[65, 66]' 'b''AB''')
 		#('float' '"1.5"' '1.5')
 		#('set' '[1, 1]' '{1}')
+		#('frozenset' '[1, 1]' 'frozenset({1})')
+		#('slice' '3' 'slice(None, 3, None)')
+		#('bytearray' '[65]' 'bytearray(b''A'')')
+		#('complex' '2' '(2+0j)')
 	) do: [:row | self
 		assert: (call value: (row at: 1) value: (row at: 2))
 		equals: (row at: 3)]

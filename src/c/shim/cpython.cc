@@ -7348,7 +7348,7 @@ static int is_grail_class_type(PyObject *callable) {
         return 0;
     PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyLong_Type,
         &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type, &PyDict_Type,
-        &PyTuple_Type };
+        &PyTuple_Type, &PySet_Type, &PyFrozenSet_Type, &PySlice_Type, &PyByteArray_Type };
     for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
         if (t == statics[i]) return 1;
     return 0;
