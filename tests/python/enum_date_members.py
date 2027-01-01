@@ -123,6 +123,30 @@ r['copies'] = [copy.copy(m) is m and copy.deepcopy(m) is m for m in (P.DAY, D.A,
 r['pickles'] = [pickle.loads(pickle.dumps(m, p)) is m
                 for m in (P.DAY, D.A, T.TEA, S.U, Child.A, F.A)
                 for p in range(pickle.HIGHEST_PROTOCOL + 1)]
+
+
+class OwnReduce(time):
+    def __reduce_ex__(self, protocol):
+        return 'of the data type'
+
+
+class Reduced(OwnReduce, Enum):
+    A = 1, 2
+
+
+class KeepsOwn(time, Enum):
+    def __reduce_ex__(self, protocol):
+        return 'of the enum'
+    A = 1, 2
+
+
+class Assigned(time, Enum):
+    A = 1, 2
+
+
+Assigned.__reduce_ex__ = lambda self, protocol: 'assigned'
+r['reduce'] = [show(lambda: m.__reduce_ex__(2)) for m in
+               (T.TEA, S.U, Reduced.A, KeepsOwn.A, Assigned.A)]
 r['member type'] = [t._member_type_.__name__ for t in (P, D, T, S, Shown, Mixed, Own, Child, F)]
 r['bases'] = [[b.__name__ for b in t.__mro__] for t in (P, S, Mixed, Child)]
 r['no such attribute'] = (show(lambda: D.A.hour), show(lambda: D.A.nothing))
@@ -132,6 +156,8 @@ r['refused'] = (show(lambda: P.WEEK + 1), show(lambda: D.A + D.B), show(lambda: 
 r = {k: v if isinstance(v, str) else repr(v) for k, v in r.items()}
 
 EXPECTED = {
+    'reduce':
+        '["(<enum \'T\'>, (datetime.time(16, 30),))", "(<enum \'S\'>, (datetime.datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=datetime.timezone.utc),))", "(<enum \'Reduced\'>, (OwnReduce(1, 2),))", "\'of the enum\'", "\'assigned\'"]',
     'timedelta operators':
         '(datetime.timedelta(days=8), datetime.timedelta(days=8), datetime.timedelta(days=6), datetime.timedelta(days=-1), datetime.timedelta(days=3), datetime.timedelta(days=3), 7.0, 7, datetime.timedelta(days=3, seconds=43200), datetime.timedelta(days=1), (7, datetime.timedelta(0)), True, True, True, True, True)',
     'timedelta attributes':

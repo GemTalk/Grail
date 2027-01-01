@@ -225,16 +225,19 @@ Object class >> ___construct___: cls from: anObject [
 
 	An enum class answers ``__new__:'' with its by-value lookup.  So ``class
 	E(bytes, Enum)'', whose __new__ calls bytes.__new__(cls, x), was told that E
-	has no members (#3922): X's own method is run on it."
+	has no members (#3922): the constructor that lookup hides is run instead.
+	self can be E as well, when the call was super().__new__(cls, x)."
 
-	| own provider |
-	own := self @env0:class @env0:whichClassIncludesSelector: #'__new__:' environmentId: 1.
+	| provider |
 	provider := cls @env0:class @env0:whichClassIncludesSelector: #'__new__:' environmentId: 1.
-	(provider == own
-		or: [(provider @env0:categoryOfSelector: #'__new__:' environmentId: 1) ~~ #'Grail-Enum Metaclass'])
-			ifTrue: [^ cls __new__: anObject].
+	(provider @env0:categoryOfSelector: #'__new__:' environmentId: 1) == #'Grail-Enum Metaclass'
+		ifFalse: [^ cls __new__: anObject].
+	[provider := provider @env0:superclass
+		@env0:whichClassIncludesSelector: #'__new__:' environmentId: 1.
+	(provider @env0:categoryOfSelector: #'__new__:' environmentId: 1) == #'Grail-Enum Metaclass']
+		@env0:whileTrue.
 	^ cls @env0:with: anObject
-		performMethod: (own @env0:compiledMethodAt: #'__new__:' environmentId: 1)
+		performMethod: (provider @env0:compiledMethodAt: #'__new__:' environmentId: 1)
 
 ]
 

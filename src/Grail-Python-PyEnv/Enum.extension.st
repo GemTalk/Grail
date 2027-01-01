@@ -3157,6 +3157,7 @@ Enum class >> ___grailInstallEnumOutput: cls [
 	(Enum ___grailUserProvides: cls selector: #'__dir__') ifFalse: [
 		cls ___compileMethod: '__dir__
 	^ Enum ___grailMemberDir: self' category: 'Grail-Enum Member'].
+	Enum ___grailInstallReduceEx: cls.
 	"A user __str__ override (a class-body def, one inherited from a user base,
 	or a functional-API forwarder) with NO matching __format__ override makes
 	format() follow str(): CPython's EnumType replaces __format__ with the
@@ -3304,6 +3305,25 @@ Enum class >> ___grailInstallMemberPropertiesOn: cls [
 			(UnboundMethod definingClass: Enum selector: #'_value_')
 			_: nil _: nil _: 'The value of the Enum member.').
 	^ cls
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailInstallReduceEx: cls [
+	"A member pickles as its class and its _value_, not as its data type does:
+	EnumType.__new__ puts Enum's __reduce_ex__ over one the class only inherits
+	from that type (Lib/enum.py).  ``class E(time, Enum)'' is built on time,
+	whose own __reduce_ex__ answered its packed bytes, and unpickling called
+	E(b'...')."
+
+	| provider dataType |
+	provider := cls @env0:whichClassIncludesSelector: #'__reduce_ex__:' environmentId: 1.
+	(provider == nil or: [provider == cls or: [provider == Object]]) ifTrue: [^ self].
+	dataType := Enum ___grailMemberTypeFor: cls.
+	(dataType @env0:isKindOf: Behavior) ifFalse: [^ self].
+	(dataType == provider or: [dataType @env0:inheritsFrom: provider]) ifFalse: [^ self].
+	cls ___compileMethod: (Enum @env0:sourceCodeAt: #'__reduce_ex__:' environmentId: 1)
+		category: 'Grail-Enum Member'
 
 ]
 
@@ -5262,7 +5282,8 @@ Enum class >> ___grailValueMixinFor: cls [
 			or: [(mt == Float)
 			or: [(Enum ___grailIsStringType: mt)
 			or: [(Enum ___grailIsBytesType: mt)
-			or: [Enum ___grailMakesOwnMembers: mt]]]]) ifTrue: [^ mt]].
+			or: [(Enum ___grailMakesOwnMembers: mt)
+			or: [mt == (Python @env0:at: #tuple otherwise: Array)]]]]]) ifTrue: [^ mt]].
 	"Only a data type WRITTEN IN PYTHON widens.  _find_data_type_ can also answer
 	one of Grail's own storage roots -- a plain ``class Book(StrEnum)'' resolves
 	to AbstractPyStr -- and those are not Python data types at all, they are how
