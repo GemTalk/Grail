@@ -658,3 +658,6 @@ test.test_socket|TestLinuxAbstractNamespace.testNameOverflow|needs an AF_UNIX so
 test.test_socket|TestLinuxAbstractNamespace.testStrName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
 # test_import: a test that edits the constants of a code object.
 test.test_import|PycRewritingTests.test_foreign_code|reads a compiled module's marshalled code object from its .pyc, puts another function's code object among its constants with code.replace(co_consts=...), and writes it back.  Grail keeps no bytecode and compiles a module to GemStone methods, so there is no constants table to edit
+# test_weakref: two tests that need a reference count to free an object at once.
+test.test_weakref|MappingTestCase.test_weak_valued_union_operators|ends by asserting that `del a` has removed the entries whose value was a, with no gc.collect() -- refcount finalization.  Grail's collector removes them at the next collection.  The operators themselves are checked in tests/python/weakref_is_cpythons.py
+test.test_weakref|MappingTestCase.test_weak_keyed_union_operators|ends by asserting that `del o1` has removed the entries whose key was o1, with no gc.collect() -- refcount finalization.  Grail's collector removes them at the next collection.  The operators themselves are checked in tests/python/weakref_is_cpythons.py
