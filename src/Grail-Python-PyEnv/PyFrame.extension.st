@@ -649,6 +649,7 @@ PyFrame >> clear [
 	ref @env0:notNil ifTrue: [
 		gen := ref @env0:value.
 		gen @env0:notNil ifTrue: [gen ___clearFromFrame___]].
+	self @env0:dynamicInstVarAt: #'___pendingLocals___' put: nil.
 	self @env0:dynamicInstVarAt: #'f_locals'
 		put: (PyFrame @env0:___pyDictFrom___: Dictionary @env0:new).
 	^ None
@@ -791,13 +792,14 @@ PyFrame >> f_locals [
 	MADE ONCE AND KEPT, so ``f.f_locals is f.f_locals'' holds and repeated reads
 	share one object rather than one walk each.
 
-	A frame with a STORED f_locals -- a traceback frame, or one frame.clear()
+	A frame with a STORED f_locals -- one read before, or one frame.clear()
 	emptied -- never reaches here: ___pyAttrLoad___ probes dynamic instVars before
 	the method chain.  The probe below is for that same slot being set after this
-	method was found, and costs one read."
+	method was found, and for a traceback frame, whose dict is made here, the
+	first time it is asked for (PyPendingLocals)."
 
 	| stored cached classNs |
-	stored := [self @env0:dynamicInstVarAt: #'f_locals']
+	stored := [self @env0:___storedLocals___]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	stored isNil ifFalse: [^ stored].
 	"A CLASS BODY's frame answers the class namespace, not its helper method's
