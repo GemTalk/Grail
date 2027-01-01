@@ -920,8 +920,7 @@ AbstractNode >> ___collectModuleScopeStarImportsInto___: aCollection [
 	A function, lambda or class body ENDS the walk rather than being
 	searched: CPython makes a star import there a SyntaxError (``import *
 	only allowed at module level'') and PythonParser >> parseFromImport
-	already raises exactly that, so no star import can exist below one of
-	those nodes.  Everything else is module scope -- Python's compound
+	notes exactly that, so none below one of those nodes is ever compiled.  Everything else is module scope -- Python's compound
 	statements introduce no scope of their own -- so it is searched.
 
 	Generic instVar traversal, the same one setParent: and
@@ -4600,7 +4599,7 @@ AbstractNode >> ___recordingPrintSmalltalkOn___: aStream [
 ]
 
 { #category : 'Grail-codegen helpers' }
-AbstractNode >> ___rejectExceptStarFlowControl___: loopExitAllowed [
+AbstractNode >> ___rejectExceptStarFlowControl___: loopExitAllowed inFunction: inFunction [
 	"Reject ``return'', ``break'' and ``continue'' that would escape an
 	``except*'' block, which CPython makes a SyntaxError.
 
@@ -4611,8 +4610,8 @@ AbstractNode >> ___rejectExceptStarFlowControl___: loopExitAllowed [
 
 	Three things are exempt, and each is exempt for its own reason:
 
-	  * a nested ``def'' or ``lambda'' -- a return there belongs to THAT
-	    function, and never leaves the except* block at all;
+	  * a nested ``def'', ``lambda'' or ``class'' -- a statement there is in
+	    that scope, and never leaves the except* block at all;
 	  * a ``break''/``continue'' inside a loop written INSIDE the block --
 	    the loop is its own target, so control stays put;
 	  * anything in the try BODY, ``else'' or ``finally'' -- those are not
@@ -4622,13 +4621,20 @@ AbstractNode >> ___rejectExceptStarFlowControl___: loopExitAllowed [
 	``return'' inside it still escapes.
 
 	loopExitAllowed says whether an enclosing loop inside this block has
-	been entered yet; return is rejected regardless of it."
+	been entered yet; return is rejected regardless of it.  Unless inFunction,
+	a return is left to the check that it stands in a function, which CPython
+	makes first."
 
 	| childAllowed |
 	"A nested function scope ends the walk: nothing inside it escapes."
-	((self isKindOf: FunctionDefAst) or: [self isKindOf: LambdaAst])
+	((self isKindOf: FunctionDefAst) or: [(self isKindOf: LambdaAst) or: [self isKindOf: ClassDefAst]])
 		ifTrue: [^ self].
-	(self isKindOf: ReturnAst) ifTrue: [^ self ___signalExceptStarFlowControl___].
+	(self isKindOf: ReturnAst) ifTrue: [
+		inFunction ifFalse: [^ self].
+		"CPython places one that returns a constant at the constant
+		(codegen_return, Python/codegen.c)."
+		^ ((self value isKindOf: ConstantAst) ifTrue: [self value] ifFalse: [self])
+			___signalExceptStarFlowControl___].
 	((self isKindOf: BreakAst) or: [self isKindOf: ContinueAst]) ifTrue: [
 		loopExitAllowed ifTrue: [^ self].
 		^ self ___signalExceptStarFlowControl___
@@ -4641,11 +4647,11 @@ AbstractNode >> ___rejectExceptStarFlowControl___: loopExitAllowed [
 		| val |
 		val := self instVarAt: i.
 		(val isKindOf: AbstractNode)
-			ifTrue: [val ___rejectExceptStarFlowControl___: childAllowed].
+			ifTrue: [val ___rejectExceptStarFlowControl___: childAllowed inFunction: inFunction].
 		((val isKindOf: Array) or: [val isKindOf: OrderedCollection]) ifTrue: [
 			val do: [:each |
 				(each isKindOf: AbstractNode)
-					ifTrue: [each ___rejectExceptStarFlowControl___: childAllowed]]
+					ifTrue: [each ___rejectExceptStarFlowControl___: childAllowed inFunction: inFunction]]
 		]
 	]
 
@@ -4780,8 +4786,9 @@ AbstractNode >> ___shadowsSource___ [
 AbstractNode >> ___signalExceptStarFlowControl___ [
 	"CPython names all three in one message regardless of which appeared."
 
-	^ SyntaxError signal:
-		'''break'', ''continue'' and ''return'' cannot appear in an except* block'
+	^ ModuleAst ___syntaxError___:
+			'''break'', ''continue'' and ''return'' cannot appear in an except* block'
+		node: self
 
 ]
 

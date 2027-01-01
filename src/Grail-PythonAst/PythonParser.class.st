@@ -72,7 +72,8 @@ Class {
 		'memoizedStarts',
 		'memoizedOperand',
 		'starErrors',
-		'targetsStart'
+		'targetsStart',
+		'laterErrors'
 	],
 	#category : 'Grail-Parser'
 }
@@ -1132,9 +1133,9 @@ PythonParser >> ___checkNamedExprsIn___: node scopes: scopes [
 		^ self ___noteName___: node flag: ((node ctx isKindOf: LoadAst) ifTrue: [0] ifFalse: [2]) scope: scope].
 	(node isKindOf: NamedExprAst) ifTrue: [
 		(scope at: 4) > 0 ifTrue: [
-			^ self ___syntaxError___:
+			^ self ___noteError___:
 				'assignment expression cannot be used in a comprehension iterable expression'
-				node: node].
+				from: node to: node by: #comprehension].
 		((scope at: 1) == #comprehension and: [node target isKindOf: NameAst])
 			ifTrue: [self ___checkNamedExprTarget___: node target scopes: scopes].
 		self ___checkNamedExprsIn___: node value scopes: scopes.
@@ -1182,17 +1183,17 @@ PythonParser >> ___checkNamedExprTarget___: aName scopes: scopes [
 	scopes reverseDo: [:scope |
 		(scope at: 1) == #comprehension ifFalse: [
 			(scope at: 1) == #class ifTrue: [
-				^ self ___syntaxError___:
+				^ self ___noteError___:
 					'assignment expression within a comprehension cannot be used in a class body'
-					node: aName].
+					from: aName to: aName by: #comprehension].
 			^ self ___noteName___: aName flag: 4 scope: scopes last].
 		"Matched by the MANGLED id, which is what CPython binds, and reported in
 		the WRITTEN spelling, which is what it quotes (NameAst >> writtenId)."
 		(((scope at: 2) at: aName id otherwise: 0) bitAnd: 3) = 3 ifTrue: [
-			^ self ___syntaxError___:
+			^ self ___noteError___:
 				'assignment expression cannot rebind comprehension iteration variable '''
 					, aName writtenId asString , ''''
-				node: aName]]
+				from: aName to: aName by: #comprehension]]
 
 ]
 
@@ -1289,7 +1290,8 @@ PythonParser >> ___checkTypeAliasValueAt___: anIndex params: lb [
 PythonParser >> ___checkTypeParams___: params [
 	"What CPython refuses in a type parameter list its grammar admits: the same
 	name twice, in its symbol table, and a parameter without a default after one
-	with a default, in its code generator (Python/codegen.c:1259-1297).  Each
+	with a default, in its code generator (Python/codegen.c:1259-1297).  Both
+	are noted for after the parse (___noteError___:from:to:by:).  Each
 	error covers the parameter.  params is as ___typeParamsAt___: answers it."
 
 	| names sawDefault |
@@ -1298,8 +1300,8 @@ PythonParser >> ___checkTypeParams___: params [
 		| name |
 		name := (p at: 2) asSymbol.
 		(names includes: name) ifTrue: [
-			^ self ___syntaxError___: 'duplicate type parameter ''' , name asString , ''''
-				from: (tokens at: (p at: 6) first) to: (tokens at: (p at: 6) last)].
+			self ___noteError___: 'duplicate type parameter ''' , name asString , ''''
+				from: (tokens at: (p at: 6) first) to: (tokens at: (p at: 6) last) by: #symbolTable].
 		names add: name].
 	sawDefault := false.
 	params do: [:p |
@@ -1307,9 +1309,9 @@ PythonParser >> ___checkTypeParams___: params [
 			ifTrue: [sawDefault := true]
 			ifFalse: [
 				sawDefault ifTrue: [
-					^ self ___syntaxError___: 'non-default type parameter ''' , (p at: 2)
+					^ self ___noteError___: 'non-default type parameter ''' , (p at: 2)
 							, ''' follows default type parameter'
-						from: (tokens at: (p at: 6) first) to: (tokens at: (p at: 6) last)]]]
+						from: (tokens at: (p at: 6) first) to: (tokens at: (p at: 6) last) by: #compiler]]]
 
 ]
 
@@ -2840,6 +2842,7 @@ PythonParser >> ___fstringSpecExprFor: spec at: locTok [
 		specToken openFieldAt: anOpenPosition inSpec: locTok isOpenInFormatSpec].
 	(specFieldStarts at: spec otherwise: nil) ifNotNil: [:starts | specToken fieldStarts: starts].
 	specAst := innerParser ___parseFStringLiteralToken___: specToken.
+	self ___noteErrorsOf___: innerParser movedBy: 0.
 	innerParser ___variableStack___ do: [:innerScope |
 		innerScope do: [:varName | self declareVariable: varName]].
 	^ specAst
@@ -3374,25 +3377,6 @@ PythonParser >> ___isCaptureTargetAt___: anIndex [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___isCompileErrorRaisedWhileParsing___: aSyntaxError [
-	"Whether aSyntaxError is one CPython raises only after the whole source has
-	parsed, in its symbol table or compiler, and Grail raises while it parses
-	(#3254).  CPython's parse would have gone on past it, so it says nothing
-	about where that parse would stop."
-
-	| message |
-	message := self ___messageOf___: aSyntaxError.
-	(message isKindOf: CharacterCollection) ifFalse: [^ false].
-	^ (message beginsWith: 'duplicate argument ')
-		or: [(message beginsWith: 'duplicate type parameter ')
-		or: [(message beginsWith: 'non-default type parameter ')
-		or: [#('import * only allowed at module level'
-			'''break'', ''continue'' and ''return'' cannot appear in an except* block'
-			'can''t use starred expression here') includes: message]]]
-
-]
-
-{ #category : 'Grail-parsing' }
 PythonParser >> ___isDictionaryError___: anError [
 	"Is anError one a dictionary display raises about its own pairs?
 	CPython's dict has the alternative ``'{' invalid_double_starred_kvpairs
@@ -3557,13 +3541,12 @@ PythonParser >> ___isParenthesizedTuple___: aNode [
 PythonParser >> ___isRaisedWithoutErrorRules___: aSyntaxError [
 	"Does CPython raise aSyntaxError before it parses the source again with
 	the error rules on, or only after a whole parse?  Its tokenizer's errors,
-	the errors of a string's own text, a dictionary's, the compiler's, the
+	the errors of a string's own text, a dictionary's, the
 	refusal of a second statement in single input, and the ``:'' it demands
 	after an else, a try or a finally (``&&':''' in Grammar/python.gram)."
 
 	| message index |
-	((self ___isCompileErrorRaisedWhileParsing___: aSyntaxError)
-		or: [self ___isDictionaryError___: aSyntaxError]) ifTrue: [^ true].
+	(self ___isDictionaryError___: aSyntaxError) ifTrue: [^ true].
 	message := self ___messageOf___: aSyntaxError.
 	(message isKindOf: CharacterCollection) ifFalse: [^ true].
 	message = 'expected '':''' ifTrue: [
@@ -3848,6 +3831,14 @@ PythonParser >> ___lastTokenReadBefore___: stop [
 				on: SyntaxError do: [:ex | ex return: (self ___tokenIndexOfError___: ex)]].
 		self ___readsToTheEndAt___: end].
 	^ stop max: furthestRead
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___laterErrors___ [
+	"What ___noteError___:from:to:by: noted, or nil."
+
+	^ laterErrors
 
 ]
 
@@ -4252,6 +4243,39 @@ PythonParser >> ___noteEmptySubscript___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___noteError___: aMessage from: aFirst to: aLast by: aStage [
+	"Note an error the grammar admits and CPython raises once the whole source
+	has parsed, from the token or node aFirst to the end of aLast: aStage is
+	#compiler, or for its symbol table, which comes first, #symbolTable, or
+	#comprehension from the walk made once the parse has ended
+	(___checkNamedExprsIn___:scopes:).  An error further on that
+	the parse itself finds is the one CPython reports, and ast.parse, which
+	stops after the parse, answers the tree (#3254).  ModuleAst class >>
+	parseSource:allowTopLevelAwait:evalInput: raises them."
+
+	laterErrors isNil ifTrue: [laterErrors := OrderedCollection new].
+	laterErrors add: { aStage. aMessage. aFirst position. aLast endPosition }
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___noteErrorsOf___: aParser movedBy: anOffset [
+	"Note the errors aParser, which parsed a part of this source, noted for
+	after the parse.  anOffset takes its positions to this source's, and is
+	nil where they have none in it."
+
+	aParser ___laterErrors___ isNil ifTrue: [^ self].
+	laterErrors isNil ifTrue: [laterErrors := OrderedCollection new].
+	aParser ___laterErrors___ do: [:each |
+		laterErrors add: {
+			each at: 1.
+			each at: 2.
+			(anOffset isNil or: [(each at: 3) isNil]) ifFalse: [(each at: 3) + anOffset].
+			(anOffset isNil or: [(each at: 4) isNil]) ifFalse: [(each at: 4) + anOffset] }]
+
+]
+
 { #category : 'Grail-node construction' }
 PythonParser >> ___noteGeneratorScope___: aGeneratorExp [
 	"Answer aGeneratorExp, having handed the current scope the names its own
@@ -4279,10 +4303,10 @@ PythonParser >> ___noteName___: aName flag: anInteger scope: scope [
 	flags := ((scope at: 2) at: aName id otherwise: 0) bitOr: anInteger.
 	(scope at: 3) ifTrue: [
 		(flags bitAnd: 4) = 4 ifTrue: [
-			^ self ___syntaxError___:
+			^ self ___noteError___:
 				'comprehension inner loop cannot rebind assignment expression target '''
 					, aName writtenId asString , ''''
-				node: aName].
+				from: aName to: aName by: #comprehension].
 		flags := flags bitOr: 1].
 	(scope at: 2) at: aName id put: flags
 
@@ -5189,7 +5213,11 @@ PythonParser >> ___parseParenExpr___ [
 		``A[(*b:*b)]'' are invalid syntax where the parse stopped."
 		(expr isKindOf: StarredAst) ifTrue: [
 			(self atOp: ')') ifFalse: [^ self ___invalidSyntaxAt___: self peek].
-			^ self ___syntaxError___: 'cannot use starred expression here' node: expr].
+			"The parentheses a field is parsed in are not a group: ``f'{*a}''' is
+			a tree, and the compiler's error."
+			isField ifFalse: [
+				^ self ___syntaxError___: 'cannot use starred expression here' node: expr].
+			self ___noteError___: 'can''t use starred expression here' from: expr to: expr by: #compiler].
 		self expect: #OP value: ')'.
 		^expr
 	].
@@ -6188,7 +6216,8 @@ PythonParser >> ___readStarredExpressionFrom___: start [
 			self ___readComprehensionClauses___.
 			^ self ___syntaxError___: 'iterable unpacking cannot be used in comprehension'
 				from: starTok to: end].
-	((self atOp: ')') and: [self ___opensGroupAt___: start - 2]) ifTrue: [
+	((self atOp: ')') and: [(self ___opensGroupAt___: start - 2)
+		and: [(start = 3 and: [self ___fstringNesting___ > 0]) not]]) ifTrue: [
 		^ self ___syntaxError___: 'cannot use starred expression here' from: starTok to: value]
 
 ]
@@ -7643,9 +7672,6 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 				ifTrue: [^ self ___signalOpenFieldOf___: aTok].
 	message = self ___unparenthesizedLambdaMessage___ ifTrue: [
 		^ self ___resignal___: anError message: aTok fieldErrorPrefix , message
-			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
-	message = 'cannot use starred expression here' ifTrue: [
-		^ self ___resignal___: anError message: 'can''t use starred expression here'
 			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
 	(#('invalid syntax' 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?')
 		includes: message) ifTrue: [
@@ -9460,7 +9486,6 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	(self ___numberRefusalPrecedes___: aSyntaxError) ifTrue: [
 		location := PythonParser ___sourceLocationIn___: source at: (numberRefusal at: 2).
 		^ location notNil and: [(location at: 1) > (innermost at: 3)]].
-	(self ___isCompileErrorRaisedWhileParsing___: aSyntaxError) ifTrue: [^ true].
 	tokens == sourceTokens ifFalse: [^ true].
 	furthestRead >= tokens size ifTrue: [^ true].
 	(#('unexpected indent' 'unexpected unindent') includes: (self ___messageOf___: aSyntaxError))
@@ -11852,6 +11877,8 @@ PythonParser >> parseFStringLiteral [
 												token: tok field: exprStart at: exprStart + lead]].
 							self ___signalFieldError___: error in: innerSource
 								token: tok field: exprStart at: exprStart + lead].
+				self ___noteErrorsOf___: innerParser movedBy: ((self ___fieldOffset___: exprStart of: tok)
+					ifNotNil: [:offset | offset + exprStart + lead - 2]).
 				specSets notNil ifTrue: [
 					^ self ___signalAfterSpecSets___: specSets in: value token: tok field: exprStart].
 				(wrapped and: [self ___isBareGenerator___: exprAst in: innerSource]) ifTrue: [
@@ -12261,25 +12288,23 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 	namespace.  CPython: ``duplicate argument 'X' in function definition''
 	(same test: ``def f(p1, *, p1=100)'', ``def f(p1, *k1, k1=100)'',
 	``def f(p1, *, k1, k1=100)'', ``def f(p1, *, k1, **k1)'').
-	CPython finds this in its symbol table, AFTER the parse, so it is raised
-	as a compiler error (ModuleAst class >> ___syntaxError___:node:): no text
-	unless the file it is reported in has that line, columns in bytes.
+	CPython finds this in its symbol table, AFTER the parse, so it is noted
+	for then (___noteError___:from:to:by:, #3254).
 	The name is quoted as written: ``_'' rather than the parser's spelling
 	of it (#2811)."
 	posonlyargs isEmpty ifFalse: [
 		self ___requireVersion___: 8 for: 'Positional-only parameters are'].
 	seenNames := IdentitySet new.
-	"In a field whose expression has a bare lambda, the parse is to fail later."
-	endsAtSpecColon == true ifFalse: [(posonlyargs, args, kwonlyargs,
+	(posonlyargs, args, kwonlyargs,
 		(vararg isNil ifTrue: [#()] ifFalse: [{vararg}]),
 		(kwarg isNil ifTrue: [#()] ifFalse: [{kwarg}]))
 		do: [:p |
 			(seenNames includes: p name asSymbol) ifTrue: [
-				^ ModuleAst ___syntaxError___:
+				self ___noteError___:
 					'duplicate argument ''' , (NameAst ___writtenSpellingOf___: p name) ,
 						''' in function definition'
-					node: p].
-			seenNames add: p name asSymbol]].
+					from: p to: p by: #symbolTable].
+			seenNames add: p name asSymbol].
 
 	^ArgumentsAst new
 		posonlyargs: posonlyargs;
@@ -12454,7 +12479,8 @@ PythonParser >> parseImportFrom [
 		later reference raised NameError at run time instead of
 		SyntaxError at compile time (test_scope testUnoptimizedNamespaces)."
 		variableStack size > 1 ifTrue: [
-			^ self ___syntaxError___: 'import * only allowed at module level' at: self lastToken].
+			self ___noteError___: 'import * only allowed at module level'
+				from: self lastToken to: self lastToken by: #symbolTable].
 		names := Array with: (AliasAst new
 			name: #'*';
 			asName: nil;
@@ -13176,6 +13202,7 @@ PythonParser >> parseModule [
 		source: source;
 		useTempsForBlock: true;
 		hasDeclarations: hasDeclarations;
+		laterErrors: laterErrors;
 		type_ignore: typeIgnores;
 		setBlock: block.
 	^module
@@ -14019,13 +14046,6 @@ PythonParser >> parseTry [
 		exceptBody := self parseBlock.
 		bareTypes ifTrue: [
 			self ___requireVersion___: 14 for: 'except expressions without parentheses are'].
-		"Checked HERE rather than at codegen: it is a SyntaxError, so it has
-		to fire while parsing the source that contains it."
-		isStarClause ifTrue: [
-			exceptBody do: [:stmt |
-				(stmt isKindOf: AbstractNode)
-					ifTrue: [stmt ___rejectExceptStarFlowControl___: false]]
-		].
 		handlers add: (ExceptHandlerAst new
 			type: excType;
 			name: excName;
