@@ -29,7 +29,8 @@ from .abc import Mapping, MutableMapping, MutableSequence, Sequence
 from .abc import ItemsView as _ItemsView, KeysView as _KeysView
 from .abc import ValuesView as _ValuesView
 from keyword import iskeyword as _iskeyword
-from operator import eq as _eq
+from operator import eq as _eq, ge as _ge, gt as _gt, le as _le, lt as _lt
+from operator import index as _index
 from operator import itemgetter as _itemgetter
 from reprlib import recursive_repr as _recursive_repr
 from _grail_session import SessionDict as _SessionDict
@@ -424,9 +425,16 @@ class OrderedDict(dict):
     @_recursive_repr()
     def __repr__(self):
         'od.__repr__() <==> repr(od)'
-        if not self:
-            return '%s()' % (self.__class__.__name__,)
-        return '%s(%r)' % (self.__class__.__name__, dict(self.items()))
+        # GRAIL: the C type's (odict_repr), which reads its own size and order
+        # and not a subclass's __len__ and __iter__; a subclass's keys() it asks.
+        cls = type(self)
+        if not dict.__len__(self):
+            return '%s()' % cls.__name__
+        if cls.keys is OrderedDict.keys:
+            keys = OrderedDict.__iter__(self)
+        else:
+            keys = self.keys()
+        return '%s(%r)' % (cls.__name__, {key: self[key] for key in keys})
 
     def __reduce__(self):
         'Return state information for pickling'
@@ -506,12 +514,21 @@ class _deque_iterator:
     same-size mutation such as ``d.pop(); d.append(x)`` or ``d.rotate()``.
     """
 
-    def __init__(self, dq, reverse=False):
+    _reverse = False
+
+    def __init__(self, dq, index=0):
+        # index is how many elements the iterator has passed: the second
+        # argument __reduce__ gives a copied or pickled one.
+        if not isinstance(dq, deque):
+            raise TypeError('argument 1 must be collections.deque, not '
+                            + type(dq).__name__)
+        size = len(dq._items)
+        if index:
+            index = min(max(_index(index), 0), size)
         self._deque = dq
         self._state = dq._state
-        self._reverse = reverse
-        self._counter = len(dq)
-        self._index = self._counter - 1 if reverse else 0
+        self._counter = size - index
+        self._index = size - 1 - index if self._reverse else index
 
     def __iter__(self):
         return self
@@ -520,6 +537,10 @@ class _deque_iterator:
         if self._deque._state != self._state:
             # Latched: the iteration can never be completed, so the length hint
             # must read 0 from here on (the len(it) == len(list(it)) invariant).
+            # CPython's reverse iterator asks first whether it is finished, and
+            # its forward one does not.
+            if self._reverse and self._counter <= 0:
+                raise StopIteration
             self._counter = 0
             raise RuntimeError("deque mutated during iteration")
         if self._counter <= 0:
@@ -530,7 +551,12 @@ class _deque_iterator:
         return item
 
     def __length_hint__(self):
+        """Private method returning an estimate of len(list(it))."""
         return self._counter
+
+    def __reduce__(self):
+        """Return state information for pickling."""
+        return type(self), (self._deque, len(self._deque._items) - self._counter)
 
 
 class _deque_reverse_iterator(_deque_iterator):
@@ -538,8 +564,7 @@ class _deque_reverse_iterator(_deque_iterator):
     iterator so ``type(reversed(d))(d)`` reconstructs a REVERSE iterator, as
     CPython's _deque_reverse_iterator does (test_deque test_reversed_new)."""
 
-    def __init__(self, dq, reverse=True):
-        super().__init__(dq, reverse)
+    _reverse = True
 
 
 def _required_slice_index(value):
@@ -553,6 +578,68 @@ def _required_slice_index(value):
     return operator.index(value)
 
 
+def _ssize(value):
+    """value as an argument CPython converts to a Py_ssize_t."""
+    n = _index(value)
+    if not -_sys.maxsize - 1 <= n <= _sys.maxsize:
+        raise OverflowError('Python int too large to convert to C ssize_t')
+    return n
+
+
+def _deque_index(value, dq):
+    """value as an index into dq, which takes no slice: the position, or
+    CPython's TypeError or IndexError.  The size is read last, since an
+    __index__ may change the deque."""
+    if not hasattr(type(value), '__index__'):
+        raise TypeError('sequence index must be integer, not %r'
+                        % type(value).__name__)
+    i = _index(value)
+    size = len(dq._items)
+    if -size <= i < size:
+        return i
+    if not -_sys.maxsize - 1 <= i <= _sys.maxsize:
+        raise IndexError("cannot fit 'int' into an index-sized integer")
+    raise IndexError('deque index out of range')
+
+
+def _deque_compare(a, b, op):
+    """deque_richcompare (Modules/_collectionsmodule.c): op of the first two
+    elements that differ, else of the sizes.  An element's __eq__ may change
+    either deque, which ends the comparison as it ends an iteration."""
+    xs, ys = a._items, b._items
+    a_state, b_state = a._state, b._state
+    a_size, b_size = len(xs), len(ys)
+    for i in range(a_size if a_size < b_size else b_size):
+        x, y = xs[i], ys[i]
+        if x is not y and not x == y:
+            return bool(op(x, y))
+        if a._state != a_state or b._state != b_state:
+            raise RuntimeError('deque mutated during iteration')
+    return op(a_size, b_size)
+
+
+def _deque_refuses(other, reflected):
+    """Is ``deque * other'' or ``deque + other'' an error at once?  Not when
+    other's class has an operation of its own that has yet to be asked; a
+    built-in type's only repeats why it cannot."""
+    return (type(other).__module__ == 'builtins'
+            or not hasattr(type(other), reflected))
+
+
+def _deque_times(n):
+    """n as the number of times a deque is repeated, or NotImplemented when its
+    class may know how to multiply a deque."""
+    if not hasattr(type(n), '__index__'):
+        if _deque_refuses(n, '__rmul__'):
+            raise TypeError("can't multiply sequence by non-int of type %r"
+                            % type(n).__name__)
+        return NotImplemented
+    n = _index(n)
+    if not -_sys.maxsize - 1 <= n <= _sys.maxsize:
+        raise OverflowError("cannot fit 'int' into an index-sized integer")
+    return n
+
+
 def _deque_misapplied(name, obj):
     """CPython's TypeError for a deque method handed a self that is no deque:
     ``deque.append(thing, x)``.  CPython's methods are C method descriptors,
@@ -564,9 +651,13 @@ def _deque_misapplied(name, obj):
                      "apply to a %r object" % (name, type(obj).__name__))
 
 
+# What deque() is given when it is given nothing: None is an error.
+_NO_ITEMS = object()
+
+
 class deque:
-    """Double-ended queue backed by a list.  O(n) for arbitrary
-    indexing, O(1) amortized for append/appendleft/pop/popleft."""
+    """A list-like sequence optimized for data accesses near its endpoints."""
+    # Backed by a list: append and pop are O(1) amortized.
     __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
 
     # CPython's deque has no instance __dict__, so ``d.x = 1`` is an
@@ -599,25 +690,28 @@ class deque:
         self._maxlen = None
         self._state = 0
 
-    def __init__(self, iterable=None, maxlen=None):
+    def __init__(self, iterable=_NO_ITEMS, maxlen=None):
+        """Initialize self.  See help(type(self)) for accurate signature."""
         if maxlen is not None:
-            maxlen = maxlen.__index__() if hasattr(maxlen, '__index__') else maxlen
+            if not isinstance(maxlen, int):
+                raise TypeError('an integer is required')
+            maxlen = _ssize(maxlen)
             if maxlen < 0:
                 raise ValueError("maxlen must be non-negative")
         self._items = []
         self._maxlen = maxlen
         self._state = 0
-        if iterable is not None:
-            for item in iterable:
-                self.append(item)
+        if iterable is not _NO_ITEMS:
+            # deque's own extend, whatever a subclass defines.
+            deque.extend(self, iterable)
 
     @property
     def maxlen(self):
-        """Maximum size of the deque, or None if unbounded.  Read-only, as in
-        CPython (``d.maxlen = ...`` raises AttributeError)."""
+        """maximum size of a deque or None if unbounded"""
         return self._maxlen
 
     def append(self, item):
+        """Add an element to the right side of the deque."""
         try:
             self._state += 1
         except AttributeError:
@@ -630,6 +724,7 @@ class deque:
                 self._items.pop(0)
 
     def appendleft(self, item):
+        """Add an element to the left side of the deque."""
         try:
             self._state += 1
         except AttributeError:
@@ -642,6 +737,7 @@ class deque:
                 self._items.pop()
 
     def pop(self):
+        """Remove and return the rightmost element."""
         try:
             items = self._items
         except AttributeError:
@@ -654,6 +750,7 @@ class deque:
         return items.pop()
 
     def popleft(self):
+        """Remove and return the leftmost element."""
         try:
             items = self._items
         except AttributeError:
@@ -666,6 +763,7 @@ class deque:
         return items.pop(0)
 
     def extend(self, iterable):
+        """Extend the right side of the deque with elements from the iterable."""
         # ``d.extend(d)`` snapshots first, exactly as CPython's deque_extend
         # does (``if (deque == iterable) ... PySequence_List``).  Without the
         # snapshot the append would trip the mutation guard the iterator now
@@ -674,18 +772,32 @@ class deque:
             raise _deque_misapplied('extend', self)
         if iterable is self:
             iterable = list(self._items)
+        # Appended here and not by self.append, which a subclass may override
+        # and CPython's extend does not call.
+        maxlen = self._maxlen
         for item in iterable:
-            self.append(item)
+            self._state += 1
+            items = self._items
+            items.append(item)
+            if maxlen is not None and len(items) > maxlen:
+                items.pop(0)
 
     def extendleft(self, iterable):
+        """Extend the left side of the deque with elements from the iterable."""
         if not isinstance(self, deque):
             raise _deque_misapplied('extendleft', self)
         if iterable is self:
             iterable = list(self._items)
+        maxlen = self._maxlen
         for item in iterable:
-            self.appendleft(item)
+            self._state += 1
+            items = self._items
+            items.insert(0, item)
+            if maxlen is not None and len(items) > maxlen:
+                items.pop()
 
     def clear(self):
+        """Remove all elements from the deque."""
         try:
             self._state += 1
         except AttributeError:
@@ -695,21 +807,28 @@ class deque:
         self._items = []
 
     def remove(self, value):
-        """Remove the first occurrence of value.  Raises ValueError
-        if absent — matches CPython's list / deque ``remove`` semantics."""
+        """Remove first occurrence of value."""
         # ``x is value or x == value'': every element search in CPython goes
         # through PyObject_RichCompareBool, which short-circuits on IDENTITY
         # before calling __eq__.  Without it a value that is not equal to
         # itself is unfindable in a container that holds it -- nan being the
         # standard case (test_contains: nan must be found in deque([nan])).
-        for i, x in enumerate(self._items):
-            if x is value or x == value:
+        items = self._items
+        state = self._state
+        for i in range(len(items)):
+            x = items[i]
+            found = x is value or x == value
+            # An IndexError, where the other searches raise a RuntimeError.
+            if self._state != state:
+                raise IndexError("deque mutated during iteration")
+            if found:
                 self._state += 1
-                del self._items[i]
+                del items[i]
                 return
         raise ValueError("deque.remove(x): x not in deque")
 
     def count(self, value):
+        """Return number of occurrences of value."""
         # Comparison may mutate the deque (an element's __eq__ that clears it),
         # which CPython reports as ``RuntimeError: deque mutated during
         # iteration`` -- so re-check the mutation counter each step (a
@@ -730,6 +849,9 @@ class deque:
         return c
 
     def index(self, value, start=0, stop=_sys.maxsize):
+        """Return first index of value.
+
+        Raises ValueError if the value is not present."""
         # start and stop are slice indices that may not be None
         # (_PyEval_SliceIndexNotNone, Python/ceval.c:3098, deque_index's
         # converter): an int or an __index__ object, and anything else is
@@ -764,10 +886,12 @@ class deque:
         raise ValueError("deque.index(x): x not in deque")
 
     def insert(self, i, value):
+        """Insert value before index."""
+        i = _ssize(i)
+        if len(self._items) == self._maxlen:
+            raise IndexError("deque already at its maximum size")
         self._state += 1
         self._items.insert(i, value)
-        if self.maxlen is not None and len(self._items) > self.maxlen:
-            raise IndexError("deque already at its maximum size")
 
     # Deque internals kept out of the copy/pickle state (they are reconstructed
     # from the elements + maxlen, not restored as attributes).
@@ -802,18 +926,28 @@ class deque:
                 setattr(self, k, v)
 
     def copy(self):
+        """Return a shallow copy of a deque."""
         return self.__copy__()
 
     def __copy__(self):
-        new = self.__class__(self._items, self._maxlen)
-        new.__setstate__(self.__getstate__())
+        """Return a shallow copy of a deque."""
+        # A subclass's instance is made by its class, from the deque, and does
+        # not get the attributes of this one: deque_copy_impl.
+        cls = type(self)
+        if cls is deque:
+            return deque(self._items, self._maxlen)
+        new = cls(self) if self._maxlen is None else cls(self, self._maxlen)
+        if not isinstance(new, deque):
+            raise TypeError('%s() must return a deque, not %s'
+                            % (cls.__name__, type(new).__name__))
         return new
 
     def __deepcopy__(self, memo):
         import copy as _copy
         new = self.__class__(maxlen=self._maxlen)
         memo[id(self)] = new
-        for item in self._items:
+        # Through the iterator: an element's __deepcopy__ may change the deque.
+        for item in self:
             new.append(_copy.deepcopy(item, memo))
         st = self.__getstate__()
         if st:
@@ -821,6 +955,7 @@ class deque:
         return new
 
     def __reduce__(self):
+        """Return state information for pickling."""
         # Pickle support (CPython deque_reduce): reconstruct an EMPTY deque of
         # the right maxlen, then supply the elements as the reduce tuple's
         # ``listitems`` iterator (4th slot) so pickle memoizes the deque BEFORE
@@ -839,13 +974,15 @@ class deque:
         return (self.__class__, ((), self._maxlen), state, items)
 
     def rotate(self, n=1):
-        if not self._items:
-            return
+        """Rotate the deque n steps to the right.  If n is negative, rotates left."""
+        n = _ssize(n)
         k = self._items
         size = len(k)
+        if size <= 1:
+            return
+        self._state += 1
         n = n % size
         if n != 0:
-            self._state += 1
             self._items = k[-n:] + k[:-n]
 
     def __len__(self):
@@ -855,21 +992,36 @@ class deque:
         return _deque_iterator(self)
 
     def __reversed__(self):
+        """Return a reverse iterator over the deque."""
         return _deque_reverse_iterator(self)
 
     def reverse(self):
-        """Reverse the elements in place.  Returns None (like list.reverse)."""
+        """Reverse *IN PLACE*."""
         self._items.reverse()
 
     def __getitem__(self, i):
+        if type(i) is int:
+            items = self._items
+            size = len(items)
+            if -size <= i < size:
+                return items[i]
+        i = _deque_index(i, self)
         return self._items[i]
 
     def __setitem__(self, i, value):
         # Item assignment does not invalidate iterators in CPython, so no
-        # _state bump.  Negative / out-of-range handled by the backing list.
+        # _state bump.
+        if type(i) is int:
+            items = self._items
+            size = len(items)
+            if -size <= i < size:
+                items[i] = value
+                return
+        i = _deque_index(i, self)
         self._items[i] = value
 
     def __delitem__(self, i):
+        i = _deque_index(i, self)
         del self._items[i]
         self._state += 1
 
@@ -891,10 +1043,13 @@ class deque:
         return False
 
     def __add__(self, other):
-        # CPython deque supports ``deque + deque`` only (result carries self's
-        # maxlen); other operand types are a TypeError via NotImplemented.
         if isinstance(other, deque):
-            return deque(self._items + other._items, self._maxlen)
+            new = self.__copy__()
+            deque.extend(new, other)
+            return new
+        if _deque_refuses(other, '__radd__'):
+            raise TypeError('can only concatenate deque (not "%s") to deque'
+                            % type(other).__name__)
         return NotImplemented
 
     def __iadd__(self, other):
@@ -902,53 +1057,74 @@ class deque:
         return self
 
     def __mul__(self, n):
-        if not isinstance(n, int):
-            return NotImplemented
-        return deque(self._items * n, self._maxlen)
+        n = _deque_times(n)
+        if n is NotImplemented:
+            return n
+        new = self.__copy__()
+        return deque.__imul__(new, n)
 
     def __rmul__(self, n):
-        return self.__mul__(n)
+        # Asked last: n's class has declined already.
+        if not hasattr(type(n), '__index__'):
+            if isinstance(n, (str, bytes, bytearray, tuple, list)):
+                # Its own repeat comes first, and refuses the deque.
+                n = self
+            raise TypeError("can't multiply sequence by non-int of type %r"
+                            % ('collections.deque' if type(n) is deque
+                               else type(n).__name__))
+        return deque.__mul__(self, n)
 
     def __imul__(self, n):
-        if not isinstance(n, int):
-            return NotImplemented
+        n = _deque_times(n)
+        if n is NotImplemented:
+            return n
+        items = self._items
+        size = len(items)
+        if size == 0 or n == 1:
+            return self
         self._state += 1
-        newitems = self._items * n
-        if self._maxlen is not None and len(newitems) > self._maxlen:
-            newitems = newitems[len(newitems) - self._maxlen:]
-        self._items = newitems
+        if n <= 0:
+            self._items = []
+            return self
+        maxlen = self._maxlen
+        if maxlen is not None and n * size > maxlen:
+            # The last maxlen elements, from as few copies as hold them.
+            items = items * ((maxlen + size - 1) // size)
+            self._items = items[len(items) - maxlen:]
+        else:
+            self._items = items * n
         return self
 
     def __lt__(self, other):
         if isinstance(other, deque):
-            return self._items < other._items
+            return _deque_compare(self, other, _lt)
         return NotImplemented
 
     def __le__(self, other):
         if isinstance(other, deque):
-            return self._items <= other._items
+            return _deque_compare(self, other, _le)
         return NotImplemented
 
     def __gt__(self, other):
         if isinstance(other, deque):
-            return self._items > other._items
+            return _deque_compare(self, other, _gt)
         return NotImplemented
 
     def __ge__(self, other):
         if isinstance(other, deque):
-            return self._items >= other._items
+            return _deque_compare(self, other, _ge)
         return NotImplemented
 
     def __eq__(self, other):
-        # Element-wise equality between two deques (CPython compares deques
-        # like sequences).  Delegating to list == gives Python's identity-
-        # before-equality element comparison for free, so a deque containing
-        # a non-reflexive element (float('nan'), test.support.NEVER_EQ) still
-        # equals a deque built from the same objects (test_contains
-        # test_nonreflexive).  Any non-deque operand is NotImplemented so the
-        # reflected comparison / identity fallback runs.
+        # The elements compare by identity first, so a deque that holds a nan
+        # equals one built from the same object (test_contains
+        # test_nonreflexive).
         if isinstance(other, deque):
-            return self._items == other._items
+            if self is other:
+                return True
+            if len(self._items) != len(other._items):
+                return False
+            return _deque_compare(self, other, _eq)
         return NotImplemented
 
     # deque's own __eq__, not a subclass's: the C deque never calls one.
@@ -969,9 +1145,12 @@ class deque:
         deque._repr_running[id(self)] = True
         try:
             name = type(self).__name__
+            # A list made first, as CPython does: an element's __repr__ may
+            # change the deque.
+            items = self._items[:] if type(self) is deque else list(self)
             if self._maxlen is not None:
-                return "%s(%r, maxlen=%d)" % (name, self._items, self._maxlen)
-            return "%s(%r)" % (name, self._items)
+                return "%s(%r, maxlen=%d)" % (name, items, self._maxlen)
+            return "%s(%r)" % (name, items)
         finally:
             deque._repr_running.pop(id(self), None)
 

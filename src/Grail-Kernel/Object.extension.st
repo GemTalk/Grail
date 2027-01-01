@@ -13,12 +13,13 @@ Object class >> ___builtinValueClass___ [
 { #category : 'Grail-Attribute Access' }
 Object class >> ___directCallParse___: aSelector [
 	"The Python attribute pyName a direct-call selector spells, as
-	{ nameSymbol. isDunder. isKeywordForm }, or #'___noRecover___' when the
-	selector is not a Python call shape: a bare pyName or ``name:'' / ``name:_:''
-	/ ... (every keyword after the first is ``_''), or the keyword form
-	``_name:kw:'', whose arguments are the positional ones and the keywords;
-	never a ``___''-prefixed Grail protocol pyName, so never a dunder's keyword
-	form, which Grail's own protocols probe for.  Called once per selector
+	{ nameSymbol. isDunder. isKeywordForm. the ``_name:kw:'' selector }, or
+	#'___noRecover___' when the selector is not a Python call shape: a bare
+	pyName or ``name:'' / ``name:_:'' / ... (every keyword after the first is
+	``_''), or the keyword form ``_name:kw:'', whose arguments are the
+	positional ones and the keywords; never a ``___''-prefixed Grail protocol
+	pyName, so never a dunder's keyword form, which Grail's own protocols probe
+	for.  Called once per selector
 	-- ___directCallRecover___:args: memoises the answer per session, because
 	this string work measured ~900 ns and the whole recovery is on the path of
 	every call to a stored callable."
@@ -36,7 +37,8 @@ Object class >> ___directCallParse___: aSelector [
 		``foo:_:'' -> ('foo' '_' '')), so an empty part is accepted too."
 		parts := s @env0:subStrings: $:.
 		((parts @env0:at: 2) @env0:= 'kw' and: [pyName @env0:size @env0:> 1 and: [(pyName @env0:at: 1) == $_]])
-			ifTrue: [^ { (pyName @env0:copyFrom: 2 to: pyName @env0:size) @env0:asSymbol. false. true }].
+			ifTrue: [^ { (pyName @env0:copyFrom: 2 to: pyName @env0:size) @env0:asSymbol. false. true.
+				aSelector @env0:asSymbol }].
 		2 @env0:to: parts @env0:size do: [:i | | part |
 			part := parts @env0:at: i.
 			(part @env0:isEmpty or: [part @env0:= '_']) ifFalse: [^ #'___noRecover___']]].
@@ -44,7 +46,8 @@ Object class >> ___directCallParse___: aSelector [
 		pyName @env0:size @env0:> 4
 			and: [(pyName @env0:copyFrom: 1 to: 2) @env0:= '__'
 			and: [(pyName @env0:copyFrom: pyName @env0:size @env0:- 1 to: pyName @env0:size) @env0:= '__']].
-		false }
+		false.
+		(('_' @env0:, pyName) @env0:, ':kw:') @env0:asSymbol }
 
 ]
 
@@ -1596,8 +1599,15 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	``Cls.attr(x)'' compiles to when the compiler could not tell that the receiver
 	is a class, and the generated setter (ClassDefAst) then diverts to the call
 	semantics unless this marker is set -- see ___grailClassAttrSetterDiverts___.
-	Marked whatever the flag says: the setter asks whatever it says too."
+	Marked whatever the flag says: the setter asks whatever it says too.
 
+	The pair is gone once the body has deleted the name through its mapping,
+	``del locals()['b']'', which the compiler cannot see; the store then binds
+	the name as a conditional one does (#2392)."
+
+	(aClass @env1:___respondsTo___: setterSym) ifFalse: [
+		^ aClass @env1:___classBodyDefinitionalStore___: (setterSym asString copyFrom: 1 to: setterSym size - 1) asSymbol
+			put: aValue].
 	^ self ___grailStoringDo___: [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
 
 ]
@@ -2119,6 +2129,29 @@ Object class >> ___new___: arg1 _: arg2 [
 Object class >> ___new___: arg1 _: arg2 _: arg3 [
 	"Convenience method: self perform: #__new__:_:_: env: 1 withArguments: {arg1. arg2. arg3}"
 	^ self @env1:__new__: arg1 _: arg2 _: arg3
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___attributesBlockGrowthBy___: count [
+	"Whether adding count elements could take the receiver over the size at
+	which an object no longer fits in one page while it has two or more
+	dynamic instVars -- the attributes of an instance of a list, dict or
+	bytearray subclass.  The VM does that step wrongly (#4084): add: and size:
+	signal error 2484, which no Python except clause sees, and addAll: and
+	insertAll:at: damage the object, so that a later scavenge crashes the gem.
+
+	A page holds 2034 slots, or 8 bytes for each.  One dynamic instVar takes
+	two slots.  An object already past the limit grows correctly, and so does
+	one with a single dynamic instVar."
+
+	| perSlot used variables |
+	perSlot := self class isBytes ifTrue: [8] ifFalse: [1].
+	used := self _basicSize.
+	used > (2034 * perSlot) ifTrue: [^ false].
+	variables := self dynamicInstanceVariables size.
+	variables < 2 ifTrue: [^ false].
+	^ used + count + (self class instSize + (2 * variables) + 8 * perSlot) > (2034 * perSlot)
 
 ]
 
@@ -3384,6 +3417,44 @@ Object >> ___splatsDirectly___ [
 
 ]
 
+{ #category : 'Grail-Attribute Room' }
+Object >> ___storeAttributes___: names values: values [
+	"Store dynamic instVars that ___withoutAttributesDo___: took off.  They are
+	stored while the receiver is larger than a page, and an object that got
+	them then keeps the form with room for them when it returns to its own
+	size.  _basicSize: because bytearray refuses a size: while exported, and
+	the receiver ends with the size it had; a string's counts characters in one
+	direction and bytes in the other, so a string uses size:."
+
+	| isString own room |
+	isString := self isKindOf: CharacterCollection.
+	own := isString ifTrue: [self size] ifFalse: [self _basicSize].
+	room := self class isBytes ifTrue: [17000] ifFalse: [2100].
+	own < room ifTrue: [
+		isString ifTrue: [self size: room] ifFalse: [self _basicSize: room]].
+	1 to: names size do: [:i | self dynamicInstVarAt: (names at: i) put: (values at: i)].
+	own < room ifTrue: [
+		isString ifTrue: [self size: own] ifFalse: [self _basicSize: own]]
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___storeWithRoom___: aSymbol put: aValue [
+	"Store one more dynamic instVar after the VM refused it with ``size would
+	exceed max small object size''.  It goes in with the others while the
+	receiver is larger than a page: an object whose variables just fit takes
+	the small form again when it returns to its own size, and would refuse the
+	same one."
+
+	| names values |
+	names := self dynamicInstanceVariables.
+	values := names collect: [:each | self dynamicInstVarAt: each].
+	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
+	self ___storeAttributes___: (names copyWith: aSymbol)
+		values: (values copyWith: aValue)
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___strResult___ [
 	"Sent to what a __str__ answered, at every site that takes str(x):
@@ -3686,6 +3757,20 @@ Object >> ___valueFieldsHaveOldNames___ [
 	^ (self dynamicInstVarAt: #'___hour___') == nil
 		and: [(self dynamicInstVarAt: #'___year___') == nil
 		and: [(self dynamicInstVarAt: #'___days___') == nil]]
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___withoutAttributesDo___: growBlock [
+	"Evaluate growBlock, which makes the receiver larger, with the receiver's
+	dynamic instVars taken off, and put them back after.  For a growth that
+	___attributesBlockGrowthBy___: answers true for."
+
+	| names values |
+	names := self dynamicInstanceVariables.
+	values := names collect: [:each | self dynamicInstVarAt: each].
+	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
+	^ growBlock ensure: [self ___storeAttributes___: names values: values]
 
 ]
 

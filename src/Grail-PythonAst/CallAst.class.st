@@ -1259,6 +1259,22 @@ CallAst class >> classBodyDecoratorScope: anAssociationOrNil [
 ]
 
 { #category : 'Grail-Class Compile Context' }
+CallAst class >> classBodyDeletedNames [
+	"The names the class body being emitted deletes somewhere (ClassDefAst >>
+	___classBodyDeletedNames___), which a read looks up at run time (#2392);
+	nil outside a class body."
+
+	^ self ___compileContext___ at: #'classBodyDeletedNames' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> classBodyDeletedNames: aSetOrNil [
+	self ___compileContext___ at: #'classBodyDeletedNames' put: aSetOrNil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
 CallAst class >> classBodyDynamicLocals [
 	"True while emitting a class body that can bind a name BEHIND codegen's
 	back -- one that calls locals() or vars(), whose answer is a live
@@ -2051,6 +2067,22 @@ CallAst class >> moduleNameBeingCompiled [
 { #category : 'Grail-Module Compile Context' }
 CallAst class >> moduleNameBeingCompiled: aStringOrNil [
 	self ___compileContext___ at: #'moduleNameBeingCompiled' put: aStringOrNil
+
+]
+
+{ #category : 'Grail-Accessors' }
+CallAst class >> moduleReboundDefNames [
+	"The module's own defs whose names it binds again (ModuleAst >>
+	___reboundDefNames___), while the module is being compiled."
+
+	^ self ___compileContext___ at: #'moduleReboundDefNames' otherwise: nil
+
+]
+
+{ #category : 'Grail-Accessors' }
+CallAst class >> moduleReboundDefNames: anArrayOrNil [
+
+	self ___compileContext___ at: #'moduleReboundDefNames' put: anArrayOrNil
 
 ]
 
@@ -3414,9 +3446,9 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	inlined."
 
 	| sel fLeaf instance receiver probeVal cond |
-	sel := isVarargs
+	sel := (self ___moduleSelfSendPrefix___ , (isVarargs
 		ifTrue: [self moduleSelfSendVarargsSelector]
-		ifFalse: [self moduleSelfSendSelector].
+		ifFalse: [self moduleSelfSendSelector]) asString) asSymbol.
 	"THE PROBE GOES IN A TEMP, NOT A BLOCK PARAMETER.  The text writes
 	 ``[:___f___ | ...] value: probe'' and GemStone's SOURCE compiler inlines a
 	 literal-block ``value:'' to no activation at all.  The IR generator cannot:
@@ -5691,6 +5723,26 @@ CallAst >> ___isScopeReadingCall___ [
 
 ]
 
+{ #category : 'Grail-Module Self-Send' }
+CallAst >> ___moduleSelfSendPrefix___ [
+	"What the selector of a send to the module's own def starts with.
+
+	The name has been found still to mean the def, before the arguments are
+	evaluated, as CPython loads the function first.  A def whose name the module
+	binds again has dispatchers over its selectors (module >>
+	___divertReboundDefs___:), which ask the name once more: ``f(rebinds_f())''
+	called the new f.  So send to the def's own copy, under the shadow selector,
+	which also costs no more than any other def's call.  Should the session lack
+	the copy, module >> doesNotUnderstand:args:envId: sends the plain one."
+
+	| names |
+	names := CallAst moduleReboundDefNames.
+	^ (names notNil and: [names includes: function id asString])
+		ifTrue: ['___grailOrig_']
+		ifFalse: ['']
+
+]
+
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___name___: aNameAst isBoundOnEveryPathIn: aScope [
 	"Walk up from aNameAst to aScope.  True when, on the way, the name is the
@@ -7875,7 +7927,7 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	funcName := function id asString.
 	nargs := arguments size.
 	self ___printModuleSendProbeOn___: aStream.
-	aStream nextPutAll: ' '; nextPutAll: funcName.
+	aStream nextPutAll: ' '; nextPutAll: self ___moduleSelfSendPrefix___; nextPutAll: funcName.
 	nargs = 0 ifFalse: [
 		aStream nextPut: $:; space.
 		(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
@@ -7900,7 +7952,9 @@ CallAst >> printModuleSelfSendVarargsOn: aStream selector: aSelector [
 	| funcName |
 	funcName := function id asString.
 	self ___printModuleSendProbeOn___: aStream.
-	aStream nextPutAll: ' _'; nextPutAll: funcName; nextPutAll: ': '.
+	aStream
+		nextPutAll: ' '; nextPutAll: self ___moduleSelfSendPrefix___;
+		nextPut: $_; nextPutAll: funcName; nextPutAll: ': '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.

@@ -369,6 +369,7 @@ mkdir -p "$WORK"
 rm -rf "$WORK/app"
 mkdir -p "$WORK/app"
 cp "$PROJECT_ROOT"/tests/upgrade/*.py "$WORK/app/"
+cp -R "$PROJECT_ROOT/tests/upgrade/upgrade_pkg" "$WORK/app/"
 
 EXIT=0
 SUMMARY=()

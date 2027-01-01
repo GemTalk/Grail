@@ -3314,7 +3314,12 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 						'	| ___i |' @env0:, lf @env0:,
 						'	___i := self ___pySlotIndexFor___: #''' @env0:, n @env0:, '''.' @env0:, lf @env0:,
-						'	___i == 0 ifTrue: [self @env0:dynamicInstVarAt: #''' @env0:, n @env0:,
+						'	___i == 0 ifTrue: [self ' @env0:,
+						"The checked store, for an instance that holds elements too:
+						it can be too close to a page in size for one more (#4084)."
+						(self @env0:isIndexable
+							ifTrue: ['___pyStoreDynamic___: #''']
+							ifFalse: ['@env0:dynamicInstVarAt: #''']) @env0:, n @env0:,
 						''' put: ___1] ifFalse: [self @env0:instVarAt: ___i put: ___1]']]]]].
 	"A __transient__ or __session_local__ name gets the DYNAMIC pair whatever it
 	had before -- an inherited indexed pair, or this class's own from a build
@@ -3334,8 +3339,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 			setattrHookInChain
 				ifTrue: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 					'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']
-				ifFalse: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
-					'	self @env0:dynamicInstVarAt: #''' @env0:, n @env0:, ''' put: ___1']]].
+				ifFalse: [
+					"An instance that holds elements too can be too close to a
+					page in size for another attribute (#4084): the checked store."
+					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
+						(self @env0:isIndexable
+							ifTrue: ['	self ___pyStoreDynamic___: #''']
+							ifFalse: ['	self @env0:dynamicInstVarAt: #''']) @env0:, n @env0:, ''' put: ___1']]].
 	"The owner may be this class itself, on a rebuild: its pair is then the one
 	the previous body needed, or the one its parent's rebuild handed down
 	(___grailPropagateSlotLayoutToSubclasses___), and reads a slot."
@@ -8738,6 +8748,18 @@ Object >> ___allocateInstance___: positional kw: keywords [
 ]
 
 { #category : 'Grail-Numeric Protocol' }
+Object >> ___asCInt___ [
+	"An integer argument CPython reads as a C int: ___asIndex___, and an
+	OverflowError for one that does not fit."
+
+	| v |
+	v := self ___asIndex___.
+	(v @env0:between: -2147483648 and: 2147483647) ifTrue: [^ v].
+	OverflowError ___signal___: 'Python int too large to convert to C int'
+
+]
+
+{ #category : 'Grail-Numeric Protocol' }
 Object >> ___asIndex___ [
 	"This object as an integer index, honoring __index__ (PEP 357) -- CPython's
 	PyNumber_AsSsize_t / operator.index().
@@ -8843,6 +8865,20 @@ Object >> ___asSliceIndex___ [
 	((self isKindOf: Integer) or: [self ___hasIndexDunder___]) ifFalse: [
 		^ TypeError ___signal___: TypeError @env0:___sliceIndexMessage___].
 	^ self ___asIndex___
+
+]
+
+{ #category : 'Grail-Numeric Protocol' }
+Object >> ___asSsizeT___ [
+	"An integer argument CPython reads as a Py_ssize_t, as a str method's width,
+	count and maxsplit are: ___asIndex___, and an OverflowError for one that
+	does not fit.  Handed on uncoerced, a str ended the process in the first
+	comparison and a float was accepted (#3009)."
+
+	| v |
+	v := self ___asIndex___.
+	(v @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifTrue: [^ v].
+	OverflowError ___signal___: 'Python int too large to convert to C ssize_t'
 
 ]
 
@@ -10437,6 +10473,22 @@ Object >> ___classBodyOpenBindingRecord___ [
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: { seq. 4 }.
 	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___classBodyOwnRead___: aSym [
+	"A class-body read of a name the body binds and somewhere deletes: the
+	receiver class's own value, by the accessor pair while the class has one and
+	by its holder otherwise, or nil -- the caller then reads the globals, as
+	CPython's LOAD_NAME does (#2392)."
+
+	| meta |
+	meta := self @env0:class.
+	((meta @env0:whichClassIncludesSelector: aSym environmentId: 1) == meta
+		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifTrue: [^ self @env0:perform: aSym env: 1].
+	^ self ___classBodyDynamicRead___: aSym
 
 ]
 
@@ -20950,12 +21002,12 @@ Object >> ___pyAttrLoad___: aSym [
 
 		AFTER the dynamic-instVar probe, so a later assignment REVIVES the
 		name: a store lands in that slot and is found above, which is why no
-		store hook is needed and none can be forgotten."
+		store hook is needed and none can be forgotten.
+
+		The read then misses as any absent name's does, by the module's own
+		__getattr__ if it has one."
 		(self ___isDeletedGlobal___: aSym @env0:asSymbol) ifTrue: [
-			^ AttributeError ___signal___: 'module ''' @env0:,
-				([self @env1:__name__] @env0:on: AbstractException
-					do: [:ex | ex @env0:return: '?']) @env0:asString @env0:,
-				''' has no attribute ''' @env0:, aSym @env0:asString @env0:, ''''].
+			^ self ___unboundDefAttrLoad___: aSym @env0:asSymbol].
 		"Repeated reads of the same module function answer the SAME object --
 		CPython functions are first-class module attributes with stable
 		identity (g.dispatch(int) is g_int) -- but caching the handle in the
@@ -21149,7 +21201,8 @@ Object >> ___pyAttrLoad___: aSym [
 				hook @env0:___isGrailUnboundDef___ ifTrue: [
 					^ self ___unboundDefAttrLoad___: s]].
 			(hook @env0:isNil
-				and: [self ___respondsTo___: #'__getattr__:'])
+				and: [(self ___respondsTo___: #'__getattr__:')
+				and: [(self ___isDeletedGlobal___: #'__getattr__') @env0:not]])
 					ifTrue: [hook := BoundMethod
 						receiver: self selector: #'__getattr__'].
 			hook @env0:isNil ifTrue: [
@@ -23435,6 +23488,7 @@ Object >> ___pyMethodToCall___: aSym [
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
+				plan @env0:class == BoundMethod ifTrue: [^ plan].
 				^ PyKnownCall @env0:on: self plan: plan table: table]]].
 	method := self ___pyAttrLoad___: aSym.
 	method @env0:class == BoundMethod ifTrue: [
@@ -23631,7 +23685,15 @@ Object >> ___pyStoreDynamic___: aSym put: aValue [
 						@env0:or: [(why @env0:indexOfSubCollection: 'Attempt to modify invariant object') @env0:> 0])
 						ifTrue: [
 							AttributeError @env0:___signalNoDict___: aSym on: self]
-						ifFalse: [ex @env0:pass]]]
+						ifFalse: [
+							"A list, dict, str or bytes instance close to a page in
+							size has no room for another attribute until it takes the
+							form of a larger object (#4084)."
+							(why @env0:indexOfSubCollection: 'exceed max small object size') @env0:> 0
+								ifTrue: [
+									self @env0:___storeWithRoom___: aSym put: aValue.
+									aValue]
+								ifFalse: [ex @env0:pass]]]]
 
 ]
 

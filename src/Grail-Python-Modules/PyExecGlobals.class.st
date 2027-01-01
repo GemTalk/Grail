@@ -189,6 +189,19 @@ PyExecGlobals >> ___syncUnlessRehashing___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyExecGlobals >> ___valueOfStored___: aStoredKey otherwise: aDefault [
+	"The slot's value, as in at: -- a walk sees a store compiled code has made."
+
+	| slot |
+	slot := self ___slotAt___: aStoredKey.
+	slot == nil ifTrue: [^ super ___valueOfStored___: aStoredKey otherwise: aDefault].
+	slot value == nil ifFalse: [^ slot value].
+	^ self ___namespace___ whileSyncing: [
+		super ___valueOfStored___: aStoredKey otherwise: aDefault]
+
+]
+
 { #category : 'Grail-Mutation' }
 PyExecGlobals >> add: anAssociation [
 	self at: anAssociation key put: anAssociation value.

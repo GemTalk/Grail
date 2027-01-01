@@ -5,6 +5,46 @@ Class {
 }
 
 { #category : 'Grail-Tests' }
+SignalRaiseSignalDeliversAsCPythonsTestCase >> testInterruptInsideAConditionsWaitLeavesItsLockRight [
+	"An interrupt that comes as Condition.wait() gives its lock up.  Threads
+	switch at each release with this switch interval, so the thread interrupts
+	inside that release.  KeyboardInterrupt was raised there, and leaving
+	``with condition:'' then raised ``release unlocked lock''; the wait inside
+	t.start() is one.  A merge-queue run lost to it."
+
+	| result |
+	result := self eval: 'import _thread, signal, sys, threading, time
+out = []
+old = signal.signal(signal.SIGINT, signal.default_int_handler)
+interval = sys.getswitchinterval()
+sys.setswitchinterval(1e-9)
+def interrupt(gate):
+    while not gate:
+        time.sleep(0)
+    _thread.interrupt_main()
+try:
+    for make in (threading.Lock, threading.RLock):
+        for gate in ([1], []):
+            condition = threading.Condition(make())
+            t = threading.Thread(target=interrupt, args=(gate,))
+            try:
+                t.start()
+                with condition:
+                    gate.append(1)
+                    condition.wait(0.05)
+            except BaseException as e:
+                out.append(repr(e))
+            t.join()
+            out.append((condition.acquire(False), len(condition._waiters)))
+finally:
+    sys.setswitchinterval(interval)
+    signal.signal(signal.SIGINT, old)
+repr(out == ["KeyboardInterrupt()", (True, 0)] * 4 or out)'.
+	self assert: result asString equals: 'True'
+
+]
+
+{ #category : 'Grail-Tests' }
 SignalRaiseSignalDeliversAsCPythonsTestCase >> testRaiseSignalDeliversAsCPythonsDoes [
 	"tests/python/signal_raise_signal_delivers_as_cpythons.py: raise_signal
 	runs the handler before it returns, with the number and the caller's
@@ -25,15 +65,9 @@ SignalRaiseSignalDeliversAsCPythonsTestCase >> testRaiseSignalDeliversAsCPythons
 ]
 
 { #category : 'Grail-Tests' }
-SignalRaiseSignalDeliversAsCPythonsTestCase >> testRaiseSignalFromAnotherThreadIsRefused [
-	"A DELIBERATE DIVERGENCE.  CPython runs a Python signal handler only on
-	the main thread: raised from another, the signal is noted and the main
-	thread runs the handler at its next bytecode boundary.  Grail has no such
-	point at which to interrupt the main thread, so raise_signal refuses with
-	NotImplementedError rather than run the handler on the wrong thread --
-	where, for SIGINT, the KeyboardInterrupt would land in the worker.  The
-	same signal raised on the main thread afterwards is delivered, so the
-	refusal is the thread's, not raise_signal's."
+SignalRaiseSignalDeliversAsCPythonsTestCase >> testRaiseSignalFromAnotherThreadRunsTheHandlerOnTheMainOne [
+	"raise_signal() on another thread returns at once, and the main thread runs
+	the handler when it is back from the join() it waits in (#3965)."
 
 	| result |
 	result := self eval: 'import signal, threading
@@ -42,11 +76,8 @@ out = []
 def handler(signalnum, frame):
     seen.append(threading.current_thread() is threading.main_thread())
 def worker():
-    try:
-        signal.raise_signal(signal.SIGUSR1)
-        out.append("delivered")
-    except NotImplementedError:
-        out.append("refused")
+    out.append(signal.raise_signal(signal.SIGUSR1))
+    out.append(list(seen))
 old = signal.signal(signal.SIGUSR1, handler)
 try:
     t = threading.Thread(target=worker)
@@ -56,7 +87,7 @@ try:
 finally:
     signal.signal(signal.SIGUSR1, old)
 repr((out, seen))'.
-	self assert: result asString equals: '([''refused''], [True])'
+	self assert: result asString equals: '([None, []], [True, True])'
 
 ]
 

@@ -285,12 +285,42 @@ PyDict >> ___storedKey___: aKey [
 
 ]
 
+{ #category : 'Grail-Order' }
+PyDict >> ___storeWithRoom___: aSymbol put: aValue [
+	"As object >> ___storeWithRoom___:put:, by a larger table: the slots of a
+	dict are its hash table, so their number is not ours to change."
+
+	self rebuildTable: 1021.
+	self dynamicInstVarAt: aSymbol put: aValue
+
+]
+
 { #category : 'Grail-Iteration' }
 PyDict >> ___tableKeysAndValuesDo___: aBlock [
 	"Evaluate aBlock with each key and value in the table's order, which hashes
 	no key.  keysAndValuesDo: walks the insertion order and looks each key up."
 
 	super keysAndValuesDo: aBlock
+
+]
+
+{ #category : 'Grail-Private' }
+PyDict >> ___valueOfStored___: aStoredKey otherwise: aDefault [
+	"The value of the entry whose key is the very object aStoredKey, which a walk
+	of the order list handed over, or aDefault when the dict no longer has it.
+	Found by identity, so no key's __eq__ runs: CPython's walks read the entry and
+	compare nothing.  at: compared it with the keys of its collision bucket, and
+	an __eq__ that removes keys made the walk fail on a missing key (#2834).  The
+	order list may hold an equal key instead of the table's own; only then is it
+	looked up by comparing."
+
+	| slot bucket |
+	slot := self hashFunction: aStoredKey.
+	(self keyAt: slot) == aStoredKey ifTrue: [^ self valueAt: slot].
+	((self keyAt: slot) == nil and: [(bucket := self valueAt: slot) ~~ nil]) ifTrue: [
+		1 to: bucket tableSize do: [:i |
+			(bucket keyAt: i) == aStoredKey ifTrue: [^ bucket valueAt: i]]].
+	^ self at: aStoredKey otherwise: aDefault
 
 ]
 
@@ -325,8 +355,7 @@ PyDict >> add: anAssociation [
 { #category : 'Grail-Iteration' }
 PyDict >> associationAt: aKey [
 	"KeyValueDictionary has no Association-based storage, so associationAt:
-	is undefined here -- build one on demand from the current value.  Used by
-	associationsDo: (hence printOn:/printString); previously a bare printString
+	is undefined here -- build one on demand from the current value.  Previously a bare printString
 	of a PyDict raised ``does not understand associationAt:''.  Raises if the
 	key is absent, matching the kernel associationAt: contract."
 	^ aKey -> (self at: aKey)
@@ -335,8 +364,19 @@ PyDict >> associationAt: aKey [
 
 { #category : 'Grail-Iteration' }
 PyDict >> associationsDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super associationsDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: (self associationAt: k)]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k v |
+		k := keys at: i.
+		k == nil ifFalse: [
+			"The order list stands for a missing value: no dict holds it."
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: k -> v]].
+		i := i + 1]
 
 ]
 
@@ -492,15 +532,39 @@ PyDict >> hashFunction: aKey [
 
 { #category : 'Grail-Iteration' }
 PyDict >> keysAndValuesDo: aBlock [
+	"The order list's size is read at each step, as CPython's walks index the
+	live entries: the block may run Python code that empties this dict --
+	a value's __repr__ that clears it -- and the walk then ends.  The
+	kernel's do: reads the size once, and went on past the end: an OffsetError
+	no Python code can catch, which ended the process (#2834)."
+
+	| keys i |
 	rehashing == true ifTrue: [^ super keysAndValuesDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: k value: (self at: k)]]
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k v |
+		k := keys at: i.
+		k == nil ifFalse: [
+			"The order list stands for a missing value: no dict holds it."
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: k value: v]].
+		i := i + 1]
 
 ]
 
 { #category : 'Grail-Iteration' }
 PyDict >> keysDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super keysDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: k]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k |
+		k := keys at: i.
+		k == nil ifFalse: [aBlock value: k].
+		i := i + 1]
 
 ]
 
@@ -512,8 +576,18 @@ PyDict >> rebuildTable: newSize [
 	overrides must not touch `order`.  A flag scoped to this call does both;
 	`ensure:` restores it even on error."
 
+	| bodySize tableOfSize |
+	"The kernel picks the largest table that still fits in one page, which
+	leaves no room for the attributes of an instance of a dict subclass, and
+	the VM refuses that size with error 2484 (#4084).  1021 is the next prime
+	over a page."
+	tableOfSize := newSize.
+	bodySize := newSize * 2 + self class instSize.
+	(bodySize > 1500 and: [newSize < 1021
+		and: [bodySize + (2 * self dynamicInstanceVariables size) + 8 > 2034]])
+			ifTrue: [tableOfSize := 1021].
 	rehashing := true.
-	^ [super rebuildTable: newSize] ensure: [rehashing := false]
+	^ [super rebuildTable: tableOfSize] ensure: [rehashing := false]
 
 ]
 
@@ -566,7 +640,17 @@ PyDict >> removeKey: aKey otherwise: aValue [
 
 { #category : 'Grail-Iteration' }
 PyDict >> valuesDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super valuesDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: (self at: k)]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k v |
+		k := keys at: i.
+		k == nil ifFalse: [
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: v]].
+		i := i + 1]
 
 ]
