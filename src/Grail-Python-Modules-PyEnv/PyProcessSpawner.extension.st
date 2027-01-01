@@ -139,6 +139,16 @@ PyProcessSpawner class >> ___cString___: anObject [
 ]
 
 { #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___defaultAction___: aSignal [
+	"Give aSignal its default action in this process, in place of the gem's own
+	handler.  A struct sigaction of zeros says SIG_DFL, no mask and no flags."
+
+	(self ___callouts___ @env0:at: #sigaction)
+		@env0:callWith: { aSignal. CByteArray @env0:gcMalloc: 256. nil }
+
+]
+
+{ #category : 'Grail-Spawning' }
 PyProcessSpawner class >> ___environment___: env for: aName [
 	"The ``name=value'' strings of the mapping env, as C strings."
 
@@ -206,6 +216,18 @@ PyProcessSpawner class >> ___gemsOwnSignals___ [
 	ignored := self ___ignoredSignals___.
 	ignored @env0:add: 9; @env0:add: (os ___isDarwin ifTrue: [17] ifFalse: [19]).
 	^ (1 @env0:to: last) @env0:reject: [:n | ignored @env0:includes: n]
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___ignore___: aSignal [
+	"Make this process ignore aSignal, in place of the gem's own handler.  A struct
+	sigaction begins with the handler, and SIG_IGN is 1."
+
+	| ignore |
+	ignore := CByteArray @env0:gcMalloc: 256.
+	ignore @env0:int64At: 0 put: 1.
+	(self ___callouts___ @env0:at: #sigaction) @env0:callWith: { aSignal. ignore. nil }
 
 ]
 

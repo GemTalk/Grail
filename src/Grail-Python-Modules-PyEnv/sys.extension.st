@@ -2227,7 +2227,7 @@ sys >> initialize_runtime_info [
 		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_posixsubprocess'. '_random'.
 		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
 		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'grp'. 'html'. 'io'. 'itertools'. 'math'.
-		'numbers'. 'posix'. 'pwd'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
+		'numbers'. 'posix'. 'pwd'. 'resource'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
 	the interpreter, not a runtime scan of the stdlib directory, so vendoring the
