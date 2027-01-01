@@ -217,14 +217,10 @@ tuple >> __dict__ [
 
 { #category : 'Grail-Other' }
 tuple >> __doc__ [
-	"Return the docstring for tuple."
+	"An instance's docstring is its type's (Object >> __doc__).  This answered
+	a copy of tuple's text, for a subclass's instance too."
 
-	^ 'Built-in immutable sequence.
-
-If no argument is given, the constructor returns an empty tuple.
-If iterable is specified the tuple is initialized from iterable''s items.
-
-If the argument is a tuple, the return value is the same object.'
+	^ self ___docstringOfClass___: self __class__
 
 ]
 
