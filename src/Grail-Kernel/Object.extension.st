@@ -931,7 +931,9 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 		ifTrue: [
 			ws nextPutAll: (classSide
 				ifTrue: ['self @env0:___grailClassSideOverrideFor___: #''']
-				ifFalse: ['self @env0:___grailSelfSendOverrideFor___: #''']).
+				ifFalse: [(object @env0:___grailIsSpecialName___: aSymbol)
+					ifTrue: ['self @env0:___grailTypeOverrideFor___: #''']
+					ifFalse: ['self @env0:___grailSelfSendOverrideFor___: #''']]).
 			ws nextPutAll: aSymbol @env0:asString.
 			ws nextPutAll: '''']
 		ifFalse: [ws nextPutAll: '___grailFastOverride___'].
@@ -2487,6 +2489,27 @@ Object >> ___grailDataDescriptorStored___: aSym [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailIsSpecialName___: aSymbol [
+	"Is aSymbol a special method, which the syntax that uses it looks up on the
+	type and not on the instance?"
+
+	(#( #'__eq__' #'__ne__' #'__lt__' #'__le__' #'__gt__' #'__ge__' #'__hash__'
+		#'__add__' #'__sub__' #'__mul__' #'__matmul__' #'__truediv__' #'__floordiv__'
+		#'__mod__' #'__divmod__' #'__pow__' #'__lshift__' #'__rshift__' #'__and__'
+		#'__xor__' #'__or__'
+		#'__radd__' #'__rsub__' #'__rmul__' #'__rmatmul__' #'__rtruediv__' #'__rfloordiv__'
+		#'__rmod__' #'__rdivmod__' #'__rpow__' #'__rlshift__' #'__rrshift__' #'__rand__'
+		#'__rxor__' #'__ror__'
+		#'__iadd__' #'__isub__' #'__imul__' #'__imatmul__' #'__itruediv__' #'__ifloordiv__'
+		#'__imod__' #'__ipow__' #'__ilshift__' #'__irshift__' #'__iand__' #'__ixor__' #'__ior__'
+		#'__getattr__' #'__getattribute__' #'__setattr__' #'__delattr__' #'__dir__' #'__sizeof__'
+		#'__get__' #'__set__' #'__delete__' #'__del__')
+			includesIdentical: aSymbol) ifTrue: [^ true].
+	^ (self @env1:___typeDunderBaseOf___: aSymbol) ~~ nil
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
 	"aValue has just become this object's own attribute aSymbol, by whichever
 	route: ``obj.m = f'', ``self.m = f'' in a method, ``obj.__dict__['m'] = f''.
@@ -2557,7 +2580,7 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	re-enters the override.  Pinning the selector at install time removes the
 	re-entrance itself, so nothing has to be declined."
 
-	| sym v cls ov start idx dispatched |
+	| sym v idx |
 	sym := aSymbol @env0:asSymbol.
 	"The attribute's slot, when its class gives it one (``self.m = f'' in a
 	method of the class), else the dynamic instVar -- where the attribute load
@@ -2577,6 +2600,44 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 		and: [object @env0:___grailSelectorMatchesPythonName___: v @env0:selector name: sym]]])
 			ifTrue: [v := nil].
 	v == nil ifFalse: [^ { false. v }].
+	^ self @env0:___grailTypeOverrideFor___: sym
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailTypeAnswersFor___: aSymbol [
+	"Does CPython find aSymbol on my TYPE, whatever my own __dict__ holds under
+	that name?
+
+	A SPECIAL METHOD is looked up there by the syntax that uses it (#1481):
+	len(o), -o, o == p and o + 1 send #__len__, #__neg__, #__eq__: and
+	#__add__:, and an instance's own ``o.__eq__ = f'' must not reach them.
+
+	A DATA DESCRIPTOR of the type comes before the instance's __dict__
+	(Objects/object.c, _PyObject_GenericGetAttrWithDict).  ``self.__dict__['p']
+	= v'' in the setter of a property p is the usual way to store its value,
+	and ``self.p'' must go on running the getter."
+
+	(self ___grailIsSpecialName___: aSymbol) ifTrue: [^ true].
+	^ self class ___grailDataDescriptorTakes___: aSymbol
+		in: ((Python at: #importlib) ___mroOf___: self class)
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailTypeOverrideFor___: sym [
+	"The override my TYPE holds for sym, a Symbol, as object >>
+	___grailSelfSendOverrideFor___: answers it, or nil when a compiled method
+	is nearer.
+
+	The dispatchers of a SPECIAL method ask this one (object >>
+	___grailIsSpecialName___:): CPython looks such a name up on the type and
+	never asks the instance or __getattribute__.  They asked the other, so
+	once a class was ASSIGNED a __len__ over a def, len(o) called an
+	instance's own o.__len__; and in a class with a __getattribute__ it asked
+	that, which called itself when the name was __getattribute__ (#3932)."
+
+	| v cls ov start dispatched |
 	start := cls := self @env0:class.
 	"WITH A SECONDARY BASE the chain is not the MRO.  The dispatcher may stand
 	over a copy of that base's method, and the store it must find is on the
@@ -2609,38 +2670,6 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 			^ { true. v }].
 		cls := cls @env0:superclass].
 	^ nil
-
-]
-
-{ #category : 'Grail-Self-Send Overrides' }
-Object >> ___grailTypeAnswersFor___: aSymbol [
-	"Does CPython find aSymbol on my TYPE, whatever my own __dict__ holds under
-	that name?
-
-	A SPECIAL METHOD is looked up there by the syntax that uses it (#1481):
-	len(o), -o, o == p and o + 1 send #__len__, #__neg__, #__eq__: and
-	#__add__:, and an instance's own ``o.__eq__ = f'' must not reach them.
-
-	A DATA DESCRIPTOR of the type comes before the instance's __dict__
-	(Objects/object.c, _PyObject_GenericGetAttrWithDict).  ``self.__dict__['p']
-	= v'' in the setter of a property p is the usual way to store its value,
-	and ``self.p'' must go on running the getter."
-
-	(#( #'__eq__' #'__ne__' #'__lt__' #'__le__' #'__gt__' #'__ge__' #'__hash__'
-		#'__add__' #'__sub__' #'__mul__' #'__matmul__' #'__truediv__' #'__floordiv__'
-		#'__mod__' #'__divmod__' #'__pow__' #'__lshift__' #'__rshift__' #'__and__'
-		#'__xor__' #'__or__'
-		#'__radd__' #'__rsub__' #'__rmul__' #'__rmatmul__' #'__rtruediv__' #'__rfloordiv__'
-		#'__rmod__' #'__rdivmod__' #'__rpow__' #'__rlshift__' #'__rrshift__' #'__rand__'
-		#'__rxor__' #'__ror__'
-		#'__iadd__' #'__isub__' #'__imul__' #'__imatmul__' #'__itruediv__' #'__ifloordiv__'
-		#'__imod__' #'__ipow__' #'__ilshift__' #'__irshift__' #'__iand__' #'__ixor__' #'__ior__'
-		#'__getattr__' #'__getattribute__' #'__setattr__' #'__delattr__' #'__dir__' #'__sizeof__'
-		#'__get__' #'__set__' #'__delete__' #'__del__')
-			includesIdentical: aSymbol) ifTrue: [^ true].
-	(self @env1:___typeDunderBaseOf___: aSymbol) == nil ifFalse: [^ true].
-	^ self class ___grailDataDescriptorTakes___: aSymbol
-		in: ((Python at: #importlib) ___mroOf___: self class)
 
 ]
 
