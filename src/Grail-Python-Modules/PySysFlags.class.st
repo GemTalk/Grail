@@ -25,10 +25,14 @@ PySysFlags class >> ___sequenceNames___ [
 PySysFlags class >> ___sysInstance___ [
 	"A normal, non-optimized interpreter: every flag 0, dev_mode and safe_path
 	False (CPython's are bools), the default int_max_str_digits, and gil 1 --
-	Grail has no free-threading mode."
+	Grail has no free-threading mode.  The options ./grail was given set theirs."
 
+	| has |
+	has := [:letters | (sys @env1:___hasInterpreterOption___: letters) ifTrue: [1] ifFalse: [0]].
 	^ self
-		___sequence___: { 0. 0. 0. 0. 0. 0. 0. 0. 0. 0. 0. 0. 0. false. 0. 0. false. 4300. 1. 0. 0 }
+		___sequence___: { 0. 0. 0. 0. has value: 'B'. has value: 'Is'. has value: 'S'.
+			has value: 'IE'. 0. 0. has value: 'q'. 0. has value: 'I'. false. 0. 0.
+			(has value: 'IP') = 1. 4300. 1. 0. 0 }
 		named: nil
 
 ]
