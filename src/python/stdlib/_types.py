@@ -775,6 +775,21 @@ class MethodType(metaclass=_MethodTypeMeta):
     def __call__(self, *args, **kwargs):
         return self.__func__(self.__self__, *args, **kwargs)
 
+    # method_richcompare and method_hash (Objects/classobject.c): the same
+    # object and an equal function, whichever way the method was made.
+    def __eq__(self, other):
+        if not isinstance(other, MethodType):
+            return NotImplemented
+        return (self.__self__ is other.__self__
+                and self.__func__ == other.__func__)
+
+    def __hash__(self):
+        # The hash the method has when it is read off the object.
+        func = self.__func__
+        if isinstance(func, FunctionType):
+            return hash(func.__get__(self.__self__))
+        return object.__hash__(self.__self__) ^ hash(func)
+
     def __repr__(self):
         # method_repr (Objects/classobject.c): the function's __qualname__, or
         # its __name__ when it has no __qualname__, printed only if it is a

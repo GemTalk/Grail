@@ -2739,6 +2739,12 @@ Object >> ___nextOrDrained___ [
 	In environment 0 because the traceback walk takes an environment-1 block
 	for part of a Python frame."
 
+	"What an __iter__ answered, and no iterator at all: a TypeError, as
+	CPython's PyObject_GetIter has it, and not a Smalltalk error, which ended
+	the program."
+	(self _respondsTo: #'__next__' flags: 16r10001) ifFalse: [
+		^ TypeError @env1:___signal___: 'iter() returned non-iterator of type '''
+			, self @env1:___pyTypeNameForError___ , ''''].
 	^ [self @env1:__next__] on: StopIteration do: [:ex |
 		PythonLoopDrained ___signal___]
 

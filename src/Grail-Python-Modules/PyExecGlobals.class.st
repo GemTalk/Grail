@@ -132,6 +132,14 @@ PyExecGlobals >> ___popLast___ [
 
 ]
 
+{ #category : 'Grail-Mutation' }
+PyExecGlobals >> ___readsItsOwnTable___ [
+	"No: see PyDict >> ___readsItsOwnTable___."
+
+	^ false
+
+]
+
 { #category : 'Grail-Namespace' }
 PyExecGlobals >> ___slotAt___: aKey [
 	"The slot of aKey, for a read; nil when the dict has the answer itself, up to

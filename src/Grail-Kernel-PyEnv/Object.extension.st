@@ -23423,8 +23423,11 @@ Object >> ___raiseUnhashableType___ [
 { #category : 'Grail-Hashability' }
 Object >> ___raiseUnhashableUse___: ex context: ctx [
 	"Re-raise an ``unhashable type: 'X''' TypeError from __hash__ as CPython's
-	richer ``cannot use 'X' as <ctx> (unhashable type: 'X')''.  A __hash__ that
-	failed for any OTHER reason propagates unchanged."
+	richer ``cannot use 'X' as <ctx> (unhashable type: 'Y')''.  X is the key's
+	own type, qualified by its module (%T), and Y the type whose hash failed, which is another for a key that
+	hashes what it holds: ``cannot use 'tuple' as a set element (unhashable
+	type: 'list')''.  A __hash__ that failed for any OTHER reason propagates
+	unchanged."
 
 	| m idx tn |
 	m := ex @env0:messageText.
@@ -23432,7 +23435,7 @@ Object >> ___raiseUnhashableUse___: ex context: ctx [
 	idx := m @env0:indexOfSubCollection: 'unhashable type: '.
 	idx == 0 ifTrue: [^ ex @env0:pass].
 	tn := m @env0:copyFrom: (idx @env0:+ 17) to: (m @env0:size).
-	TypeError ___signal___: ('cannot use ' @env0:, tn @env0:, ' as ' @env0:, ctx
+	TypeError ___signal___: ('cannot use ''' @env0:, (bytes ___pyQualifiedTypeNameOf___: self) @env0:, ''' as ' @env0:, ctx
 		@env0:, ' (unhashable type: ' @env0:, tn @env0:, ')')
 
 ]
@@ -24927,6 +24930,9 @@ Object >> __contains__: item [
 				''' is not a container or iterable')].
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	it := self __iter__.
+	(it ___hasProtocolForCall___: '__next__') ifFalse: [
+		^ TypeError ___signal___: 'argument of type ''' @env0:,
+			self ___pyTypeNameForError___ @env0:, ''' is not a container or iterable'].
 	[true] @env0:whileTrue: [ | elem eq |
 		elem := [ it @env0:___nextOrDrained___ ] @env0:on: PythonLoopDrained do: [:ex | ^ false].
 		"CPython's ``item in self'' is PySequence_Contains: for each ELEMENT,

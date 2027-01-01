@@ -256,6 +256,10 @@ ByteArray class >> ___pyQualifiedTypeNameOf___: value [
 	shortName := bytes ___pyTypeNameOf___: value.
 	(#('NoneType' 'float' 'bool' 'int' 'bytearray' 'bytes' 'str')
 		@env0:includes: shortName) ifTrue: [^ shortName].
+	"A type CPython implements in C has its module in its own name:
+	``collections.deque'', ``weakref.ReferenceType''."
+	modName := value ___pyTypeNameForError___.
+	(modName @env0:includes: $.) ifTrue: [^ modName].
 	cls := [value @env1:__class__] @env0:on: Error do: [:ex | ex @env0:return: nil].
 	cls @env0:isNil ifTrue: [^ shortName].
 	qualName := [(cls @env1:__qualname__) @env0:asString]
