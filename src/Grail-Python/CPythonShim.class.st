@@ -3354,7 +3354,7 @@ CPythonShim >> PyIter_Next: anIterator [
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyList_Append: aList item: anItem [
-	aList addLast: anItem.
+	aList @env1:___add___: anItem.
 
 ]
 
@@ -3386,7 +3386,7 @@ CPythonShim >> PyList_GetSlice: aList from: lo to: hi [
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyList_Insert: aList at: zeroBasedIndex item: anItem [
-	aList add: anItem beforeIndex: zeroBasedIndex + 1.
+	aList @env1:___insertAll___: { anItem } at: zeroBasedIndex + 1.
 
 ]
 

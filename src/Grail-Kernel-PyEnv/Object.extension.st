@@ -23556,7 +23556,15 @@ Object >> ___pyStoreDynamic___: aSym put: aValue [
 						@env0:or: [(why @env0:indexOfSubCollection: 'Attempt to modify invariant object') @env0:> 0])
 						ifTrue: [
 							AttributeError @env0:___signalNoDict___: aSym on: self]
-						ifFalse: [ex @env0:pass]]]
+						ifFalse: [
+							"A list, dict, str or bytes instance close to a page in
+							size has no room for another attribute until it takes the
+							form of a larger object (#4084)."
+							(why @env0:indexOfSubCollection: 'exceed max small object size') @env0:> 0
+								ifTrue: [
+									self @env0:___makeRoomForAttributes___.
+									ex @env0:return: (self @env0:dynamicInstVarAt: aSym put: aValue)]
+								ifFalse: [ex @env0:pass]]]]
 
 ]
 

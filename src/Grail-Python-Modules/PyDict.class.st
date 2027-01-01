@@ -90,6 +90,15 @@ PyDict >> ___clear___ [
 ]
 
 { #category : 'Grail-Order' }
+PyDict >> ___makeRoomForAttributes___ [
+	"As object >> ___makeRoomForAttributes___, by a larger table: the slots of
+	a dict are its hash table, so their number is not ours to change."
+
+	self rebuildTable: 1021
+
+]
+
+{ #category : 'Grail-Order' }
 PyDict >> ___order___ [
 	"The insertion-order key list.  One never made -- every allocation path
 	(new / basicNew / a committed instance whose slot was nil) starts that
@@ -512,8 +521,18 @@ PyDict >> rebuildTable: newSize [
 	overrides must not touch `order`.  A flag scoped to this call does both;
 	`ensure:` restores it even on error."
 
+	| bodySize tableOfSize |
+	"The kernel picks the largest table that still fits in one page, which
+	leaves no room for the attributes of an instance of a dict subclass, and
+	the VM refuses that size with error 2484 (#4084).  1021 is the next prime
+	over a page."
+	tableOfSize := newSize.
+	bodySize := newSize * 2 + self class instSize.
+	(bodySize > 1500 and: [newSize < 1021
+		and: [bodySize + (2 * self dynamicInstanceVariables size) + 8 > 2034]])
+			ifTrue: [tableOfSize := 1021].
 	rehashing := true.
-	^ [super rebuildTable: newSize] ensure: [rehashing := false]
+	^ [super rebuildTable: tableOfSize] ensure: [rehashing := false]
 
 ]
 
