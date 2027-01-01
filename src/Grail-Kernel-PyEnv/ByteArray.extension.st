@@ -602,8 +602,9 @@ ByteArray class >> __new__: source [
 	"...but only an iterable.  Anything else is CPython's TypeError, which names
 	the conversion -- ``cannot convert 'object' object to bytes'' -- where list()
 	said ``not iterable''."
-	((source ___hasProtocolForCall___: '__iter__')
-		or: [source ___hasProtocolForCall___: '__getitem__']) ifFalse: [
+	(((source ___hasProtocolForCall___: '__iter__')
+			or: [source ___hasProtocolForCall___: '__getitem__'])
+		and: [source @env0:___foreignBufferProxy___ == nil or: [source ___foreignIterates___]]) ifFalse: [
 		^ TypeError ___signal___: ('cannot convert ''' @env0:, source ___pyTypeNameForError___
 			@env0:, ''' object to ' @env0:, (self @env1:__name__) @env0:asString)].
 	materialized := list __new__: source.

@@ -170,6 +170,16 @@ ShimForeignSubclass >> ___foreignBaseDunder___: baseSym [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___foreignIterates___ [
+	"Does a Python class of mine, or the C base, iterate?"
+
+	^ #( #'__iter__' #'__getitem__' ) @env0:anySatisfy: [:each |
+		(self ___methodDefinedFrom___: self @env0:class upTo: ShimForeignSubclass name: each)
+			or: [(self ___foreignBaseDunder___: each) ~~ nil]]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> ___foreignNumberValue___ [
 	"The float or complex the C half is, or nil."
 
@@ -280,6 +290,20 @@ ShimForeignSubclass >> ___typeDunderMayHold___: baseSym [
 
 	^ (ShimForeignObject ___grailIsTableDunder___: baseSym)
 		or: [super ___typeDunderMayHold___: baseSym]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___unboundSelfFor: aClass [
+	"The receiver for ``float.__repr__(x)'' where x's class is a Python one
+	over numpy.float64: the C half's value (ShimForeignObject >>
+	___unboundSelfFor:)."
+
+	| proxy v |
+	grailForeignBody @env0:isNil ifTrue: [^ self].
+	proxy := self @env0:___grailBodyProxy___.
+	v := proxy ___unboundSelfFor: aClass.
+	^ v == proxy ifTrue: [self] ifFalse: [v]
 
 ]
 

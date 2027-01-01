@@ -76,6 +76,15 @@ ShimForeignObject >> ___foreignIsSequence___ [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___foreignIterates___ [
+	"Does my C type iterate?  A proxy understands __iter__ whatever it is."
+
+	^ (self ___foreignTypeAttr___: #'__iter__') ~~ nil
+		or: [(self ___foreignTypeAttr___: #'__getitem__') ~~ nil]
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___foreignNumberValue___ [
 	"The float or complex I am, for an instance of a C subtype of one
 	(numpy.float64, numpy.complex128), or nil.  CPython's C code reads the
@@ -87,7 +96,9 @@ ShimForeignObject >> ___foreignNumberValue___ [
 	mro := (self ___pyAttrLoad___: #'__class__') ___pyAttrLoad___: #'__mro__'.
 	(mro @env0:includesIdentical: float) ifTrue: [^ self __float__].
 	(mro @env0:includesIdentical: complex) ifTrue: [
-		^ (self ___typeDunder___: #'__complex__') ___pyCallValue___: #() kw: nil].
+		^ complex
+			__new__: (self ___pyAttrLoad___: #real) __float__
+			_: (self ___pyAttrLoad___: #imag) __float__].
 	^ nil
 
 ]
