@@ -270,6 +270,57 @@ check('module_reloaded', lambda: module_after(module_reloaded), [
     (('again.d', 1, 'longer'), ('again.e', '-'), ('again.s', (1, 2, 3, 4, 5)))] * 3)
 
 
+def module_getattr():
+    m = load("def __getattr__(n): return lambda *a: (n, a)\ndef d(a, b=2): return a, b")
+    got = [calls(m), calls(m)]
+    del m.d
+    return got + [calls(m)]
+
+
+check('module_getattr', module_getattr,
+      [((1, 2), ('e', ()), ('s', (1, 2, 3, 4, 5)))] * 2
+      + [(('d', (1,)), ('e', ()), ('s', (1, 2, 3, 4, 5)))])
+
+
+def module_getattr_reads():
+    """The module's __getattr__ answers for a def deleted from it, and may miss."""
+    m = load('''
+x = 1
+def __getattr__(n):
+    if n == 'gone': raise AttributeError('no ' + n)
+    return 'asked for ' + n
+def d(a): return a
+def gone(a, b=2): return a
+''')
+    m.d(1), m.gone(1)
+    del m.x, m.d, m.gone
+    return [m.x, m.d, getattr(m, 'd'), getattr(m, 'gone', 'default'), hasattr(m, 'gone'),
+            tell(lambda: m.gone), tell(lambda: m.gone(1)), 'd' in vars(m)]
+
+
+check('module_getattr_reads', module_getattr_reads, [
+    'asked for x', 'asked for d', 'asked for d', 'default', False,
+    'AttributeError: no gone', 'AttributeError: no gone', False])
+
+
+def module_getattr_comes_and_goes():
+    """A module of a circular import reads the first one's, and then it is deleted."""
+    name = 'zz_defaults_importer'
+    with open(os.path.join(FOLDER, name + '.py'), 'w') as f:
+        f.write('import sys\nfirst = sys.modules[FIRST]\n'
+                'got = first.later, first.nope'.replace('FIRST', repr('zz_defaults_%d' % COUNT[0])))
+    m = load('def __getattr__(n): return "asked for " + n\n'
+             'import %s as other\ndef later(): pass' % name)
+    got = [m.other.got, m.later.__name__, m.nope]
+    del m.__getattr__
+    return got + [tell(lambda: m.nope).replace(m.__name__, 'M')]
+
+
+check('module_getattr_comes_and_goes', module_getattr_comes_and_goes, [
+    ('asked for later', 'asked for nope'), 'later', 'asked for nope',
+    "AttributeError: module 'M' has no attribute 'nope'"])
+
+
 def module_errors():
     m = load('def d(a, b, c=1): return a, b, c')
     return [tell(lambda: m.d(1, 2)), tell(lambda: m.d(1)), tell(lambda: m.d(1, 2, 3, 4)),
