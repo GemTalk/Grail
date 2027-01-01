@@ -2256,11 +2256,18 @@ UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 	object''.  It ran on the object instead, and ``float.hex('x')'' ended the
 	process on a MessageNotUnderstood."
 
-	| typ |
+	| typ found |
 	"Every string class is a str, and a wide string is not of the class that
 	defines str's methods.  Asked first, since the rest takes 100 us."
 	((anObject @env0:isKindOf: CharacterCollection)
 		and: [definingClass @env0:isSubclassOf: CharacterCollection]) ifTrue: [^ false].
+	"A Python class's own def is a function and checks nothing.  Told without
+	reading the class's __module__, which a metaclass's __getattribute__ sees."
+	(self ___isPythonClass___: definingClass) ifTrue: [
+		found := self ___nearestImplementorOf___: selector
+			family: (self ___selectorFamilyFor___: selector string: selector @env0:asString)
+			in: definingClass.
+		(found @env0:isNil or: [self ___isPythonClass___: found]) ifTrue: [^ false]].
 	(self @env0:___isBuiltinTypeMethod___) ifFalse: [^ false].
 	(self @env0:___isSlotWrapper___) ifFalse: [
 		^ self @env0:___isAboutItsClass___ not
