@@ -1940,3 +1940,7 @@ test.test_tempfile
 
 test.test_glob
 test.test_shutil
+test.test_file
+test.test_posix
+test.test_os
+test.test_tarfile
