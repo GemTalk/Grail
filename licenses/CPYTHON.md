@@ -142,6 +142,8 @@ Foundation License Version 2.
 | `src/python/stdlib/test/test_logging.py`, `test/support/logging_helper.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/test/test_select.py`, `test/test_selectors.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/test/test_thread.py` | `Lib/test/test_thread.py` | Verbatim from 3.14.8 |
+| `src/python/stdlib/multiprocessing/process.py`, `util.py` | `Lib/multiprocessing/` | Verbatim from 3.14.8. The rest of the package is Grail's own: it has `ThreadPool` and the names that other code imports, and starts no process |
+| `src/python/stdlib/test/test_concurrent_futures/` (`__init__.py`, `executor.py`, `util.py`, and `test_as_completed.py`, `test_future.py`, `test_init.py`, `test_shutdown.py`, `test_thread_pool.py`, `test_wait.py`) | `Lib/test/test_concurrent_futures/` | Verbatim from 3.14.8 but for one `GRAIL ADAPTATION` in `util.py`: `InterpreterPoolMixin` skips its tests instead of naming `futures.InterpreterPoolExecutor`, which Grail does not have. The process-pool, deadlock and interpreter-pool files are not vendored: Grail has no process pool and no sub-interpreters |
 | `src/python/stdlib/tempfile.py`, `src/python/stdlib/test/test_tempfile.py` | `Lib/tempfile.py`, `Lib/test/test_tempfile.py` | Verbatim from 3.14.8. The module replaces Grail's earlier small `tempfile`, which always used `/tmp` (#3596) |
 
 Per PSF License clause 3, these are modified copies: the `support`

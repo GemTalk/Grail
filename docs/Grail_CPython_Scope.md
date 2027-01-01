@@ -43,8 +43,8 @@ Where the in-scope tiers stand:
 | P1 | 92 | 0 | 1 | 93 |
 | P2 | 33 | 1 | 2 | 36 |
 | P3 | 73 | 2 | 6 | 81 |
-| P4 | 69 | 10 | 3 | 82 |
-| **In-scope** | **267** | **13** | **12** | **292** |
+| P4 | 69 | 11 | 2 | 82 |
+| **In-scope** | **267** | **14** | **11** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **280 are wired into the harness** (P1 92 · P2 34 · P3 75 · P4 79) and **267 of those score OK**.
+Of the 292 in-scope modules, **281 are wired into the harness** (P1 92 · P2 34 · P3 75 · P4 80) and **267 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -448,7 +448,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ❗ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ❗ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ❗ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-|  | `test_concurrent_futures` | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. *(edge — see below)* |
+| ❗ | `test_concurrent_futures` | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. *(edge — see below)* |
 | ✅ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ✅ | `test_ftplib` | ftplib — FTP client (net stack). |
@@ -873,7 +873,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
 - `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_select`, `test_selectors`, `test_thread`.
+Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_select`, `test_selectors`, `test_thread`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
