@@ -794,11 +794,19 @@ Object class >> ___grailHasPythonDefNamed___: aName [
 Object class >> ___grailInstallGetattributeProbe___ [
 	"Make the dispatchers on this class ask its __getattribute__.  A SESSION
 	method, as they are, and installed with them, so a later session that
-	installs a committed class's dispatchers again gets it too."
+	installs a committed class's dispatchers again gets it too.
+
+	Not for __getattribute__ and __getattr__ themselves.  An attribute read runs
+	those two, found on the type and never asked for, as CPython's
+	slot_tp_getattr_hook finds them; a read to find the one to run would need it
+	again, and that did not end (#3932).  Their dispatchers look where every
+	other class's do."
 
 	self ___grailHasGetattributeProbe___ ifTrue: [^ self].
 	self @env1:___compileSessionMethod: '___grailSelfSendOverrideFor___: aSymbol
 	"Installed by object class >> ___grailInstallGetattributeProbe___."
+	(aSymbol == #''__getattribute__'' or: [aSymbol == #''__getattr__''])
+		ifTrue: [^ super ___grailSelfSendOverrideFor___: aSymbol].
 	^ self @env1:___grailGetattributeOverrideFor___: aSymbol'
 		category: 'Grail-Getattribute Probe' scope: nil environmentId: 0.
 	^ self
@@ -2223,7 +2231,9 @@ Object >> ___directCallRecover___: aSelector args: anArray [
 			or: [((object @env0:___grailIsPatchableCallable___: attr)
 				or: [attr @env0:isKindOf: Behavior]) not]) ifTrue: [^ #'___noRecover___']]
 	ifFalse: [
-		attr := self @env1:___pyAttrLoad___: (entry @env0:at: 1)].
+		"A def with defaults or ``*args'' has no method for the count called with,
+		so its calls arrive here each time."
+		attr := self @env1:___pyMethodToCall___: (entry @env0:at: 1)].
 	"``self.m()'' of a def that takes defaults is the send ``self _m: {} kw: nil''."
 	(entry @env0:at: 3) ifTrue: [
 		^ attr @env1:value: (anArray @env0:at: 1) value: (anArray @env0:at: 2)].
@@ -2677,6 +2687,16 @@ Object >> ___isGrailUnboundDef___ [
 
 ]
 
+{ #category : 'Grail-Python Support' }
+Object >> ___isHandleOf___: aSymbol in: aModule [
+	"Am I the handle that reading aModule's own def aSymbol as a value stores in
+	its slot, so that a call of the name may be the direct send it is while the
+	slot is empty?  BoundMethod says."
+
+	^ false
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___isPyStr___ [
 	"Is the receiver a Python ``str''?  False here; CharacterCollection and
@@ -3032,6 +3052,25 @@ Object >> ___pythonOnlyBase___ [
 	and so does a metaclass, which a metaclass's own __mro__ walks."
 
 	^ nil
+
+]
+
+{ #category : 'Grail-Python Support' }
+Object >> ___reboundGlobalAt___: aSymbol [
+	"What a program has bound the name of my own def aSymbol to -- I am a module
+	-- or nil while the name still means the def: my slot is empty, or holds the
+	handle a read of the def as a value left there.  Each call of a module's own
+	function asks this (CallAst >> ___emitIRModuleSelfSendOn___:varargs:).
+
+	It asked for the slot alone, and took the handle for a rebound name: one
+	``g = f'' made every later call of f cost 8 times as much and take 6 times
+	the stack (#3933).  The test is here and not at the call, where it made a
+	call-heavy def 60% larger."
+
+	| value |
+	value := self dynamicInstVarAt: aSymbol.
+	value == nil ifTrue: [^ nil].
+	^ (value ___isHandleOf___: aSymbol in: self) ifTrue: [nil] ifFalse: [value]
 
 ]
 
