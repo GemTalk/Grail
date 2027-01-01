@@ -9,6 +9,8 @@ Every value was printed by CPython.
 """
 
 import collections.abc as cabc
+import dataclasses
+import gc
 
 r = {}
 
@@ -66,6 +68,28 @@ r['not a subclass'] = (bytearray in bytes.__subclasses__(),
                        bool in object.__subclasses__(),
                        dict in dict.__subclasses__())
 r['object'] = [c in object.__subclasses__() for c in (Base, One, MyList, MyInt)]
+
+
+@dataclasses.dataclass(slots=True)
+class Slotted:
+    x: int
+
+    def method(self):
+        return self.x
+
+
+@dataclasses.dataclass(slots=True)
+class SlottedOne(Base, cabc.Sized):
+    x: int
+
+    def __len__(self):
+        return self.x
+
+
+gc.collect()
+r['a class that dataclass replaced'] = [
+    [c is k for c in b.__subclasses__() if c.__name__ == k.__name__]
+    for b, k in ((object, Slotted), (Base, SlottedOne), (cabc.Sized, SlottedOne))]
 
 
 class Plain:
@@ -145,6 +169,8 @@ EXPECTED = {
         (False, False, False),
     'object':
         [True, False, False, False],
+    'a class that dataclass replaced':
+        [[True], [True], [True]],
     'a plain object':
         ['Hashable'],
     '__hash__ = None':
