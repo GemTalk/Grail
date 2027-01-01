@@ -33,6 +33,6 @@ ValueOnBuiltinSubclassesTestCase >> fixturePath [
 { #category : 'Grail-Fixture' }
 ValueOnBuiltinSubclassesTestCase >> fixtureResultsName [
 
-	^ 'r'
+	^ #r
 
 ]
