@@ -105,6 +105,55 @@ def stores_meet_setattr():
     return out + [put(c, i) for i in range(1, 4)]
 
 
+def setattr_on_a_base():
+    """A hook assigned to a base is asked by stores in a subclass's methods."""
+    class A:
+        pass
+
+    class B(A):
+        def __init__(self):
+            self.y = 1
+
+        def put(self):
+            self.y = 2
+            self.y += 1
+
+    class C(B):
+        def more(self):
+            self.z = 3
+
+    class Own(A):
+        def __setattr__(self, name, value):
+            log.append(('own', name))
+
+        def put(self):
+            self.y = 2
+    log = []
+
+    def run():
+        log.clear()
+        for cls, names in ((B, 'put'), (C, 'put more'), (Own, 'put')):
+            o = cls()
+            for name in names.split():
+                getattr(o, name)()
+            log.append((cls.__name__, sorted(o.__dict__.items())))
+        return list(log)
+    out = [run()]
+
+    def hook(self, name, value):
+        log.append((name, value))
+        object.__setattr__(self, name, value * 10)
+    A.__setattr__ = hook
+    out.append(run())
+    B.__setattr__ = lambda self, name, value: log.append(('B', name))
+    try:
+        out.append(run())
+    except AttributeError as e:
+        out.append(str(e))
+    del B.__setattr__, A.__setattr__
+    return out + [run() == out[0]]
+
+
 def stores_meet_methods():
     """An instance's own attribute over a method of its class."""
     class A:
@@ -420,6 +469,10 @@ RESULTS = {
                                 (7, 7), (8, 8), 'non-data', ('set', 9), ('non-data', 7), 7, (10, 10)],
     'stores_meet_setattr': [(0, 0), (1, 1), (2, 2), ('x', 3), ('x', 4), (('hooked', 3), ('hooked', 3)),
                            (('hooked', 4), ('hooked', 4)), (5, 5), (2, 2), (4, 4), (6, 6)],
+    'setattr_on_a_base': [[('B', [('y', 3)]), ('C', [('y', 3), ('z', 3)]), ('own', 'y'), ('Own', [])],
+                         [('y', 1), ('y', 2), ('y', 21), ('B', [('y', 210)]), ('y', 1), ('y', 2), ('y', 21),
+                          ('z', 3), ('C', [('y', 210), ('z', 30)]), ('own', 'y'), ('Own', [])],
+                         "'B' object has no attribute 'y'", True],
     'stores_meet_methods': ['A.x', 'own', 'own', 'A.x', 'A.x', 'A.x',
                            ('TypeError', "'int' object is not callable"),
                            ('TypeError', "'int' object is not callable"), 'A.x', 'A.x', 'A.x', '', '', 'A.x',
@@ -489,7 +542,7 @@ RESULTS = {
 def actual():
     return {f.__name__: f() for f in (
         stores_meet_a_property, stores_meet_a_descriptor, stores_meet_setattr,
-        stores_meet_methods, stores_in_slots, stores_change_class, stores_by_other_ways,
+        setattr_on_a_base, stores_meet_methods, stores_in_slots, stores_change_class, stores_by_other_ways,
         is_plain, is_after_new_bases, is_by_metaclass, is_by_abc, is_by_dunder_class,
         is_library, absent_names, absent_slots, no_repr)}
 

@@ -14148,13 +14148,27 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 	Each setter is compiled on THIS class -- its own, and an ancestor's that
 	its instances reach -- as the installer's own forwarding pass compiles
 	them.  object >> __setattr__:_: stores without the accessor, so a hook that
-	ends in ``object.__setattr__'' does not come back here."
+	ends in ``object.__setattr__'' does not come back here.
+
+	So is each on a SUBCLASS there is already, whose methods store through
+	setters of its own (#4134)."
+
+	self ___grailForwardSlotSettersToSetattr___: isSession below: object.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailForwardSlotSettersToSetattr___: isSession below: aClass [
+	"Compile the forwarding setters on this class for its own slots and those of
+	the classes it inherits them from, up to aClass, which has its own; and then
+	on its subclasses."
 
 	| lf done walker |
 	lf := String @env0:with: Character @env0:lf.
 	done := IdentitySet @env0:new.
 	walker := self.
-	[walker @env0:notNil and: [walker ~~ object]] whileTrue: [
+	[walker @env0:notNil and: [walker ~~ object and: [walker ~~ aClass]]] whileTrue: [
 		(walker @env0:selectorsForEnvironment: 1) @env0:do: [:sel | | ss cat n src |
 			ss := sel @env0:asString.
 			((ss @env0:size @env0:> 14)
@@ -14172,6 +14186,9 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 							ifFalse: [self ___compileMethod: src category: cat]]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
 		walker := walker @env0:superclass].
+	self __subclasses__ @env0:do: [:each |
+		each == self ifFalse: [
+			each ___grailForwardSlotSettersToSetattr___: isSession below: self]].
 	^ self
 
 ]
