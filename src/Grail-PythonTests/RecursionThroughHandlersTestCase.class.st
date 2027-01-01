@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 RecursionThroughHandlersTestCase >> fixtureCheckCount [
 
-	^ 76
+	^ 64
 
 ]
 
