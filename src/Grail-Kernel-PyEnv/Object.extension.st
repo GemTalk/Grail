@@ -13677,6 +13677,15 @@ Object >> ___grailDeleteDefsNamed___: aName in: aSide [
 				and: [self @env0:___grailSelectorMatchesPythonName___: sel
 					name: aName @env0:asString]])
 		@env0:do: [:sel | aSide @env1:___removeSelector: sel environmentId: 1].
+	"Over a base's ordinary def of the name, the class has entry points that lead
+	an instance's call to its @classmethod or @staticmethod (Behavior >>
+	___grailInstallClassSideForwarders___).  Left behind, they hid the base's def
+	(#2616)."
+	aSide == self ifFalse: [
+		((self @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
+			((self @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Side Forwarders')
+				and: [self @env0:___grailSelectorMatchesPythonName___: sel name: aName @env0:asString]])
+			@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1]].
 	^ true
 
 ]
