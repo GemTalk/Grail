@@ -15,7 +15,8 @@ iterator class >> value: positional value: keywords [
 
 	(#(#'list_iterator' #'tuple_iterator' #'str_iterator' #'set_iterator'
 		#'range_iterator' #'dict_keyiterator' #'dict_valueiterator'
-		#'dict_itemiterator' #'seq_iterator' #'callable_iterator')
+		#'dict_itemiterator' #'seq_iterator' #'callable_iterator'
+		#'odict_iterator')
 			@env0:includes: self @env0:name) ifFalse: [
 				^ super value: positional value: keywords].
 	^ TypeError ___signal___: ('cannot create ''' @env0:,

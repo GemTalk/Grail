@@ -1480,8 +1480,9 @@ AbstractNode >> ___emitIRCatchingCodeOn___: aBuilder [
 	frame := self ___irCatchingFrame___.
 	frame isNil ifTrue: [^ nil].
 	^ aBuilder
-		send: #'name:filename:firstlineno:' to: (aBuilder globalNamed: #PyCode)
+		send: #'name:qualname:filename:firstlineno:' to: (aBuilder globalNamed: #PyCode)
 		with: { aBuilder obj: (frame at: 1).
+			aBuilder obj: (frame at: 3).
 			aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']).
 			aBuilder obj: (frame at: 2) }
 		env: 0
@@ -3335,8 +3336,9 @@ AbstractNode >> ___inferredTypeName___ [
 
 { #category : 'Grail-IR Codegen' }
 AbstractNode >> ___irCatchingFrame___ [
-	"{ name. first line } of the frame that catches an exception at this node,
-	or nil where there is none to name -- ___emitIRCatchingCodeOn___:'s rule:
+	"{ name. first line. qualified name } of the frame that catches an
+	exception at this node, or nil where there is none to name --
+	___emitIRCatchingCodeOn___:'s rule:
 	in a CLASS BODY, the class (P4.4b): its body is built through IR only in
 	the class's IR helper, which is the class-body frame (#2348), first line
 	its first decorator's as CPython's co_firstlineno; else the function being
@@ -3347,12 +3349,12 @@ AbstractNode >> ___irCatchingFrame___ [
 	| func cls |
 	cls := self ___classBodyScope___.
 	cls notNil ifTrue: [
-		^ { cls name asString. cls ___decoratedFirstLine___ ifNil: [cls beginLine] }].
+		^ cls ___catchingFrame___].
 	func := CallAst functionBeingCompiled.
-	func notNil ifTrue: [^ { func name asString. func beginLine }].
+	func notNil ifTrue: [^ func ___catchingFrame___].
 	(CallAst moduleBodyBeingCompiled and: [self ___classBodyScope___ isNil])
-		ifTrue: [^ { '<module>'. 1 }].
-	ModuleAst compilingDoitScope notNil ifTrue: [^ { '<module>'. 1 }].
+		ifTrue: [^ { '<module>'. 1. '<module>' }].
+	ModuleAst compilingDoitScope notNil ifTrue: [^ { '<module>'. 1. '<module>' }].
 	^ nil
 
 ]

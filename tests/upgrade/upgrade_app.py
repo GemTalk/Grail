@@ -337,6 +337,11 @@ def build():
     keyed = {}
     for k, v in key_values():
         keyed[k] = v
+    # Older Grails kept an OrderedDict's order beside the dict, where a moved key
+    # made the two differ.
+    moved = collections.OrderedDict([('z', 1), ('a', 2), ('m', 3)])
+    moved.move_to_end('z')
+    moved.move_to_end('m', last=False)
     return {
         'int_small': 42,
         'int_big': 2 ** 100 + 7,
@@ -363,6 +368,7 @@ def build():
         'time': datetime.time(13, 45, 6, 789, fold=1),
         'struct': struct.Struct('<ih'),
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
+        'ordered_moved': moved,
         'counter': collections.Counter('abracadabra'),
         'deque': collections.deque([1, 2, 3]),
         'defaultdict': collections.defaultdict(list, k=[1]),
@@ -470,6 +476,7 @@ def expected_types():
         'datetime_zone': datetime.datetime, 'time': datetime.time,
         'struct': struct.Struct,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
+        'ordered_moved': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
         'defaultdict': collections.defaultdict, 'chainmap': collections.ChainMap,
         'userdict': collections.UserDict, 'userlist': collections.UserList,
@@ -537,6 +544,7 @@ def describe(stored):
         'time': [s['time'].isoformat(), s['time'].fold],
         'struct': [s['struct'].format, s['struct'].size, s['struct'].pack(1, 2).hex()],
         'ordereddict': list(s['ordereddict'].items()),
+        'ordered_moved': list(s['ordered_moved'].items()),
         'counter': [sorted(s['counter'].items()), s['counter']['zz'],
                     s['counter'].most_common(1), sorted((s['counter'] + s['counter']).items())],
         'deque': list(s['deque']),

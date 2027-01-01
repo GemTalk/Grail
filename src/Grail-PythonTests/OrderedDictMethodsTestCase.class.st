@@ -6,16 +6,15 @@ Class {
 
 { #category : 'Grail-Tests' }
 OrderedDictMethodsTestCase >> testAnOrderedDictAnOlderGrailCommittedTakesThisLayout [
-	"Before CPython's pure-Python OrderedDict replaced Grail's own, an
-	OrderedDict kept its order in an ``_order'' list of keys, and a database
-	upgraded from then holds instances that lack the linked list this
-	class's __new__ builds: every method that read it raised AttributeError
+	"Until 2026-12-20 Grail's OrderedDict kept its order in an ``_order'' list
+	of keys, and a database upgraded from then holds such instances
 	(tests/scripts/run_grail_upgrade_test.sh release=c8cbc92).  The first
-	read builds it from ``_order'' -- keys ``_order'' lacks follow in the
+	read gives the dict that order -- keys ``_order'' lacks follow in the
 	dict's own order, keys the dict lacks are dropped -- and removes
-	``_order''.  The instance is made as such a database holds it: a dict's
-	storage with an ``_order'' attribute, __new__ never run.  Grail-only:
-	CPython never had the old layout."
+	``_order''.  A subclass's ``_order'' is left alone, since it may be the
+	program's own attribute: such an instance has its dict's order, which
+	differs only where move_to_end was called.  Grail-only: CPython never had
+	the old layout."
 
 	self
 		assert: (self eval: 'import collections
@@ -42,9 +41,17 @@ dict.__setitem__(s, "b", 1)
 dict.__setitem__(s, "c", 2)
 s._order = ["c", "b"]
 out.append(",".join(s))
-out.append(str(s == OD([("c", 2), ("b", 1)])))
+out.append(str(s._order))
+class Link:
+    pass
+root, one, two = Link(), Link(), Link()
+root.next, one.next, two.next = one, two, root
+one.key, two.key = "c", "b"
+s._OrderedDict__root = root
+out.append(",".join(s))
+out.append(f"{s._order} {hasattr(s, ''_OrderedDict__root'')}")
 " | ".join(out)')
-		equals: 'a=2,z=1,m=3 | False | m,a,q | m=3 | nope True False | c,b | True'
+		equals: 'a=2,z=1,m=3 | False | m,a,q | m=3 | nope True False | b,c | [''c'', ''b''] | c,b | [''c'', ''b''] False'
 
 ]
 

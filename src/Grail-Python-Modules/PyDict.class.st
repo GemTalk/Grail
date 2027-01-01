@@ -101,6 +101,96 @@ PyDict >> ___clear___ [
 
 ]
 
+{ #category : 'Grail-OrderedDict' }
+PyDict >> ___odictAdopt___ [
+	"Take over the order of an OrderedDict committed by a Grail whose class
+	kept it beside the dict, and drop what it kept it in: a linked list whose
+	root is __root, or before that a list of keys, ``_order''.  Only
+	move_to_end made either differ from the dict's own order.  ``_order'' is
+	read for an exact OrderedDict alone: a subclass may have an attribute of
+	that name."
+
+	| keys root link |
+	root := self dynamicInstVarAt: #'_OrderedDict__root'.
+	root == nil
+		ifTrue: [
+			keys := self dynamicInstVarAt: #'_order'.
+			((keys isKindOf: OrderedCollection) and: [self class superclass == PyDict
+				and: [self class name = #'OrderedDict']]) ifFalse: [^ self].
+			keys := keys copy.
+			self removeDynamicInstVar: #'_order']
+		ifFalse: [
+			keys := OrderedCollection new.
+			link := root @env1:___pyAttrLoad___: #'next'.
+			[link == root] whileFalse: [
+				keys add: (link @env1:___pyAttrLoad___: #'key').
+				link := link @env1:___pyAttrLoad___: #'next']].
+	self ___odictOrderBy___: keys.
+	#(#'_OrderedDict__root' #'_OrderedDict__hardroot' #'_OrderedDict__map') do: [:name |
+		(self dynamicInstVarAt: name) == nil ifFalse: [self removeDynamicInstVar: name]]
+
+]
+
+{ #category : 'Grail-OrderedDict' }
+PyDict >> ___odictFirstKey___ [
+	"The oldest key, of an OrderedDict that is not empty.  A run of deleted
+	entries before it is dropped once it is 32 long, or popping every key oldest
+	first would walk all of the run each time."
+
+	| o index |
+	o := self ___order___.
+	index := 1.
+	[(o at: index) == nil] whileTrue: [index := index + 1].
+	index > 32 ifTrue: [
+		o removeFrom: 1 to: index - 1.
+		index := 1].
+	^ o at: index
+
+]
+
+{ #category : 'Grail-OrderedDict' }
+PyDict >> ___odictMove___: aKey last: aBoolean [
+	"Move aKey's entry to the end, or to the front; answer whether there is
+	one.  An entry that is there already stays, and no iterator minds."
+
+	| stored o index edge |
+	self ___odictAdopt___.
+	(stored := self ___storedKey___: aKey) == nil ifTrue: [^ false].
+	o := self ___order___.
+	index := o indexOfIdentical: stored.
+	index = 0 ifTrue: [
+		"The list holds an equal key: see ___removeStored___:."
+		index := o findFirst: [:each | each ~~ nil and: [self compareKey: stored with: each]]].
+	edge := aBoolean
+		ifTrue: [o findLast: [:each | each ~~ nil]]
+		ifFalse: [o findFirst: [:each | each ~~ nil]].
+	index = edge ifTrue: [^ true].
+	o at: index put: nil.
+	aBoolean
+		ifTrue: [self ___appendToOrder___: stored]
+		ifFalse: [
+			"The deleted entry next to the front one, if there is one."
+			edge > 1 ifTrue: [o at: edge - 1 put: stored] ifFalse: [o addFirst: stored]].
+	self ___bumpVersion___.
+	^ true
+
+]
+
+{ #category : 'Grail-OrderedDict' }
+PyDict >> ___odictOrderBy___: keys [
+	"Put the entries in the order of keys, those it does not name after them."
+
+	| wanted seen |
+	wanted := OrderedCollection new.
+	seen := IdentitySet new.
+	(keys collect: [:each | self ___storedKey___: each]) , self ___order___ do: [:each |
+		(each == nil or: [seen includes: each]) ifFalse: [
+			seen add: each.
+			wanted add: each]].
+	self ___setOrder___: wanted
+
+]
+
 { #category : 'Grail-Order' }
 PyDict >> ___order___ [
 	"The insertion-order key list.  One never made -- every allocation path
@@ -262,11 +352,18 @@ PyDict >> ___removeStored___: aStoredKey [
 	identity, so no key's __eq__ runs: a deletion compares its key once, in
 	___storedKey___:, as CPython's does.  The order list normally holds the
 	same object.  Where it holds an equal one instead,
-	___removeKeyFromOrder___: finds it by comparing."
+	___removeKeyFromOrder___: finds it by comparing.
 
-	| o index value |
+	The newest 16 entries are looked at first, as a key is often deleted soon
+	after it was added.  The place stays, holding nil: a reversed iterator of
+	the dict counts on positions, and finds the change by them."
+
+	| o index last value |
 	o := self ___order___.
-	index := o indexOfIdentical: aStoredKey.
+	index := o size.
+	last := index - 16 max: 0.
+	[index > last and: [(o at: index) ~~ aStoredKey]] whileTrue: [index := index - 1].
+	index = last ifTrue: [index := o indexOfIdentical: aStoredKey].
 	index = 0
 		ifTrue: [self ___removeKeyFromOrder___: aStoredKey]
 		ifFalse: [o at: index put: nil].

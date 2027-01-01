@@ -24,13 +24,6 @@ the Smalltalk test case asserts is empty.
 import operator
 import sys
 from collections import OrderedDict
-from test.support import import_helper
-
-# The pure-Python OrderedDict, as test_ordered_dict's PurePythonOrderedDictTests
-# loads it: CPython's C one raises RuntimeError where this one meets the
-# unlinked node.  Grail has only this one.
-py_coll = import_helper.import_fresh_module('collections',
-                                            blocked=['_collections'])
 
 r = {}
 
@@ -279,13 +272,13 @@ def ordered_dict_mutated_by_eq():
             del dict1[TODEL]
 
     TODEL = K()
-    dict1 = py_coll.OrderedDict(dict.fromkeys((0, TODEL, 4.2)))
-    dict2 = py_coll.OrderedDict(dict.fromkeys((0, K(), 4.2)))
+    dict1 = OrderedDict(dict.fromkeys((0, TODEL, 4.2)))
+    dict2 = OrderedDict(dict.fromkeys((0, K(), 4.2)))
     try:
         operator.eq(dict1, dict2)
         outcome = 'no exception'
-    except AttributeError as e:
-        outcome = 'AttributeError: %s' % e
+    except RuntimeError as e:
+        outcome = 'RuntimeError: %s' % e
     return [outcome, K.count, list(dict1)]
 
 
@@ -310,7 +303,7 @@ r['dict == counts one comparison per key'] = dict_eq_mutated_by_eq()
 
 
 EXPECTED = {
-    'OrderedDict == whose key __eq__ deletes': ["AttributeError: 'NoneType' object has no attribute 'key'", 2, [0, 4.2]],
+    'OrderedDict == whose key __eq__ deletes': ['RuntimeError: OrderedDict mutated during iteration', 2, [0, 4.2]],
     'OrderedDict o[k]': ['b', 1],
     'd.get(k)': ['b', 1],
     'd.get(k, default) missing': ['z', 0],

@@ -399,6 +399,7 @@ Super >> ___bindHolderValue___: v named: aSym [
 	``f(cls, cls, a)''.  CPython's namedtuple makes its classes this way."
 
 	(aSym @env0:asSymbol == #'__new__' and: [obj ___isDescriptorCallable___: v]) ifTrue: [^ v].
+	((self ___readsUnbound___: aSym) and: [obj ___isDescriptorCallable___: v]) ifTrue: [^ v].
 	^ self ___bindHolderValue___: v
 
 ]
@@ -562,7 +563,15 @@ Super >> ___pyAttrLoad___: aSym [
 				or: [self ___compilesPythonDef___: walker name: aSym]]
 			ifFalse: [(walker ___grailIsPythonClass___)
 				and: [self ___compilesPythonDef___: walker name: aSym]]) ifTrue: [
-			^ self ___pyAttrLoadCompiled___: aSym]].
+			^ (self ___unboundDef___: aSym of: walker)
+				ifNil: [self ___pyAttrLoadCompiled___: aSym]]].
+	"No Python class defines it: a built-in one's, for super(C, C) (#4025)."
+	(self ___readsUnbound___: aSym) ifTrue: [
+		walker := self @env0:___classesAfterCls___ @env0:detect: [:each |
+			(each ___grailIsPythonClass___) not] ifNone: [nil].
+		walker == nil ifFalse: [
+			v := self ___unboundDef___: aSym of: walker.
+			v == nil ifFalse: [^ v]]].
 	"PAST THE PYTHON CLASSES, A C BASE.  For an instance of a Python subclass
 	of a C type the MRO ends in that type -- ``super().dtype'' in numpy.ma's
 	MaskedArray is ndarray's -- so a miss of the compiled walk is read off the
@@ -673,6 +682,21 @@ Super >> ___pyAttrLoadCompiled___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Super >> ___readsUnbound___: aSym [
+	"Is this super(C, D) for a class D that is C or derives from it, and aSym not
+	one of the names Python makes a static or class method without being told to?
+
+	What the search finds is then read as from the class: a def is the plain
+	function, which binds nothing, and the caller passes the instance (#4025;
+	Objects/typeobject.c do_super_lookup hands the descriptor no object)."
+
+	(obj @env0:isKindOf: Behavior) ifFalse: [^ false].
+	self @env0:___objIsASubclass___ ifFalse: [^ false].
+	^ (#(#'__new__' #'__init_subclass__' #'__class_getitem__') @env0:includesIdentical: aSym) not
+
+]
+
 { #category : 'Grail-Attribute' }
 Super >> ___superTypeMethodFor___: aSym [
 	"``type''s own method, for a ``super()'' inside a METACLASS -- or nil when
@@ -733,6 +757,20 @@ Super >> ___superValueMethodFor___: aSym [
 		ifFalse: [^ nil].
 	(obj ___grailValueImplements___: aSym) ifFalse: [^ nil].
 	^ BoundMethod @env1:receiver: obj @env0:value selector: aSym
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Super >> ___unboundDef___: aSym of: aClass [
+	"The function or property that aClass has as aSym, if this is super(C, C)
+	(___readsUnbound___:), or nil.  A @classmethod is neither: it binds the class
+	super() was given, as the compiled lookup does."
+
+	| v |
+	(self ___readsUnbound___: aSym) ifFalse: [^ nil].
+	v := [aClass ___pyAttrLoad___: aSym] @env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+	((v @env0:isKindOf: UnboundMethod) or: [v @env0:isKindOf: PropertyDescriptor]) ifTrue: [^ v].
+	^ nil
 
 ]
 

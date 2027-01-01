@@ -2112,8 +2112,9 @@ BoundMethod >> __code__ [
 		ifTrue: [nil]
 		ifFalse: [self ___methodCodeForClass___: cls name: selector @env0:asString].
 	code == nil ifTrue: [
-		^ AttributeError ___signal___:
-			'''method'' object has no attribute ''__code__'''].
+		^ AttributeError @env0:___signalAttr___: #'__code__' on: self
+			message: '''' @env0:, self ___pyTypeNameForError___
+				@env0:, ''' object has no attribute ''__code__'''].
 	^ code
 
 ]
@@ -2171,9 +2172,7 @@ BoundMethod >> __delattr__: name [
 		TypeError ___signal___: 'can''t delete __class__ attribute'].
 	((BoundMethod @env0:___methodDescriptorNames___) @env0:includes: name @env0:asSymbol)
 		ifTrue: [
-			AttributeError ___signal___:
-				('attribute ''' @env0:, name @env0:asString
-					@env0:, ''' of ''method'' objects is not writable')].
+			BoundMethod @env0:___signalUnwritable___: name].
 	^ AttributeError ___signal___:
 		('''method'' object has no attribute ''' @env0:, name @env0:asString
 			@env0:, ''' and no __dict__ for setting new attributes')
@@ -2480,8 +2479,12 @@ BoundMethod >> __getattr__: name [
 	The function's own AttributeError is allowed through unaltered when it does
 	not have the name either.  That is CPython, where the miss is reported
 	against the FUNCTION -- ``'function' object has no attribute 'x''' from
-	``fi.a.x'' -- because the function is where the lookup actually ended."
+	``fi.a.x'' -- because the function is where the lookup actually ended.
 
+	A built-in method has no function: ``[].append.x'' is a miss of the
+	'builtin_function_or_method', which Grail's handle stands for."
+
+	| kind |
 	self ___isPythonBoundMethod___ ifFalse: [
 		"A CLASSMETHOD bound to its class is a method object too, and CPython
 		defers its miss to __func__ the same way, so the miss names a
@@ -2494,7 +2497,14 @@ BoundMethod >> __getattr__: name [
 							'''function'' object has no attribute '''
 								@env0:, name @env0:asString @env0:, '''')]].
 		^ super @env1:__getattr__: name].
-	^ self __func__ ___pyAttrLoad___: name @env0:asSymbol
+	kind := self ___pyTypeNameForError___.
+	(kind @env0:= 'method' or: [kind @env0:= 'function']) ifTrue: [
+		^ self __func__ ___pyAttrLoad___: name @env0:asSymbol].
+	^ [self __func__ ___pyAttrLoad___: name @env0:asSymbol]
+		@env0:on: AttributeError do: [:ex |
+			ex @env0:return: (AttributeError @env0:___signalAttr___: name @env0:asSymbol on: self
+				message: '''' @env0:, kind @env0:, ''' object has no attribute '''
+					@env0:, name @env0:asString @env0:, '''')]
 
 ]
 
@@ -2914,9 +2924,7 @@ BoundMethod >> __setattr__: name _: value [
 	object has never heard of."
 	((BoundMethod @env0:___methodDescriptorNames___) @env0:includes: name @env0:asSymbol)
 		ifTrue: [
-			AttributeError ___signal___:
-				('attribute ''' @env0:, name @env0:asString
-					@env0:, ''' of ''method'' objects is not writable')].
+			BoundMethod @env0:___signalUnwritable___: name].
 	^ AttributeError ___signal___:
 		('''method'' object has no attribute ''' @env0:, name @env0:asString
 			@env0:, ''' and no __dict__ for setting new attributes')

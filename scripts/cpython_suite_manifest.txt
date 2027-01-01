@@ -1727,27 +1727,16 @@ test.test_pathlib
 #   URL handler (2)       test_url_requests and test_url_search_package_error:
 #                         the served HTML differs
 test.test_pydoc
-# --- test_ordered_dict (added 2026-12-20): CPython's pure-Python OrderedDict ---
+# --- test_ordered_dict (added 2026-12-20): OrderedDict is the C type ---
 #
-# P2.  CPython 3.14.8's, with three lines guarded (GRAIL): it builds its C
-# variant's classes from the C _collections at import, which Grail does not
-# have, so it was an IMPORTERROR.  collections.OrderedDict is now CPython's
-# pure-Python class, linked directly rather than through weakref proxies,
-# replacing Grail's dict-plus-key-list.  A dict subclass's own __new__ now
-# runs (it was bypassed when the base was written ``dict''), and
-# dict.update refuses a second positional.  Measured on Darwin arm64
-# (CPython 3.14.8's count in brackets):
+# CPython 3.14.8's, verbatim.  OrderedDict behaves as CPython's C type does, and
+# _collections names it, so both the C-variant and the "pure-Python" classes run,
+# on the same type (#4103).  Measured on Darwin arm64 on 2027-01-01 (CPython
+# 3.14.8's count in brackets):
 #
-#   ordered_dict  299t 2F 4E 162 skip [299]
-#                                155 skips are the C-variant classes; 7 are
-#                                the harness's (cpython_suite_skips.txt:
-#                                __del__ and cycle collection).  The 4
-#                                errors are PySimpleLRUCacheTests: a mixin
-#                                listed before OrderedDict loses the
-#                                methods dict also defines (#2832).  The 2
-#                                failures are test_issue119004_attribute_error:
-#                                a colliding key's __eq__ runs twice in
-#                                dict.__eq__ (#2833)
+#   ordered_dict  299t 0F 0E 31 skip [299]
+#                                23 are the harness's: see
+#                                cpython_suite_skips.txt
 test.test_ordered_dict
 # --- test_inspect (added 2026-12-20): CPython's inspect names ---
 #
@@ -2005,3 +1994,15 @@ test.test_concurrent_futures.test_thread_pool
 # skips what needs os.fork, a child Python, a sub-interpreter or _testcapi.
 test.test_threading
 test.test_threading_local
+
+# --- test_memoryview, test_weakref, test_weakset (added 2027-01-01) ---
+#
+# CPython 3.14.8's, vendored verbatim (#3081, #3866).  18 of test_memoryview's 19
+# skips are CPython's own; the other, test_racing_getbuf_and_releasebuf, asks for
+# multiprocessing.  Two tests of test_weakref are skip-listed: they end by
+# asserting that `del` has freed an object, with no gc.collect().  Its other 12
+# skips are CPython's own decorators: 7 cpython_only, 4 that ask for the 'cpu'
+# resource, and one that starts a child Python.
+test.test_memoryview
+test.test_weakref
+test.test_weakset

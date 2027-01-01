@@ -98,6 +98,25 @@ PyCode class >> genexprQualname: aQualname filename: aFilename firstlineno: aLin
 ]
 
 { #category : 'Instance Creation' }
+PyCode class >> lazyValueNamed: aName qualname: aQualname filename: aFilename firstlineno: aLine [
+	"The code object of a PEP 695 value that is computed when it is read: the
+	value of ``type X = V'', whose frame CPython names for the alias (#2568).
+	The mark makes the block's frame report this name (BaseException class >>
+	___codeNamingFrameOfBlock___:).  Not ``PyCode @env0:name:'', which the frame
+	walk reads in a method's source as one of its nested functions.
+
+	Its one parameter is CPython's ``.format'', the annotation format it is
+	asked in."
+
+	^ (self name: aName qualname: aQualname filename: aFilename firstlineno: aLine
+			argcount: 1 posonlyargcount: 1 kwonlyargcount: 0)
+		dynamicInstVarAt: #'___varnames___' put: #('.format');
+		dynamicInstVarAt: #'___grailNamesFrame___' put: true;
+		yourself
+
+]
+
+{ #category : 'Instance Creation' }
 PyCode class >> name: aName filename: aFilename firstlineno: aLine [
 	"As name:firstlineno: but with the module's real path.  co_qualname still
 	defaults to the name: the nested-def cascade that uses this knows the def's
