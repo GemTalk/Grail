@@ -2897,6 +2897,34 @@ PythonParser >> ___fstringSpecFrom___: aSpecBuffer [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___ftstringExprWithBlankComments___: text [
+	"A replacement field's source with a blank for each character of its
+	comments, for the field's own parse.  A string is passed whole: what looks
+	like a comment in one is text, or, in a field of a nested f-string, left
+	for the parse of that string, whose debug text depends on it."
+
+	| out i |
+	(text includes: $#) ifFalse: [^ text].
+	out := nil.
+	i := 1.
+	[i <= text size] whileTrue: [ | ch |
+		ch := text at: i.
+		(ch == $' or: [ch == $"])
+			ifTrue: [
+				i := (PythonTokenizer ___endOfLiteralIn___: text at: i) ifNil: [^ out ifNil: [text]]]
+			ifFalse: [
+				ch == $#
+					ifTrue: [
+						out isNil ifTrue: [out := text copy].
+						[i <= text size and: [(text at: i) ~~ Character lf]] whileTrue: [
+							out at: i put: Character space.
+							i := i + 1]]
+					ifFalse: [i := i + 1]]].
+	^ out ifNil: [text]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___ftstringExprWithoutComments___: text [
 	"A replacement field's source with its comments removed -- CPython's
 	set_ftstring_expr (Parser/lexer/lexer.c), which builds both the debug
@@ -3388,6 +3416,28 @@ PythonParser >> ___isBitwiseOrLevel___: aNode [
 		or: [(aNode isKindOf: LambdaAst) or: [(aNode isKindOf: StarredAst)
 		or: [(aNode isKindOf: NamedExprAst) or: [(aNode isKindOf: YieldAst)
 		or: [aNode isKindOf: YieldFromAst]]]]]]]]) not
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isBracketed___: anError in: aWrappedSource [
+	"Does anError, of the child parse of aWrappedSource, start inside a bracket
+	of the field's own -- one besides the parenthesis the field is parsed in?
+	Not where a string opens the field: CPython's error pass does not read
+	past it, so ``f'{''s'' + (x = 1)}''' is the stray ``+'' (#3690)."
+
+	| start depth fieldTokens |
+	start := PythonParser ___indexIn___: aWrappedSource
+		line: (anError dynamicInstVarAt: #'lineno')
+		offset: (anError dynamicInstVarAt: #'offset').
+	depth := 0.
+	fieldTokens := self ___fieldTokensIn___: aWrappedSource.
+	(fieldTokens isEmpty or: [fieldTokens first isAnyString]) ifTrue: [^ false].
+	fieldTokens do: [:each |
+		each position >= start ifTrue: [^ depth > 0].
+		(#('(' '[' '{') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth - 1]].
+	^ false
 
 ]
 
@@ -7852,8 +7902,11 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 	message = 'cannot use starred expression here' ifTrue: [
 		^ self ___resignal___: anError message: 'can''t use starred expression here'
 			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
-	(#('invalid syntax' 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?')
-		includes: message) ifTrue: [
+	"The hint about ``=='' is the wrapping's only outside brackets of the
+	field's own: ``f'{(a = 1)}''' has it in CPython too."
+	(message = 'invalid syntax'
+		or: [message = 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
+			and: [(self ___isBracketed___: anError in: aWrappedSource) not]]) ifTrue: [
 			^ self ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
 	^ self ___resignal___: anError message: message
 		in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart
@@ -11754,7 +11807,7 @@ PythonParser >> parseFStringLiteral [
 	  innerParser exprAst exprText conversion formatSpec exprStart
 	  specBuf inSpec aTok innerSource debugEq rawExpr lead leadNewlines
 	  lambdaField specSets
-	  wrapped anchor sawT sawF uncommented hadComment
+	  wrapped anchor sawT sawF sourceText
 	  astSpans contentSpan segStart pending addLiteral closeSegment srcOpen srcClose specColon |
 	startTok := self peek.
 	parts := OrderedCollection new.
@@ -11906,12 +11959,21 @@ PythonParser >> parseFStringLiteral [
 						character -- a quote may be the fill, as in f'{s:''^7}' -- and only braces
 						are structure; inside a field nested in the spec (depth > 0)
 						it is expression text again."
-						((ch == $' or: [ch == $"]) and: [inSpec not or: [bracketDepth > 0]]) ifTrue: [
+						((ch == $' or: [ch == $"]) and: [inSpec not or: [bracketDepth > 0]]) ifTrue: [ | literalEnd |
+							"An f-string is passed whole, as the tokenizer passed it, up
+							to its closing quote."
+							literalEnd := PythonTokenizer ___endOfFStringIn___: value at: pos.
+							literalEnd isNil
+								ifFalse: [
+									inSpec ifTrue: [pos to: literalEnd - 2 do: [:k | specBuf nextPut: (value at: k)]].
+									pos := literalEnd - 1.
+									ch := value at: pos]
+								ifTrue: [
 							strQuote := ch.
 							strTriple := self ___isTripleQuoteIn: value at: pos.
 							strTriple ifTrue: [
 								inSpec ifTrue: [specBuf nextPut: ch; nextPut: ch].
-								pos := pos + 2].
+								pos := pos + 2]].
 							inSpec ifTrue: [specBuf nextPut: ch].
 							pos := pos + 1.
 						] ifFalse: [
@@ -11986,14 +12048,13 @@ PythonParser >> parseFStringLiteral [
 				formatSpec := inSpec ifTrue: [self ___fstringSpecFrom___: specBuf contents] ifFalse: [nil].
 				(formatSpec notNil and: [specStarts notEmpty]) ifTrue: [
 					specFieldStarts at: formatSpec put: specStarts asArray].
-				"Comments come out of the field's text before anything reads it:
-				the debug text and a t-string's expression are CPython's
-				comment-free reconstruction, and the child parse below cannot
-				take one either -- wrapped as ``(x  # c)'' its closing paren is
-				commented out."
-				uncommented := self ___ftstringExprWithoutComments___: exprText.
-				hadComment := uncommented ~~ exprText.
-				exprText := uncommented.
+				"The debug text and a t-string's expression are CPython's
+				comment-free reconstruction.  The child parse cannot take a
+				comment either -- wrapped as ``(x  # c)'' its closing paren is
+				commented out -- but it is given blanks for one, so that a
+				position in its text is still one in the source."
+				sourceText := self ___ftstringExprWithBlankComments___: exprText.
+				exprText := self ___ftstringExprWithoutComments___: exprText.
 				"``f'{expr=}''' -- the self-documenting form (Python 3.8).  The field's
 				SOURCE is emitted verbatim, surrounding whitespace and the ``='' with
 				it, and then the value: repr'd when no conversion and no format spec
@@ -12014,7 +12075,8 @@ PythonParser >> parseFStringLiteral [
 					astSpans notNil ifTrue: [pending := OrderedCollection new].
 					(conversion isNil and: [formatSpec isNil])
 						ifTrue: [conversion := $r].
-					exprText := exprText copyFrom: 1 to: debugEq - 1].
+					exprText := exprText copyFrom: 1 to: debugEq - 1.
+					sourceText := sourceText copyFrom: 1 to: (self ___fstringDebugEqualsIn___: sourceText) - 1].
 				"Parse the inner expression with a child parser.  Uses
 				the same tokenizer pipeline as the top-level parse so
 				operators, names, calls, and attribute reads all
@@ -12034,7 +12096,7 @@ PythonParser >> parseFStringLiteral [
 				The tokenizer already suppresses both while parenDepth > 0, so the
 				wrapping is all that is needed.  An EMPTY field is left unwrapped so
 				it still fails, rather than quietly becoming the empty tuple."
-				rawExpr := exprText asString.
+				rawExpr := sourceText asString.
 				"Only the layout Python's tokenizer skips: trimSeparators also took
 				 off a U+00A0, so ``f'{\xa0}''' was an empty field rather than
 				 CPython's ``invalid non-printable character U+00A0''
@@ -12142,9 +12204,7 @@ PythonParser >> parseFStringLiteral [
 				exprAst ifNotNil: [:e |
 					anchor := tok fieldStarts ifNil: [nil] ifNotNil: [:fs |
 						fs detect: [:a | (a at: 1) = exprStart] ifNone: [nil]].
-					"A removed comment shifts every offset after it, so the
-					 constant-difference rebase no longer holds."
-					(wrapped and: [anchor notNil and: [hadComment not]])
+					(wrapped and: [anchor notNil])
 						ifTrue: [
 							e ___rebaseFragmentPositionsBy: (anchor at: 2) + lead - 2
 								line: (anchor at: 3) + leadNewlines - 1]
