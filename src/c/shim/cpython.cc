@@ -4117,6 +4117,27 @@ static PyTypeObject *mro_next(MroWalk *w) {
    which the caller may still try elsewhere. */
 extern "C" PyObject *PyCMethod_New(PyMethodDef *, PyObject *, PyObject *, PyTypeObject *);
 
+/* A built-in's classmethod that makes an instance: read off a C subtype of it
+   -- ``np.float64.fromhex'' -- it makes one of the subtype, by calling that
+   with the value.  Grail's own is bound to the built-in. */
+static int is_alternate_constructor(const char *name) {
+    return strcmp(name, "fromhex") == 0 || strcmp(name, "from_number") == 0
+        || strcmp(name, "from_bytes") == 0;
+}
+extern "C" PyObject *PyObject_CallOneArg(PyObject *, PyObject *);
+static PyObject *alternate_constructor(PyObject *self, PyObject *args, PyObject *kw) {
+    PyObject *v = PyObject_Call(PyTuple_GetItem(self, 1), args, kw);
+    return v == NULL ? NULL : PyObject_CallOneArg(PyTuple_GetItem(self, 0), v);
+}
+static PyMethodDef alternate_constructor_def = {
+    "alternate_constructor", (PyCFunction)(void (*)(void))alternate_constructor,
+    METH_VARARGS | METH_KEYWORDS, NULL
+};
+static PyObject *bind_alternate_constructor(PyTypeObject *t, PyObject *method) {
+    PyObject *both = PyTuple_Pack(2, (PyObject *)t, method);
+    return both == NULL ? NULL : PyCMethod_New(&alternate_constructor_def, both, NULL, NULL);
+}
+
 /* A descriptor made for a TYPE read, kept in the defining type's tp_dict --
    where CPython's PyType_Ready put it -- so foreign_generic_getattr answers
    the same object on every later read. */
@@ -5918,6 +5939,9 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
        read it.  A tp_new copied from one of the shim's builtins (a float
        subtype that sets none) has no wheel type to keep it, and is made per
        read. */
+    /* object's own, for ``object.__new__(T)'' (Object class >> __new__:). */
+    if (is_type && strcmp(name, "___object_new___") == 0)
+        return PyCMethod_New(&grail_tp_new_def, (PyObject *)&PyBaseObject_Type, NULL, NULL);
     if (is_type && strcmp(name, "__new__") == 0) {
         PyTypeObject *t = subtype_real_base(start);
         if (t != NULL && t->tp_new != NULL) {
@@ -6074,7 +6098,7 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
             if (!is_builtin_static_type(t)) continue;
             PyObject *v = PyObject_GetAttrString((PyObject *)t, name);
             if (v == NULL) PyErr_Clear();
-            return v;
+            return v != NULL && is_alternate_constructor(name) ? bind_alternate_constructor(start, v) : v;
         }
     }
     /* An INSTANCE whose MRO has str, bytes, float or complex is one: past its
@@ -10241,9 +10265,9 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
     char name[256];
     fetch_string(nameOop, name, sizeof(name));
     PyObject *obj = (PyObject *)(intptr_t)GciOopToI64(ptrOop);
-    PyObject *value = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);
+    PyObject *value = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);   /* NULL: delete */
     PyErr_Clear();
-    if (!plausible_pyobj(obj) || !plausible_pyobj(obj->ob_type) || !plausible_pyobj(value)) {
+    if (!plausible_pyobj(obj) || !plausible_pyobj(obj->ob_type) || (value != NULL && !plausible_pyobj(value))) {
         PyErr_Format(PyExc_AttributeError, "foreign object has no attribute '%s'", name);
         check_and_raise_error();
         return OOP_NIL;
@@ -10253,7 +10277,26 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
             && (obj->ob_type->tp_setattro == NULL
                 || obj->ob_type->tp_setattro == PyObject_GenericSetAttr))
         return OOP_FALSE;
-    int rc = PyObject_SetAttrString(obj, name, value);
+    int rc;
+    if (is_foreign_type(obj) && !(((PyTypeObject *)obj)->tp_flags & Py_TPFLAGS_HEAPTYPE)
+            && !is_subtype_mirror((PyTypeObject *)obj)) {
+        /* type_setattro: a static C type takes no store, and no delete. */
+        PyErr_Format(PyExc_TypeError, "cannot set '%s' attribute of immutable type '%s'",
+                     name, ((PyTypeObject *)obj)->tp_name);
+        rc = -1;
+    } else if (value != NULL) {
+        rc = PyObject_SetAttrString(obj, name, value);
+    } else if (is_foreign_type(obj)) {
+        PyObject *d = ((PyTypeObject *)obj)->tp_dict;
+        rc = d != NULL && PyDict_GetItemString(d, name) != NULL ? PyDict_DelItemString(d, name) : -1;
+        if (rc < 0) {
+            PyErr_Clear();
+            PyErr_Format(PyExc_AttributeError, "type object '%s' has no attribute '%s'",
+                         ((PyTypeObject *)obj)->tp_name, name);
+        }
+    } else {
+        rc = foreign_setattr(obj, name, NULL);
+    }
     if (rc < 0 && !PyErr_Occurred())
         PyErr_Format(PyExc_AttributeError, "cannot set attribute '%s'", name);
     buffer_cache_clear();

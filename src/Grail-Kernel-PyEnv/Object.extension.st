@@ -8248,6 +8248,9 @@ Object class >> __new__: cls [
 	(Objects/typeobject.c:9822-9828)."
 
 	(cls @env0:isKindOf: Behavior) ifFalse: [
+		"A C extension's type: C makes the instance, or says why not."
+		((cls @env0:isKindOf: ShimForeignObject) and: [self == object and: [cls ___isForeignType___]])
+			ifTrue: [^ (cls ___pyAttrLoad___: #'___object_new___') value: { cls } value: nil].
 		^ TypeError ___signal___: self __name__ @env0:asString
 			@env0:, '.__new__(X): X is not a type object ('
 			@env0:, cls ___pyTypeNameForError___ @env0:asString @env0:, ')'].
