@@ -13069,10 +13069,11 @@ Object >> ___grailBuiltinStorage___ [
 
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailBuiltinTypeRead___: aSym [
-	"The receiver is not a class: see Behavior's for one.  A method of mine read
-	as a value, ``f = o.m'', when PyKnownCall's table has the name, which the
-	first full read put there (___grailNoteMethodRead___:name:); otherwise nil,
-	and the ordinary read finds what the name is (#1439).
+	"The receiver is not a class: see Behavior's for one.  What a read
+	of my attribute aSym comes to, when PyKnownCall's table has the name, which
+	the first full read put there; otherwise nil, and the ordinary read finds
+	out.  The name is a method read as a value, ``f = o.m'' (#1439), a class
+	body's ``x = v'', or nothing at all, and then this raises AttributeError.
 
 	The caller has looked for a value of my own, so this does not."
 
@@ -13084,6 +13085,11 @@ Object >> ___grailBuiltinTypeRead___: aSym [
 	plan := byName @env0:at: aSym otherwise: nil.
 	plan == nil ifTrue: [^ nil].
 	plan @env0:class == Array ifTrue: [^ (plan @env0:at: 14) @env0:boundTo: self].
+	"The class body's ``x = v'', read where that load reads it."
+	plan == #classAttribute ifTrue: [
+		^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
+	plan == #absent ifTrue: [
+		^ AttributeError @env0:___signalMissing___: aSym @env0:asString on: self].
 	"A @classmethod or @staticmethod, which each instance reads as one handle."
 	^ plan @env0:class == BoundMethod ifTrue: [plan] ifFalse: [nil]
 ]
@@ -18699,6 +18705,16 @@ Object >> ___instanceClassAttrGet___: aValue [
 	-- glob's ``concat_path = operator.add'', Flask's lock attributes -- so that
 	case keeps the unbound read it always had."
 
+	| type |
+	"A number, a str, None and a plain container are nothing of this, and are
+	what a class attribute mostly holds."
+	type := aValue @env0:class.
+	(aValue @env0:isSpecial
+		or: [type == Unicode7
+		or: [aValue == None
+		or: [type == OrderedCollection
+		or: [type == PyDict
+		or: [type == tuple]]]]]) ifTrue: [^ aValue].
 	(self ___grailMayStandInForABuiltin___: aValue)
 		ifTrue: [^ self ___descriptorGet___: aValue].
 	(self ___isDescriptorCallable___: aValue)
@@ -21635,6 +21651,7 @@ Object >> ___pyAttrLoad___: aSym [
 				and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not
 				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]]])
 			ifTrue: [
+				PyKnownCall @env0:noteClassAttribute: aSym of: self in: self.
 				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)
 		].
 		"Class-body data attribute on a Grail class that subclasses a
@@ -22031,6 +22048,7 @@ Object >> ___pyAttrLoad___: aSym [
 			OtherClass.method'' runs ``method(self, ...)'' rather than handing
 			back the raw handle to be called with no receiver (test_userlist
 			test_repr_deep; the general ``greet2 = Base.greet'' idiom)."
+			PyKnownCall @env0:noteClassAttribute: aSym of: self in: self @env0:class.
 			^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)
 		].
 		"@classmethod / @staticmethod live on the metaclass with
@@ -22413,6 +22431,7 @@ Object >> ___pyAttrLoad___: aSym [
 	AttributeError class>>___signalMissing___:on:.  This is the terminal miss for
 	an ordinary attribute read, so it is where the suggestion machinery gets its
 	inputs from."
+	PyKnownCall @env0:noteAbsent: aSym in: self.
 	^ AttributeError @env0:___signalMissing___: s on: self
 
 ]
@@ -23539,8 +23558,9 @@ Object >> ___pyMethodToCall___: aSym [
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
-				plan @env0:class == BoundMethod ifTrue: [^ plan].
-				^ PyKnownCall @env0:on: self plan: plan table: table]]].
+				plan @env0:class == Array ifTrue: [
+					^ PyKnownCall @env0:on: self plan: plan table: table].
+				plan @env0:class == BoundMethod ifTrue: [^ plan]]]].
 	^ self ___pyAttrLoad___: aSym
 
 ]

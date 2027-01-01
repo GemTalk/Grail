@@ -36,6 +36,13 @@ A METHOD READ OFF A PYTHON CLASS, ``Base.m'', is in the table too, under the
 metaclass, which no plan above is made for: the UnboundMethod the full load
 answered, or false for a name that came to something else (#2809).
 
+So is WHERE ANOTHER NAME'S READ ENDS.  #classAttribute says that the class body's
+``x = v'' has it, which a read asks for the value each time: for an instance's
+read under its class, for ``C.x'' under the metaclass.  #absent says that an
+instance has no such attribute, nor its class a __getattr__.  These are in #marks
+too, name -> the classes marked, and not in #names: a store under the name takes
+them away and leaves the rest.
+
 So is WHAT A super() CALL FINDS, under #super: the class it starts from -> the
 receiver's class -> name -> the Array a GrailSuperLookup puts its answers in.
 
@@ -78,12 +85,21 @@ Class {
 { #category : 'Grail-Known Calls' }
 PyKnownCall class >> forget: aName [
 	"A class is getting or losing a value of its own under aName.  Every class's
-	plans go, for a subclass may have inherited the method."
+	plans go, for a subclass may have inherited the method.  When the name is only
+	marked, as a class attribute or as absent, the marks of that name are all that
+	goes: a program may store on a class attribute, ``C.count += 1'', any number
+	of times."
 
-	| table sym |
+	| table sym marks |
 	table := System __sessionStateAt: 29.
 	table == nil ifTrue: [^ self].
 	sym := aName asString asSymbol.
+	marks := (table at: 1) at: #marks otherwise: nil.
+	marks == nil ifFalse: [
+		(marks removeKey: sym otherwise: nil) ifNotNil: [:classes |
+			classes do: [:each |
+				((table at: 1) at: each otherwise: nil)
+					ifNotNil: [:byName | byName removeKey: sym otherwise: nil]]]].
 	((sym == #'__bases__' or: [sym == #'__getattribute__'])
 		or: [((table at: 1) at: #names) includes: sym])
 		ifTrue: [self forgetAll]
@@ -99,6 +115,27 @@ PyKnownCall class >> forgetAll [
 	System __sessionStateAt: 29 put: nil.
 	table at: 1 put: nil.
 	table at: 2 put: nil
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> mark: aName of: aClass as: aMark [
+
+	| known byName marks |
+	known := self tableToFill at: 1.
+	byName := known at: aClass otherwise: nil.
+	byName == nil ifTrue: [
+		byName := IdentityKeyValueDictionary new.
+		known at: aClass put: byName].
+	byName size > 500 ifTrue: [^ self].
+	byName at: aName put: aMark.
+	marks := known at: #marks otherwise: nil.
+	marks == nil ifTrue: [
+		marks := IdentityKeyValueDictionary new.
+		known at: #marks put: marks].
+	(marks at: aName otherwise: nil)
+		ifNil: [marks at: aName put: (IdentitySet with: aClass)]
+		ifNotNil: [:classes | classes add: aClass]
 
 ]
 
@@ -120,6 +157,37 @@ PyKnownCall class >> markReadOf: aClass name: aSym [
 	byName size > 500 ifTrue: [^ nil].
 	byName at: aSym put: false.
 	^ table
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteAbsent: aSym in: anObject [
+	"The full read of anObject's attribute aSym has found nothing, and its class
+	has no __getattr__.
+
+	Only for a plain Python object, whose own attributes the next read looks at
+	before this."
+
+	| cls |
+	cls := anObject class.
+	(self takesMarks: cls name: aSym) ifFalse: [^ self].
+	self mark: aSym of: cls as: #absent.
+	((self tableToFill at: 1) at: #names) add: #'__getattr__'
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteClassAttribute: aSym of: anObject in: aClass [
+	"The full read of anObject's attribute aSym is about to end at what aClass
+	answers to aSym, the getter of a class body's ``x = v''.  anObject is an
+	instance of aClass, or aClass.
+
+	Not for a class whose metaclass is not type's: the metaclass is asked about
+	a read of the class."
+
+	(self takesMarks: aClass name: aSym) ifFalse: [^ self].
+	(anObject == aClass and: [(aClass @env1:___grailMetaclass___) ~~ nil]) ifTrue: [^ self].
+	self mark: aSym of: anObject class as: #classAttribute
 
 ]
 
@@ -422,6 +490,20 @@ PyKnownCall class >> tableToFill [
 	table := { known. nil }.
 	System __sessionStateAt: 29 put: table.
 	^ table
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> takesMarks: aClass name: aSym [
+	"May a read of the attribute aSym of aClass or its instances be marked?  For a
+	plain Python class that is whole, and takes no attribute reads over."
+
+	^ (aSym isKindOf: Symbol)
+		and: [(aClass inheritsFrom: PythonInstance)
+		and: [(aClass whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == Object
+		and: [(aClass @env1:___classBodyBindingRecord___) == nil
+		and: [(aClass inheritsFrom: ShimForeignSubclass) not
+		and: [(Enum @env1:___grailRecordFor: aClass) == nil]]]]]
 
 ]
 
