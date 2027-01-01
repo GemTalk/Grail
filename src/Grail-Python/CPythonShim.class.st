@@ -530,8 +530,7 @@ CPythonShim >> ___buildSubtypeMirrorFor: aClass [
 { #category : 'Grail-Wrapping' }
 CPythonShim >> ___buildTypeMirrorFor: aClass [
 	"A full-size PyTypeObject standing for aClass in C: metatype type, tp_name
-	``module.qualname'' (what the shim's PyType_GetName/QualName/ModuleName
-	split), tp_basicsize the wrapper's 32, tp_flags BASETYPE|READY|HEAPTYPE
+	as CPython's (___mirrorNameFor:), tp_basicsize the wrapper's 32, tp_flags BASETYPE|READY|HEAPTYPE
 	plus the subclass bits CPython would set from the MRO (so PyLong_Check,
 	PyDict_Check, PyExceptionClass_Check... see a subclass of int / dict /
 	BaseException as one), tp_base the type object of __base__ (recursively),
@@ -539,19 +538,13 @@ CPythonShim >> ___buildTypeMirrorFor: aClass [
 	how the shim's pyobj_oop / is_type_mirror recognise it.  Zeroed first:
 	gcMalloc memory is not."
 
-	| lay m modName qual nameStr nameBytes base flags mro |
+	| lay m nameBytes base flags mro |
 	lay := self ___mirrorLayout.
 	m := CByteArray gcMalloc: (lay at: 1).
 	0 to: (lay at: 1) - 8 by: 8 do: [:off | m int64At: off put: 0].
 	m int64At: 0 put: 16rC0000000.
 	m int64At: 8 put: (typeAddresses at: #type).
-	modName := [aClass @env1:___pyAttrLoad___: #'__module__'] on: AbstractException do: [:e | e return: nil].
-	qual := [aClass @env1:___pyAttrLoad___: #'__qualname__'] on: AbstractException do: [:e | e return: nil].
-	(qual isKindOf: CharacterCollection) ifFalse: [qual := aClass name asString].
-	nameStr := ((modName isKindOf: CharacterCollection) and: [modName asString ~= 'builtins'])
-		ifTrue: [modName asString , '.' , qual asString]
-		ifFalse: [qual asString].
-	nameBytes := self ___cStringFor: nameStr.
+	nameBytes := self ___cStringFor: (self ___mirrorNameFor: aClass).
 	m int64At: (lay at: 2) put: nameBytes memoryAddress.
 	m int64At: (lay at: 3) put: 32.
 	base := [aClass @env1:___pyAttrLoad___: #'__base__'] on: AbstractException do: [:e | e return: nil].
@@ -919,13 +912,15 @@ CPythonShim >> ___mirrorLayout [
 
 { #category : 'Grail-Wrapping' }
 CPythonShim >> ___mirrorNameFor: aClass [
-	"The class's __name__ -- a mirror's tp_name, bare as a CPython heap
-	type's is (``'%s' % Py_TYPE(self)->tp_name'' reads 'Sub', not
-	'__main__.Sub').  The shim's PyType_GetQualName / GetModuleName ask the
-	class for the rest."
+	"The tp_name of a mirror, which C code prints in its messages.  A class
+	statement's is its bare __name__ -- ``'%s' % Py_TYPE(self)->tp_name'' reads
+	'Sub', not '__main__.Sub' -- and a type CPython implements in C has its
+	module in it, ``collections.deque'' (Object class >> ___pyTpName___).  The
+	shim's PyType_GetName / GetQualName / GetModuleName ask the class, so they
+	do not depend on which this is."
 
 	| name |
-	name := [aClass @env1:___pyAttrLoad___: #'__name__'] on: AbstractException do: [:e | e return: nil].
+	name := [aClass @env1:___pyTpName___] on: AbstractException do: [:e | e return: nil].
 	^ (name isKindOf: CharacterCollection)
 		ifTrue: [name asString]
 		ifFalse: [aClass name asString]
