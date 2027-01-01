@@ -1710,6 +1710,9 @@ CPythonShim >> ___translateShimError: ex [
 			^ ex pass].
 	msg := text copyFrom: idx + 1 to: text size.
 	(msg size > 0 and: [msg first == $ ]) ifTrue: [msg := msg copyFrom: 2 to: msg size].
+	"PyErr_SetNone, which is an exception with no args: str(KeyError()) is
+	empty, and str(KeyError('')) is not."
+	msg isEmpty ifTrue: [^ BaseException @env1:___pyRaise___: (cls @env1:value: { } value: nil)].
 	^ cls @env1:___signal___: msg
 
 ]
