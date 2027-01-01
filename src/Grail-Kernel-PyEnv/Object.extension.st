@@ -8514,6 +8514,15 @@ Object >> ___allocateInstance___: positional kw: keywords [
 	first positional, which here is the class itself."
 
 	| n sel stream found abstractName assignedNew |
+	"Made before with no __new__ but object's, and nothing else to ask (#4069):
+	the note says whether object.__new__ takes the arguments."
+	found := System @env0:__sessionStateAt: 29.
+	(found ~~ nil
+		and: [(found := (found @env0:at: 1) @env0:at: #plain otherwise: nil) ~~ nil
+		and: [(found := found @env0:at: self otherwise: nil) ~~ nil
+		and: [found
+			or: [positional @env0:isEmpty
+			and: [keywords == nil or: [keywords @env0:isEmpty]]]]]]) ifTrue: [^ self @env0:new].
 	"CPython refuses to instantiate a class that still has abstract methods.
 	Only an ABCMeta class is checked, as there -- see
 	___grailAbcMetaclassInChain___ and ___grailAbstractInstantiationError___."
@@ -8728,6 +8737,7 @@ Object >> ___allocateInstance___: positional kw: keywords [
 		"An __init__ of its own may never call the type's (___grailFilledByNew___)."
 		((found ___respondsTo___: #'___grailFillNew___') and: [self ___grailFilledByNew___ ~~ self])
 			ifTrue: [found ___grailFillNew___].
+		PyKnownCall @env0:notePlain: self.
 		^ found].
 	^ (UnboundMethod definingClass: self selector: #'__new__')
 		value: ({ self } @env0:, positional) value: keywords
@@ -12569,6 +12579,11 @@ Object >> ___dynamicClassAttr___: aSym [
 	raw callable (typically by prepending the receiver itself)."
 
 	| walker |
+	"The __init__ of a class made plainly, looked for before and not found (#4069)."
+	(aSym == #'__init__'
+		and: [(walker := System @env0:__sessionStateAt: 29) ~~ nil
+		and: [(walker := (walker @env0:at: 1) @env0:at: #noInit otherwise: nil) ~~ nil
+		and: [walker @env0:includes: self]]]) ifTrue: [^ nil].
 	walker := (self isKindOf: Behavior)
 		ifTrue: [self]
 		ifFalse: [self @env0:class].
@@ -12613,6 +12628,7 @@ Object >> ___dynamicClassAttr___: aSym [
 			].
 		walker := walker @env0:superClass
 	].
+	aSym == #'__init__' ifTrue: [PyKnownCall @env0:noteNoStoredInit: self].
 	^ nil
 
 ]
@@ -18159,6 +18175,10 @@ Object >> ___grailWatchForDel___ [
 	object and for one thirteen levels down."
 
 	| watches key watching |
+	watches := System @env0:__sessionStateAt: 29.
+	(watches ~~ nil
+		and: [(watches := (watches @env0:at: 1) @env0:at: #plain otherwise: nil) ~~ nil
+		and: [(watches @env0:at: self @env0:class otherwise: nil) ~~ nil]]) ifTrue: [^ self].
 	(self ___respondsTo___: #'__del__') ifFalse: [^ self].
 	watches := SessionTemps @env0:current @env0:at: #'GrailDelWatches' ifAbsent: [nil].
 	watches == nil ifTrue: [
@@ -22881,6 +22901,7 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	CPython's __new__ whatever __init__ says, and FileIO has no __init__ for a
 	subclass's to call, so it is opened below."
 
+	(self @env0:isKindOf: PythonInstance) ifTrue: [^ self].
 	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
 		and: [self @env0:class ___grailInheritsPythonInit___]) ifTrue: [^ self].
 	(self @env0:isKindOf: OrderedCollection) ifTrue: [
