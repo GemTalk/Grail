@@ -49,7 +49,8 @@ A FUNCTION OF A MODULE called through its handle, as after ``from m import f'',
 is in the Array's second element (#3999): the BoundMethod -> an Array of the
 selectors its calls with 0 to 3 arguments came to, then the class each was found
 in.  A handle is one object for the session, and no store changes the function
-it means, so only a pin or a collection ends what is known of it.
+it means, so only a pin or a collection ends what is known of it.  The handle of a
+@classmethod or @staticmethod, bound to its class, is there too.
 
 So is A METHOD OF A PYTHON CLASS called unbound, as in ``Base.__init__(self, a)''
 (#3999): the UnboundMethod -> an Array of the compiled methods its calls on an
@@ -308,7 +309,7 @@ PyKnownCall class >> putPlan: aPlan for: aClass name: aSym [
 
 { #category : 'Grail-Known Calls' }
 PyKnownCall class >> rememberHandle: aBoundMethod count: nargs selector: aSelector home: aClass [
-	"A call of the module function aBoundMethod with nargs arguments and no
+	"A call of the module or class function aBoundMethod with nargs arguments and no
 	keyword has come to aSelector, which aClass holds.  None for the builtins,
 	whose functions are replaced in a way of their own."
 

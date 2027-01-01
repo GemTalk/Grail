@@ -3023,7 +3023,8 @@ BoundMethod >> value: positional value: kwargs [
 
 	| actualReceiver actualArgs nargs fixedSel rcvrClass fixedClass varargsClass
 	  pinnedVarargs arityMsg |
-	"A module's function, called before with this many arguments: what that call
+	"A module's function, or a @classmethod or @staticmethod of a Python class,
+	called before with this many arguments: what that call
 	came to (PyKnownCall class >> rememberHandle:count:selector:home:).  No temp of its
 	own, for a recursion may go through here."
 	actualArgs := System @env0:__sessionStateAt: 29.
@@ -3126,7 +3127,9 @@ BoundMethod >> value: positional value: kwargs [
 										@env0:, nargs @env0:printString
 										@env0:, ((nargs @env0:= 1) ifTrue: [' was given'] ifFalse: [' were given'])])].
 						(fixedSel == (self @env0:_selectorForArgCount: nargs)
-							and: [receiver @env0:isKindOf: module]) ifTrue: [
+							and: [(receiver @env0:isKindOf: module)
+							or: [(receiver @env0:isKindOf: Behavior)
+							and: [receiver @env0:inheritsFrom: PythonInstance]]]) ifTrue: [
 								PyKnownCall @env0:rememberHandle: self count: nargs
 									selector: fixedSel home: fixedClass].
 						^ actualReceiver
@@ -3210,7 +3213,9 @@ BoundMethod >> value: positional value: kwargs [
 				@env0:, ' given)')].
 	((kwargs == nil or: [kwargs @env0:isEmpty])
 		and: [pinnedVarargs == selVarargs
-		and: [receiver @env0:isKindOf: module]]) ifTrue: [
+		and: [(receiver @env0:isKindOf: module)
+		or: [(receiver @env0:isKindOf: Behavior)
+		and: [receiver @env0:inheritsFrom: PythonInstance]]]]) ifTrue: [
 			PyKnownCall @env0:rememberHandle: self count: actualArgs @env0:size selector: selVarargs
 				home: (receiver @env0:class @env0:whichClassIncludesSelector: selVarargs environmentId: 1)].
 	^ actualReceiver
