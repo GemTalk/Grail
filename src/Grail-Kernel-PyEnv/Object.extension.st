@@ -9077,6 +9077,33 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 
 ]
 
+{ #category : 'Grail-Arithmetic' }
+Object >> ___baseOperator___: aName reflected: refSelector with: other [
+	"The operator aName (#'__or__') of the type of other, for a receiver whose
+	class derives from it and answered NotImplemented itself; nil when there is
+	none.  CPython asks the right operand's type next.  The slot of a built-in
+	one (dict, set, frozenset, complex, int, float, str's ``%'') takes the two
+	in either order: ``Counter() | {}'' is a dict.  A Python class is asked for
+	the reflected operator.  The sequences' + and * are no such slots:
+	``L([1]) + [2]'' stays refused."
+
+	| cls python sel owner result |
+	cls := other @env0:class.
+	(self @env0:class @env0:== cls or: [(self isKindOf: cls) not]) ifTrue: [^ nil].
+	((aName @env0:== #'__add__' or: [aName @env0:== #'__mul__'])
+		and: [self isKindOf: SequenceableCollection]) ifTrue: [^ nil].
+	python := cls ___grailIsPythonClass___.
+	sel := python ifTrue: [refSelector] ifFalse: [(aName @env0:, ':') @env0:asSymbol].
+	owner := cls @env0:whichClassIncludesSelector: sel environmentId: 1.
+	(owner == nil or: [owner == object]) ifTrue: [^ nil].
+	result := python
+		ifTrue: [other @env0:perform: refSelector env: 1 withArguments: { self }]
+		ifFalse: [self @env0:with: other performMethod:
+			(owner @env0:compiledMethodAt: sel environmentId: 1)].
+	^ result == (Python @env0:at: #NotImplemented otherwise: nil) ifTrue: [nil] ifFalse: [result]
+
+]
+
 { #category : 'Grail-Calling' }
 Object >> ___bindsUnboundCallOf___: anUnboundMethod [
 	"Should ``Cls.m(self, ...)'' run as ``self.m(...)'' rather than run Cls's
@@ -9222,7 +9249,10 @@ Object >> ___binOpFallback___: other op: opString reflected: refSelector [
 		(refOwner ~~ nil and: [refOwner ~~ object]) ifTrue: [
 			result := other @env0:perform: refVa env: 1 withArguments: { { self }. nil }.
 			result == (Python @env0:at: #NotImplemented otherwise: nil)
-				ifFalse: [^ result]]].
+				ifFalse: [^ result]]]
+		ifTrue: [
+			result := self ___baseOperator___: fwdBase reflected: refSelector with: other.
+			result == nil ifFalse: [^ result]].
 	"PYTHON type names, through ___pyTypeNameForError___ -- the same source
 	the comparison fallback beside this one already used
 	(___cmpUnorderable___).  ``self class name'' leaked the GemStone kernel
