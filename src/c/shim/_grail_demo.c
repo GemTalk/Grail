@@ -60,6 +60,7 @@ int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 #endif
 enum { GRAIL_DEALLOC_QUARANTINE = 1 };   /* as cpython.cc numbers the modes */
 #include <errno.h>
+#include <fenv.h>
 #include <stdarg.h>
 #include <stdint.h>
 
@@ -1004,6 +1005,69 @@ static PyObject *ucs4_list(const Py_UCS4 *buf, Py_ssize_t n) {
     for (Py_ssize_t i = 0; i < n; i++) PyList_SetItem(out, i, PyLong_FromLong((long)buf[i]));
     return out;
 }
+/* capi("parse", how, format, args): a format of ONE unit, given to
+   PyArg_ParseTuple ("tuple"), PyArg_Parse ("single"),
+   PyArg_ParseTupleAndKeywords ("keywords", its parameter named x) or
+   PyArg_ParseTuple with a 4-byte buffer of the caller's for "es#" ("buffer").
+   Answers the converted value, as the unit stored it. */
+static int parse_converter(PyObject *o, void *out) {
+    if (o == Py_None) return 0;     /* refused, without an exception */
+    *(long *)out = PyLong_AsLong(o) + 1;
+    return !PyErr_Occurred();
+}
+static PyObject *parse_one(const char *how, const char *format, PyObject *args) {
+    static char *kwlist[] = {"x", NULL};
+    union { unsigned char b; short h; unsigned short H; int i; unsigned int I; long l;
+            unsigned long k; long long L; unsigned long long K; Py_ssize_t n; float f;
+            double d; Py_complex D; char c; PyObject *O; const char *s; Py_buffer view; } v;
+    char mine[4], *encoded = strcmp(how, "buffer") == 0 ? mine : NULL;
+    Py_ssize_t size = encoded ? (Py_ssize_t)sizeof(mine) : -1;
+    const char *u = format;
+    while (*u == '|' || *u == '(' || *u == '$') u++;
+    void *one = &v, *two = &size, *three = NULL;
+    memset(&v, 0, sizeof(v));
+    if (*u == 'e') { one = (void *)"latin-1"; two = &encoded; three = &size; }
+    if (*u == 'O' && u[1] == '!') { one = &PyTuple_Type; two = &v; }
+    if (*u == 'O' && u[1] == '&') { one = (void *)parse_converter; two = &v; }
+    int ok = strcmp(how, "single") == 0 ? PyArg_Parse(args, format, one, two, three)
+        : strcmp(how, "keywords") == 0
+            ? PyArg_ParseTupleAndKeywords(args, NULL, format, kwlist, one, two, three)
+        : PyArg_ParseTuple(args, format, one, two, three);
+    if (!ok) return NULL;
+    if (u[0] && u[1] == '*') {
+        PyObject *r = Py_BuildValue("(NO)", PyBytes_FromStringAndSize((const char *)v.view.buf, v.view.len),
+                                    v.view.readonly ? Py_True : Py_False);
+        PyBuffer_Release(&v.view);
+        return r;
+    }
+    switch (*u) {
+    case 'b': case 'B': return PyLong_FromLong(v.b);
+    case 'h': return PyLong_FromLong(v.h);
+    case 'H': return PyLong_FromLong(v.H);
+    case 'i': case 'p': case 'C': return PyLong_FromLong(v.i);
+    case 'I': return PyLong_FromUnsignedLong(v.I);
+    case 'l': return PyLong_FromLong(v.l);
+    case 'k': return PyLong_FromUnsignedLong(v.k);
+    case 'L': return PyLong_FromLongLong(v.L);
+    case 'K': return PyLong_FromUnsignedLongLong(v.K);
+    case 'n': return PyLong_FromSsize_t(v.n);
+    case 'f': return PyFloat_FromDouble((double)v.f);
+    case 'd': return PyFloat_FromDouble(v.d);
+    case 'D': return PyComplex_FromDoubles(v.D.real, v.D.imag);
+    case 'c': return PyBytes_FromStringAndSize(&v.c, 1);
+    case 's': case 'z': case 'y':
+        if (v.s == NULL) return Py_NewRef(Py_None);
+        return PyBytes_FromStringAndSize(v.s, size < 0 ? (Py_ssize_t)strlen(v.s) : size);
+    case 'e': {
+        PyObject *r = PyBytes_FromStringAndSize(encoded, size < 0 ? (Py_ssize_t)strlen(encoded) : size);
+        if (encoded != mine) PyMem_Free(encoded);
+        return r;
+    }
+    case 'O': if (u[1] == '&') return PyLong_FromLong(v.l);     /* fall through */
+    case 'S': case 'Y': case 'U': return Py_NewRef(v.O);
+    }
+    return Py_NewRef(Py_None);
+}
 static PyObject *
 grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
 {
@@ -1126,6 +1190,38 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (r == NULL) return NULL;
         return PyTuple_Pack(2, r, PyBool_FromLong(r == a));
     }
+    if (IS("last_argument")) return Py_BuildValue("nO", nargs, args[nargs - 1]);
+    if (IS("index_check")) return PyBool_FromLong(PyIndex_Check(a));
+    if (IS("raises_invalid")) {        /* a() leaves FE_INVALID raised? */
+        feclearexcept(FE_ALL_EXCEPT);
+        PyObject *r = PyObject_CallNoArgs(a);
+        int raised = fetestexcept(FE_INVALID);
+        if (r == NULL) return NULL;
+        Py_DECREF(r);
+        return PyBool_FromLong(raised != 0);
+    }
+    if (IS("as_ulong")) {
+        unsigned long v = PyLong_AsUnsignedLong(a);
+        if (v == (unsigned long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLong(v);
+    }
+    if (IS("as_ulonglong")) {
+        unsigned long long v = PyLong_AsUnsignedLongLong(a);
+        if (v == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLongLong(v);
+    }
+    if (IS("as_ulonglong_mask")) {
+        unsigned long long v = PyLong_AsUnsignedLongLongMask(a);
+        if (v == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLongLong(v);
+    }
+    if (IS("long_as_double")) {
+        double v = PyLong_AsDouble(a);
+        if (v == -1.0 && PyErr_Occurred()) return NULL;
+        return PyFloat_FromDouble(v);
+    }
+    if (IS("long_from_double")) return PyLong_FromDouble(PyFloat_AsDouble(a));
+    if (IS("type_new")) return ((PyTypeObject *)a)->tp_new((PyTypeObject *)a, b, NULL);
     if (IS("as_ascii")) return PyUnicode_AsASCIIString(a);
     if (IS("as_latin1")) return PyUnicode_AsLatin1String(a);
     if (IS("as_encoded")) return PyUnicode_AsEncodedString(a, PyUnicode_AsUTF8(b), NULL);
@@ -1295,6 +1391,22 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         int i = 0; PyObject *t = NULL, *u = NULL; const char *str = NULL;
         if (!PyArg_ParseTuple(a, "(iO!s)U:parse_paren", &i, &PyTuple_Type, &t, &str, &u)) return NULL;
         return Py_BuildValue("(iOsO)", i, t, str, u);
+    }
+    /* PyUnicode_AsUTF8AndSize: the text and its length, or the refusal of what
+       is not a str. */
+    if (IS("as_utf8")) {
+        Py_ssize_t n = 0;
+        const char *s = PyUnicode_AsUTF8AndSize(a, &n);
+        if (s == NULL || PyUnicode_AsUTF8(a) == NULL) return NULL;
+        return Py_BuildValue("(s#n)", s, n, n);
+    }
+    if (IS("parse")) return parse_one(PyUnicode_AsUTF8(a), PyUnicode_AsUTF8(b), c);
+    if (IS("unpack")) {
+        PyObject *x = NULL, *y = NULL, *z = NULL;
+        const char *name = a == Py_None ? NULL : PyUnicode_AsUTF8(a);
+        Py_ssize_t low = PyLong_AsSsize_t(PyTuple_GetItem(b, 0)), high = PyLong_AsSsize_t(PyTuple_GetItem(b, 1));
+        if (!PyArg_UnpackTuple(c, name, low, high, &x, &y, &z)) return NULL;
+        return PyLong_FromLong((x != NULL) + (y != NULL) + (z != NULL));
     }
     if (IS("parse_subtype")) {
         PyObject *o = NULL;

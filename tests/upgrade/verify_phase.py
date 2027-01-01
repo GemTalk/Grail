@@ -268,6 +268,31 @@ def stored_locks():
     return expect_equal(got, [True, True, False, False, True])
 
 
+def asyncio_runs():
+    # A server and its client on CPython's loop, sharing the stored lock.
+    import asyncio
+    lock = stored['async_lock']
+
+    async def serve(reader, writer):
+        async with lock:
+            writer.write(await reader.readline())
+            await writer.drain()
+        writer.close()
+
+    async def main():
+        server = await asyncio.start_server(serve, '127.0.0.1', 0)
+        reader, writer = await asyncio.open_connection(
+            *server.sockets[0].getsockname())
+        writer.write(b'upgraded\n')
+        line = await reader.readline()
+        writer.close()
+        server.close()
+        return line, lock.locked()
+
+    return expect_equal(asyncio.run(main()), (b'upgraded\n', False))
+
+
+check('runs.asyncio', asyncio_runs)
 check('runs.stored_queue', stored_queue)
 check('runs.stored_event', stored_event)
 check('runs.stored_condition', stored_condition)

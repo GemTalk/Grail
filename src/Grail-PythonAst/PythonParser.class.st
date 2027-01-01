@@ -1572,21 +1572,32 @@ PythonParser >> ___conditionalReadsToTheEndFrom___: anIndex [
 	invalid_expression (Grammar/python.gram) parses the conditional's
 	condition, a disjunction with the error rules on, so past a ``{'' after
 	it (___readsPastBraceAt___:), and after an ``else'' the expression it is
-	given, in turn (``[*a if b else c if d {'')."
+	given, in turn (``[*a if b else c if d {'').
 
-	| index depth tok stop |
+	The ``if'' is the one the disjunction at anIndex ends at, in a lambda's
+	body or a walrus's value as well.  Where none parses there, at the ``:'' of
+	``(b: c if d'', the rule reads nothing (#3979).  A pass, break or continue
+	may stand before the ``if'' instead.  Where no ``if'' follows, what the
+	search read does not count."
+
+	| index stop furthest |
 	index := anIndex.
-	depth := 0.
-	[index < tokens size
-		and: [depth > 0 or: [((tokens at: index) isKeyword: 'if') not]]] whileTrue: [
-			tok := tokens at: index.
-			(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth + 1].
-			(#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [
-				depth = 0 ifTrue: [^ false].
-				depth := depth - 1].
-			(depth = 0 and: [(tok isOp: ',') or: [tok type == #NEWLINE]]) ifTrue: [^ false].
-			index := index + 1].
-	index >= tokens size ifTrue: [^ false].
+	furthest := furthestRead.
+	(index < tokens size and: [(tokens at: index) isName and: [((tokens at: index + 1) isOp: ':=')
+		and: [(index > 1 and: [(tokens at: index - 1) isOp: '*']) not]]])
+			ifTrue: [index := index + 2].
+	[index < tokens size and: [(tokens at: index) isKeyword: 'lambda']] whileTrue: [
+		[index < tokens size and: [((tokens at: index) isOp: ':') not]]
+			whileTrue: [index := index + 1].
+		index := index + 1].
+	index := (index < tokens size
+		and: [#('pass' 'break' 'continue') anySatisfy: [:k | (tokens at: index) isKeyword: k]])
+			ifTrue: [index + 1]
+			ifFalse: [self ___endOfParseBy___: #parseDisjunction from: index withErrorRules: true].
+	(index notNil and: [index < tokens size and: [(tokens at: index) isKeyword: 'if']])
+		ifFalse: [
+			furthestRead := furthest.
+			^ false].
 	stop := self ___endOfExpressionFrom___: index + 1.
 	furthestRead >= tokens size ifTrue: [^ true].
 	stop isNil ifTrue: [^ false].
@@ -1786,6 +1797,29 @@ PythonParser >> ___endCasePatternAt___: anIndex [
 	range := casePatterns last.
 	((range at: 1) <= anIndex and: [(range at: 2) isNil])
 		ifTrue: [range at: 2 put: anIndex]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfAnnotationAfter___: anIndex past: aPosition [
+	"The source index of the token after the annotation of the target whose
+	first token is at anIndex and that reads on to source index aPosition:
+	CPython reads the longest expression after the colon."
+
+	| index depth end |
+	index := anIndex.
+	[index < tokens size and: [(tokens at: index) position < aPosition]]
+		whileTrue: [index := index + 1].
+	depth := 0.
+	[index >= tokens size ifTrue: [^ aPosition].
+	 depth <= 0 and: [(tokens at: index) isOp: ':']] whileFalse: [
+		(#('(' '[' '{') anySatisfy: [:each | (tokens at: index) isOp: each])
+			ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:each | (tokens at: index) isOp: each])
+			ifTrue: [depth := depth - 1].
+		index := index + 1].
+	end := self ___endOfExpressionFrom___: index + 1.
+	^ (tokens at: (end ifNil: [index + 1])) position
 
 ]
 
@@ -2863,6 +2897,34 @@ PythonParser >> ___fstringSpecFrom___: aSpecBuffer [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___ftstringExprWithBlankComments___: text [
+	"A replacement field's source with a blank for each character of its
+	comments, for the field's own parse.  A string is passed whole: what looks
+	like a comment in one is text, or, in a field of a nested f-string, left
+	for the parse of that string, whose debug text depends on it."
+
+	| out i |
+	(text includes: $#) ifFalse: [^ text].
+	out := nil.
+	i := 1.
+	[i <= text size] whileTrue: [ | ch |
+		ch := text at: i.
+		(ch == $' or: [ch == $"])
+			ifTrue: [
+				i := (PythonTokenizer ___endOfLiteralIn___: text at: i) ifNil: [^ out ifNil: [text]]]
+			ifFalse: [
+				ch == $#
+					ifTrue: [
+						out isNil ifTrue: [out := text copy].
+						[i <= text size and: [(text at: i) ~~ Character lf]] whileTrue: [
+							out at: i put: Character space.
+							i := i + 1]]
+					ifFalse: [i := i + 1]]].
+	^ out ifNil: [text]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___ftstringExprWithoutComments___: text [
 	"A replacement field's source with its comments removed -- CPython's
 	set_ftstring_expr (Parser/lexer/lexer.c), which builds both the debug
@@ -3354,6 +3416,28 @@ PythonParser >> ___isBitwiseOrLevel___: aNode [
 		or: [(aNode isKindOf: LambdaAst) or: [(aNode isKindOf: StarredAst)
 		or: [(aNode isKindOf: NamedExprAst) or: [(aNode isKindOf: YieldAst)
 		or: [aNode isKindOf: YieldFromAst]]]]]]]]) not
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isBracketed___: anError in: aWrappedSource [
+	"Does anError, of the child parse of aWrappedSource, start inside a bracket
+	of the field's own -- one besides the parenthesis the field is parsed in?
+	Not where a string opens the field: CPython's error pass does not read
+	past it, so ``f'{''s'' + (x = 1)}''' is the stray ``+'' (#3690)."
+
+	| start depth fieldTokens |
+	start := PythonParser ___indexIn___: aWrappedSource
+		line: (anError dynamicInstVarAt: #'lineno')
+		offset: (anError dynamicInstVarAt: #'offset').
+	depth := 0.
+	fieldTokens := self ___fieldTokensIn___: aWrappedSource.
+	(fieldTokens isEmpty or: [fieldTokens first isAnyString]) ifTrue: [^ false].
+	fieldTokens do: [:each |
+		each position >= start ifTrue: [^ depth > 0].
+		(#('(' '[' '{') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth - 1]].
+	^ false
 
 ]
 
@@ -5438,7 +5522,7 @@ PythonParser >> ___parseStatementHead___ [
 	2'').  So once one has parsed (headWalrus), a plain ``invalid syntax''
 	after it is moved back to it, and so is a head that parses whole; an
 	error of its own that a later item raises stands (``x := 1, (a, b) :=
-	2'').  What is nested inside an item is parsed as before
+	2''), and so does one of what follows the last (``x := 1 {b: }'', #3706).  What is nested inside an item is parsed as before
 	(___walrusModeInside___:)."
 
 	| saved expr |
@@ -5449,7 +5533,9 @@ PythonParser >> ___parseStatementHead___ [
 				(headWalrus notNil and: [(self ___messageOf___: ex) = 'invalid syntax'])
 					ifFalse: [ex pass].
 				ex return: nil].
-		headWalrus isNil ifFalse: [self ___syntaxError___: 'invalid syntax' at: headWalrus].
+		headWalrus isNil ifFalse: [
+			self ___signalRuleErrorBefore___: self peek.
+			self ___syntaxError___: 'invalid syntax' at: headWalrus].
 		expr]
 			ensure: [headWalrus := saved]
 
@@ -5834,7 +5920,9 @@ PythonParser >> ___positionReadBefore___: aSyntaxError [
 	end.  Of a missing comma's two operands only the first is read so.  Plain
 	invalid syntax is at the token that stopped the parse, where an
 	expression may still open, and a ``:='' there is
-	invalid_named_expression's, which reads the expression after it."
+	invalid_named_expression's, which reads the expression after it.  A target
+	that cannot be annotated is named once the annotation has parsed:
+	``f(): print -1'' (#3475)."
 
 	| message lineno offset index end |
 	message := self ___messageOf___: aSyntaxError.
@@ -5853,7 +5941,11 @@ PythonParser >> ___positionReadBefore___: aSyntaxError [
 	offset := aSyntaxError dynamicInstVarAt: #'end_offset'.
 	((lineno isKindOf: Integer) and: [(offset isKindOf: Integer) and: [offset > 0]])
 		ifFalse: [^ self ___positionOf___: aSyntaxError].
-	^ PythonParser ___indexIn___: source line: lineno offset: offset
+	end := PythonParser ___indexIn___: source line: lineno offset: offset.
+	(index notNil and: [message = 'illegal target for annotation'
+		or: [message endsWith: ') can be annotated']]) ifTrue: [
+			^ self ___endOfAnnotationAfter___: index past: end].
+	^ end
 
 ]
 
@@ -6069,6 +6161,24 @@ PythonParser >> ___readInvalidComprehension___ [
 
 ]
 
+{ #category : 'Grail-parsing - parameters' }
+PythonParser >> ___readParenthesizedParameters___: annotated [
+	"Read names separated by commas, each with an annotation if annotated,
+	and the ``)'' after them, past the ``(''.  Answer whether that is what
+	follows (___refuseParenthesizedParameters___:annotated:)."
+
+	[self peek notNil and: [self peek isName]] whileTrue: [
+		self advance.
+		(annotated and: [self matchOp: ':']) ifTrue: [
+			self parseExpression.
+			self ___signalRuleErrorBefore___: self peek].
+		(self matchOp: ')') ifTrue: [^ true].
+		(self matchOp: ',') ifFalse: [^ false].
+		(self matchOp: ')') ifTrue: [^ true]].
+	^ false
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___readsComprehensionAt___: anIndex within: aStart [
 	"Where a parse from the token at aStart failed at the token at anIndex,
@@ -6170,11 +6280,58 @@ PythonParser >> ___readStarExpressionErrorAt___: start [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readStarNamedExpression___ [
+	"Read CPython's star_named_expression with the error rules on, the longest
+	that parses, and leave the cursor after it.  Answer whether there is one;
+	if not, the cursor stays.  An error with a message of its own stands.
+
+	Right after an expression, invalid_expression has read this one with the
+	error rules off, for the missing comma, and CPython keeps what it read.
+	So an error inside it is not raised, nor one in the braces after it: ``a, b c (d e)'' is plain invalid syntax, and ``a, *b c
+	(d e)'' the missing comma."
+
+	| start stop failedAt last |
+	start := position.
+	(expressionHead notEmpty and: [expressionHead last + 1 = start
+		and: [(self ___canStartExpression___: self peek)
+		and: [self ___invalidExpressionOpensAt___: expressionHead first]]]) ifTrue: [
+			stop := (self ___endOfParseBy___: #parseExpression from: start withErrorRules: false)
+				ifNil: [tokens size]].
+	[(self matchOp: '*')
+		ifTrue: [self parseBitwiseOr]
+		ifFalse: [
+			self ___checkStrayEquals___: (self ___withWalrus___: true do: [self parseExpression]).
+			stop isNil ifTrue: [self ___signalBraceErrorBefore___: self peek].
+			self ___signalStringInterruptionBefore___: self peek.
+			self ___signalDictionaryErrorBefore___: self peek.
+			self ___signalLegacyCallBefore___: self peek.
+			self ___signalMissingCommaBefore___: self peek.
+			self ___signalOperandErrorBefore___: self peek].
+	 ^ true]
+		on: SyntaxError do: [:ex | | at |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [
+				at := self ___positionOf___: ex.
+				(stop notNil and: [at notNil and: [at > (tokens at: start) position
+					and: [at < (tokens at: stop) position]]]) ifFalse: [ex pass]].
+			failedAt := self ___tokenIndexOfError___: ex.
+			ex return: nil].
+	failedAt > start ifTrue: [
+		last := self ___endOfLongestRunFrom___: start before: failedAt + 1 parsing: [
+			(self matchOp: '*')
+				ifTrue: [self parseBitwiseOr]
+				ifFalse: [self ___withWalrus___: true do: [self parseExpression]]]].
+	position := last isNil ifTrue: [start] ifFalse: [(tokens indexOf: last) + 1].
+	^ last notNil
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readStarredExpressionFrom___: start [
 	"Read the operand of the ``*'' before the token at start as CPython's
 	starred_expression does, as an expression with the error rules on, and
 	raise the error of what follows it.  An ``='' and another expression are
-	an assignment to it (invalid_starred_expression_unpacking).  Where it is
+	an assignment to it (invalid_starred_expression_unpacking), unless a rule
+	refuses that expression first (``(*b = c if d)'', #3979).  Where it is
 	the first thing in a bracket, a comprehension's clauses may not follow it
 	(invalid_comprehension), and in parentheses that close after it the star
 	has no place (invalid_group)."
@@ -6186,6 +6343,7 @@ PythonParser >> ___readStarredExpressionFrom___: start [
 	self ___errorRulesAreOff___ ifTrue: [^ self].
 	self ___signalRuleErrorBefore___: self peek.
 	(self atOp: '=') ifTrue: [
+		self ___signalRuleErrorOfExpressionAt___: position + 1.
 		end := self ___lastTokenOfExpressionFrom___: position + 1.
 		end isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot assign to iterable argument unpacking'
@@ -6354,7 +6512,8 @@ PythonParser >> ___refuseAnnotationOf___: expr from: startTok after: colonTok [
 	``f(): int = pass'' name the target (___checkAnnotationTarget___:).  A
 	starred target is no expression, so no rule takes it: ``*x: int'' is
 	invalid syntax at the colon.  An error with a message of its own, which
-	that pass raises as it parses the annotation, stands: ``x * a: 1 if 2''.
+	that pass raises as it parses the annotation or looks at what follows it,
+	stands: ``x * a: 1 if 2'', ``x * a: print 1''.
 
 	Grail's parse raises at the first token it cannot take, so a parse that
 	fails is tried again on shorter runs (___endOfLongestRunFrom___:before:parsing:).
@@ -6365,6 +6524,7 @@ PythonParser >> ___refuseAnnotationOf___: expr from: startTok after: colonTok [
 	start := position.
 	parsed := false.
 	(expr isKindOf: StarredAst) ifFalse: [
+		self ___signalRuleErrorOfExpressionAt___: start.
 		self ___secondPass___: [
 			parsed := [self parseExpression. true]
 				on: SyntaxError do: [:ex |
@@ -6461,6 +6621,32 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 
 ]
 
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___refuseDictComprehensionOf___: starTok [
+	"Raise the error for ``{**a for'', the cursor at the ``for'' and starTok
+	the ``**''.
+
+	CPython's invalid_dict_comprehension is ``'{' '**' bitwise_or
+	for_if_clauses '}''', so it names the unpacking only once the clauses and
+	the brace have parsed: ``{**a for: 1}'' is plain invalid syntax at the
+	``for'', where the first pass stopped.  An error with a message of its
+	own in the clauses stands, or after them: ``{**a for x in y {'' reads on
+	from the y to the end, and finds the bracket open."
+
+	| forTok closes |
+	forTok := self peek.
+	closes := [
+		self parseComprehensions.
+		(self atOp: '}') or: [self ___signalRuleErrorBefore___: self peek. false]]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: false].
+	closes ifFalse: [^ self ___invalidSyntaxAt___: forTok].
+	^ self ___syntaxError___: 'dict unpacking cannot be used in dict comprehension'
+		at: starTok
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___refuseDoubleStarredGroup___ [
 	"Refuse the ``**'' at the cursor, which opens a parenthesis.  CPython's
@@ -6501,6 +6687,35 @@ PythonParser >> ___refuseElseArmAt___: anIndex [
 	^ self ___syntaxErrorAtLastToken___:
 		'expected expression after ''else'', but statement is given'
 		at: self peek
+
+]
+
+{ #category : 'Grail-parsing - parameters' }
+PythonParser >> ___refuseParenthesizedParameters___: afterOthers annotated: aBoolean [
+	"Raise the error for the ``('' at the cursor, where a parameter of a def
+	(aBoolean) or a lambda was due.
+
+	CPython's invalid_parameters is ``param_no_default* '(' param_no_default+
+	','? ')''', and invalid_lambda_parameters the same with names only.  So the
+	parentheses are named when they hold nothing but parameters without a
+	default, and only parameters without a default precede them: afterOthers
+	says that one with a default, a star or a slash does.  Anything else,
+	``lambda (1, 2): 3'', is plain invalid syntax at the ``(''.  An annotation
+	is an expression, and an error of its own stands."
+
+	| openTok named |
+	openTok := self peek.
+	named := afterOthers not and: [
+		[self advance.
+		 self ___readParenthesizedParameters___: aBoolean]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				ex return: false]].
+	named ifFalse: [^ self ___invalidSyntaxAt___: openTok].
+	^ self ___syntaxError___: (aBoolean
+			ifTrue: ['Function parameters cannot be parenthesized']
+			ifFalse: ['Lambda expression parameters cannot be parenthesized'])
+		from: openTok to: self lastToken
 
 ]
 
@@ -6679,7 +6894,7 @@ PythonParser >> ___refuseWalrusTarget___: anExpr at: aWalrusTok [
 	walrus, and the error is CPython's generic one at the ``:='', where its
 	first pass stopped (#3255).  CPython parses the value before it raises, so
 	the value's own errors come first: inside brackets, ``(a.b := 1 2)'' is
-	the missing comma."
+	the missing comma, and ``a.b := 1 {b: }'' the dictionary's."
 
 	| start failedAt |
 	walrusRefusalReads == false ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok].
@@ -6694,7 +6909,7 @@ PythonParser >> ___refuseWalrusTarget___: anExpr at: aWalrusTok [
 			failedAt := position.
 			ex return: nil].
 	failedAt isNil
-		ifTrue: [self ___signalMissingCommaBefore___: self peek]
+		ifTrue: [self ___signalRuleErrorBefore___: self peek]
 		ifFalse: [
 			(self ___endOfLongestRunFrom___: start before: failedAt
 				parsing: [self ___withWalrus___: false do: [self parseExpression]]) isNil
@@ -6771,8 +6986,9 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 	target from start does not end where a target must: an expression read
 	after the ``as''.  An error of that expression's own is the error.  So
 	is ``cannot assign to'' it, when it ends where a target must --
-	``with a as lambda: 1:'' -- and a comma missing after it, inside
-	brackets: ``with (a as b c)''.  Its generic errors are not, as CPython
+	``with a as lambda: 1:'' -- and an error of what follows it: a comma
+	missing inside brackets, ``with (a as b c)'', or a dictionary's own,
+	``with a as (a) {b: }:''.  Its generic errors are not, as CPython
 	places those where its first pass stopped.  Answer self when none
 	applies.
 
@@ -6793,7 +7009,9 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
 				ex return: nil]].
 	expr isNil ifTrue: [^ self].
-	self ___atWithTargetEnd___ ifFalse: [^ self ___signalMissingCommaBefore___: self peek].
+	self ___atWithTargetEnd___ ifFalse: [
+		(expr isKindOf: StarredAst) ifTrue: [^ self].
+		^ self ___signalRuleErrorBefore___: self peek].
 	illegal := self ___invalidTarget___: expr kind: #star.
 	illegal isNil ifTrue: [^ self].
 	^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: illegal) node: illegal
@@ -7267,17 +7485,33 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 	"At an ``='': does a bitwise_or follow it that is not itself followed by
 	``='' or ``:=''?  The tail of CPython's invalid_named_expression.  Answers
-	the parsed node, or nil.  Looks ahead only: the position is restored."
+	the parsed node, that of the longest part that parses where the whole does
+	not (``if x = 1 (pass)'', ``if x = a +''), or nil.  Looks ahead only: the
+	position is restored.
 
-	| saved node tok |
+	CPython parses it with the error rules on, so an error that a rule gives
+	inside it comes first: the missing comma in ``(b = (c d))'' (#4011)."
+
+	| saved node tok start stop last |
 	saved := position.
 	^ [self advance.
+	   start := position.
 	   tok := self peek.
 	   (tok isNil or: [(tok isKeyword: 'not') or: [(tok isKeyword: 'lambda')
 		or: [(tok isKeyword: 'yield') or: [(tok isOp: '*') or: [tok isOp: '**']]]]])
 			ifTrue: [nil]
 			ifFalse: [
-				node := [self parseBitwiseOr] on: SyntaxError do: [:ex | ex return: nil].
+				node := [self parseBitwiseOr] on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+					stop := ((self ___tokenIndexOfError___: ex) max: position) + 1.
+					ex return: nil].
+				node isNil ifTrue: [
+					last := self ___lookAheadAt___: start do: [
+						self ___endOfLongestRunFrom___: start before: stop
+							parsing: [node := self parseBitwiseOr]].
+					last isNil
+						ifTrue: [node := nil]
+						ifFalse: [position := (tokens indexOf: last) + 1]].
 				(node notNil and: [(tok := self peek) notNil
 					and: [(tok isOp: '=') or: [tok isOp: ':=']]]) ifTrue: [node := nil].
 				node]]
@@ -7614,6 +7848,35 @@ PythonParser >> ___signalDictKeyWithoutColon___: anEndPosition [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalErrorAfterTuple___: aTuple [
+	"Raise the error CPython names in what follows aTuple, a statement without
+	parentheses that ends before the cursor, if it names one.
+
+	CPython's invalid_assignment is ``star_named_expression ','
+	star_named_expressions* ':' expression'', and star_named_expressions is
+	itself a list, so the rule reads on past a missing comma: ``a, b c: d'' is
+	``only single target (not tuple) can be annotated'', and an error in what
+	it reads on the way is raised there (``a, b (c d)'', ``a, b 1 {c: }'').
+	Plain invalid syntax is the caller's to place."
+
+	| named first |
+	named := nil.
+	first := tokens detect: [:each | each position = aTuple position] ifNone: [nil].
+	self ___lookAheadAt___: position do: [
+		[ | colon |
+		 self ___signalRuleErrorBefore___: self peek.
+		 [self ___readStarNamedExpression___] whileTrue: [self matchOp: ','].
+		 (self atOp: ':') ifTrue: [
+			colon := self advance.
+			self ___refuseAnnotationOf___: aTuple from: first after: colon]]
+				on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+					ex return: nil]].
+	named isNil ifFalse: [self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart [
 	"anError, raised by the child parse of a replacement field's expression
@@ -7655,8 +7918,11 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 	message = 'cannot use starred expression here' ifTrue: [
 		^ self ___resignal___: anError message: 'can''t use starred expression here'
 			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
-	(#('invalid syntax' 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?')
-		includes: message) ifTrue: [
+	"The hint about ``=='' is the wrapping's only outside brackets of the
+	field's own: ``f'{(a = 1)}''' has it in CPython too."
+	(message = 'invalid syntax'
+		or: [message = 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
+			and: [(self ___isBracketed___: anError in: aWrappedSource) not]]) ifTrue: [
 			^ self ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
 	^ self ___resignal___: anError message: message
 		in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart
@@ -8087,6 +8353,24 @@ PythonParser >> ___signalRuleErrorBefore___: aTok [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalRuleErrorOfExpressionAt___: anIndex [
+	"Raise the error that one of CPython's rules gives the expression at
+	anIndex, parsed with the error rules on, if one does.  The position is
+	left as it was."
+
+	| start |
+	start := position.
+	position := anIndex.
+	[self parseExpression.
+	 self ___signalRuleErrorBefore___: self peek]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: nil].
+	position := start
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalStarredDictValue___: starTok [
 	"After the ``*'' of a dictionary value: CPython's ``expression ':' a='*'
 	bitwise_or'', an error from the star to where its tokenizer stands
@@ -8428,16 +8712,25 @@ PythonParser >> ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok rea
 	That is the token at anIndex, or one past it that invalid_legacy_expression
 	has read: after every name in the arguments so far it tries the rest as the
 	operand of a ``print'', and ``+ 1, c'' after the ``b'' of ``*b + 1, c'' is
-	one.  An error in there is the one raised: ``f(**k, *b + 1, c d)'' is the
-	missing comma."
+	one.  Where that does not parse, the token it failed at was read too: the
+	``)'' of ``f(**k, *b + 1, c +)'', the comma of ``f(**k, *b not, c)''
+	(#3949).  An error in there is the one raised: ``f(**k, *b + 1, c d)'' is
+	the missing comma."
 
-	| last |
+	| last furthest |
 	last := anIndex.
-	(tokens indexOf: openTok) + 1 to: anIndex - 2 do: [:k | | next end |
+	furthest := furthestRead.
+	(tokens indexOf: openTok) + 1 to: anIndex - 1 do: [:k | | next end |
 		next := tokens at: k + 1.
-		((tokens at: k) isName and: [#('+' '-' '*' '[') anySatisfy: [:op | next isOp: op]]) ifTrue: [
-			end := self ___endOfLegacyArgumentFrom___: k + 1.
-			end isNil ifFalse: [last := last max: (tokens indexOf: end) + 1]]].
+		((tokens at: k) isName and: [(next isKeyword: 'not')
+			or: [#('+' '-' '*' '[') anySatisfy: [:op | next isOp: op]]]) ifTrue: [
+				furthestRead := 0.
+				end := self ___lookAheadAt___: k + 1 do: [
+					self ___noteReads___.
+					self ___endOfLegacyArgumentFrom___: k + 1].
+				last := last max: furthestRead.
+				end isNil ifFalse: [last := last max: (tokens indexOf: end) + 1]]].
+	furthestRead := furthest max: (last min: tokens size).
 	^ PythonParser ___signal___: SyntaxError
 		message: 'iterable argument unpacking follows keyword argument unpacking'
 		located: (PythonParser ___locationIn___: source
@@ -9942,6 +10235,9 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 	((lastStmt isKindOf: PassAst)
 		or: [(lastStmt isKindOf: BreakAst) or: [lastStmt isKindOf: ContinueAst]])
 			ifTrue: [self ___signalStatementBeforeIfAt___: position - 1].
+	((lastStmt isKindOf: ExprAst) and: [(lastStmt value isKindOf: TupleAst)
+		and: [(self ___isParenthesizedTuple___: lastStmt value) not]])
+			ifTrue: [self ___signalErrorAfterTuple___: lastStmt value].
 	^ self ___invalidSyntaxAt___: tok
 
 ]
@@ -11142,8 +11438,7 @@ PythonParser >> parseDictDisplayFromStar: startTok [
 	keys add: nil.
 	values add: self parseBitwiseOr.
 	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
-		^ self ___syntaxError___: 'dict unpacking cannot be used in dict comprehension'
-			at: starTok].
+		^ self ___refuseDictComprehensionOf___: starTok].
 	[self matchOp: ','] whileTrue: [
 		(self atOp: '}') ifFalse: [
 			(self atOp: '**') ifTrue: [
@@ -11528,7 +11823,7 @@ PythonParser >> parseFStringLiteral [
 	  innerParser exprAst exprText conversion formatSpec exprStart
 	  specBuf inSpec aTok innerSource debugEq rawExpr lead leadNewlines
 	  lambdaField specSets
-	  wrapped anchor sawT sawF uncommented hadComment
+	  wrapped anchor sawT sawF sourceText
 	  astSpans contentSpan segStart pending addLiteral closeSegment srcOpen srcClose specColon |
 	startTok := self peek.
 	parts := OrderedCollection new.
@@ -11680,12 +11975,21 @@ PythonParser >> parseFStringLiteral [
 						character -- a quote may be the fill, as in f'{s:''^7}' -- and only braces
 						are structure; inside a field nested in the spec (depth > 0)
 						it is expression text again."
-						((ch == $' or: [ch == $"]) and: [inSpec not or: [bracketDepth > 0]]) ifTrue: [
+						((ch == $' or: [ch == $"]) and: [inSpec not or: [bracketDepth > 0]]) ifTrue: [ | literalEnd |
+							"An f-string is passed whole, as the tokenizer passed it, up
+							to its closing quote."
+							literalEnd := PythonTokenizer ___endOfFStringIn___: value at: pos.
+							literalEnd isNil
+								ifFalse: [
+									inSpec ifTrue: [pos to: literalEnd - 2 do: [:k | specBuf nextPut: (value at: k)]].
+									pos := literalEnd - 1.
+									ch := value at: pos]
+								ifTrue: [
 							strQuote := ch.
 							strTriple := self ___isTripleQuoteIn: value at: pos.
 							strTriple ifTrue: [
 								inSpec ifTrue: [specBuf nextPut: ch; nextPut: ch].
-								pos := pos + 2].
+								pos := pos + 2]].
 							inSpec ifTrue: [specBuf nextPut: ch].
 							pos := pos + 1.
 						] ifFalse: [
@@ -11760,14 +12064,13 @@ PythonParser >> parseFStringLiteral [
 				formatSpec := inSpec ifTrue: [self ___fstringSpecFrom___: specBuf contents] ifFalse: [nil].
 				(formatSpec notNil and: [specStarts notEmpty]) ifTrue: [
 					specFieldStarts at: formatSpec put: specStarts asArray].
-				"Comments come out of the field's text before anything reads it:
-				the debug text and a t-string's expression are CPython's
-				comment-free reconstruction, and the child parse below cannot
-				take one either -- wrapped as ``(x  # c)'' its closing paren is
-				commented out."
-				uncommented := self ___ftstringExprWithoutComments___: exprText.
-				hadComment := uncommented ~~ exprText.
-				exprText := uncommented.
+				"The debug text and a t-string's expression are CPython's
+				comment-free reconstruction.  The child parse cannot take a
+				comment either -- wrapped as ``(x  # c)'' its closing paren is
+				commented out -- but it is given blanks for one, so that a
+				position in its text is still one in the source."
+				sourceText := self ___ftstringExprWithBlankComments___: exprText.
+				exprText := self ___ftstringExprWithoutComments___: exprText.
 				"``f'{expr=}''' -- the self-documenting form (Python 3.8).  The field's
 				SOURCE is emitted verbatim, surrounding whitespace and the ``='' with
 				it, and then the value: repr'd when no conversion and no format spec
@@ -11788,7 +12091,8 @@ PythonParser >> parseFStringLiteral [
 					astSpans notNil ifTrue: [pending := OrderedCollection new].
 					(conversion isNil and: [formatSpec isNil])
 						ifTrue: [conversion := $r].
-					exprText := exprText copyFrom: 1 to: debugEq - 1].
+					exprText := exprText copyFrom: 1 to: debugEq - 1.
+					sourceText := sourceText copyFrom: 1 to: (self ___fstringDebugEqualsIn___: sourceText) - 1].
 				"Parse the inner expression with a child parser.  Uses
 				the same tokenizer pipeline as the top-level parse so
 				operators, names, calls, and attribute reads all
@@ -11808,7 +12112,7 @@ PythonParser >> parseFStringLiteral [
 				The tokenizer already suppresses both while parenDepth > 0, so the
 				wrapping is all that is needed.  An EMPTY field is left unwrapped so
 				it still fails, rather than quietly becoming the empty tuple."
-				rawExpr := exprText asString.
+				rawExpr := sourceText asString.
 				"Only the layout Python's tokenizer skips: trimSeparators also took
 				 off a U+00A0, so ``f'{\xa0}''' was an empty field rather than
 				 CPython's ``invalid non-printable character U+00A0''
@@ -11916,9 +12220,7 @@ PythonParser >> parseFStringLiteral [
 				exprAst ifNotNil: [:e |
 					anchor := tok fieldStarts ifNil: [nil] ifNotNil: [:fs |
 						fs detect: [:a | (a at: 1) = exprStart] ifNone: [nil]].
-					"A removed comment shifts every offset after it, so the
-					 constant-difference rebase no longer holds."
-					(wrapped and: [anchor notNil and: [hadComment not]])
+					(wrapped and: [anchor notNil])
 						ifTrue: [
 							e ___rebaseFragmentPositionsBy: (anchor at: 2) + lead - 2
 								line: (anchor at: 3) + leadNewlines - 1]
@@ -12157,17 +12459,17 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 			tok := self peek.
 			(tok isOp: endOp) ifTrue: [false] ifFalse: [
 				"Nothing may follow ``**kwargs`` -- a parameter, *, ** or /
-				alike, one message for all four (CPython's pegen)."
+				alike, one message for all four (CPython's pegen).  Anything
+				else is no parameter: ``def f(**k, (a))''."
 				kwarg notNil ifTrue: [
+					(tok isName or: [#('*' '**' '/') anySatisfy: [:each | tok isOp: each]])
+						ifFalse: [^ self ___invalidSyntaxAt___: tok].
 					^ self ___syntaxError___: 'arguments cannot follow var-keyword argument' at: tok].
-				"``def f((a))'': CPython names the parentheses."
+				"``def f((a))'': CPython names the parentheses, after nothing but
+				parameters without a default."
 				(tok isOp: '(') ifTrue: [
-					| close |
-					close := self ___indexOfClose___: position.
-					^ self ___syntaxError___: (endOp = ':'
-							ifTrue: ['Lambda expression parameters cannot be parenthesized']
-							ifFalse: ['Function parameters cannot be parenthesized'])
-						from: tok to: (close isNil ifTrue: [tok] ifFalse: [tokens at: close])].
+					^ self ___refuseParenthesizedParameters___: (sawDefault or: [sawStar or: [sawSlash]])
+						annotated: allowAnnotations].
 				"Check for / (positional-only separator)"
 				(tok isOp: '/') ifTrue: [
 					| slashTok |

@@ -304,6 +304,26 @@ PyDict >> ___tableKeysAndValuesDo___: aBlock [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDict >> ___valueOfStored___: aStoredKey otherwise: aDefault [
+	"The value of the entry whose key is the very object aStoredKey, which a walk
+	of the order list handed over, or aDefault when the dict no longer has it.
+	Found by identity, so no key's __eq__ runs: CPython's walks read the entry and
+	compare nothing.  at: compared it with the keys of its collision bucket, and
+	an __eq__ that removes keys made the walk fail on a missing key (#2834).  The
+	order list may hold an equal key instead of the table's own; only then is it
+	looked up by comparing."
+
+	| slot bucket |
+	slot := self hashFunction: aStoredKey.
+	(self keyAt: slot) == aStoredKey ifTrue: [^ self valueAt: slot].
+	((self keyAt: slot) == nil and: [(bucket := self valueAt: slot) ~~ nil]) ifTrue: [
+		1 to: bucket tableSize do: [:i |
+			(bucket keyAt: i) == aStoredKey ifTrue: [^ bucket valueAt: i]]].
+	^ self at: aStoredKey otherwise: aDefault
+
+]
+
 { #category : 'Grail-Order' }
 PyDict >> ___version___ [
 	"A monotonic counter bumped by every STRUCTURAL mutation (a key added or
@@ -335,8 +355,7 @@ PyDict >> add: anAssociation [
 { #category : 'Grail-Iteration' }
 PyDict >> associationAt: aKey [
 	"KeyValueDictionary has no Association-based storage, so associationAt:
-	is undefined here -- build one on demand from the current value.  Used by
-	associationsDo: (hence printOn:/printString); previously a bare printString
+	is undefined here -- build one on demand from the current value.  Previously a bare printString
 	of a PyDict raised ``does not understand associationAt:''.  Raises if the
 	key is absent, matching the kernel associationAt: contract."
 	^ aKey -> (self at: aKey)
@@ -345,8 +364,19 @@ PyDict >> associationAt: aKey [
 
 { #category : 'Grail-Iteration' }
 PyDict >> associationsDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super associationsDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: (self associationAt: k)]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k v |
+		k := keys at: i.
+		k == nil ifFalse: [
+			"The order list stands for a missing value: no dict holds it."
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: k -> v]].
+		i := i + 1]
 
 ]
 
@@ -502,15 +532,39 @@ PyDict >> hashFunction: aKey [
 
 { #category : 'Grail-Iteration' }
 PyDict >> keysAndValuesDo: aBlock [
+	"The order list's size is read at each step, as CPython's walks index the
+	live entries: the block may run Python code that empties this dict --
+	a value's __repr__ that clears it -- and the walk then ends.  The
+	kernel's do: reads the size once, and went on past the end: an OffsetError
+	no Python code can catch, which ended the process (#2834)."
+
+	| keys i |
 	rehashing == true ifTrue: [^ super keysAndValuesDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: k value: (self at: k)]]
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k v |
+		k := keys at: i.
+		k == nil ifFalse: [
+			"The order list stands for a missing value: no dict holds it."
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: k value: v]].
+		i := i + 1]
 
 ]
 
 { #category : 'Grail-Iteration' }
 PyDict >> keysDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super keysDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: k]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k |
+		k := keys at: i.
+		k == nil ifFalse: [aBlock value: k].
+		i := i + 1]
 
 ]
 
@@ -586,7 +640,17 @@ PyDict >> removeKey: aKey otherwise: aValue [
 
 { #category : 'Grail-Iteration' }
 PyDict >> valuesDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super valuesDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: (self at: k)]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k v |
+		k := keys at: i.
+		k == nil ifFalse: [
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: v]].
+		i := i + 1]
 
 ]

@@ -13,12 +13,13 @@ Object class >> ___builtinValueClass___ [
 { #category : 'Grail-Attribute Access' }
 Object class >> ___directCallParse___: aSelector [
 	"The Python attribute pyName a direct-call selector spells, as
-	{ nameSymbol. isDunder. isKeywordForm }, or #'___noRecover___' when the
-	selector is not a Python call shape: a bare pyName or ``name:'' / ``name:_:''
-	/ ... (every keyword after the first is ``_''), or the keyword form
-	``_name:kw:'', whose arguments are the positional ones and the keywords;
-	never a ``___''-prefixed Grail protocol pyName, so never a dunder's keyword
-	form, which Grail's own protocols probe for.  Called once per selector
+	{ nameSymbol. isDunder. isKeywordForm. the ``_name:kw:'' selector }, or
+	#'___noRecover___' when the selector is not a Python call shape: a bare
+	pyName or ``name:'' / ``name:_:'' / ... (every keyword after the first is
+	``_''), or the keyword form ``_name:kw:'', whose arguments are the
+	positional ones and the keywords; never a ``___''-prefixed Grail protocol
+	pyName, so never a dunder's keyword form, which Grail's own protocols probe
+	for.  Called once per selector
 	-- ___directCallRecover___:args: memoises the answer per session, because
 	this string work measured ~900 ns and the whole recovery is on the path of
 	every call to a stored callable."
@@ -36,7 +37,8 @@ Object class >> ___directCallParse___: aSelector [
 		``foo:_:'' -> ('foo' '_' '')), so an empty part is accepted too."
 		parts := s @env0:subStrings: $:.
 		((parts @env0:at: 2) @env0:= 'kw' and: [pyName @env0:size @env0:> 1 and: [(pyName @env0:at: 1) == $_]])
-			ifTrue: [^ { (pyName @env0:copyFrom: 2 to: pyName @env0:size) @env0:asSymbol. false. true }].
+			ifTrue: [^ { (pyName @env0:copyFrom: 2 to: pyName @env0:size) @env0:asSymbol. false. true.
+				aSelector @env0:asSymbol }].
 		2 @env0:to: parts @env0:size do: [:i | | part |
 			part := parts @env0:at: i.
 			(part @env0:isEmpty or: [part @env0:= '_']) ifFalse: [^ #'___noRecover___']]].
@@ -44,7 +46,8 @@ Object class >> ___directCallParse___: aSelector [
 		pyName @env0:size @env0:> 4
 			and: [(pyName @env0:copyFrom: 1 to: 2) @env0:= '__'
 			and: [(pyName @env0:copyFrom: pyName @env0:size @env0:- 1 to: pyName @env0:size) @env0:= '__']].
-		false }
+		false.
+		(('_' @env0:, pyName) @env0:, ':kw:') @env0:asSymbol }
 
 ]
 
@@ -1596,8 +1599,15 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	``Cls.attr(x)'' compiles to when the compiler could not tell that the receiver
 	is a class, and the generated setter (ClassDefAst) then diverts to the call
 	semantics unless this marker is set -- see ___grailClassAttrSetterDiverts___.
-	Marked whatever the flag says: the setter asks whatever it says too."
+	Marked whatever the flag says: the setter asks whatever it says too.
 
+	The pair is gone once the body has deleted the name through its mapping,
+	``del locals()['b']'', which the compiler cannot see; the store then binds
+	the name as a conditional one does (#2392)."
+
+	(aClass @env1:___respondsTo___: setterSym) ifFalse: [
+		^ aClass @env1:___classBodyDefinitionalStore___: (setterSym asString copyFrom: 1 to: setterSym size - 1) asSymbol
+			put: aValue].
 	^ self ___grailStoringDo___: [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
 
 ]
@@ -3701,6 +3711,52 @@ Object >> ___unaryOperandErrorMessage___: aSelector [
 	aSelector == #'__abs__' ifTrue: [
 		^ 'bad operand type for abs(): ''' , self ___pyDnuTypeName___ , ''''].
 	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueField___: aName [
+	"The field aName (#'___year___') of a date, datetime, time or timedelta.
+	CPython keeps these in C fields, out of Python's reach; under
+	``_year'' a subclass that stored self._year changed the value (#3952).  On
+	Object, as the fields are: an enum with a date mixin holds them too.
+
+	An object committed by an earlier Grail holds them as _year, and keeps
+	them.  It is one with none of the fields its constructor always stores: a
+	nil alone does not say so, as tzinfo is nil for a naive time, and storing
+	nil stores nothing."
+
+	| value |
+	(value := self dynamicInstVarAt: aName) == nil ifFalse: [^ value].
+	^ self ___valueFieldsHaveOldNames___
+		ifTrue: [
+			| s |
+			s := aName asString.
+			self dynamicInstVarAt: ('_' , (s copyFrom: 4 to: s size - 3)) asSymbol]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueFieldNames___: names [
+	"The names of this object's fields, for ___pyHiddenStateNames___: names, and
+	the ones an earlier Grail gave them in an object that it committed."
+
+	self ___valueFieldsHaveOldNames___ ifFalse: [^ names].
+	^ names , (names collect: [:each | | s |
+		s := each asString.
+		('_' , (s copyFrom: 4 to: s size - 3)) asSymbol])
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueFieldsHaveOldNames___ [
+	"Whether the fields are under the names an earlier Grail gave them, or are
+	absent: see ___valueField___:."
+
+	^ (self dynamicInstVarAt: #'___hour___') == nil
+		and: [(self dynamicInstVarAt: #'___year___') == nil
+		and: [(self dynamicInstVarAt: #'___days___') == nil]]
 
 ]
 

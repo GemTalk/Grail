@@ -5,6 +5,9 @@ write_phase.py builds STORED from it under Grail n and commits it; verify_phase.
 reads it back under Grail m. describe() is what both phases compare: what an app
 would observe about each value, as JSON-able data.
 """
+# Until #3926 asyncio was Grail's own, and later it is CPython's, so two of its
+# classes are gone (events.EventLoop, events._Policy) and others have new bases.
+import asyncio
 import collections
 import dataclasses
 import datetime
@@ -20,6 +23,7 @@ import enum
 import fractions
 import logging
 import queue
+import struct
 import threading
 import types
 import typing
@@ -30,9 +34,11 @@ import weakref
 # ``cannot specify both default and default_factory'' (GemTalk/Grail#1884).
 import werkzeug.routing
 
-# The app's own modules: one that sorts after this one (upgrade_wire.py), and
-# one that sorts before dataclasses (app_fields.py).
+# The app's own modules: one that sorts after this one (upgrade_wire.py), a
+# package whose submodules import one another (upgrade_pkg), and one that sorts
+# before dataclasses (app_fields.py).
 import upgrade_wire
+import upgrade_pkg
 import app_fields
 
 
@@ -310,6 +316,18 @@ def make_scaler(k):
     return scale
 
 
+def used_asyncio_lock():
+    # A lock a loop has used: a program that ran asyncio, and then commits.
+    lock = asyncio.Lock()
+
+    async def use():
+        async with lock:
+            await asyncio.sleep(0)
+
+    asyncio.run(use())
+    return lock
+
+
 def build():
     """The graph the write phase commits. Each entry is a value an app would keep."""
     acct = Account('alice', 100)
@@ -339,6 +357,11 @@ def build():
         'date': datetime.date(2024, 2, 29),
         'datetime': datetime.datetime(2024, 2, 29, 13, 45, 6, 789),
         'timedelta': datetime.timedelta(days=3, seconds=5),
+        # The names these keep their fields under changed in January 2027 (#3952).
+        'datetime_zone': datetime.datetime(2024, 10, 27, 1, 30, fold=1,
+                                           tzinfo=datetime.timezone.utc),
+        'time': datetime.time(13, 45, 6, 789, fold=1),
+        'struct': struct.Struct('<ih'),
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
         'counter': collections.Counter('abracadabra'),
         'deque': collections.deque([1, 2, 3]),
@@ -401,6 +424,7 @@ def build():
         'condition': threading.Condition(),
         'semaphore': threading.Semaphore(2),
         'lock': threading.Lock(),
+        'async_lock': used_asyncio_lock(),
         'rlock': threading.RLock(),
     }
 
@@ -443,6 +467,8 @@ def expected_types():
         'tuple': tuple, 'list': list, 'dict': dict, 'set': set, 'frozenset': frozenset,
         'decimal': decimal.Decimal, 'fraction': fractions.Fraction,
         'date': datetime.date, 'datetime': datetime.datetime,
+        'datetime_zone': datetime.datetime, 'time': datetime.time,
+        'struct': struct.Struct,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
         'defaultdict': collections.defaultdict, 'chainmap': collections.ChainMap,
@@ -462,6 +488,7 @@ def expected_types():
         'table': Table, 'stack': Stack, 'int_stack': IntStack,
         'shelf': Shelf, 'label': Label, 'int_shelf': IntShelf,
         'queue': queue.Queue, 'event': threading.Event,
+        'async_lock': asyncio.Lock,
         'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
 
@@ -506,6 +533,9 @@ def describe(stored):
         'date': s['date'].isoformat(),
         'datetime': s['datetime'].isoformat(),
         'timedelta': s['timedelta'].total_seconds(),
+        'datetime_zone': [s['datetime_zone'].isoformat(), s['datetime_zone'].fold],
+        'time': [s['time'].isoformat(), s['time'].fold],
+        'struct': [s['struct'].format, s['struct'].size, s['struct'].pack(1, 2).hex()],
         'ordereddict': list(s['ordereddict'].items()),
         'counter': [sorted(s['counter'].items()), s['counter']['zz'],
                     s['counter'].most_common(1), sorted((s['counter'] + s['counter']).items())],
@@ -526,6 +556,7 @@ def describe(stored):
         'point': [s['point'].x, s['point'].y, s['point'].norm1()],
         'bag': [s['bag'].items, s['bag'].label, Bag().items, Bag().label],
         'wired': upgrade_wire.wired(3),
+        'served': upgrade_pkg.served(),
         'app_fields': app_fields.note_tags(),
         'tagged': [s['tagged'].value, s['tagged'].tag],
         'color': [s['color'].name, s['color'].value],

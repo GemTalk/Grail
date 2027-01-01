@@ -182,7 +182,11 @@ a collection and a scan of the session's memory. Nothing is recorded as
 references are made. Measured with 200,000 other objects in memory, the scan took
 0.6 ms; the collection comes on top of that.
 
-**Commits.** A committed reference reads as dead in every later session (above). A
+**Commits.** A committed reference reads as dead in every later session (above). In
+the session that committed it, one without a callback lives as long as its object:
+the table of shared references holds its `WeakReferenceHolder`, which a collection
+would otherwise drop from memory. One with a callback can still die early, because
+holding it would run the callback of a reference the program has dropped. A
 weak container's entries are the session's own (`__session_local__`), so a
 container committed with entries is empty in the next session.
 

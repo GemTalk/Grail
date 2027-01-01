@@ -836,6 +836,32 @@ repr(d.same_object(d.add, d.add))') equals: 'True'
 
 ]
 
+{ #category : 'Grail-Tests - CPython Shim' }
+CPythonShimTestCase >> testAnArgumentErrorReadsAsCPythons [
+	"PyArg_Parse, PyArg_ParseTuple, PyArg_ParseTupleAndKeywords and
+	PyArg_UnpackTuple word an error as CPython does (#2699): the function's name
+	with its parentheses, the place in a nested tuple, a format's own message
+	after a semicolon.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def p(how, fmt, args, name=''parse''):
+    try:
+        return d.capi(name, how, fmt, args)
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+def t(f, *a):
+    try:
+        return f(*a)
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+T, K, S = ''tuple'', ''keywords'', ''single''
+repr([t(d.kw_conv, 1, 2), t(d.capi, ''parse_subtype'', (1,)), t(d.capi, ''parse_paren'', (''x'', ''u'')), t(d.capi, ''parse_paren'', ((1, (), 2), ''u'')), t(d.capi, ''parse_paren'', ((1, ()), ''u'')), p(T, ''s;my own text'', (5,)), p(T, ''i;my own text'', ()), p(T, ''i:f'', ()), p(T, ''i'', (1, 2)), p(T, ''|i:f'', (1, 2)), p(T, ''i:f'', [1]), p(T, ''((s)):f'', (((5,),),)), p(T, ''((s)):f'', ((5,),)), p(T, ''(i):f'', ([5, 6],)), p(T, ''(i):f'', ([5],)), p(T, ''(O&):f'', ((None,),)), p(T, ''q:f'', (1,)), p(S, ''i:f'', 5), p(S, ''s:f'', 5), p(S, ''(s)'', (5,)), p(S, ''|i:f'', 1), p(K, ''s;own text'', (5,)), p(K, ''(s):f'', ((5,),)), p(K, ''|q:f'', ()), p(K, ''ii:f'', (1,)), p(K, '':f'', (1,)), p(''f'', (1, 2), (), ''unpack''), p(''f'', (1, 1), (1, 2), ''unpack''), p(''f'', (0, 2), (1, 2, 3), ''unpack''), p(None, (1, 2), (), ''unpack''), p(''f'', (1, 3), (1, 2), ''unpack'')])') equals: '[''TypeError: kw_conv() argument 2 must be str, not int'', ''TypeError: parse_subtype() argument 1 must be _grail_demo.Marker, not int'', ''TypeError: parse_paren() argument 1 must be 3-item tuple, not str'', ''TypeError: parse_paren() argument 1, item 2 must be str, not int'', ''TypeError: parse_paren() argument 1 must be tuple of length 3, not 2'', ''TypeError: my own text'', ''TypeError: my own text'', ''TypeError: f() takes exactly 1 argument (0 given)'', ''TypeError: function takes exactly 1 argument (2 given)'', ''TypeError: f() takes at most 1 argument (2 given)'', ''SystemError: new style getargs format but argument is not a tuple'', ''TypeError: f() argument 1, item 0, item 0 must be str, not int'', ''TypeError: f() argument 1, item 0 must be 1-item tuple, not int'', ''TypeError: f() argument 1 must be sequence of length 1, not 2'', 5, ''SystemError: f() argument 1, item 0 (unspecified)'', ''SystemError: f() argument 1 (impossible<bad format char>)'', 5, ''TypeError: f() argument must be str, not int'', ''TypeError: argument 1 must be str, not int'', ''SystemError: old style getargs format uses new features'', ''TypeError: own text'', ''TypeError: f() argument 1, item 0 must be str, not int'', None, "SystemError: more argument specifiers than keyword list entries (remaining format:''i:f'')", ''SystemError: More keyword list entries (1) than format specifiers (0)'', ''TypeError: f expected at least 1 argument, got 0'', ''TypeError: f expected 1 argument, got 2'', ''TypeError: f expected at most 2 arguments, got 3'', ''TypeError: unpacked tuple should have at least 1 element, but has 0'', 2]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Dispatch' }
 CPythonShimTestCase >> testAnArgumentWithNdarraysArrayFunctionIsNotAnOverride [
 	"An argument whose __array_function__ is ndarray's -- the default -- or that has none
@@ -1088,6 +1114,40 @@ def t(f, *a):
     except Exception as e:
         return (''raised'', type(e).__name__, str(e))
 repr([t(d.capi, k, v) for k in (''as_long'', ''as_ssize_t'') for v in (5, -(2**62), 2**63 - 1, 2**63, -(2**80), 2**80)])') equals: '[5, -4611686018427387904, 9223372036854775807, (''raised'', ''OverflowError'', ''Python int too large to convert to C long''), (''raised'', ''OverflowError'', ''Python int too large to convert to C long''), (''raised'', ''OverflowError'', ''Python int too large to convert to C long''), 5, -4611686018427387904, 9223372036854775807, (''raised'', ''OverflowError'', ''Python int too large to convert to C ssize_t''), (''raised'', ''OverflowError'', ''Python int too large to convert to C ssize_t''), (''raised'', ''OverflowError'', ''Python int too large to convert to C ssize_t'')]'
+
+]
+
+{ #category : 'Grail-Tests - CPython Shim' }
+CPythonShimTestCase >> testANumberReadFromAnObjectThatIsNoneIsAnError [
+	"PyLong_AsLong, PyFloat_AsDouble and PyComplex_AsCComplex of an object that is
+	no number raise CPython's TypeError.  The first sent __index__ from C with
+	nothing around it: with a handler for Error below the C frame, as ./grail has
+	around a program, that ran until the gem was out of memory.  What __index__,
+	__float__ and __complex__ raise goes to the caller."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def p(how, fmt, args, name=''parse''):
+    try:
+        return d.capi(name, how, fmt, args)
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+class X:
+    def __index__(self): raise KeyError(''index'')
+class F:
+    def __float__(self): raise KeyError(''float'')
+class G:
+    def __float__(self): return ''x''
+class C:
+    def __complex__(self): return 3j
+class D:
+    def __complex__(self): return 3
+class R:
+    real = 1.0
+    imag = 2.0
+repr([[type(v).__name__] + [p(''tuple'', u + '':f'', (v,)) for u in (''i'', ''n'', ''L'', ''d'', ''D'')] for v in (None, (), int, d.make_box(3), X(), F(), G(), C(), D(), R())] + [p(''tuple'', ''i'', (1.5,)), p(''tuple'', ''K'', (d.make_box(3),))])') equals: '[[''NoneType'', "TypeError: ''NoneType'' object cannot be interpreted as an integer", "TypeError: ''NoneType'' object cannot be interpreted as an integer", "TypeError: ''NoneType'' object cannot be interpreted as an integer", ''TypeError: must be real number, not NoneType'', ''TypeError: must be real number, not NoneType''], [''tuple'', "TypeError: ''tuple'' object cannot be interpreted as an integer", "TypeError: ''tuple'' object cannot be interpreted as an integer", "TypeError: ''tuple'' object cannot be interpreted as an integer", ''TypeError: must be real number, not tuple'', ''TypeError: must be real number, not tuple''], [''type'', "TypeError: ''type'' object cannot be interpreted as an integer", "TypeError: ''type'' object cannot be interpreted as an integer", "TypeError: ''type'' object cannot be interpreted as an integer", ''TypeError: must be real number, not type'', ''TypeError: must be real number, not type''], [''Box'', "TypeError: ''_grail_demo.Box'' object cannot be interpreted as an integer", "TypeError: ''_grail_demo.Box'' object cannot be interpreted as an integer", "TypeError: ''_grail_demo.Box'' object cannot be interpreted as an integer", ''TypeError: must be real number, not _grail_demo.Box'', ''TypeError: must be real number, not _grail_demo.Box''], [''X'', "KeyError: ''index''", "KeyError: ''index''", "KeyError: ''index''", "KeyError: ''index''", "KeyError: ''index''"], [''F'', "TypeError: ''F'' object cannot be interpreted as an integer", "TypeError: ''F'' object cannot be interpreted as an integer", "TypeError: ''F'' object cannot be interpreted as an integer", "KeyError: ''float''", "KeyError: ''float''"], [''G'', "TypeError: ''G'' object cannot be interpreted as an integer", "TypeError: ''G'' object cannot be interpreted as an integer", "TypeError: ''G'' object cannot be interpreted as an integer", ''TypeError: G.__float__ returned non-float (type str)'', ''TypeError: G.__float__ returned non-float (type str)''], [''C'', "TypeError: ''C'' object cannot be interpreted as an integer", "TypeError: ''C'' object cannot be interpreted as an integer", "TypeError: ''C'' object cannot be interpreted as an integer", ''TypeError: must be real number, not C'', 3j], [''D'', "TypeError: ''D'' object cannot be interpreted as an integer", "TypeError: ''D'' object cannot be interpreted as an integer", "TypeError: ''D'' object cannot be interpreted as an integer", ''TypeError: must be real number, not D'', ''TypeError: __complex__ returned non-complex (type int)''], [''R'', "TypeError: ''R'' object cannot be interpreted as an integer", "TypeError: ''R'' object cannot be interpreted as an integer", "TypeError: ''R'' object cannot be interpreted as an integer", ''TypeError: must be real number, not R'', ''TypeError: must be real number, not R''], "TypeError: ''float'' object cannot be interpreted as an integer", ''TypeError: argument 1 must be int, not _grail_demo.Box'']'
 
 ]
 
@@ -3749,6 +3809,32 @@ result
 
 ]
 
+{ #category : 'Grail-Tests - CPython Shim' }
+CPythonShimTestCase >> testEveryArgumentUnitChecksItsValue [
+	"Each unit of a PyArg_Parse format converts, refuses and checks the range of
+	its value as CPython does (#2699).  The integer units stored whatever they
+	were given and went on; B, H, D, C, S, Y, es, et, s* and w* were not known."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def p(how, fmt, args, name=''parse''):
+    try:
+        return d.capi(name, how, fmt, args)
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+class I:
+    def __index__(self): return 7
+row = lambda u, *vs: [p(''tuple'', u + '':f'', (v,)) for v in vs]
+rows = [row(''b'', 255, 256, -1, ''x''), row(''B'', 255, 256, -1), row(''h'', -32768, 32768), row(''H'', -1, 65536), row(''i'', 2**31 - 1, 2**31, True, I()), row(''I'', -1, 2**32), row(''l'', 2**63 - 1, 2**63), row(''k'', -1, 1.5), row(''L'', 2**63 - 1, 2**63), row(''K'', -1, 2**64, ''x''), row(''n'', 2**63 - 1, 2**63, 1.5)]
+rows += [row(''f'', 1.5, 2**70), row(''d'', 2**70, 2**2000, ''x''), row(''D'', 1 + 2j, 3, ''x''), row(''c'', b''x'', b''xy'', bytearray(b''q''), ''x''), row(''C'', ''x'', chr(0x20ac), chr(0x1f600), ''xy'', 5), row(''p'', [], [0])]
+rows += [row(''s'', ''x'', ''a'' + chr(0), b''x'', None), row(''s#'', ''a'' + chr(0), b''x'', bytearray(b''x''), 5), row(''s*'', ''x'', bytearray(b''q'')), row(''z'', None, 5), row(''z#'', None), row(''z*'', None), row(''y'', b''x'', bytes(1), bytearray(b''q''), ''x''), row(''y#'', bytes(1), memoryview(b''x'')), row(''y*'', b''x'', bytearray(b''q''), memoryview(b''mv''), ''x'')]
+rows += [row(''S'', b''x'', ''x''), row(''Y'', bytearray(b''q''), b''q''), row(''U'', ''x'', b''x''), row(''O!'', (1,), 1), row(''es'', chr(0xe9), chr(0x20ac), b''x'', chr(0)), row(''et'', b''x'', 5), row(''es#'', chr(0)), row(''w*'', bytearray(b''q''), b''x''), row(''w'', 1), p(''buffer'', ''es#:f'', (''abc'',)), p(''buffer'', ''es#:f'', (''abcd'',))]
+repr(rows)') equals: '[[255, ''OverflowError: unsigned byte integer is greater than maximum'', ''OverflowError: unsigned byte integer is less than minimum'', "TypeError: ''str'' object cannot be interpreted as an integer"], [255, 0, 255], [-32768, ''OverflowError: signed short integer is greater than maximum''], [65535, 0], [2147483647, ''OverflowError: signed integer is greater than maximum'', 1, 7], [4294967295, 0], [9223372036854775807, ''OverflowError: Python int too large to convert to C long''], [18446744073709551615, ''TypeError: f() argument 1 must be int, not float''], [9223372036854775807, ''OverflowError: int too big to convert''], [18446744073709551615, 0, ''TypeError: f() argument 1 must be int, not str''], [9223372036854775807, ''OverflowError: Python int too large to convert to C ssize_t'', "TypeError: ''float'' object cannot be interpreted as an integer"], [1.5, 1.1805916207174113e+21], [1.1805916207174113e+21, ''OverflowError: int too large to convert to float'', ''TypeError: must be real number, not str''], [(1+2j), (3+0j), ''TypeError: must be real number, not str''], [b''x'', ''TypeError: f() argument 1 must be a byte string of length 1, not a bytes object of length 2'', b''q'', ''TypeError: f() argument 1 must be a byte string of length 1, not str''], [120, 8364, 128512, ''TypeError: f() argument 1 must be a unicode character, not a string of length 2'', ''TypeError: f() argument 1 must be a unicode character, not int''], [0, 1], [b''x'', ''ValueError: embedded null character'', ''TypeError: f() argument 1 must be str, not bytes'', ''TypeError: f() argument 1 must be str, not None''], [b''a\x00'', b''x'', ''TypeError: f() argument 1 must be read-only bytes-like object, not bytearray'', "TypeError: a bytes-like object is required, not ''int''"], [(b''x'', True), (b''q'', False)], [None, ''TypeError: f() argument 1 must be str or None, not int''], [None], [(b'''', True)], [b''x'', ''ValueError: embedded null byte'', ''TypeError: f() argument 1 must be read-only bytes-like object, not bytearray'', "TypeError: a bytes-like object is required, not ''str''"], [b''\x00'', ''TypeError: f() argument 1 must be read-only bytes-like object, not memoryview''], [(b''x'', True), (b''q'', False), (b''mv'', True), "TypeError: a bytes-like object is required, not ''str''"], [b''x'', ''TypeError: f() argument 1 must be bytes, not str''], [bytearray(b''q''), ''TypeError: f() argument 1 must be bytearray, not bytes''], [''x'', ''TypeError: f() argument 1 must be str, not bytes''], [(1,), ''TypeError: f() argument 1 must be tuple, not int''], [b''\xe9'', "UnicodeEncodeError: ''latin-1'' codec can''t encode character ''\\u20ac'' in position 0: ordinal not in range(256)", ''TypeError: f() argument 1 must be str, not bytes'', ''TypeError: f() argument 1 must be encoded string without null bytes, not str''], [b''x'', ''TypeError: f() argument 1 must be str, bytes or bytearray, not int''], [b''\x00''], [(b''q'', False), ''TypeError: f() argument 1 must be read-write bytes-like object, not bytes''], ["SystemError: f() argument 1 (invalid use of ''w'' format character)"], b''abc'', ''ValueError: encoded string too long (4, maximum length 3)'']'
+
+]
+
 { #category : 'Grail-Tests - Error Handling' }
 CPythonShimTestCase >> testExceptionMatchesHierarchy [
 	"PyErr_ExceptionMatches: KeyError matches LookupError and Exception."
@@ -4956,6 +5042,57 @@ CPythonShimTestCase >> testNotImplementedAndEllipsisAreTheCSingletons [
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
 	self assert: (self eval: 'import _grail_demo as d
 repr((d.singletons(NotImplemented, ...), d.singletons(None, None), d.give_singletons()[0] is NotImplemented, d.give_singletons()[1] is Ellipsis))') equals: '((True, True), (False, False), True, True)'
+
+]
+
+{ #category : 'Grail-Tests - C API' }
+CPythonShimTestCase >> testNumbersConvertInC [
+	"Numbers between C and Python: PyNumber_Long and PyNumber_Float of a C
+	object that is a str or bytes (#4068), the tp_new of int, list, dict and
+	tuple, PyIndex_Check, ints wider than 64 bits (#2693), a callback that
+	leaves the floating-point flags alone (#2697), and a call of more than 16
+	arguments (#2698).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+C = d.capi
+class I(int): pass
+class F(float): pass
+class Ix:
+    def __index__(self): return 7
+class In:
+    def __int__(self): return 8
+    def __float__(self): return 8.5
+class Bad:
+    def __int__(self): raise KeyError(''mine'')
+def t(*a):
+    try: r = C(*a)
+    except Exception as e: return type(e).__name__ + '': '' + str(e)
+    return (type(r).__name__, r)
+def rows():
+    r = []
+    vals = [5, True, I(6), 2 ** 80, 1.9, F(2.5), ''12'', '' 3 '', ''x'', b''14'', bytearray(b''15''), d.GenericStr(''16''), d.GenericStr(''x''),
+            d.GenericBytes(b''17''), d.GenericStr(''1.5''), d.GenericStr(str(3 ** 60)), Ix(), In(), Bad(), None, [1], d.Generic()]
+    for v in vals:
+        r.append((t(''number_long'', v), t(''number_float'', v)))
+    for T, a in ((int, (''12'',)), (int, (''ff'', 16)), (int, ()), (int, (''x'',)), (bool, ([],)), (bool, (3,)), (list, (''ab'',)), (dict, ([(1, 2)],)), (tuple, ([1, 2],)), (tuple, ())):
+        r.append(t(''type_new'', T, a))
+    for v in vals + [1.5, int, d.GenericStr, Ix]:
+        r.append(t(''index_check'', v))
+    for v in (0, 5, -1, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1, 2 ** 64, -2 ** 63, I(6), I(2 ** 63), True, ''x'', 1.5, [1], None, Ix(), d.GenericStr(''16'')):
+        r.append((t(''as_ulong'', v), t(''long_as_double'', v), t(''as_ulonglong'', v), t(''as_ulonglong_mask'', v)))
+    for v in (2 ** 70, -2 ** 1000, 2 ** 1023, 10 ** 400, -10 ** 400, 2 ** 53 + 1, 2 ** 64 + 2 ** 11, 2 ** 64 + 2 ** 11 + 1):
+        r.append(t(''long_as_double'', v))
+    for v in (1.5, -1.5, 1e25, -2.0 ** 63, 2.0 ** 63, 2.0 ** 64, 1e308, float(''inf''), float(''nan''), F(3.5)):
+        r.append(t(''long_from_double'', v))
+    for f in (lambda: str(1.5), lambda: int(''12''), lambda: str(2 ** 70), lambda: float(''1.5''), lambda: int(2.0 ** 70), lambda: ''%.3f'' % 2.5, lambda: round(2.567, 1), lambda: [3, 1, 2].sort(), lambda: 7 // 2, lambda: 7.5 % 2):
+        r.append(t(''raises_invalid'', f))
+    for n in (3, 15, 16, 17, 40, 300):
+        r.append(t(''last_argument'', *range(n)))
+    return r
+ascii(rows())') equals: '[((''int'', 5), (''float'', 5.0)), ((''int'', 1), (''float'', 1.0)), ((''int'', 6), (''float'', 6.0)), ((''int'', 1208925819614629174706176), (''float'', 1.2089258196146292e+24)), ((''int'', 1), (''float'', 1.9)), ((''int'', 2), (''float'', 2.5)), ((''int'', 12), (''float'', 12.0)), ((''int'', 3), (''float'', 3.0)), ("ValueError: invalid literal for int() with base 10: ''x''", "ValueError: could not convert string to float: ''x''"), ((''int'', 14), (''float'', 14.0)), ((''int'', 15), (''float'', 15.0)), ((''int'', 16), (''float'', 16.0)), ("ValueError: invalid literal for int() with base 10: ''x''", "ValueError: could not convert string to float: ''x''"), ((''int'', 17), (''float'', 17.0)), ("ValueError: invalid literal for int() with base 10: ''1.5''", (''float'', 1.5)), ((''int'', 42391158275216203514294433201), (''float'', 4.23911582752162e+28)), ((''int'', 7), (''float'', 7.0)), ((''int'', 8), (''float'', 8.5)), ("KeyError: ''mine''", "TypeError: float() argument must be a string or a real number, not ''Bad''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''NoneType''", "TypeError: float() argument must be a string or a real number, not ''NoneType''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''list''", "TypeError: float() argument must be a string or a real number, not ''list''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''NoneType''", "TypeError: float() argument must be a string or a real number, not ''NoneType''"), (''int'', 12), (''int'', 255), (''int'', 0), "ValueError: invalid literal for int() with base 10: ''x''", (''bool'', False), (''bool'', True), (''list'', []), (''dict'', {}), (''tuple'', (1, 2)), (''tuple'', ()), (''bool'', True), (''bool'', True), (''bool'', True), (''bool'', True), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', True), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), ((''int'', 0), (''float'', 0.0), (''int'', 0), (''int'', 0)), ((''int'', 5), (''float'', 5.0), (''int'', 5), (''int'', 5)), ("OverflowError: can''t convert negative value to unsigned int", (''float'', -1.0), "OverflowError: can''t convert negative int to unsigned", (''int'', 18446744073709551615)), ((''int'', 9223372036854775807), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775807), (''int'', 9223372036854775807)), ((''int'', 9223372036854775808), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775808), (''int'', 9223372036854775808)), ((''int'', 18446744073709551615), (''float'', 1.8446744073709552e+19), (''int'', 18446744073709551615), (''int'', 18446744073709551615)), (''OverflowError: Python int too large to convert to C unsigned long'', (''float'', 1.8446744073709552e+19), ''OverflowError: int too big to convert'', (''int'', 0)), ("OverflowError: can''t convert negative value to unsigned int", (''float'', -9.223372036854776e+18), "OverflowError: can''t convert negative int to unsigned", (''int'', 9223372036854775808)), ((''int'', 6), (''float'', 6.0), (''int'', 6), (''int'', 6)), ((''int'', 9223372036854775808), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775808), (''int'', 9223372036854775808)), ((''int'', 1), (''float'', 1.0), (''int'', 1), (''int'', 1)), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''str'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''float'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''list'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''NoneType'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', (''int'', 7)), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''_grail_demo.GenericStr'' object cannot be interpreted as an integer"), (''float'', 1.1805916207174113e+21), (''float'', -1.0715086071862673e+301), (''float'', 8.98846567431158e+307), ''OverflowError: int too large to convert to float'', ''OverflowError: int too large to convert to float'', (''float'', 9007199254740992.0), (''float'', 1.8446744073709552e+19), (''float'', 1.8446744073709556e+19), (''int'', 1), (''int'', -1), (''int'', 10000000000000000905969664), (''int'', -9223372036854775808), (''int'', 9223372036854775808), (''int'', 18446744073709551616), (''int'', 100000000000000001097906362944045541740492309677311846336810682903157585404911491537163328978494688899061249669721172515611590283743140088328307009198146046031271664502933027185697489699588559043338384466165001178426897626212945177628091195786707458122783970171784415105291802893207873272974885715430223118336), ''OverflowError: cannot convert float infinity to integer'', ''ValueError: cannot convert float NaN to integer'', (''int'', 3), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''tuple'', (4, 2)), (''tuple'', (16, 14)), (''tuple'', (17, 15)), (''tuple'', (18, 16)), (''tuple'', (41, 39)), (''tuple'', (301, 299))]'
 
 ]
 
@@ -6255,6 +6392,26 @@ CPython's."
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
 	self assert: (self eval: 'import _grail_demo as d
 repr(d.capi("immortal_statics"))') equals: '[True, True, True, True, True, True, True, True]'
+
+]
+
+{ #category : 'Grail-Tests - CPython Shim' }
+CPythonShimTestCase >> testTheUTF8OfWhatIsNoStrIsAnError [
+	"PyUnicode_AsUTF8 and PyUnicode_AsUTF8AndSize of an object that is not a str
+	are CPython's TypeError.  They answered an empty string, so numpy took
+	datetime_as_string(d, unit=5) for one with no unit."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def p(v):
+    try:
+        return d.capi(''as_utf8'', v)
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+class S(str): pass
+repr([p(v) for v in ('''', ''day'', ''caf\u00e9'', S(''sub''), 5, None, b''D'', [''D''], str, 1.5)])') equals: '[('''', 0), (''day'', 3), (''café'', 5), (''sub'', 3), ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'']'
 
 ]
 

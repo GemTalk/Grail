@@ -275,6 +275,37 @@ AbstractNode >> ___addCompTargetLeafNames___: aTarget into: aCollection [
 
 ]
 
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___addModuleSlotNamesTo___: aSet [
+	"Add to aSet the names that this statement of a module body, or anything in
+	its if / try / for / with / while arms, binds or deletes in the module's slots
+	(ModuleAst >> ___reboundDefNames___).  Not an undecorated top-level def, which
+	compiles to a method and stores nothing.  Does not go into a def, a lambda or
+	a class.  A comprehension's target is added too, which at worst gives a
+	def of the same name dispatchers it does not need."
+
+	| v |
+	(self isKindOf: StatementAst) ifTrue: [
+		((self isKindOf: FunctionDefAst)
+			and: [self isModuleLevelDef
+			and: [self applicableModuleDecorators isEmpty]]) ifTrue: [^ self].
+		self ___boundTargetNames___ do: [:each | aSet add: each asSymbol]].
+	((self isKindOf: FunctionDefAst)
+		or: [(self isKindOf: LambdaAst) or: [self isKindOf: ClassDefAst]])
+			ifTrue: [^ self].
+	2 to: self class instSize do: [:i |
+		v := self instVarAt: i.
+		(v isKindOf: AbstractNode)
+			ifTrue: [v ___addModuleSlotNamesTo___: aSet]
+			ifFalse: [
+				((v isKindOf: SequenceableCollection)
+					and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
+						v do: [:each |
+							(each isKindOf: AbstractNode) ifTrue: [
+								each ___addModuleSlotNamesTo___: aSet]]]]]
+
+]
+
 { #category : 'Grail-Annotations' }
 AbstractNode >> ___addScopeAnnotationsTo___: aCollection [
 	"Add to aCollection, in source order, the annotated names this node gives
