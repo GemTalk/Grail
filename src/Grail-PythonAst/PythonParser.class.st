@@ -7085,7 +7085,10 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 	"At an ``='': does a bitwise_or follow it that is not itself followed by
 	``='' or ``:=''?  The tail of CPython's invalid_named_expression.  Answers
-	the parsed node, or nil.  Looks ahead only: the position is restored."
+	the parsed node, or nil.  Looks ahead only: the position is restored.
+
+	CPython parses it with the error rules on, so an error that a rule gives
+	inside it comes first: the missing comma in ``(b = (c d))'' (#4011)."
 
 	| saved node tok |
 	saved := position.
@@ -7095,7 +7098,9 @@ PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 		or: [(tok isKeyword: 'yield') or: [(tok isOp: '*') or: [tok isOp: '**']]]]])
 			ifTrue: [nil]
 			ifFalse: [
-				node := [self parseBitwiseOr] on: SyntaxError do: [:ex | ex return: nil].
+				node := [self parseBitwiseOr] on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+					ex return: nil].
 				(node notNil and: [(tok := self peek) notNil
 					and: [(tok isOp: '=') or: [tok isOp: ':=']]]) ifTrue: [node := nil].
 				node]]
