@@ -34,11 +34,12 @@ Class {
 { #category : 'Grail-IR Codegen' }
 StarredAst >> ___emitIRStarArrayOn___: aBuilder [
 	"``(x @env0:___pyStarToArray___)'' -- the operand as an Array, the run the
-	text splices into its concatenation."
+	text splices into its concatenation.  An operand that is not iterable is
+	the whole display's or call's error, as CPython has it, not the star's."
 
 	| v |
 	v := value ___emitIRValueOn___: aBuilder.
-	aBuilder atNode: self.
+	aBuilder atNode: (parent isNil ifTrue: [self] ifFalse: [parent]).
 	^ aBuilder send: #'___pyStarToArray___' to: v with: { } env: 0
 
 ]

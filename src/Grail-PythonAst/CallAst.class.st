@@ -2832,14 +2832,12 @@ CallAst >> ___emitIRArgumentsArrayOn___: aBuilder [
 	^ self
 		___emitIRElementsArrayOn___: aBuilder
 		elts: arguments
-		starRuns: [:starred | | operand |
+		starRuns: [:starred | | operand callee |
 			operand := starred value ___emitIRValueOn___: aBuilder.
-			aBuilder atNode: starred.
+			callee := self ___emitIRCalleeOrNilOn___: aBuilder.
+			aBuilder atNode: self.
 			aBuilder
-				send: #'___pyStarArgumentsFor___:'
-				to: operand
-				with: { self ___emitIRCalleeOrNilOn___: aBuilder }
-				env: 0]
+				send: #'___pyStarArgumentsFor___:' to: operand with: { callee } env: 0]
 
 ]
 
@@ -3261,14 +3259,17 @@ CallAst >> ___emitIRKeywordsOn___: aBuilder [
 CallAst >> ___emitIRKwargsSplat___: anExpr on: aBuilder [
 	"printKwargsSplatCheckOn:'s check, send for send: a NAME callee is handed
 	over (___irEligibleValueLocals___: has already required that it be one the
-	IR can load)."
+	IR can load).  The check is placed at the whole call, which is what CPython
+	blames for an operand that is not a mapping."
 
+	| operand callee |
+	operand := anExpr ___emitIRValueOn___: aBuilder.
 	(function isKindOf: NameAst) ifFalse: [
-		^ aBuilder send: #'___pyKwargsSplat___'
-			to: (anExpr ___emitIRValueOn___: aBuilder) with: { } env: 1].
-	^ aBuilder send: #'___pyKwargsSplatFor___:'
-		to: (anExpr ___emitIRValueOn___: aBuilder)
-		with: { function ___emitIRValueOn___: aBuilder } env: 1
+		aBuilder atNode: self.
+		^ aBuilder send: #'___pyKwargsSplat___' to: operand with: { } env: 1].
+	callee := function ___emitIRValueOn___: aBuilder.
+	aBuilder atNode: self.
+	^ aBuilder send: #'___pyKwargsSplatFor___:' to: operand with: { callee } env: 1
 
 ]
 
