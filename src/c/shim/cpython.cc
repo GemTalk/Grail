@@ -31,7 +31,22 @@ extern "C" {
 #include <stdarg.h>
 #include <dlfcn.h>
 #include <ctype.h>
+#include <fenv.h>
 #include "grail_case_tables.h"   /* generated simple Unicode case tables */
+
+/* A call into Smalltalk leaves the floating-point exception flags as it found
+   them.  numpy clears them, runs a cast's loop and reads them: what the VM
+   itself had raised while answering the loop's callbacks was reported as
+   "RuntimeWarning: invalid value encountered in cast" for
+   np.array(['2020-01-01'], 'M8[D]').astype(str) (#2697). */
+struct KeepFloatFlags {
+    int before;
+    KeepFloatFlags() : before(fetestexcept(FE_ALL_EXCEPT)) {}
+    ~KeepFloatFlags() {
+        int raised = fetestexcept(FE_ALL_EXCEPT) & ~before;
+        if (raised) feclearexcept(raised);
+    }
+};
 
 /* GRAIL_SHIM_PROFILE=1: count every GciPerform the shim makes, by selector,
    and print the table at exit -- each one is a crossing into Smalltalk, which
@@ -61,6 +76,7 @@ static OopType grail_counted_perform(OopType r, const char *sel, const OopType *
         if (i == g_prof_count && g_prof_count < 256) { g_prof[i].sel = sel; g_prof[i].n = 0; g_prof_count++; }
         if (i < 256) g_prof[i].n++;
     }
+    KeepFloatFlags keep;
     return GciPerform(r, sel, a, n);
 }
 #define GciPerform(r, s, a, n) grail_counted_perform((r), (s), (a), (n))
@@ -2062,6 +2078,7 @@ static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
         PyErr_SetString(PyExc_TypeError, "'str' object cannot be interpreted as an integer");
         return -1;
     }
+    KeepFloatFlags keep;
     OopType indexed = GciPerform_(oop, "__index__", NULL, 0, 1);
     /* Same shape as the encodeAsUTF8 probes: "no __index__" is an expected
        answer for this send, but __index__ EXISTING AND RAISING is not.
@@ -6382,8 +6399,13 @@ extern "C" unsigned long PyLong_AsUnsignedLong(PyObject *obj) {
     return (unsigned long)PyLong_AsUnsignedLongLong(obj);
 }
 
+/* Whether the object's type has an nb_index, as CPython asks: a class with an
+   __index__ and a C extension's integer have one.  It answered for an int
+   only. */
 extern "C" int PyIndex_Check(PyObject *obj) {
-    return PyLong_Check(obj);
+    if (PyLong_Check(obj)) return 1;
+    PyNumberMethods *nb = Py_TYPE(obj)->tp_as_number;
+    return nb != NULL && nb->nb_index != NULL;
 }
 
 /* int(o), float(o) and operator.index(o).  A Grail object goes to the
@@ -6991,6 +7013,7 @@ extern "C" PyObject *PyNumber_Invert(PyObject *a)   { return number_op("invert",
    'int' and 'int'" from SeedSequence when they were NULL.  Each is the
    shim's PyNumber_* function, which asks the server and never a slot. */
 static PyNumberMethods grail_value_number_methods;
+static PyNumberMethods grail_float_number_methods;    /* a float is no index */
 static void install_value_type_slots(void) {
     PyNumberMethods *m = &grail_value_number_methods;
     m->nb_add = PyNumber_Add;           m->nb_subtract = PyNumber_Subtract;
@@ -7021,7 +7044,9 @@ static void install_value_type_slots(void) {
     m->nb_inplace_matrix_multiply = PyNumber_InPlaceMatrixMultiply;
     PyLong_Type.tp_as_number = m;
     PyBool_Type.tp_as_number = m;
-    PyFloat_Type.tp_as_number = m;
+    grail_float_number_methods = *m;
+    grail_float_number_methods.nb_index = NULL;
+    PyFloat_Type.tp_as_number = &grail_float_number_methods;
     PyLong_Type.tp_repr = number_tp_repr;
     PyBool_Type.tp_repr = number_tp_repr;
     PyFloat_Type.tp_repr = number_tp_repr;

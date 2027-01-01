@@ -60,6 +60,7 @@ int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 #endif
 enum { GRAIL_DEALLOC_QUARANTINE = 1 };   /* as cpython.cc numbers the modes */
 #include <errno.h>
+#include <fenv.h>
 #include <stdarg.h>
 #include <stdint.h>
 
@@ -948,8 +949,27 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (r == NULL) return NULL;
         return PyTuple_Pack(2, r, PyBool_FromLong(r == a));
     }
-    if (IS("number_long")) return PyNumber_Long(a);
-    if (IS("number_float")) return PyNumber_Float(a);
+    if (IS("last_argument")) return Py_BuildValue("nO", nargs, args[nargs - 1]);
+    if (IS("index_check")) return PyBool_FromLong(PyIndex_Check(a));
+    if (IS("raises_invalid")) {        /* a() leaves FE_INVALID raised? */
+        feclearexcept(FE_ALL_EXCEPT);
+        PyObject *r = PyObject_CallNoArgs(a);
+        int raised = fetestexcept(FE_INVALID);
+        if (r == NULL) return NULL;
+        Py_DECREF(r);
+        return PyBool_FromLong(raised != 0);
+    }
+    if (IS("as_ulong")) {
+        unsigned long v = PyLong_AsUnsignedLong(a);
+        if (v == (unsigned long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLong(v);
+    }
+    if (IS("long_as_double")) {
+        double v = PyLong_AsDouble(a);
+        if (v == -1.0 && PyErr_Occurred()) return NULL;
+        return PyFloat_FromDouble(v);
+    }
+    if (IS("long_from_double")) return PyLong_FromDouble(PyFloat_AsDouble(a));
     if (IS("type_new")) return ((PyTypeObject *)a)->tp_new((PyTypeObject *)a, b, NULL);
     if (IS("as_ascii")) return PyUnicode_AsASCIIString(a);
     if (IS("as_latin1")) return PyUnicode_AsLatin1String(a);
