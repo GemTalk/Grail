@@ -132,6 +132,20 @@ ClassRecordEphemeron class >> _isSessionClass: anObject [
 ]
 
 { #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _ownerOf: anObject [
+	"The session class whose record anObject belongs to: itself, or for a
+	compiled method, or a block's, the class it is installed in.  nil for
+	anything else."
+
+	| owner |
+	owner := (anObject isKindOf: GsNMethod)
+		ifTrue: [anObject inClass]
+		ifFalse: [anObject].
+	^ (self _isSessionClass: owner) ifTrue: [owner] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _recordFor: aClass in: records byClass: byClass [
 	"The ephemeron holding aClass's records; a metaclass's go with its class's."
 
@@ -164,22 +178,33 @@ ClassRecordEphemeron class >> _refill: buckets all: aBoolean [
 { #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _registryNames [
 	"The SessionTemps entries that hold classes: a dictionary keyed by class,
-	or with classes in its values, or a set of classes.  Not the C shim's
-	(#GrailShimWrapperMap and the rest), which stand for pointers C still
-	holds."
+	or with classes in its values, or a set of classes; or the same of a class's
+	compiled methods, each of which holds its class (_ownerOf:).  Not the C
+	shim's (#GrailShimWrapperMap and the rest), which stand for pointers C still
+	holds.
 
-	^ #( #'GrailAbcAnswers' #'GrailAbcMetaclassGate' #'GrailBoundMethodCache'
-		#'GrailClassBuilding'
+	Nor the tables of a def inside a method (ExecBlockAttrs, and BaseException's
+	#GrailBlockMethodCodes), so a class with such a method, once it has run, is
+	still kept.  Their entries are not caches: a function that is still alive
+	needs its own, and under native code the VM does not see that the function
+	holds its method, and so the class (GrailMethodTable)."
+
+	^ #( #'GrailAbcAnswers' #'GrailAbcMetaclassGate'
+		#'GrailBoundMethodCache' #'GrailClassBuilding'
 		#'GrailClassCompileScopes' #'GrailClassDictDescriptors'
 		#'GrailClassMetaclass' #'GrailClassMetaclassCallable'
-		#'GrailClassReadProperties' #'GrailEnumRegistry'
+		#'GrailClassReadProperties' #'GrailClearedTypeDescriptors'
+		#'GrailEnumRegistry'
 		#'GrailExposedBuiltinFor' #'GrailGetSetDescriptors'
-		#'GrailMetaclassCall' #'GrailMiRegistry' #'GrailModuleFunctionDefaults'
+		#'GrailMetaclassCall' #'GrailMethodAnnotateCache'
+		#'GrailMethodAttrCache' #'GrailMethodCodeTables'
+		#'GrailMiRegistry' #'GrailModuleFunctionDefaults'
 		#'GrailMroOverrideRegistry' #'GrailMroPending' #'GrailMroReachers'
 		#'GrailOffChainClasses' #'GrailOffChainReachers'
 		#'GrailPendingClassBases' #'GrailPendingNsImplicit'
 		#'GrailPendingSelfSendOverrides' #'GrailSelfSendDispatchers'
-		#'GrailSubclassRegistry' #'GrailUnboundMethodCache'
+		#'GrailSubclassRegistry' #'GrailUnannotatedFunctionAnnotationsCache'
+		#'GrailUnboundMethodCache' #'GrailUnstampedMethodCodeTables'
 		#'Module_pinnedClasses' )
 
 ]
@@ -237,7 +262,10 @@ ClassRecordEphemeron class >> _takeBuildersInto: records byClass: byClass [
 { #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _takeFrom: aRegistry records: records byClass: byClass [
 	"Move the session classes' entries out of aRegistry: a set's elements, and a
-	dictionary's entries whose key, or else whose value, is one.
+	dictionary's entries whose key, or else whose value, is one.  A class's
+	compiled method counts as the class (_ownerOf:): a code object read from
+	``C.m'' is recorded by the method it is the code of, and kept C alive for
+	the session.
 
 	A value that is a set of classes, or an Array of such sets (#GrailMroReachers:
 	class -> the classes whose MRO reaches it), gives up its elements first, each
@@ -245,16 +273,17 @@ ClassRecordEphemeron class >> _takeFrom: aRegistry records: records byClass: byC
 	is the base, and a base outlives the classes made from it."
 
 	(aRegistry isKindOf: IdentitySet) ifTrue: [
-		(aRegistry select: [:each | self _isSessionClass: each]) do: [:each |
-			(self _recordFor: each in: records byClass: byClass) _addEntry: { aRegistry. each }.
+		(aRegistry select: [:each | (self _ownerOf: each) ~~ nil]) do: [:each |
+			(self _recordFor: (self _ownerOf: each) in: records byClass: byClass)
+				_addEntry: { aRegistry. each }.
 			aRegistry remove: each].
 		^ self].
 	(aRegistry isKindOf: AbstractDictionary) ifFalse: [^ self].
 	aRegistry keys asArray do: [:key | | value owner |
 		value := aRegistry at: key.
-		owner := (self _isSessionClass: key)
-			ifTrue: [key]
-			ifFalse: [(self _isSessionClass: value) ifTrue: [value] ifFalse: [nil]].
+		owner := self _ownerOf: key.
+		owner == nil ifTrue: [
+			(self _isSessionClass: value) ifTrue: [owner := value]].
 		(value isKindOf: IdentitySet) ifTrue: [
 			self _takeFrom: value records: records byClass: byClass].
 		(value isKindOf: Array) ifTrue: [
