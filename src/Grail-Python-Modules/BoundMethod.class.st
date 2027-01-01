@@ -543,6 +543,15 @@ BoundMethod >> _setDefiningClass: aClass [
 ]
 
 { #category : 'Grail-Private' }
+BoundMethod >> _setObjectNew [
+	"``object.__new__''.  With no class it is refused; the unary ``__new__'' it
+	would send is ``object()'' (#3844)."
+
+	sel0 := #'___staticNewWithoutClass___'
+
+]
+
+{ #category : 'Grail-Private' }
 BoundMethod >> _setReceiver: aReceiver selector: aSymbol [
 	"Initialize and precompute arity-resolved selectors for arities 0..3
 	plus the varargs `_name:kw:` selector. Selector building happens ONCE

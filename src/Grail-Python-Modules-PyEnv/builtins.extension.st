@@ -4292,6 +4292,19 @@ builtins >> ___consoleErrorWrite___: aString [
 
 ]
 
+{ #category : 'Grail-Console' }
+builtins >> ___consoleFlush___: descriptor [
+	"Push what is waiting in the console's sink, for the one whose sink is the
+	program's own descriptor 1 or 2 (os class >> ___isStandardDescriptor___:).
+	No other sink is sent anything (___consoleWrite___:)."
+
+	(os ___isStandardDescriptor___: descriptor) ifFalse: [^ self].
+	((SessionTemps @env0:current
+		@env0:at: (descriptor @env0:= 2 ifTrue: [#'GrailConsoleErr'] ifFalse: [#'GrailConsole']))
+			@env0:at: 1) @env0:flush
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___consoleReadLine___ [
 	"One line from the console -- the session's stdin provider when there is
@@ -10385,7 +10398,9 @@ builtins >> _print: positional kw: kwargs [
 		through -- test_print_flush asserts a RuntimeError raised by a
 		file-like object's flush reaches the caller -- so swallowing it here
 		would turn a reported failure into a silent one."
-		target @env0:isNil ifFalse: [target @env1:flush]].
+		target @env0:isNil
+			ifFalse: [target @env1:flush]
+			ifTrue: [self ___consoleFlush___: 1]].
 	^ None
 
 ]
@@ -12445,12 +12460,15 @@ builtins >> vars: anObject [
 	dynamic-instVar API — signaling from inside an on:Error handler
 	around dynamicInstVarPairs on a special (immediate) object loops
 	the signal machinery into AlmostOutOfStack."
-	((anObject == nil)
+	(((anObject == nil)
 		or: [(anObject == None)
 		or: [(anObject isKindOf: Number)
 		or: [(anObject isKindOf: Boolean)
 		or: [(anObject isKindOf: CharacterCollection)
-		or: [(anObject @env0:class @env0:isPointers) @env0:not]]]]]) ifTrue: [
+		or: [(anObject @env0:class @env0:isPointers) @env0:not]]]]])
+		"...but an instance of a Python SUBCLASS of int, float, str or bytes has
+		a __dict__, like any other (#3943)."
+		and: [(anObject @env0:class ___grailIsPythonClass___) @env0:not]) ifTrue: [
 		TypeError ___signal___: 'vars() argument must have __dict__ attribute'].
 	"A WHEEL'S OWN OBJECT OR TYPE answers __dict__ in C -- a type's is a
 	read-only view of its own entries -- and one with none is CPython's

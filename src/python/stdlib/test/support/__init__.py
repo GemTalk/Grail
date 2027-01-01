@@ -36,6 +36,7 @@ verbose = False
 is_wasi = False
 is_emscripten = False
 is_android = False
+unix_shell = '/bin/sh'
 # From sys.platform rather than hardcoded False like the three above, because
 # unlike wasi/emscripten/android this one is REAL here: the dev stones run on
 # macOS and CI runs on Linux, so a test gated on is_apple must see the truth in

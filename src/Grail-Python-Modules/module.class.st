@@ -409,6 +409,47 @@ module class >> ___moduleDefaultsTable___ [
 
 ]
 
+{ #category : 'Grail-Shadowed Builtins' }
+module class >> ___noteGlobalsHideBuiltins___: isSessionLocal [
+	"From now on a global of my instance may hide a builtin that my code takes a
+	name for: ___pyShadows___ answers true, on both sides, so that code tests it at
+	each use of a builtin's name (AbstractNode >> ___shadowsFlagSource___, #3802).
+
+	A method, because it is the cheapest thing to ask: a send that answers nil in
+	every other module, about 4 ns against 50 for looking the name up.  It lasts as
+	long as the global does.  A global of this session's own
+	(module >> ___globalStoreIsSessionLocal___) gets a session method, and one that
+	commits with the module a method that commits with it."
+
+	{ self. self class } do: [:side |
+		isSessionLocal
+			ifTrue: [side @env1:___compileSessionMethod: '___pyShadows___
+	^ true' category: 'Grail-Shadowed Builtins' scope: nil environmentId: 0]
+			ifFalse: [importlib ___compileUnstamped___: '___pyShadows___
+	^ true' on: side category: 'Grail-Shadowed Builtins']]
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+module class >> ___ownBuiltinNames___ [
+	"The builtins' names that my source binds as globals, such as ``open'' in
+	gzip.py.  The compiler sees those, so no use of one goes to the builtin.  The
+	build of a module compiles this (importlib class >>
+	___compileOwnBuiltinNames___:on:).  nil for a module no Python source made."
+
+	^ nil
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+module class >> ___pyShadows___ [
+	"Not nil when a global of my instance may hide a builtin
+	(___noteGlobalsHideBuiltins___:)."
+
+	^ nil
+
+]
+
 { #category : 'Grail-Module Defaults' }
 module class >> ___recordClassDefaultOf: aClass at: aSymbol value: aValue block: aBlock [
 	"Keep, on aClass, what a session that never runs its class body needs to
@@ -681,6 +722,18 @@ module >> ___callDeletedFunction___: aSymbol args: posArgs kw: kwOrNil [
 
 ]
 
+{ #category : 'Grail-Shadowed Builtins' }
+module >> ___calleeNamed___: aSymbol else: aBuiltinReceiver [
+	"What a call of the builtin aSymbol is sent to: aBuiltinReceiver, unless a
+	global has the name now."
+
+	| value |
+	value := self dynamicInstVarAt: aSymbol.
+	value == nil ifTrue: [^ aBuiltinReceiver].
+	^ PyShadowCallee on: value
+
+]
+
 { #category : 'Grail-Signatures' }
 module >> ___defaultsSnapshotOf___: aValue kw: isKw [
 	"aValue, assigned to a function's __defaults__ (isKw false) or
@@ -876,6 +929,14 @@ module >> ___functionSignatureFor___: aName [
 	inner isNil ifTrue: [^ self ___recordedFunctionMeta___: #signatures name: aName].
 	^ (inner at: aName asString otherwise: nil)
 		ifNil: [self ___recordedFunctionMeta___: #signatures name: aName]
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+module >> ___globalNamed___: aSymbol [
+	"The global that hides the builtin aSymbol, or nil."
+
+	^ self dynamicInstVarAt: aSymbol
 
 ]
 
@@ -1228,6 +1289,20 @@ module >> ___moduleDefaultAt: aSymbol of: aName compute: aBlock [
 
 ]
 
+{ #category : 'Grail-Shadowed Builtins' }
+module >> ___noteNewGlobal___: aSymbol session: isSessionLocal [
+	"A global that was not there is being stored.  If it has a builtin's name, and
+	my source does not bind it, my code has to look for it from now on."
+
+	| own |
+	((builtins ___builtinNamespaceNames___) includes: aSymbol) ifFalse: [^ self].
+	self ___pyShadows___ == nil ifFalse: [^ self].
+	own := self class ___ownBuiltinNames___.
+	(own == nil or: [own includesIdentical: aSymbol]) ifTrue: [^ self].
+	self class ___noteGlobalsHideBuiltins___: isSessionLocal
+
+]
+
 { #category : 'Grail-Session Globals' }
 module >> ___noteRebuildBound___: aSymbol [
 	"A store into this module while a rebuild in place is noting its body's
@@ -1274,6 +1349,15 @@ module >> ___ownGlobalRemove___: aName [
 
 	self ___spilledGlobalRemove___: aName asSymbol.
 	super dynamicInstVarAt: aName asSymbol put: _remoteNil
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+module >> ___pyShadows___ [
+	"Not nil when one of my globals may hide a builtin
+	(module class >> ___noteGlobalsHideBuiltins___:)."
+
+	^ nil
 
 ]
 
@@ -1427,6 +1511,7 @@ module >> ___sessionGlobalAt___: aSymbol put: aValue [
 			(rec at: 1) removeKey: aSymbol ifAbsent: [].
 			(rec at: 2) add: aSymbol]
 		ifFalse: [
+			self ___noteNewGlobal___: aSymbol session: true.
 			(rec at: 1) at: aSymbol put: aValue.
 			(rec at: 2) remove: aSymbol ifAbsent: []].
 	^ aValue
@@ -1852,6 +1937,7 @@ module >> ___storeNewGlobal___: aSymbol put: aValue [
 	then the holder's."
 
 	| h cur |
+	self ___noteNewGlobal___: aSymbol session: false.
 	h := super dynamicInstVarAt: #'___grailSpilledGlobals___'.
 	h == nil ifFalse: [
 		cur := h dynamicInstVarAt: aSymbol.

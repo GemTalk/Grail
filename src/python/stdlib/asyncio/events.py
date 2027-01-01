@@ -152,8 +152,8 @@ class EventLoop(AbstractEventLoop):
     def __init__(self):
         self._ready = []
         self._scheduled = []
-        # fd -> (Handle, watchable).  Two tables, because a socket can be
-        # waited on for reading and writing at once and the callbacks differ.
+        # fd -> Handle.  Two tables, because a socket can be waited on for
+        # reading and writing at once and the callbacks differ.
         self._readers = {}
         self._writers = {}
         self._stopping = False
@@ -240,32 +240,10 @@ class EventLoop(AbstractEventLoop):
         except (AttributeError, TypeError, ValueError):
             raise ValueError('invalid file object: %r' % (fileobj,))
 
-    def _watchable(self, fileobj):
-        """The object the readiness registry can actually watch.
-
-        GemStone's readiness events are keyed by GsSocket rather than by
-        descriptor, so ``select'' here takes socket OBJECTS (its own module
-        docstring explains why an int cannot be registered).  This is where a
-        descriptor is turned back into one: _socket keeps an fd registry --
-        it has to, because accept() hands socket.py a descriptor to rebuild
-        from -- so an fd belonging to a socket this session created resolves,
-        and anything else raises rather than silently watching nothing.
-        """
-        if not isinstance(fileobj, int):
-            return fileobj
-        import _socket
-        try:
-            return _socket.socket(fileno=fileobj)
-        except OSError as exc:
-            raise ValueError(
-                'file descriptor %r is not a socket this session knows: '
-                'readiness events are keyed by socket, not by descriptor '
-                '(%s)' % (fileobj, exc))
-
     def add_reader(self, fileobj, callback, *args):
         self._check_closed()
         fd = self._fileobj_to_fd(fileobj)
-        self._readers[fd] = (Handle(callback, args, self), self._watchable(fileobj))
+        self._readers[fd] = Handle(callback, args, self)
 
     def remove_reader(self, fileobj):
         """True if there was one to remove.  Callers use the answer -- and a
@@ -278,7 +256,7 @@ class EventLoop(AbstractEventLoop):
     def add_writer(self, fileobj, callback, *args):
         self._check_closed()
         fd = self._fileobj_to_fd(fileobj)
-        self._writers[fd] = (Handle(callback, args, self), self._watchable(fileobj))
+        self._writers[fd] = Handle(callback, args, self)
 
     def remove_writer(self, fileobj):
         if self._closed:
@@ -300,32 +278,21 @@ class EventLoop(AbstractEventLoop):
         their own registration once satisfied, so this does not re-run a
         finished read.
         """
-        readers = []
-        writers = []
-        r_of = {}
-        w_of = {}
-        for fd, (_handle, watchable) in self._readers.items():
-            readers.append(watchable)
-            r_of[id(watchable)] = fd
-        for fd, (_handle, watchable) in self._writers.items():
-            writers.append(watchable)
-            w_of[id(watchable)] = fd
-
         self._waiting = True
         try:
-            ready_r, ready_w = _select._select_waking(
-                readers, writers, timeout, self._waker)
+            readable, writable = _select._select_waking(
+                self._readers, self._writers, timeout, self._waker)
         finally:
             self._waiting = False
 
-        for obj in ready_r:
-            entry = self._readers.get(r_of.get(id(obj)))
-            if entry is not None:
-                self._ready.append(entry[0])
-        for obj in ready_w:
-            entry = self._writers.get(w_of.get(id(obj)))
-            if entry is not None:
-                self._ready.append(entry[0])
+        for fd in readable:
+            handle = self._readers.get(fd)
+            if handle is not None:
+                self._ready.append(handle)
+        for fd in writable:
+            handle = self._writers.get(fd)
+            if handle is not None:
+                self._ready.append(handle)
 
     # --- objects ----------------------------------------------------------
 

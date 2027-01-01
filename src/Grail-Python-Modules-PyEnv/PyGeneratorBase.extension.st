@@ -377,7 +377,7 @@ PyGeneratorBase >> ___closeDelegate___: anIterator [
 		@env0:on: AbstractException
 		do: [:ex |
 			(sys instance)
-				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				@env1:___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while closing generator '
 					@env0:, (self ___safeReprOf___: anIterator)).
@@ -1186,6 +1186,8 @@ PyGeneratorBase >> ___raiseThrown___: ex [
 	answers a non-exception is CPython's TypeError (test_except_throw_bad_exception,
 	whose unstarted half raises in the caller through here)."
 
+	"The exception thrown in may be the session's first (issue #3901)."
+	BaseException @env0:___ensureStackCapture___.
 	(ex @env0:isKindOf: Behavior) ifTrue: [
 		^ self ___raiseThrown___: (BaseException ___exceptionFromClass___: ex)].
 	^ BaseException @env0:___signalCarrying___: (BaseException @env0:___payloadOf___: ex)

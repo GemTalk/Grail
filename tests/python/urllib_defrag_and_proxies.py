@@ -177,8 +177,7 @@ def getproxies_an_empty_lowercase_value_unsets_the_uppercase_one():
     # "no proxy for this scheme": the second pass pops the scheme, so this
     # environment yields {}.  Grail answered {'http': 'http://UPPER:2'} -- a
     # deliberate XFAIL here until os.environ could hold an empty value, which
-    # GemStone's environment cannot (it answers nil for one); os_Environ now
-    # keeps an empty value itself.
+    # GemStone's own primitive cannot (it answers nil for one).
     return _with_env(
         {'http_proxy': '', 'HTTP_PROXY': 'http://UPPER:2'},
         lambda: getproxies_environment() == {},
@@ -304,10 +303,9 @@ def getproxies_sees_an_inherited_variable():
     # NOT set through os.environ by this process -- the harness exports
     # GRAIL_FIXTURE_HTTP_PROXY_PRESET into the environment before starting the
     # interpreter, and this check asks whether the SCAN finds a name the
-    # process merely inherited.  Under Grail that is the whole point of the
-    # os_Environ probe list (GemStone has no read-the-environment-block
-    # primitive, so iteration only reports names the session has touched); the
-    # check is skipped, not failed, when the harness has not set it.
+    # process merely inherited.  Grail's os.environ listed only the names the
+    # session had touched and a few usual ones.  The check is skipped, not
+    # failed, when the harness has not set it.
     preset = os.environ.get('GRAIL_FIXTURE_HTTP_PROXY_PRESET')
     if preset is None:
         return None
