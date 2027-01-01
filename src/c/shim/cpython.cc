@@ -1911,7 +1911,7 @@ static void take_callback_error(void) {
     OopType arr = GciPerform(server, "___takeCallbackError", NULL, 0);
     GciErrSType e;
     if (GciErr(&e) || arr == OOP_NIL || arr == OOP_ILLEGAL) {
-        PyErr_SetString(PyExc_RuntimeError, "a Grail callback raised");
+        err_set_text(PyExc_RuntimeError, "a Grail callback raised");
         return;
     }
     char base[128], msg[1024];
@@ -1941,17 +1941,18 @@ static void take_callback_error(void) {
         }
         fflush(stderr);
     }
+    /* The text only: the exception itself exists, in Grail. */
     if (ptr != 0 && plausible_pyobj(inst) && plausible_pyobj(inst->ob_type)) {
-        PyErr_SetString((PyObject *)inst->ob_type, msg);
+        err_set_text((PyObject *)inst->ob_type, msg);
         current_error_instance = inst;
     } else if (typ != 0 && is_type_mirror((PyObject *)(intptr_t)typ)) {
         /* The class's own type object (a mirror, for a class Python defined),
            so PyErr_GivenExceptionMatches can tell decimal.InvalidOperation
            from any other ArithmeticError. */
-        PyErr_SetString((PyObject *)(intptr_t)typ, msg);
+        err_set_text((PyObject *)(intptr_t)typ, msg);
     } else {
         PyObject *t = static_exc_named(base);
-        PyErr_SetString(t ? t : PyExc_Exception, msg);
+        err_set_text(t ? t : PyExc_Exception, msg);
     }
     current_error_from_grail = 1;
     current_error_grail_exc = grail_exc ? (PyObject *)(intptr_t)grail_exc : NULL;
