@@ -6520,6 +6520,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
 		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
+		t @env0:at: #'PySchedParam' put: #('sched_param' 'posix').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
 		"struct.  ``error'' and ``Struct'' are too generic to claim as

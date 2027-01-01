@@ -1818,8 +1818,9 @@ PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
 		expressionHead := 1 to: 0.
 		expressionHeadNode := nil.
 		expressionHeadNamed := false.
+		"star_expressions takes no walrus: ``(print a, b := 1)'' ends at the b."
 		[self ___signalStringInterruptionAfter___: anIndex.
-		 self parseStarExpressions.
+		 self ___withWalrus___: #leave do: [self parseStarExpressions].
 		 self ___signalStringInterruptionBefore___: self peek.
 		 self ___signalDictionaryErrorBefore___: self peek.
 		 self ___signalLegacyCallBefore___: self peek.
@@ -1828,9 +1829,11 @@ PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
 		 self lastToken]
 			on: SyntaxError do: [:ex |
 				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
-				position := anIndex.
-				ex return: ([self ___parseLeadingAtom___. self lastToken]
-					on: SyntaxError do: [:inner | inner return: nil])]]
+				"The longest run of operands that parses: ``print a, a +'' has
+				``a, a'', and ``print a, **b'' the ``a,'' (#3503)."
+				ex return: (self ___endOfLongestRunFrom___: anIndex
+					before: (self ___tokenIndexOfError___: ex) + 1
+					parsing: [self ___withWalrus___: #leave do: [self parseStarExpressions]])]]
 		ensure: [
 			position := saved.
 			memoizedStarts := memoized.
