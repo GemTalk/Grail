@@ -37,6 +37,11 @@ answered, or false for a name that came to something else (#2809).
 So is WHAT A super() CALL FINDS, under #super: the class it starts from -> the
 receiver's class -> name -> the Array a GrailSuperLookup puts its answers in.
 
+So is HOW AN INSTANCE OF A PLAIN PYTHON CLASS IS MADE (#4069), which the class is
+asked for each: under #plain, the classes whose instances object.__new__ makes
+and no __del__ watches -> whether it takes arguments; under #noInit, those that
+no program has assigned an __init__ to.
+
 WHAT KEEPS A PLAN TRUE.  It is made only from a full load that has just answered
 a plain bound method (noteLoad:of:name:).  A value of the instance's own is
 asked for at each load.  A store on any class under the name empties the table
@@ -215,6 +220,48 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 			(home == nil or: [(home @env1:___grailIsPythonClass___) == true])
 				ifFalse: [^ self]]].
 	self putPlan: plan for: cls name: aSym
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteNoStoredInit: aClass [
+	"No __init__ has been assigned to aClass or a base of it, so the one to run is
+	what its instance finds.  Only for a class noted plain."
+
+	| known classes |
+	(known := System __sessionStateAt: 29) == nil ifTrue: [^ self].
+	known := known at: 1.
+	classes := known at: #plain otherwise: nil.
+	(classes == nil or: [(classes at: aClass otherwise: nil) == nil]) ifTrue: [^ self].
+	classes := known at: #noInit otherwise: nil.
+	classes == nil ifTrue: [known at: #noInit put: (classes := IdentitySet new)].
+	classes add: aClass
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> notePlain: aClass [
+	"An instance of aClass has just been made by ``new'' alone, after Object >>
+	___allocateInstance___:kw: found no __new__, nor a built-in type that fills its
+	instances.  Remember it for the next one, and whether an argument is refused.
+
+	Not for a class with a __del__, whose instances are watched; an abstract base
+	class, whose abstract methods are counted each time; one a program may still be
+	defining; or one that is not a plain Python instance's."
+
+	| known classes |
+	(aClass inheritsFrom: PythonInstance) ifFalse: [^ self].
+	((aClass whichClassIncludesSelector: #'__del__' environmentId: 1) == nil
+		and: [(aClass whichClassIncludesSelector: #'___grailFillNew___' environmentId: 1) == nil
+		and: [(aClass @env1:___classBodyBindingRecord___) == nil
+		and: [(aClass @env1:___dynamicClassAttr___: #'__del__') == nil
+		and: [(aClass @env1:___grailAbcMetaclassInChain___) not]]]]) ifFalse: [^ self].
+	known := self tableToFill at: 1.
+	classes := known at: #plain otherwise: nil.
+	(classes == nil or: [classes size > 1000]) ifTrue: [
+		known at: #plain put: (classes := IdentityKeyValueDictionary new).
+		(known at: #names) add: #'__new__'; add: #'__init__'; add: #'__del__'].
+	classes at: aClass put: (aClass @env1:___grailInheritsObjectInitAndNew___) not
 
 ]
 
