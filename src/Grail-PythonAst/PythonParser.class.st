@@ -2793,6 +2793,34 @@ PythonParser >> ___fstringSpecFrom___: aSpecBuffer [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___ftstringExprWithBlankComments___: text [
+	"A replacement field's source with a blank for each character of its
+	comments, for the field's own parse.  A string is passed whole: what looks
+	like a comment in one is text, or, in a field of a nested f-string, left
+	for the parse of that string, whose debug text depends on it."
+
+	| out i |
+	(text includes: $#) ifFalse: [^ text].
+	out := nil.
+	i := 1.
+	[i <= text size] whileTrue: [ | ch |
+		ch := text at: i.
+		(ch == $' or: [ch == $"])
+			ifTrue: [
+				i := (PythonTokenizer ___endOfLiteralIn___: text at: i) ifNil: [^ out ifNil: [text]]]
+			ifFalse: [
+				ch == $#
+					ifTrue: [
+						out isNil ifTrue: [out := text copy].
+						[i <= text size and: [(text at: i) ~~ Character lf]] whileTrue: [
+							out at: i put: Character space.
+							i := i + 1]]
+					ifFalse: [i := i + 1]]].
+	^ out ifNil: [text]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___ftstringExprWithoutComments___: text [
 	"A replacement field's source with its comments removed -- CPython's
 	set_ftstring_expr (Parser/lexer/lexer.c), which builds both the debug
@@ -11240,7 +11268,7 @@ PythonParser >> parseFStringLiteral [
 	| startTok tok value parts pos len ch result converted
 	  innerParser exprAst exprText conversion formatSpec exprStart
 	  specBuf inSpec aTok innerSource debugEq rawExpr lead leadNewlines
-	  wrapped anchor sawT sawF uncommented hadComment
+	  wrapped anchor sawT sawF sourceText
 	  astSpans contentSpan segStart pending addLiteral closeSegment srcOpen srcClose specColon |
 	startTok := self peek.
 	parts := OrderedCollection new.
@@ -11481,14 +11509,13 @@ PythonParser >> parseFStringLiteral [
 				formatSpec := inSpec ifTrue: [self ___fstringSpecFrom___: specBuf contents] ifFalse: [nil].
 				(formatSpec notNil and: [specStarts notEmpty]) ifTrue: [
 					specFieldStarts at: formatSpec put: specStarts asArray].
-				"Comments come out of the field's text before anything reads it:
-				the debug text and a t-string's expression are CPython's
-				comment-free reconstruction, and the child parse below cannot
-				take one either -- wrapped as ``(x  # c)'' its closing paren is
-				commented out."
-				uncommented := self ___ftstringExprWithoutComments___: exprText.
-				hadComment := uncommented ~~ exprText.
-				exprText := uncommented.
+				"The debug text and a t-string's expression are CPython's
+				comment-free reconstruction.  The child parse cannot take a
+				comment either -- wrapped as ``(x  # c)'' its closing paren is
+				commented out -- but it is given blanks for one, so that a
+				position in its text is still one in the source."
+				sourceText := self ___ftstringExprWithBlankComments___: exprText.
+				exprText := self ___ftstringExprWithoutComments___: exprText.
 				"``f'{expr=}''' -- the self-documenting form (Python 3.8).  The field's
 				SOURCE is emitted verbatim, surrounding whitespace and the ``='' with
 				it, and then the value: repr'd when no conversion and no format spec
@@ -11509,7 +11536,8 @@ PythonParser >> parseFStringLiteral [
 					astSpans notNil ifTrue: [pending := OrderedCollection new].
 					(conversion isNil and: [formatSpec isNil])
 						ifTrue: [conversion := $r].
-					exprText := exprText copyFrom: 1 to: debugEq - 1].
+					exprText := exprText copyFrom: 1 to: debugEq - 1.
+					sourceText := sourceText copyFrom: 1 to: (self ___fstringDebugEqualsIn___: sourceText) - 1].
 				"Parse the inner expression with a child parser.  Uses
 				the same tokenizer pipeline as the top-level parse so
 				operators, names, calls, and attribute reads all
@@ -11529,7 +11557,7 @@ PythonParser >> parseFStringLiteral [
 				The tokenizer already suppresses both while parenDepth > 0, so the
 				wrapping is all that is needed.  An EMPTY field is left unwrapped so
 				it still fails, rather than quietly becoming the empty tuple."
-				rawExpr := exprText asString.
+				rawExpr := sourceText asString.
 				"Only the layout Python's tokenizer skips: trimSeparators also took
 				 off a U+00A0, so ``f'{\xa0}''' was an empty field rather than
 				 CPython's ``invalid non-printable character U+00A0''
@@ -11618,9 +11646,7 @@ PythonParser >> parseFStringLiteral [
 				exprAst ifNotNil: [:e |
 					anchor := tok fieldStarts ifNil: [nil] ifNotNil: [:fs |
 						fs detect: [:a | (a at: 1) = exprStart] ifNone: [nil]].
-					"A removed comment shifts every offset after it, so the
-					 constant-difference rebase no longer holds."
-					(wrapped and: [anchor notNil and: [hadComment not]])
+					(wrapped and: [anchor notNil])
 						ifTrue: [
 							e ___rebaseFragmentPositionsBy: (anchor at: 2) + lead - 2
 								line: (anchor at: 3) + leadNewlines - 1]
