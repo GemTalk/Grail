@@ -2984,6 +2984,22 @@ BoundMethod >> value: positional value: kwargs [
 
 	| actualReceiver actualArgs nargs fixedSel rcvrClass fixedClass varargsClass
 	  pinnedVarargs arityMsg |
+	"A module's function, called before with this many arguments: what that call
+	came to (PyKnownCall class >> rememberHandle:count:selector:home:).  No temp of its
+	own, for a recursion may go through here."
+	actualArgs := System @env0:__sessionStateAt: 29.
+	(actualArgs ~~ nil
+		and: [(actualArgs := actualArgs @env0:at: 2) ~~ nil
+		and: [(actualArgs := actualArgs @env0:at: self otherwise: nil) ~~ nil
+		and: [(kwargs == nil or: [kwargs @env0:isEmpty])
+		and: [positional @env0:class == Array
+		and: [(nargs := positional @env0:size) @env0:< 4
+		and: [(fixedSel := actualArgs @env0:at: nargs @env0:+ 1) ~~ nil
+		and: [(receiver @env0:class @env0:whichClassIncludesSelector: fixedSel environmentId: 1)
+			== (actualArgs @env0:at: nargs @env0:+ 5)]]]]]]]) ifTrue: [
+				^ fixedSel == selVarargs
+					ifTrue: [receiver @env0:perform: fixedSel env: 1 withArguments: { positional. kwargs }]
+					ifFalse: [receiver @env0:perform: fixedSel env: 1 withArguments: positional]].
 	receiver @env0:isNil
 		ifTrue: [
 			actualReceiver := positional @env0:at: 1.
@@ -3070,6 +3086,10 @@ BoundMethod >> value: positional value: kwargs [
 									@env0:ifNil: [selector @env0:asString @env0:, '() takes 0 positional arguments but '
 										@env0:, nargs @env0:printString
 										@env0:, ((nargs @env0:= 1) ifTrue: [' was given'] ifFalse: [' were given'])])].
+						(fixedSel == (self @env0:_selectorForArgCount: nargs)
+							and: [receiver @env0:isKindOf: module]) ifTrue: [
+								PyKnownCall @env0:rememberHandle: self count: nargs
+									selector: fixedSel home: fixedClass].
 						^ actualReceiver
 							perform: fixedSel
 							env: 1 withArguments: actualArgs].
@@ -3149,6 +3169,11 @@ BoundMethod >> value: positional value: kwargs [
 				@env0:, '() takes a different number of arguments ('
 				@env0:, actualArgs @env0:size @env0:printString
 				@env0:, ' given)')].
+	((kwargs == nil or: [kwargs @env0:isEmpty])
+		and: [pinnedVarargs == selVarargs
+		and: [receiver @env0:isKindOf: module]]) ifTrue: [
+			PyKnownCall @env0:rememberHandle: self count: actualArgs @env0:size selector: selVarargs
+				home: (receiver @env0:class @env0:whichClassIncludesSelector: selVarargs environmentId: 1)].
 	^ actualReceiver
 		perform: pinnedVarargs
 		env: 1 withArguments: { actualArgs. kwargs }

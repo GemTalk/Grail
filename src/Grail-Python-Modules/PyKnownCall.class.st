@@ -8,7 +8,7 @@ BoundMethod, which looks its selectors up again: 5 us for a call whose send
 costs 0.2.  The session keeps, per class, what the last full load of a name came
 to (the plan), and object >> ___pyMethodToCall___: answers one of these from it.
 
-THE TABLE is in session-state slot 29: an Array of one element, a dictionary
+THE TABLE is in session-state slot 29: an Array whose first element is a dictionary
 class -> attribute name -> plan, and #names -> the names it has plans for.  The
 Array is what a call holds, and is emptied with the table: a call that is still
 running, ``app.run()'', would otherwise keep every class of the table it was
@@ -33,6 +33,12 @@ asked for at each load.  A store on any class under the name empties the table
 (BoundMethod class >> ___grailPinSelector___:in:, which every dispatcher and
 deletion makes) and gc.collect(), since the table holds its classes.  And the
 call checks that the VM still finds the selector where the plan says.
+
+A FUNCTION OF A MODULE called through its handle, as after ``from m import f'',
+is in the Array's second element (#3999): the BoundMethod -> an Array of the
+selectors its calls with 0 to 3 arguments came to, then the class each was found
+in.  A handle is one object for the session, and no store changes the function
+it means, so only a pin or a collection ends what is known of it.
 "
 Class {
 	#name : 'PyKnownCall',
@@ -67,7 +73,8 @@ PyKnownCall class >> forgetAll [
 	table := System __sessionStateAt: 29.
 	table == nil ifTrue: [^ self].
 	System __sessionStateAt: 29 put: nil.
-	table at: 1 put: nil
+	table at: 1 put: nil.
+	table at: 2 put: nil
 
 ]
 
@@ -142,6 +149,28 @@ PyKnownCall class >> on: anObject plan: aPlan table: aTable [
 ]
 
 { #category : 'Grail-Known Calls' }
+PyKnownCall class >> rememberHandle: aBoundMethod count: nargs selector: aSelector home: aClass [
+	"A call of the module function aBoundMethod with nargs arguments and no
+	keyword has come to aSelector, which aClass holds.  None for the builtins,
+	whose functions are replaced in a way of their own."
+
+	| table handles found |
+	(nargs > 3 or: [aBoundMethod receiver class == builtins]) ifTrue: [^ self].
+	table := self tableToFill.
+	handles := table at: 2.
+	(handles == nil or: [handles size > 2000]) ifTrue: [
+		handles := IdentityKeyValueDictionary new.
+		table at: 2 put: handles].
+	found := handles at: aBoundMethod otherwise: nil.
+	found == nil ifTrue: [
+		found := Array new: 8.
+		handles at: aBoundMethod put: found].
+	found at: nargs + 1 put: aSelector.
+	found at: nargs + 5 put: aClass
+
+]
+
+{ #category : 'Grail-Known Calls' }
 PyKnownCall class >> tableToFill [
 	"The session's table, or a new one when there is none or it is full."
 
@@ -151,7 +180,7 @@ PyKnownCall class >> tableToFill [
 	self forgetAll.
 	known := IdentityKeyValueDictionary new.
 	known at: #names put: IdentitySet new.
-	table := { known }.
+	table := { known. nil }.
 	System __sessionStateAt: 29 put: table.
 	^ table
 
