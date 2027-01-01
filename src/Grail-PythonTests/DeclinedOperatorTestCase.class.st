@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DeclinedOperatorTestCase >> fixtureCheckCount [
 
-	^ 136
+	^ 139
 
 ]
 

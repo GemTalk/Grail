@@ -57,6 +57,11 @@ for base, ops, mine, theirs in [
         check(label + ' from the left', lambda: OPERATORS[op](base(mine), cls(theirs)))
         check(label + ' object', lambda: OPERATORS[op](cls(mine), None))
 
+Dstr = declining(str, '__mod__')
+check("str.__rmod__ of a subclass", lambda: 'b'.__rmod__(Dstr('a%s')))
+check("a subclass's __rmod__ of a subclass", lambda: Dstr('b').__rmod__(Dstr('a%s')))
+check('str.__rmod__ of an int', lambda: 'b'.__rmod__(5))
+
 check('Counter | dict', lambda: Counter(a=2, b=3) | {'a': 1})
 check('dict | Counter', lambda: {'a': 1} | Counter(a=2, b=3))
 check('Counter | its own', lambda: Counter(a=2, b=3) | Counter(a=5))
@@ -338,6 +343,12 @@ EXPECTED = {
         "bytearray(b'ab')",
     'bytearray + object':
         "TypeError: unsupported operand type(s) for +: 'Dbytearray' and 'NoneType'",
+    'str.__rmod__ of a subclass':
+        "'ab'",
+    "a subclass's __rmod__ of a subclass":
+        "'ab'",
+    'str.__rmod__ of an int':
+        'NotImplemented',
     'Counter | dict':
         "{'a': 1, 'b': 3}",
     'dict | Counter':
