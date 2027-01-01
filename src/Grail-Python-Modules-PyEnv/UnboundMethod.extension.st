@@ -2201,13 +2201,12 @@ UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 	process on a MessageNotUnderstood."
 
 	| typ |
+	"Every string class is a str, and a wide string is not of the class that
+	defines str's methods.  Asked first, since the rest takes 100 us."
+	((anObject @env0:isKindOf: CharacterCollection)
+		and: [definingClass @env0:isSubclassOf: CharacterCollection]) ifTrue: [^ false].
 	(self @env0:___isBuiltinTypeMethod___) ifFalse: [^ false].
 	(self @env0:___isSlotWrapper___) ifFalse: [
-		"Every string class is a str, and most strings are not of the class that
-		defines str's methods: a wide one, and a str subclass's instance.  Asked
-		here since ___appliesTo___: takes 100 us."
-		((anObject @env0:isKindOf: CharacterCollection)
-			and: [definingClass @env0:isSubclassOf: CharacterCollection]) ifTrue: [^ false].
 		^ self @env0:___isAboutItsClass___ not
 			and: [(self ___appliesTo___: anObject) not]].
 	typ := (builtins @env0:___instance___) @env1:___pyAttrLoad___:
