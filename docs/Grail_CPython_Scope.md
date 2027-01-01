@@ -43,8 +43,8 @@ Where the in-scope tiers stand:
 | P1 | 92 | 0 | 1 | 93 |
 | P2 | 34 | 0 | 2 | 36 |
 | P3 | 75 | 5 | 1 | 81 |
-| P4 | 76 | 4 | 2 | 82 |
-| **In-scope** | **277** | **9** | **6** | **292** |
+| P4 | 76 | 6 | 0 | 82 |
+| **In-scope** | **277** | **11** | **4** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **286 are wired into the harness** (P1 92 · P2 34 · P3 80 · P4 80) and **277 of those score OK**.
+Of the 292 in-scope modules, **288 are wired into the harness** (P1 92 · P2 34 · P3 80 · P4 82) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -494,8 +494,8 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
 | ❗ | `test_thread` | _thread — starting threads, and locks. |
-|  | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
-|  | `test_threading_local` | threading.local. |
+| ❗ | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
+| ❗ | `test_threading_local` | threading.local. |
 | ✅ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
 | ✅ | `test_urllib` | urllib (vendored) — web stack. |
 | ✅ | `test_urllib2` | urllib.request — web stack. |
@@ -862,7 +862,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 <!-- not-ok-rows -->
 **0 of the 318 rows on the committed board are not OK.**
 
-Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`.
+Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`, `test_threading`, `test_threading_local`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

@@ -1997,3 +1997,11 @@ test.test_concurrent_futures.test_init
 test.test_concurrent_futures.test_as_completed
 test.test_concurrent_futures.test_shutdown
 test.test_concurrent_futures.test_thread_pool
+
+# --- test_threading and test_threading_local (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own threading.py (#3867)
+# and _threading_local.py.  Besides the six on the skip list, test_threading
+# skips what needs os.fork, a child Python, a sub-interpreter or _testcapi.
+test.test_threading
+test.test_threading_local
