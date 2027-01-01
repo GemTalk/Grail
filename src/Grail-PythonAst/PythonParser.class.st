@@ -14258,11 +14258,14 @@ PythonParser >> peekComparisonOp [
 		"Check for 'not in'.  A bare ``not'' ends the comparison here, but
 		CPython's notin_bitwise_or has read the token after it, looking for
 		the ``in'', so its generic error lands on that token: noted for
-		___tokenReadPast___: (#3213)."
+		___tokenReadPast___: (#3213).  It counts as read: ``(b c not'' ends
+		in an open bracket."
 		| next |
 		next := position + 1 <= tokens size ifTrue: [tokens at: position + 1] ifFalse: [nil].
 		(next notNil and: [next isKeyword: 'in']) ifTrue: [^NotInAst].
 		bareNotIndex := position.
+		tokens == sourceTokens ifTrue: [
+			furthestRead := furthestRead max: (position + 1 min: tokens size)].
 		^nil
 	].
 	^nil
