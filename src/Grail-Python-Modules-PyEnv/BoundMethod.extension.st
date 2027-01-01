@@ -553,8 +553,13 @@ BoundMethod class >> ___staticHandleOf___: aClass selector: aSymbol [
 	| definer names |
 	(aClass @env0:isMeta or: [(aClass @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 			environmentId: 1) == nil]) ifTrue: [^ nil].
-	definer := importlib @env0:___methodDefiner___: aSymbol @env0:asString from: aClass.
-	(definer == nil or: [definer == aClass]) ifTrue: [^ nil].
+	"By who holds the method, not by who defined one: a ``del'' leaves the
+	definer's tables as they were."
+	definer := UnboundMethod definerOf: aClass @env0:class
+		family: (importlib @env0:___pythonNameFamilyOf___: aSymbol) selector: aSymbol.
+	definer @env0:isMeta ifFalse: [^ nil].
+	definer := definer @env0:thisClass.
+	definer == aClass ifTrue: [^ nil].
 	names := importlib @env0:___ownMethodTable___: #'___staticMethodNames___' of: definer.
 	^ (names ~~ nil and: [names @env0:includes: aSymbol])
 		ifTrue: [self ___internedFor___: definer selector: aSymbol]
