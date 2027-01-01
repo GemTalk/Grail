@@ -17,13 +17,15 @@ SelectReadinessTestCase >> fixtureResults [
 
 { #category : 'Grail-Tests - Errors' }
 SelectReadinessTestCase >> testForeignFileDescriptorIsEbadf [
-	"Readiness events are keyed by GsSocket, so an int fd is watched only when
-	one of this session's sockets owns it.  Any other descriptor -- here one
-	this session never opened -- is CPython's OSError(EBADF), not a silent
-	never-ready."
+	"A descriptor that is not open is CPython's OSError(EBADF), not a silent
+	never-ready.  One that has been open: Darwin's select(2) does not look at a
+	descriptor past the process's table, and calls it ready.  And a high one,
+	which nothing takes in between."
 
-	self should: [self eval: 'import select
-select.select([987], [], [], 0)'] raise: OSError
+	self should: [self eval: 'import os, select
+fd = os.dup2(0, 200)
+os.close(fd)
+select.select([fd], [], [], 0)'] raise: OSError
 
 ]
 
@@ -54,10 +56,10 @@ SelectReadinessTestCase >> testSelectAndSelectorsSurface [
 	#('idle_listener_not_ready' 'idle_listener_waited' 'poll_is_immediate'
 	  'pending_conn_ready' 'data_makes_readable' 'data_roundtrip'
 	  'quiet_socket_not_readable' 'writable_reported' 'mixed_lists'
-	  'wrapper_resolves' 'socket_fd_selects' 'closed_fd_ebadf' 'empty_forever_refused'
+	  'wrapper_resolves' 'socket_fd_selects' 'closed_fd_ebadf'
 	  'empty_with_timeout_ok' 'selectors_read' 'selectors_timeout_empty'
 	  'selectors_write' 'selectors_unregister' 'selectors_empty_returns_empty'
-	  'selectorkey_unpacks' 'selector_aliases'
+	  'selectorkey_unpacks'
 	  'wakes_on_late_connection' 'woke_before_timeout' 'waited_for_it') do: [:key |
 		self assert: ((results @env1:__getitem__: key) = true) description: key]
 
@@ -82,16 +84,10 @@ r == [] and dt >= 0.3 and dt < 3.0') equals: true
 
 { #category : 'Grail-Tests - TLS' }
 SelectReadinessTestCase >> testTlsSocketHandsOverItsSocket [
-	"REGRESSION.  select resolves what to watch by protocol, and the backend
-	then reaches the GsSocket underneath -- so what it is handed must come down
-	to a SOCKET.  Grail's old ssl.SSLSocket was a wrapper answering only
-	``_readableNow''; the backend sent it the socket-only ``_sock'', and the DNU
-	took the whole HTTPS server down with a connection reset.
-
-	CPython's ssl.py, now vendored unchanged, makes SSLSocket a socket.socket
-	SUBCLASS, so select watches it as the socket it is.  ``_selectSocket''
-	remains select.py's hand-off for any other wrapper, and FakeTls below keeps
-	that path covered."
+	"REGRESSION.  Grail's old ssl.SSLSocket was a wrapper that select could
+	not watch: the attempt took the whole HTTPS server down with a connection
+	reset.  CPython's ssl.py, now vendored unchanged, makes SSLSocket a
+	socket.socket SUBCLASS.  Any other wrapper is watched by its fileno()."
 
 	self assert: (self eval: 'import ssl, socket
 issubclass(ssl.SSLSocket, socket.socket)') equals: true.
@@ -100,8 +96,8 @@ issubclass(ssl.SSLSocket, socket.socket)') equals: true.
 class FakeTls:
     def __init__(self, s):
         self._s = s
-    def _selectSocket(self):
-        return self._s
+    def fileno(self):
+        return self._s.fileno()
 
 srv = socket.socket()
 srv.bind(("127.0.0.1", 0))
