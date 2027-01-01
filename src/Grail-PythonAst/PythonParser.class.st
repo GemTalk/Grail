@@ -5912,6 +5912,24 @@ PythonParser >> ___readInvalidComprehension___ [
 
 ]
 
+{ #category : 'Grail-parsing - parameters' }
+PythonParser >> ___readParenthesizedParameters___: annotated [
+	"Read names separated by commas, each with an annotation if annotated,
+	and the ``)'' after them, past the ``(''.  Answer whether that is what
+	follows (___refuseParenthesizedParameters___:annotated:)."
+
+	[self peek notNil and: [self peek isName]] whileTrue: [
+		self advance.
+		(annotated and: [self matchOp: ':']) ifTrue: [
+			self parseExpression.
+			self ___signalRuleErrorBefore___: self peek].
+		(self matchOp: ')') ifTrue: [^ true].
+		(self matchOp: ',') ifFalse: [^ false].
+		(self matchOp: ')') ifTrue: [^ true]].
+	^ false
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___readsComprehensionAt___: anIndex within: aStart [
 	"Where a parse from the token at aStart failed at the token at anIndex,
@@ -6304,6 +6322,32 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 
 ]
 
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___refuseDictComprehensionOf___: starTok [
+	"Raise the error for ``{**a for'', the cursor at the ``for'' and starTok
+	the ``**''.
+
+	CPython's invalid_dict_comprehension is ``'{' '**' bitwise_or
+	for_if_clauses '}''', so it names the unpacking only once the clauses and
+	the brace have parsed: ``{**a for: 1}'' is plain invalid syntax at the
+	``for'', where the first pass stopped.  An error with a message of its
+	own in the clauses stands, or after them: ``{**a for x in y {'' reads on
+	from the y to the end, and finds the bracket open."
+
+	| forTok closes |
+	forTok := self peek.
+	closes := [
+		self parseComprehensions.
+		(self atOp: '}') or: [self ___signalRuleErrorBefore___: self peek. false]]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: false].
+	closes ifFalse: [^ self ___invalidSyntaxAt___: forTok].
+	^ self ___syntaxError___: 'dict unpacking cannot be used in dict comprehension'
+		at: starTok
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___refuseDoubleStarredGroup___ [
 	"Refuse the ``**'' at the cursor, which opens a parenthesis.  CPython's
@@ -6344,6 +6388,35 @@ PythonParser >> ___refuseElseArmAt___: anIndex [
 	^ self ___syntaxErrorAtLastToken___:
 		'expected expression after ''else'', but statement is given'
 		at: self peek
+
+]
+
+{ #category : 'Grail-parsing - parameters' }
+PythonParser >> ___refuseParenthesizedParameters___: afterOthers annotated: aBoolean [
+	"Raise the error for the ``('' at the cursor, where a parameter of a def
+	(aBoolean) or a lambda was due.
+
+	CPython's invalid_parameters is ``param_no_default* '(' param_no_default+
+	','? ')''', and invalid_lambda_parameters the same with names only.  So the
+	parentheses are named when they hold nothing but parameters without a
+	default, and only parameters without a default precede them: afterOthers
+	says that one with a default, a star or a slash does.  Anything else,
+	``lambda (1, 2): 3'', is plain invalid syntax at the ``(''.  An annotation
+	is an expression, and an error of its own stands."
+
+	| openTok named |
+	openTok := self peek.
+	named := afterOthers not and: [
+		[self advance.
+		 self ___readParenthesizedParameters___: aBoolean]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				ex return: false]].
+	named ifFalse: [^ self ___invalidSyntaxAt___: openTok].
+	^ self ___syntaxError___: (aBoolean
+			ifTrue: ['Function parameters cannot be parenthesized']
+			ifFalse: ['Lambda expression parameters cannot be parenthesized'])
+		from: openTok to: self lastToken
 
 ]
 
@@ -10862,8 +10935,7 @@ PythonParser >> parseDictDisplayFromStar: startTok [
 	keys add: nil.
 	values add: self parseBitwiseOr.
 	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
-		^ self ___syntaxError___: 'dict unpacking cannot be used in dict comprehension'
-			at: starTok].
+		^ self ___refuseDictComprehensionOf___: starTok].
 	[self matchOp: ','] whileTrue: [
 		(self atOp: '}') ifFalse: [
 			(self atOp: '**') ifTrue: [
@@ -11844,17 +11916,17 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 			tok := self peek.
 			(tok isOp: endOp) ifTrue: [false] ifFalse: [
 				"Nothing may follow ``**kwargs`` -- a parameter, *, ** or /
-				alike, one message for all four (CPython's pegen)."
+				alike, one message for all four (CPython's pegen).  Anything
+				else is no parameter: ``def f(**k, (a))''."
 				kwarg notNil ifTrue: [
+					(tok isName or: [#('*' '**' '/') anySatisfy: [:each | tok isOp: each]])
+						ifFalse: [^ self ___invalidSyntaxAt___: tok].
 					^ self ___syntaxError___: 'arguments cannot follow var-keyword argument' at: tok].
-				"``def f((a))'': CPython names the parentheses."
+				"``def f((a))'': CPython names the parentheses, after nothing but
+				parameters without a default."
 				(tok isOp: '(') ifTrue: [
-					| close |
-					close := self ___indexOfClose___: position.
-					^ self ___syntaxError___: (endOp = ':'
-							ifTrue: ['Lambda expression parameters cannot be parenthesized']
-							ifFalse: ['Function parameters cannot be parenthesized'])
-						from: tok to: (close isNil ifTrue: [tok] ifFalse: [tokens at: close])].
+					^ self ___refuseParenthesizedParameters___: (sawDefault or: [sawStar or: [sawSlash]])
+						annotated: allowAnnotations].
 				"Check for / (positional-only separator)"
 				(tok isOp: '/') ifTrue: [
 					| slashTok |
