@@ -205,11 +205,11 @@ os class >> ___fdCallouts [
 	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
 	to tcgetpgrp, v15: stat, statx and utimensat, v16: the ones that take a
 	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has,
-	v19: sendfile, v20: sendto and bind), so a session that cached the older
+	v19: sendfile, v20: sendto and bind, v21: abort), so a session that cached the older
 	table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v20'
+		@env0:at: #'Grail_os_fd_callouts_v21'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -225,6 +225,8 @@ os class >> ___fdCallouts [
 				result: #'int64' args: #(#'int32' #'int64' #'int32')).
 			d @env0:at: #ftruncate put: (CCallout @env0:library: lib name: 'ftruncate'
 				result: #'int32' args: #(#'int32' #'int64')).
+			d @env0:at: #abort put: (CCallout @env0:library: lib name: 'abort'
+				result: #'void' args: #()).
 			d @env0:at: #isatty put: (CCallout @env0:library: lib name: 'isatty'
 				result: #'int32' args: #(#'int32')).
 			d @env0:at: #fsync put: (CCallout @env0:library: lib name: 'fsync'
@@ -5106,6 +5108,17 @@ os >> _WSTOPSIG: positional kw: kwargs [
 { #category : 'Grail-Process Management' }
 os >> _WTERMSIG: positional kw: kwargs [
 	^ self WTERMSIG: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WTERMSIG')
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> abort [
+	"os.abort() -- end this process with SIGABRT, at once.  The gem handles that
+	signal, and would end with status 1 and a report of its own, so the signal
+	gets its default action first."
+
+	PyProcessSpawner ___defaultAction___: 6.
+	self ___libc: #abort with: #()
 
 ]
 
