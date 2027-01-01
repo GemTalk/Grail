@@ -62,11 +62,8 @@ os.cpu_count()'.
 
 { #category : 'Grail-Tests - Environment Variables' }
 OsTestCase >> testEnvironEnumeratesTouchedNames [
-	"DEVIATION, pinned deliberately.  GemStone exposes no way to read back
-	the environment BLOCK, so iteration can only report names this session
-	has named (seeded probes plus anything since read or written).  What
-	must hold is that a name written through the view then appears, and
-	that keys()/items() stay consistent with the live lookups."
+	"A name written through os.environ is in its keys and items, and is gone
+	from them once deleted."
 
 	self assert: (self eval: 'import os
 os.environ["GRAIL_ENUM_PROBE"] = "here"
@@ -80,16 +77,16 @@ ok and "GRAIL_ENUM_PROBE" not in list(os.environ.keys())') equals: true
 ]
 
 { #category : 'Grail-Tests - Environment Variables' }
-OsTestCase >> testEnvironIsLiveNotASnapshot [
-	"The view reads through on every lookup, so a variable set through
-	putenv AFTER the view was first built is still visible through it."
+OsTestCase >> testEnvironIsACopy [
+	"os.environ is a copy made when os is first used, as in CPython: putenv does
+	not change it (#3890).  tests/python/os_environ_is_a_copy.py has the rest."
 
 	self assert: (self eval: 'import os
 e = os.environ
-os.putenv("GRAIL_LIVE_PROBE", "later")
-seen = e.get("GRAIL_LIVE_PROBE")
-os.unsetenv("GRAIL_LIVE_PROBE")
-seen') equals: 'later'
+os.putenv("GRAIL_COPY_PROBE", "later")
+seen = e.get("GRAIL_COPY_PROBE", "unseen")
+os.unsetenv("GRAIL_COPY_PROBE")
+seen') equals: 'unseen'
 
 ]
 

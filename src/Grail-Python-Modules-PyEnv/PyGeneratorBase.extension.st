@@ -1186,6 +1186,8 @@ PyGeneratorBase >> ___raiseThrown___: ex [
 	answers a non-exception is CPython's TypeError (test_except_throw_bad_exception,
 	whose unstarted half raises in the caller through here)."
 
+	"The exception thrown in may be the session's first (issue #3901)."
+	BaseException @env0:___ensureStackCapture___.
 	(ex @env0:isKindOf: Behavior) ifTrue: [
 		^ self ___raiseThrown___: (BaseException ___exceptionFromClass___: ex)].
 	^ BaseException @env0:___signalCarrying___: (BaseException @env0:___payloadOf___: ex)

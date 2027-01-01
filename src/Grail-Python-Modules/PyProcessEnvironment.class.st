@@ -1,33 +1,53 @@
-"``os.environ' -- a LIVE read-through view of this gem's environment.
+"This process's environment, read and written through libc.
 
-Every lookup calls libc's getenv at the moment it is asked, so a variable set
-after this object was built is still seen, and ``os.environ[k] = v' really
-does setenv (CPython semantics: the child processes of GsHostProcess inherit
-it).  The environment holds BYTES, and names and values are coded as CPython
-codes them, with os.fsencode and os.fsdecode (see ___envRawGet___:).
+A variable's name and value are BYTES, coded as os.fsencode and os.fsdecode code
+them.  Everything here acts on the process itself, so a child process inherits
+it, and a setting made by other code of the process (GemStone's
+gemEnvironmentVariable:put:, a C library) is seen.
 
-DEVIATION -- enumeration is partial.  GemStone exposes no way to READ BACK the
-environment block: ``gemEnvironmentVariable:' answers one NAMED variable and
-there is no ``environ'/``getenviron' primitive.  So ``keys()', ``items()',
-``values()', ``__iter__' and ``__len__' can only report names this session
-has already touched -- those probed at first access (a curated list of the
-usual POSIX/toolchain names), plus any name later read or written through this
-object.  A variable that is set in the process but has never been named here
-is invisible to iteration while remaining perfectly visible to ``environ[k]',
-``.get(k)' and ``k in environ'.
-
-This is the one Grail surface where a missing kernel primitive is visible
-directly in Python semantics rather than in performance or an error message;
-a ``System class >> gemEnvironment' answering a Dictionary would close it and
-let this class drop the probe list entirely."
+os.environ is not that.  As in CPython it is a copy made once,
+___posixEnviron___, which os.environ keeps in step by calling os.putenv itself:
+os.putenv alone does not show in it, and os.reload_environ() reads the
+environment again."
 Class {
-	#name : 'os_Environ',
-	#superclass : 'object',
+	#name : 'PyProcessEnvironment',
+	#superclass : 'Object',
 	#category : 'Grail-Modules'
 }
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envBytesOf___: anObject [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___addressAt___: aPointer [
+	"The pointer aPointer points to, as a number: 0 for a null one."
+
+	(aPointer == nil or: [aPointer isNull]) ifTrue: [^ 0].
+	^ (CByteArray fromCPointer: aPointer numBytes: 8) uint64At: 0
+
+]
+
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___blockAddress___ [
+	"The address of the environment's array of ``name=value'' strings, or 0.  C
+	calls it ``environ''.  On Darwin a function of libc answers where that
+	variable is, and on Linux dlsym does, which is libc's own since glibc 2.34
+	and libdl's before."
+
+	| variable |
+	variable := os @env1:___isDarwin
+		ifTrue: [(CCallout library: (CLibrary named: os @env1:___libcName)
+			name: '_NSGetEnviron' result: #'ptr' args: #()) callWith: #()]
+		ifFalse: [
+			#('libc.so.6' 'libdl.so.2') do: [:each |
+				[^ self ___addressAt___: ((CCallout library: (CLibrary named: each)
+					name: 'dlsym' result: #'ptr' args: #(#'ptr' #'const char*'))
+						callWith: { nil. 'environ' })]
+					on: Error do: [:ex | each = 'libc.so.6' ifFalse: [ex pass]]].
+			nil].
+	^ self ___addressAt___: variable
+
+]
+
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envBytesOf___: anObject [
 	"anObject as the bytes the environment holds for it, as os.fsencode makes
 	them: a str as UTF-8, a surrogate escape (PEP 383) as the byte it stands
 	for, bytes as they are, and anything else its TypeError."
@@ -36,8 +56,8 @@ os_Environ class >> ___envBytesOf___: anObject [
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envCall___: aName with: anArray [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envCall___: aName with: anArray [
 	"Call libc's setenv or unsetenv, raising the OSError of its errno when it
 	fails: an empty name is EINVAL, and so is unsetenv of a name holding '='.
 	CPython leaves both to libc."
@@ -50,8 +70,8 @@ os_Environ class >> ___envCall___: aName with: anArray [
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envCallouts___ [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envCallouts___ [
 	"libc's getenv, setenv and unsetenv.  A CCallout wraps per-process C state,
 	so the table lives in SessionTemps, as os's descriptor callouts' does."
 
@@ -70,8 +90,8 @@ os_Environ class >> ___envCallouts___ [
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envCString___: someBytes [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envCString___: someBytes [
 	"someBytes, refused as CPython's path converter refuses a NUL in them, as
 	the NUL-terminated string libc takes."
 
@@ -81,16 +101,16 @@ os_Environ class >> ___envCString___: someBytes [
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envNameOf___: someBytes [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envNameOf___: someBytes [
 	"The name some bytes spell, as os.environ's keys spell it."
 
 	^ (os @env1:instance) @env1:fsdecode: someBytes
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envRawGet___: aName [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envRawGet___: aName [
 	"The one read path: aName's value in this process's environment, or nil
 	when it is unset.  aName is a str, a surrogate-escaped str or bytes.
 
@@ -115,8 +135,8 @@ os_Environ class >> ___envRawGet___: aName [
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envRawPut___: aName value: aValue [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envRawPut___: aName value: aValue [
 	"The one write path: setenv(3) of aName to aValue, each a str, a
 	surrogate-escaped str or bytes, encoded as os.fsencode encodes them.  So a
 	surrogate escape is stored as the byte it stands for, as CPython stores it;
@@ -142,8 +162,8 @@ os_Environ class >> ___envRawPut___: aName value: aValue [
 
 ]
 
-{ #category : 'Grail-Env Callouts' }
-os_Environ class >> ___envRawRemove___: aName [
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___envRawRemove___: aName [
 	"unsetenv(3) of aName, encoded as ___envRawPut___:value: encodes it.  A NUL
 	is ValueError, and unsetenv's own failure its OSError, as in CPython."
 
@@ -151,46 +171,43 @@ os_Environ class >> ___envRawRemove___: aName [
 
 ]
 
-{ #category : 'Grail-Env0 Dictionary Protocol' }
-os_Environ >> at: key [
-	| v |
-	v := os_Environ ___envRawGet___: key.
-	v == nil ifTrue: [^ self error: 'key not found: ' , key asString].
-	self @env1:___note___: key.
-	^ v
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___posixEnviron___ [
+	"posix.environ: a dict of bytes to bytes, which os.environ and os.environb
+	are views of (os.py).  CPython fills it when Python starts; here that is the
+	first time this session needs it, or is about to change the environment.
+
+	Per session: os.py is deployed, so the one it was built with is the
+	environment of the session that installed Grail."
+
+	^ SessionTemps current
+		at: #'GrailPosixEnviron'
+		ifAbsentPut: [self ___readBlock___]
 
 ]
 
-{ #category : 'Grail-Env0 Dictionary Protocol' }
-os_Environ >> at: key ifAbsent: aBlock [
-	| v |
-	v := os_Environ ___envRawGet___: key.
-	v == nil ifTrue: [^ aBlock value].
-	self @env1:___note___: key.
-	^ v
+{ #category : 'Grail-Environment Variables' }
+PyProcessEnvironment class >> ___readBlock___ [
+	"The whole environment, as a new dict of bytes to bytes: posix's
+	_create_environ.  An entry without '=' is left out, and the first of two for
+	one name counts, as in CPython (Modules/posixmodule.c, convertenviron)."
 
-]
-
-{ #category : 'Grail-Env0 Dictionary Protocol' }
-os_Environ >> at: key otherwise: default [
-	| v |
-	v := os_Environ ___envRawGet___: key.
-	v == nil ifTrue: [^ default].
-	self @env1:___note___: key.
-	^ v
-
-]
-
-{ #category : 'Grail-Env0 Dictionary Protocol' }
-os_Environ >> at: key put: value [
-	os_Environ ___envRawPut___: key value: value.
-	self @env1:___note___: key.
-	^ value
-
-]
-
-{ #category : 'Grail-Env0 Dictionary Protocol' }
-os_Environ >> includesKey: key [
-	^ (os_Environ ___envRawGet___: key) ~~ nil
+	| result where entry offset address |
+	result := dict @env1:___new___.
+	where := self ___blockAddress___.
+	where = 0 ifTrue: [^ result].
+	offset := 0.
+	[address := (CByteArray fromCPointer: (CPointer forAddress: where + offset) numBytes: 8)
+		uint64At: 0.
+	 address = 0] whileFalse: [ | equals name |
+		entry := (CPointer forAddress: address) stringFromCharStar asByteArray.
+		equals := entry indexOf: 61.
+		equals = 0 ifFalse: [
+			name := entry copyFrom: 1 to: equals - 1.
+			(result @env1:__contains__: name) ifFalse: [
+				result @env1:__setitem__: name
+					_: (entry copyFrom: equals + 1 to: entry size)]].
+		offset := offset + 8].
+	^ result
 
 ]

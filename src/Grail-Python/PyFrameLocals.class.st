@@ -44,6 +44,14 @@ PyFrameLocals >> ___order___ [
 
 ]
 
+{ #category : 'Grail-Mutation' }
+PyFrameLocals >> ___readsItsOwnTable___ [
+	"No: see PyDict >> ___readsItsOwnTable___."
+
+	^ false
+
+]
+
 { #category : 'Grail-Private' }
 PyFrameLocals >> ___refresh___ [
 	"Bring this view up to date with the frame AS IT IS NOW.

@@ -530,6 +530,18 @@ sys >> ___grailVenvSiteDirs___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+sys >> ___noteExitCallback___: anEntry _: isRegistered [
+	"For src/python/stdlib/atexit.py: it stored anEntry (isRegistered true) or
+	dropped it (importlib class >> ___noteExitCallback___:)."
+
+	isRegistered == true
+		ifTrue: [importlib @env0:___noteExitCallback___: anEntry]
+		ifFalse: [importlib @env0:___noteExitCallbackGone___: anEntry].
+	^ None
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 sys >> ___printExpression___: value [
 	"What an expression statement compiled in 'single' mode does with its
@@ -834,16 +846,12 @@ sys >> _breakpointhook: positional kw: kwargs [
 	rather than an error -- a mistyped environment variable must not take the
 	program down at the first breakpoint.
 
-	Read from os.environ rather than the process environment: that is what
-	CPython consults, and it is what test.support's EnvironmentVarGuard
-	mutates.  The VIEW, not the attribute: CPython's hook reads the process
-	environment, so it does not follow ``os.environ = other'' (issue #1973)."
+	Read from the process environment, as CPython's hook does, so it does not
+	follow ``os.environ = other'' (issue #1973)."
 
-	| envDict hookname dotIdx modname funcname mod hook |
-	envDict := ((Python @env0:at: #os) @env0:___instance___) @env1:___environView___.
-	hookname := envDict @env1:get: 'PYTHONBREAKPOINT' _: None.
-	(hookname == nil or: [hookname @env0:== None])
-		ifTrue: [hookname := ''].
+	| hookname dotIdx modname funcname mod hook |
+	hookname := PyProcessEnvironment @env0:___envRawGet___: 'PYTHONBREAKPOINT'.
+	hookname == nil ifTrue: [hookname := ''].
 	hookname := hookname @env0:asString.
 	hookname @env0:= '0' ifTrue: [^ None].
 	hookname @env0:isEmpty ifTrue: [hookname := 'pdb.set_trace'].

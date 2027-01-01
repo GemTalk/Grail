@@ -1114,18 +1114,10 @@ time >> ___tzEnvironmentSpec___ [
 	the host's zone while under CPython it re-timed everything after the first
 	pin to UTC -- and left TZ='' in os.environ for every later test.
 
-	Reached through the env-0 ``at:otherwise:'' protocol, which os_Environ
-	implements for exactly this caller: when environ became a read-through
-	view the DNU here was swallowed by the on:do: below and TZ read as unset,
-	which silently un-pinned the zone for every run_with_tz test."
+	What the process has, which is what tzset(3) reads, not os.environ."
 
-	| osMod env v |
-	osMod := (Python @env0:at: #os otherwise: nil).
-	osMod == nil ifTrue: [^ nil].
-	env := [osMod @env0:___instance___ ___environView___]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	env == nil ifTrue: [^ nil].
-	v := [env @env0:at: 'TZ' otherwise: nil]
+	| v |
+	v := [PyProcessEnvironment @env0:___envRawGet___: 'TZ']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	v == nil ifTrue: [^ nil].
 	v := v @env0:asString.
@@ -1142,7 +1134,7 @@ time >> ___tzFileBytesFor___: zoneName [
 	zoneinfo root.  Anything that does not resolve to a readable TZif file
 	answers nil, and the caller falls back to GemStone's rule-based zone."
 
-	| roots path f bytes |
+	| path f bytes |
 	zoneName == nil ifTrue: [
 		f := GsFile @env0:openReadOnServer: '/etc/localtime'.
 		f == nil ifTrue: [^ nil].
@@ -1154,9 +1146,7 @@ time >> ___tzFileBytesFor___: zoneName [
 	(zoneName @env0:isEmpty
 		or: [((zoneName @env0:indexOfSubCollection: '..') @env0:> 0)
 		or: [(zoneName @env0:at: 1) @env0:= $/]]) ifTrue: [^ nil].
-	roots := #('/usr/share/zoneinfo/' '/usr/lib/zoneinfo/'
-		'/usr/share/lib/zoneinfo/' '/etc/zoneinfo/').
-	roots @env0:do: [:root |
+	self ___tzRoots___ @env0:do: [:root |
 		path := root @env0:, zoneName.
 		f := [GsFile @env0:openReadOnServer: path]
 			@env0:on: Error do: [:ex | ex @env0:return: nil].
@@ -1218,6 +1208,22 @@ time >> ___tzGlobalsFromTableAt___: epochSeconds [
 		ifFalse: [
 			{ { jan @env0:at: 3. jul @env0:at: 3 }. janZone. julZone.
 			  janZone @env0:= julZone ifTrue: [0] ifFalse: [1] }]
+
+]
+
+{ #category : 'Grail-Private' }
+time >> ___tzRoots___ [
+	"Where the tz database may be: the host's own directories, which are
+	CPython's defaults, and then the copy the GemStone product ships, for a
+	host that has none.  sysconfig's TZPATH, which zoneinfo reads, is the same
+	list."
+
+	| roots product |
+	roots := #('/usr/share/zoneinfo/' '/usr/lib/zoneinfo/'
+		'/usr/share/lib/zoneinfo/' '/etc/zoneinfo/').
+	product := System @env0:gemEnvironmentVariable: 'GEMSTONE'.
+	(product == nil @env0:or: [product @env0:isEmpty]) ifTrue: [^ roots].
+	^ roots @env0:copyWith: product @env0:, '/pub/timezone/usr/share/zoneinfo/'
 
 ]
 

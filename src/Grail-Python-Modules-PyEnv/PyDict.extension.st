@@ -1,5 +1,23 @@
 Extension { #name : 'PyDict' }
 
+{ #category : 'Grail-Mutation Methods' }
+PyDict >> ___removeStoredKey___: key [
+	"As KeyValueDictionary's, comparing the key once.  A str that is not found
+	goes the long way, which tries its Symbol form."
+
+	| stored value |
+	(self @env0:___readsItsOwnTable___) ifFalse: [^ super ___removeStoredKey___: key].
+	stored := self @env0:___storedKey___: key.
+	stored == nil ifTrue: [
+		^ (key isKindOf: CharacterCollection)
+			ifTrue: [super ___removeStoredKey___: key]
+			ifFalse: [self ___absentMarker___]].
+	value := self @env0:at: stored.
+	self @env0:___removeStored___: stored.
+	^ value
+
+]
+
 { #category : 'Grail-Iteration' }
 PyDict >> __reversed__ [
 	^ dict_reversekeyiterator @env0:___on: self

@@ -1195,80 +1195,27 @@ else:
 # place of the ones above.
 #
 # The environment first.  A module Grail has deployed is committed, and its body
-# does not run again in the next session.  The mapping built above copies the
-# environment, so every later session would read the one that installed Grail.
-# posix.environ holds nothing: each read asks this process.
+# does not run again in the next session.  environ and environb hold the
+# environment of the session that ran it, so they are made to ask posix for the
+# running session's.
 #
 # Then Grail's ports of functions called in loops, which answer what the ones
 # above answer: walk is five times as fast and fsencode ten.  The sentinel is
 # the one posix's walk knows.
 import posix as _posix
 
-environ = _posix.environ
-_Environ = _posix._Environ
+
+class _SessionEnviron:
+    """_Environ._data, for one that has none of its own."""
+
+    def __get__(self, instance, owner=None):
+        from posix import environ
+        return environ
 
 
-class _BytesEnviron(MutableMapping):
-    """os.environb: environ, with its names and values as bytes."""
-
-    def _name(self, key):
-        if not isinstance(key, bytes):
-            raise TypeError("bytes expected, not %s" % type(key).__name__)
-        return fsdecode(key)
-
-    def __getitem__(self, key):
-        try:
-            return fsencode(environ[self._name(key)])
-        except KeyError:
-            raise KeyError(key) from None
-
-    def __setitem__(self, key, value):
-        environ[self._name(key)] = self._name(value)
-
-    def __delitem__(self, key):
-        try:
-            del environ[self._name(key)]
-        except KeyError:
-            raise KeyError(key) from None
-
-    def __iter__(self):
-        for key in list(environ):
-            yield fsencode(key)
-
-    def __len__(self):
-        return len(environ)
-
-    def __repr__(self):
-        items = ", ".join(f"{key!r}: {value!r}" for key, value in self.items())
-        return f"environ({{{items}}})"
-
-    def copy(self):
-        return dict(self)
-
-    def __or__(self, other):
-        if not isinstance(other, Mapping):
-            return NotImplemented
-        return dict(self) | dict(other)
-
-    def __ror__(self, other):
-        if not isinstance(other, Mapping):
-            return NotImplemented
-        return dict(other) | dict(self)
-
-    def __ior__(self, other):
-        self.update(other)
-        return self
-
-
-environb = _BytesEnviron()
-
-
-def reload_environ():
-    """Bring environ up to date with changes made outside of it.  There is
-    nothing to do: it reads the process's environment each time."""
-
-
-__all__.append("reload_environ")
+del environ._data, environb._data
+_Environ._data = _SessionEnviron()
+del _SessionEnviron
 
 fsencode = _posix.fsencode
 fsdecode = _posix.fsdecode

@@ -12,9 +12,9 @@ output pushnew runOverrideRecordDropTest.out
 ! Not an SUnit test: the record is about COMMITTED classes, and drop_class() and
 ! forget() scan the repository and commit themselves.
 !
-! Session 1 deploys four modules and checks that gemdb.schema.drop_class, an
-! install's drop of a vanished class, and gemdb.modules.forget each take their
-! class out -- except a class that one in ANOTHER module inherits from, which
+! Session 1 deploys five modules and checks that gemdb.schema.drop_class, an
+! install's drop of a vanished class (also one whose instance another vanished
+! class holds), and gemdb.modules.forget each take their class out -- except a class that one in ANOTHER module inherits from, which
 ! still reaches the dispatchers through it.  Session 2 logs in fresh, where the
 ! record is the only source of dispatchers, checks that the subclass still runs
 ! the override, and cleans up.
@@ -36,7 +36,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures check evalPython root base sub solo gone recorded write load classIn body baseClass subClass alone soloClass goneClass r |
+| out failures check evalPython root base sub solo gone held recorded write load classIn body baseClass subClass alone soloClass goneClass innerClass r |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -57,6 +57,7 @@ base := 'grail_ovdrop_base'.
 sub := 'grail_ovdrop_sub'.
 solo := 'grail_ovdrop_solo'.
 gone := 'grail_ovdrop_gone'.
+held := 'grail_ovdrop_held'.
 recorded := [:cls |
   ((UserGlobals at: #'GrailCommittedSelfSendOverrides' otherwise: nil)
     ifNil: [nil] ifNotNil: [:reg | reg at: cls otherwise: nil]) notNil].
@@ -82,11 +83,16 @@ body := ':
 
 
 '.
-{base. sub. solo. gone} do: [:n | importlib ___forgetCanonicalModule___: n].
+{base. sub. solo. gone. held} do: [:n | importlib ___forgetCanonicalModule___: n].
 System commitTransaction ifFalse: [self error: 'the starting commit failed'].
 write value: base value: 'class Base' , body , 'class Alone' , body.
 write value: solo value: 'class Solo' , body.
 write value: gone value: 'class Gone' , body , 'class Kept' , body.
+write value: held value: 'class Inner' , body , 'class Outer:
+    environ = Inner()
+
+
+class Kept' , body.
 r := load value: base.
 baseClass := classIn value: r value: #Base.
 alone := classIn value: r value: #Alone.
@@ -99,16 +105,17 @@ subClass := classIn value: (load value: sub) value: #Sub.
 soloClass := classIn value: (load value: solo) value: #Solo.
 r := load value: gone.
 goneClass := classIn value: r value: #Gone.
+innerClass := classIn value: (load value: held) value: #Inner.
 "Through GrailCommitCoordinator, which writes the pairs this session noted."
 System commitTransaction ifFalse: [self error: 'the deploying commit failed'].
 check value: 'each class whose body stores over a def is recorded'
-  value: ({baseClass. alone. soloClass. goneClass} allSatisfy: recorded).
+  value: ({baseClass. alone. soloClass. goneClass. innerClass} allSatisfy: recorded).
 
 r := evalPython value: 'import gemdb.schema
 gemdb.schema.drop_class("' , base , '.Alone")["classes"]'.
 check value: 'drop_class() drops the class' value: r = 1.
 check value: 'and its entry' value: (recorded value: alone) not.
-check value: 'and no other' value: ({baseClass. soloClass. goneClass} allSatisfy: recorded).
+check value: 'and no other' value: ({baseClass. soloClass. goneClass. innerClass} allSatisfy: recorded).
 check value: 'and leaves nothing to commit' value: System needsCommit not.
 
 r := evalPython value: 'import gemdb.modules
@@ -126,6 +133,18 @@ r := importlib ___grailDropUninhabitedVanishedClasses___.
 check value: 'an install drops it' value: r asArray = (Array with: gone , '.Gone').
 check value: 'and its entry' value: (recorded value: goneClass) not.
 System commitTransaction ifFalse: [self error: 'the commit of the drop failed'].
+
+"Inner's one instance is an attribute of Outer, which goes too.  Both leave the
+registry before the scan that finds the instance dead
+(importlib ___grailReleaseInstances___:heldBy:vanishing:)."
+write value: held value: 'class Kept' , body.
+r := [load value: held. 'ran'] on: ImportError do: [:ex | ex return: 'refused'].
+check value: 'two classes, one holding the other''s instance, are refused' value: r = 'refused'.
+System abortTransaction.
+r := importlib ___grailDropUninhabitedVanishedClasses___.
+check value: 'an install drops both' value: r size = 2.
+check value: 'and the entry of the one that had one' value: (recorded value: innerClass) not.
+System commitTransaction ifFalse: [self error: 'the commit of the second drop failed'].
 
 r := evalPython value: 'import gemdb.modules
 gemdb.modules.forget("' , base , '")["classes"]'.
@@ -149,7 +168,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures check evalPython root base sub solo gone recorded state r |
+| out failures check evalPython root base sub solo gone held recorded state r |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -170,6 +189,7 @@ base := 'grail_ovdrop_base'.
 sub := 'grail_ovdrop_sub'.
 solo := 'grail_ovdrop_solo'.
 gone := 'grail_ovdrop_gone'.
+held := 'grail_ovdrop_held'.
 recorded := [:cls |
   ((UserGlobals at: #'GrailCommittedSelfSendOverrides' otherwise: nil)
     ifNil: [nil] ifNotNil: [:reg | reg at: cls otherwise: nil]) notNil].
@@ -186,7 +206,7 @@ check value: 'the subclass still runs the override in a new session: ' , r print
   value: r asString = 'override'.
 (state at: 2) isNil ifFalse: [
   (UserGlobals at: #'GrailCommittedSelfSendOverrides') removeKey: (state at: 2) ifAbsent: []].
-{base. sub. solo. gone} do: [:n |
+{base. sub. solo. gone. held} do: [:n |
   importlib ___forgetCanonicalModule___: n.
   GsFile removeServerFile: root , '/' , n , '.py'].
 GsFile removeServerDirectory: root.

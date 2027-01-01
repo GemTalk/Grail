@@ -1,5 +1,13 @@
 Extension { #name : 'BytesIO' }
 
+{ #category : 'Grail-Instance Creation' }
+BytesIO class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ BytesIO
+
+]
+
 { #category : 'Grail-Error Messages' }
 BytesIO class >> ___integerExpectedMessageFor: anObject [
 	"readlines() takes its hint as an int or None only, and refuses anything
@@ -50,6 +58,14 @@ BytesIO class >> ___negativeStatePositionMessage [
 	"Modules/_io/bytesio.c:990."
 
 	^ 'position value cannot be negative'
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BytesIO class >> ___newOf___: cls args: args kw: kwargs [
+	"Every argument is left to __init__ (#2793)."
+
+	^ cls __new__
 
 ]
 

@@ -8,6 +8,14 @@ TextIOWrapper class >> ___closedFileMessage [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+TextIOWrapper class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ TextIOWrapper
+
+]
+
 { #category : 'Grail-Opening' }
 TextIOWrapper class >> ___constructText___: posArgs kw: kwArgs [
 	"``io.TextIOWrapper(buffer, encoding, errors, newline, ...)'' -- and this
@@ -69,6 +77,21 @@ TextIOWrapper class >> ___isPathLikeArgument___: anObject [
 	(anObject isKindOf: CharacterCollection) ifTrue: [^ true].
 	^ (anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__'
 		environmentId: 1) @env0:notNil
+
+]
+
+{ #category : 'Grail-Opening' }
+TextIOWrapper class >> ___newWithClsFirst___: positional kw: kwargs [
+	"object.__new__, which refuses arguments after cls when the class overrides
+	__new__ (object_new, Objects/typeobject.c)."
+
+	| cls |
+	((positional @env0:size @env0:> 1 or: [kwargs @env0:notNil and: [kwargs @env0:notEmpty]])
+		and: [cls := positional @env0:at: 1.
+			(cls @env0:isKindOf: Behavior) and: [cls ___grailInheritsPythonNew___]]) ifTrue: [
+				^ TypeError ___signal___:
+					'object.__new__() takes exactly one argument (the type to instantiate)'].
+	^ self ___textStaticNew: positional kw: kwargs
 
 ]
 

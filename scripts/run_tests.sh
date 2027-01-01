@@ -836,6 +836,10 @@ timed "namespace-package-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # assignments to them (same-shape and shape-changing) are in effect. Commits.
 timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFunctionDefaultsBindTest.gs < /dev/null || EXIT=$?
 
+# What a deployed module's body gives to atexit.register() is registered where
+# the module is BOUND, too (#3853). Three sessions and commits, so not SUnit.
+timed "exit-callbacks-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runExitCallbacksBindTest.gs < /dev/null || EXIT=$?
+
 # ...and their def-time names where it is BOUND (#2407): a def under a
 # class-body if, a closure a function returned into a class body, a
 # functools.wraps wrapper (with __wrapped__) and a PEP 695 generic method read
