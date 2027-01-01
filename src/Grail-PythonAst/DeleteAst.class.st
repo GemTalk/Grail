@@ -109,7 +109,9 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 	self deletedTargets do: [:t |
 		(t isKindOf: NameAst)
 			ifTrue: [
-				aBuilder atNode: self.
+				"Stamped at the target, where CPython blames DELETE_NAME and its
+				kin (#2359)."
+				aBuilder atNode: t.
 				"``del x'' in a CLASS BODY (P3.4): DELETE_NAME on the class's own
 				namespace -- printSmalltalkOn:'s ``<cls> @env1:
 				___classBodyDefinitionalDelete___: #x'', which it takes for every
@@ -471,8 +473,10 @@ DeleteAst >> printSmalltalkOn: aStream [
 						nextPutAll: ''''].
 				aStream nextPut: $..
 			] ifFalse: [
-				(target isKindOf: NameAst) ifTrue: [
-					"``nonlocal __class__; del __class__'' inside a METHOD.
+				(target isKindOf: NameAst) ifTrue: [target ___mapOperationOn___: aStream during: [
+					"Recorded against the target, as the others are (#2359).
+
+					``nonlocal __class__; del __class__'' inside a METHOD.
 					CPython's ``__class__'' is a cell every method of the class
 					SHARES, so this empties that cell rather than unbinding
 					anything local: afterwards every method's ``__class__'' read
@@ -628,7 +632,7 @@ DeleteAst >> printSmalltalkOn: aStream [
 						aStream nextPutAll: clsName;
 							nextPutAll: ' @env1:___classBodyDefinitionalDelete___: #''';
 							nextPutAll: target ___mangledId___;
-							nextPutAll: '''.']]]
+							nextPutAll: '''.']]]]
 				] ifFalse: [
 					self error: 'del for ', target class name, ' is not yet supported'
 				]

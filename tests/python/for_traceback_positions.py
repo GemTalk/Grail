@@ -58,6 +58,14 @@ class LateBreak:
         return self.n
 
 
+class PairsThenBreak(LateBreak):
+    """Yields pairs, then __next__ raises after the body has run twice."""
+
+    def __next__(self):
+        n = super().__next__()
+        return n, n
+
+
 def _first_frame(fn):
     exc = fn()
     return traceback.extract_tb(exc.__traceback__)[0]
@@ -117,6 +125,16 @@ def body_raises():
 def tuple_target_next_raises():
     """The tuple-unpack branch of ForAst emits its own __next__ send."""
     try:
+        for a, b in PairsThenBreak():
+            pass
+        return None
+    except Exception as e:
+        return e
+
+
+def tuple_target_cannot_unpack():
+    """LateBreak's items are ints: the target is what cannot be unpacked."""
+    try:
         for a, b in LateBreak():
             pass
         return None
@@ -157,6 +175,7 @@ RESULTS = {
     "body_span": _span(body_raises, 12) == "1 / 0",
     "body_lineno_is_body": "1 / 0" in (_body.line or "1 / 0"),
     # --- the tuple-target branch is positioned too ---
-    "tuple_target_span": _span(tuple_target_next_raises, _INDENT) == "LateBreak()",
+    "tuple_step_span": _span(tuple_target_next_raises, _INDENT) == "PairsThenBreak()",
+    "tuple_target_span": _span(tuple_target_cannot_unpack, _INDENT) == "a, b",
     "tuple_target_has_colno": _tuple_frame.colno is not None,
 }

@@ -7871,12 +7871,17 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 				ifTrue: [BaseException ___pythonFrameNameFor___: pendingHome @env0:selector
 					of: pendingHome]
 				ifFalse: [gxCode @env0:dynamicInstVarAt: #'co_name'].
-			((gname notNil) and: [pendingLine notNil]) ifTrue: [
-				self ___pushTracebackFrame___:
-						(gxCode ifNil: [self ___codeForMethod___: pendingHome name: gname ip: 0
-							aCode: aCode])
-					lineno: pendingLine
-					colno: nil endLineno: nil endColno: nil line: nil.
+			((gname notNil) and: [pendingLine notNil]) ifTrue: [ | frameCode |
+				frameCode := gxCode ifNil: [
+					self ___codeForMethod___: pendingHome name: gname ip: 0 aCode: aCode].
+				"The columns come from the frame that gave the line, when the two
+				agree on it, as in the live walk (#3171)."
+				(pendingSpan notNil and: [(pendingSpan @env0:at: 1) @env0:= pendingLine])
+					ifTrue: [self ___pushFrameFromPos___: frameCode pos: pendingSpan]
+					ifFalse: [
+						self ___pushTracebackFrame___: frameCode
+							lineno: pendingLine
+							colno: nil endLineno: nil endColno: nil line: nil].
 				noteFrame @env0:value: pendingParts value: pendingHome.
 				flushLevel isNil ifFalse: [ | unwound |
 					unwound := flushLevel dynamicInstVarAt: #'___unwoundFrames___'.
