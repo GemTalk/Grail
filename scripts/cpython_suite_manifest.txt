@@ -1937,3 +1937,12 @@ test.test_logging
 # needs __del__ to run as the last reference goes, with no gc.collect().
 #
 test.test_tempfile
+
+# --- test_memoryview (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim (#3081).  19 of its 171 tests skip.  18 of
+# them skip under CPython too: 12 ask an array for a read-only type and 6 are
+# marked XXX.  The other, test_racing_getbuf_and_releasebuf, asks for
+# multiprocessing.
+#
+test.test_memoryview

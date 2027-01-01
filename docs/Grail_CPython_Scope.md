@@ -40,11 +40,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 92 | 0 | 1 | 93 |
+| P1 | 92 | 1 | 0 | 93 |
 | P2 | 33 | 1 | 2 | 36 |
 | P3 | 73 | 2 | 6 | 81 |
 | P4 | 69 | 7 | 6 | 82 |
-| **In-scope** | **267** | **10** | **15** | **292** |
+| **In-scope** | **267** | **11** | **14** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **277 are wired into the harness** (P1 92 · P2 34 · P3 75 · P4 76) and **267 of those score OK**.
+Of the 292 in-scope modules, **278 are wired into the harness** (P1 93 · P2 34 · P3 75 · P4 76) and **267 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -256,7 +256,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_listcomps` | List comprehensions (language). |
 | ✅ | `test_long` | Arbitrary-precision int (language). |
 | ✅ | `test_longexp` | Very long expressions (parser stress). |
-|  | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
+| ❗ | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
 | ✅ | `test_metaclass` | Metaclasses (language). |
 | ✅ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
@@ -872,6 +872,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
 - `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_memoryview`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
