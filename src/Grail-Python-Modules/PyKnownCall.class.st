@@ -30,6 +30,9 @@ A METHOD READ OFF A PYTHON CLASS, ``Base.m'', is in the table too, under the
 metaclass, which no plan above is made for: the UnboundMethod the full load
 answered, or false for a name that came to something else (#2809).
 
+So is WHAT A super() CALL FINDS, under #super: the class it starts from -> the
+receiver's class -> name -> the Array a GrailSuperLookup puts its answers in.
+
 WHAT KEEPS A PLAN TRUE.  It is made only from a full load that has just answered
 a plain bound method (noteLoad:of:name:).  A value of the instance's own is
 asked for at each load.  A store on any class under the name empties the table
@@ -193,6 +196,40 @@ PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 				ifFalse: [^ self].
 	((aTable at: 1) at: #names) add: aSym.
 	((aTable at: 1) at: aClass class) at: aSym put: aHandle
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteSuper: pairs from: aClass of: anObject name: aSym [
+	"``super().aSym'' in a method of aClass, on anObject, has just come to a
+	compiled method.  The next one for an object of anObject's class starts with
+	pairs, which the calls fill.
+
+	An object that is a class is found under its metaclass, which no instance has.
+	Not for __init_subclass__, whose lookup also asks for an assigned one; for a
+	class whose statement is still running; or for a class over a C type, whose
+	lookup goes on in C."
+
+	| known byStart byReceiver byName receiver |
+	(aSym == #'__init_subclass__' or: [anObject isKindOf: ShimForeignSubclass]) ifTrue: [^ self].
+	receiver := (anObject isKindOf: Behavior) ifTrue: [anObject] ifFalse: [anObject class].
+	(receiver @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
+	(receiver inheritsFrom: ShimForeignSubclass) ifTrue: [^ self].
+	known := self tableToFill at: 1.
+	byStart := known at: #super otherwise: nil.
+	(byStart == nil or: [byStart size > 500]) ifTrue: [
+		byStart := IdentityKeyValueDictionary new.
+		known at: #super put: byStart].
+	byReceiver := byStart at: aClass otherwise: nil.
+	(byReceiver == nil or: [byReceiver size > 500]) ifTrue: [
+		byReceiver := IdentityKeyValueDictionary new.
+		byStart at: aClass put: byReceiver].
+	byName := byReceiver at: anObject class otherwise: nil.
+	byName == nil ifTrue: [
+		byName := IdentityKeyValueDictionary new.
+		byReceiver at: anObject class put: byName].
+	(known at: #names) add: aSym.
+	byName at: aSym put: pairs
 
 ]
 
