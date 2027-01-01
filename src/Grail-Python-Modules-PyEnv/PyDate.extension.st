@@ -555,6 +555,15 @@ PyDate >> ___new__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyDate >> ___pyHiddenStateNames___ [
+	"The date's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #_year #_month #_day )
+
+]
+
 { #category : 'Grail-Mutation' }
 PyDate >> ___replace__: positional kw: kwargs [
 	"copy.replace's protocol (CPython 3.13): date.__replace__ is date.replace,

@@ -2457,8 +2457,7 @@ CharacterCollection >> __dict__ [
 	find it; ClassDefAst's stamp tells them from an EXACT str, which has no
 	instance dict, as in CPython."
 
-	(self @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-		environmentId: 1) @env0:isNil ifTrue: [
+	self ___grailIsPythonMadeInstance___ ifFalse: [
 			^ AttributeError ___signal___: '''str'' object has no attribute ''__dict__'''].
 	^ self ___grailInstanceDictView___
 

@@ -514,6 +514,15 @@ PyTime >> ___new__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyTime >> ___pyHiddenStateNames___ [
+	"The time's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #_hour #_minute #_second #_microsecond #_tzinfo #_fold )
+
+]
+
 { #category : 'Grail-Mutation' }
 PyTime >> ___replace__: positional kw: kwargs [
 	"copy.replace's protocol (CPython 3.13): time.__replace__ is time.replace,
