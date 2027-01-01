@@ -1020,7 +1020,9 @@ module >> ___isFunctionCategory___: aCategory [
 	"Is a module's unary method filed under aCategory a FUNCTION -- read as a
 	function object, as ``time.time'' is -- rather than a value the read
 	performs, as ``math.pi'' is?  A Python def compiles into 'Grail-Methods';
-	a module written in Smalltalk files its functions under the others.
+	a module written in Smalltalk files its functions under the others, and a C
+	extension's are 'Grail-C Extension': ``vars(ext)['f']'' called f, and
+	vars(ext).items() every function of the module.
 
 	THE ONE LIST for both of a module's lookups: the attribute read
 	(Object >> ___pyAttrLoad___:) and the namespace read behind globals(),
@@ -1035,7 +1037,7 @@ module >> ___isFunctionCategory___: aCategory [
 
 	^ #('Grail-Methods' 'Grail-Built-in Functions' 'Grail-Wall clock'
 		'Grail-Monotonic' 'Grail-Formatting' 'Grail-Calendar' 'Grail-Recording'
-		'Grail-TLS') @env0:includes: aCategory @env0:asString
+		'Grail-TLS' 'Grail-C Extension') @env0:includes: aCategory @env0:asString
 
 ]
 

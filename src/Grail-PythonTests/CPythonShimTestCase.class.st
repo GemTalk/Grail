@@ -463,6 +463,50 @@ repr((os.path.join(b''x'', x), os.path.join(x, x), re.match(b''a'', x).group(), 
 
 ]
 
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testACTypesDescriptorsReadAsCPythons [
+	"A C type's __dict__ holds the operators that type itself defines, and each
+	reads as CPython's: slot wrappers, methods, members and method-wrappers have
+	their kind and their type in the repr, a docstring and a signature
+	(#2700, #2702).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+def own(T):
+    return sorted({re.sub('' at 0x[0-9a-f]+'', '''', repr(v)) for v in T.__dict__.values() if ''descriptor'' in type(v).__name__})
+b = d.make_box(3)
+repr((own(d.BoxChild), own(d.Cell), own(d.Buf), own(d.Init), re.sub(''0x[0-9a-f]+'', '''', repr(b.__add__)), d.Box.__add__.__doc__, d.Box.__radd__.__doc__, d.Box.__len__.__doc__, b.__neg__.__doc__, d.Box.__add__.__text_signature__, d.Box.__len__.__text_signature__, d.BoxChild.__add__.__objclass__, b.__add__.__self__ is b, [T.__dict__.get(''__module__'') for T in (d.InitHeap, d.Row, d.Sealed, d.Box)]))') equals: '(["<slot wrapper ''__neg__'' of ''_grail_demo.BoxChild'' objects>"], ["<member ''value'' of ''_grail_demo.Cell'' objects>", "<method ''__reversed__'' of ''_grail_demo.Cell'' objects>", "<method ''describe'' of ''_grail_demo.Cell'' objects>", "<method ''get'' of ''_grail_demo.Cell'' objects>", "<slot wrapper ''__add__'' of ''_grail_demo.Cell'' objects>", "<slot wrapper ''__radd__'' of ''_grail_demo.Cell'' objects>"], ["<method ''inline'' of ''_grail_demo.Buf'' objects>", "<method ''values'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__add__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__buffer__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__radd__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__release_buffer__'' of ''_grail_demo.Buf'' objects>"], ["<member ''args'' of ''_grail_demo.Init'' objects>", "<member ''kw'' of ''_grail_demo.Init'' objects>", "<slot wrapper ''__init__'' of ''_grail_demo.Init'' objects>"], "<method-wrapper ''__add__'' of _grail_demo.Box object at >", ''Return self+value.'', ''Return value+self.'', ''Return len(self).'', ''-self'', ''($self, value, /)'', ''($self, /)'', <class ''_grail_demo.Box''>, True, [''_grail_demo'', ''_grail_demo'', ''_grail_demo'', None])'
+
+]
+
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testACTypesMethodChecksItsSelf [
+	"A method or operator of a C type taken off the type refuses an object of
+	another type, or none: np.ndarray.sum(3) answered 3.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+repr((t(lambda: d.Cell.get()), t(lambda: d.Cell.get(3)), t(lambda: d.Box.__add__(3, 4)), t(lambda: d.Box.__add__()), t(lambda: d.Cell.get.__get__(3))))') equals: '(''TypeError: unbound method Cell.get() needs an argument'', "TypeError: descriptor ''get'' for ''_grail_demo.Cell'' objects doesn''t apply to a ''int'' object", "TypeError: descriptor ''__add__'' requires a ''_grail_demo.Box'' object but received a ''int''", "TypeError: descriptor ''__add__'' of ''_grail_demo.Box'' object needs an argument", "TypeError: descriptor ''get'' for ''_grail_demo.Cell'' objects doesn''t apply to a ''int'' object")'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testACTypesStrIsAStrToGrail [
 	"Grail's own code can use a C type's str as the str it is.  numpy.str_ was
@@ -1301,6 +1345,29 @@ repr((m.caller(), m.caller2()))') equals: '((''vectorcall'', 1, (''k'',)), (''ve
 
 ]
 
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testAReprThatFailsInCRaisesAndAStrGrows [
+	"PyUnicode_Resize of a str that is in use makes a longer copy, which is how
+	Cython's ``s += t'' works; it failed, and repr() dropped the error and
+	printed a proxy for numpy's SeedSequence (#2694).  An error a C tp_repr
+	raises is repr()'s.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+s = ''abc''
+b = d.capi(''bad_repr'', None)
+repr(([d.capi(''double_str'', x) for x in (s, chr(233), chr(8364) + ''1'', chr(128512), '''')], s, t(lambda: repr(b)), t(lambda: str(b)), t(lambda: f''{b}''), t(lambda: [b].__repr__())))') equals: '([''abcabc'', ''éé'', ''€1€1'', ''😀😀'', ''''], ''abc'', ''ValueError: no repr today'', ''ValueError: no repr today'', ''ValueError: no repr today'', ''ValueError: no repr today'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testArgumentParsingTakesNestedTuplesStrAndSubtypes [
 	"PyArg_ParseTuple's ``(...)'' unit (a sequence of exactly that many items, each
@@ -1393,6 +1460,29 @@ repr((t(v, 1, 2), t(v, 1, k=2), type(v).__name__, d.Vec.__bases__ == (object,), 
 
 ]
 
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testASpecTypesOwnModuleAttributeWins [
+	"PyType_FromSpec stores __module__ in the type's dict (#2703), but not over a
+	__module__ the type declares: Cython's function type has one, each
+	function's own module, and with the spec's in its place pickle did not find
+	a function numpy pickles.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+o = d.capi(''own_module'', None)
+T = type(o)
+repr((o.__module__, type(T.__dict__[''__module__'']).__name__, type(d.InitHeap.__dict__[''__module__'']).__name__))') equals: '("the instance''s own", ''getset_descriptor'', ''str'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testASpecTypeWithNoNewTakesItsBases [
 	"A C type from a spec that names no tp_new has its base's, as CPython's
@@ -1430,6 +1520,29 @@ repr([
     tryit(lambda: type(d.NewHeap.__new__(d.NewHeap)).__name__),
     tryit(lambda: type(d.Plain.__new__(d.Plain)).__name__),
 ])') equals: '[''Plain'', ''TypeError: _grail_demo.Plain() takes no arguments'', ''TypeError: _grail_demo.Plain() takes no arguments'', ((1,), {''k'': 2}), True, "TypeError: cannot create ''_grail_demo.Sealed'' instances", "TypeError: cannot create ''Q'' instances", ''S'', ''TypeError: S() takes no arguments'', 5, (3,), ''N'', [False, False, False], True, ''NewHeap'', ''Plain'']'
+
+]
+
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testAStaticCTypeRefusesStoresAndObjectNew [
+	"A C type that is no heap type cannot be changed, and object.__new__ of a C
+	type says what CPython says (#2695, #2707).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+def store():
+    d.Box.zz = 1
+def delete():
+    del d.Box.__add__
+repr((t(store), t(delete), hasattr(d.Box, ''zz''), t(lambda: object.__new__(d.Box)), t(lambda: object.__new__(d.Cell)), t(lambda: object.__new__(d.Row)), ''upper'' in dir(d.GenericStr), ''upper'' in dir(d.Generic)))') equals: '("TypeError: cannot set ''zz'' attribute of immutable type ''_grail_demo.Box''", "TypeError: cannot set ''__add__'' attribute of immutable type ''_grail_demo.Box''", False, "TypeError: cannot create ''_grail_demo.Box'' instances", ''TypeError: object.__new__(_grail_demo.Cell) is not safe, use _grail_demo.Cell.__new__()'', ''TypeError: object.__new__(_grail_demo.Row) is not safe, use _grail_demo.Row.__new__()'', True, False)'
 
 ]
 
@@ -6859,6 +6972,27 @@ CPythonShimTestCase >> testUtf8AndSize [
 		callModule: '_shimtest' method: 'test_utf8_size'
 		with: 'hello'.
 	self assert: result equals: 5.
+
+]
+
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testVarsOfACExtensionAnswersItsFunctions [
+	"vars(module)['f'] of a C extension called f and answered its result, and
+	vars(module).items() called every function of the module.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+v = vars(d)
+repr((v[''add''](2, 3), t(lambda: v[''add'']()), v[''add''] is d.add, v.get(''add'').__name__, len(list(v.items())) == len(v), len(list(v.values())) == len(v), dict(v)[''add''](4, 5)))') equals: '(5, ''TypeError: add expected 2 arguments, got 0'', True, ''add'', True, True, 9)'
 
 ]
 

@@ -169,6 +169,22 @@ ShimForeignObject >> ___grailForeignTypeCheck___: aCandidate subclass: aBoolean 
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___grailProvidesInstanceSlot___: aName [
+	"Whether instances of this C type have a ``__dict__'' or a weak reference
+	list, which a Python subclass then inherits rather than adds: numpy.ndarray
+	has the second and not the first."
+
+	| offset |
+	offset := aName @env0:= '__dict__' ifTrue: [#'__dictoffset__'] ifFalse: [#'__weakrefoffset__'].
+	self __mro__ @env0:do: [:c |
+		((c @env0:isKindOf: ShimForeignObject)
+			ifTrue: [((c ___pyAttrLoad___: offset) @env0:= 0) not]
+			ifFalse: [c ___grailProvidesInstanceSlot___: aName]) ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___hasIndexDunder___ [
 	"Whether the C type has nb_index.  A proxy understands every operator
 	selector, so Object's selector test answered true for every C object, and
@@ -177,6 +193,25 @@ ShimForeignObject >> ___hasIndexDunder___ [
 	^ [(CPythonShim @env0:current) @env0:foreignGetAttr: cPtr name: '__index__'.
 		true]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: false]
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___isForeignType___ [
+	"Is the C object a type?"
+
+	^ (self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___pyAttrDelete___: aName [
+	"``del proxy.attr'', in C, where ___pyAttrStore___:put: stores it.  A static
+	type refuses, as it refuses a store."
+
+	((CPythonShim @env0:current) @env0:foreignDeleteAttr: cPtr name: aName @env0:asString) == true
+		ifTrue: [^ self].
+	^ super ___pyAttrDelete___: aName
 
 ]
 
@@ -457,6 +492,11 @@ ShimForeignObject >> __dir__ [
 	cNames @env0:notNil ifTrue: [
 		cNames @env0:do: [:n | names @env0:add: n @env0:asString]].
 	object __dir__ @env0:do: [:n | names @env0:add: n @env0:asString].
+	"And those of a built-in in the C type's MRO: numpy.str_ is a str."
+	([(self ___isForeignType___ ifTrue: [self] ifFalse: [self ___pyMetaclass___]) __mro__]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: #()]) @env0:do: [:c |
+			((c @env0:isKindOf: Behavior) and: [c ~~ object]) ifTrue: [
+				c __dir__ @env0:do: [:n | names @env0:add: n @env0:asString]]].
 	^ OrderedCollection @env0:withAll: names
 
 ]
@@ -802,8 +842,7 @@ ShimForeignObject >> __repr__ [
 	"repr() of a wheel's own object: its C tp_repr; see __str__."
 
 	| r |
-	r := [(CPythonShim @env0:current) @env0:foreignStr: cPtr repr: true]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	r := (CPythonShim @env0:current) @env0:foreignStr: cPtr repr: true.
 	r == nil ifTrue: [^ self @env0:printString].
 	^ r
 
@@ -895,8 +934,7 @@ ShimForeignObject >> __str__ [
 	no slot."
 
 	| r |
-	r := [(CPythonShim @env0:current) @env0:foreignStr: cPtr repr: false]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	r := (CPythonShim @env0:current) @env0:foreignStr: cPtr repr: false.
 	r == nil ifTrue: [^ self @env0:printString].
 	^ r
 

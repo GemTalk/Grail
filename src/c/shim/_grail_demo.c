@@ -606,6 +606,37 @@ static PyTypeObject GenericStr_Type = {
 static PyObject *genericbytes_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     return PyBytes_Type.tp_new(type, args, kwds);
 }
+/* A spec type with a __module__ of its own, as Cython's function type has. */
+static PyObject *ownmodule_get(PyObject *self, void *closure) {
+    (void)self; (void)closure;
+    return PyUnicode_FromString("the instance's own");
+}
+static PyGetSetDef ownmodule_getset[] = {
+    {"__module__", ownmodule_get, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyType_Slot ownmodule_slots[] = { {Py_tp_getset, ownmodule_getset}, {0, NULL} };
+static PyType_Spec ownmodule_spec = {
+    .name = "_grail_demo.OwnModule",
+    .basicsize = sizeof(PyObject),
+    .flags = Py_TPFLAGS_DEFAULT,
+    .slots = ownmodule_slots,
+};
+
+static PyObject *badrepr_repr(PyObject *self) {
+    (void)self;
+    PyErr_SetString(PyExc_ValueError, "no repr today");
+    return NULL;
+}
+/* A type whose tp_repr raises: repr() of an instance raises that. */
+static PyTypeObject BadRepr_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.BadRepr",
+    .tp_basicsize = sizeof(PyObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_repr = badrepr_repr,
+};
+
 static PyObject *genericbytes_repr(PyObject *self) {
     PyObject *fresh = PyBytes_FromStringAndSize(PyBytes_AsString(self), PyBytes_Size(self));
     if (fresh == NULL) return NULL;
@@ -1385,6 +1416,26 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         return Py_BuildValue("(Odd)", PyComplex_CheckExact(a) ? Py_True : Py_False, c.real, c.imag);
     }
     if (IS("complex_from")) return PyComplex_FromDoubles(1.5, -2.0);
+    if (IS("own_module")) {
+        PyObject *t = PyType_FromSpec(&ownmodule_spec);
+        if (t == NULL) return NULL;
+        PyObject *o = PyObject_CallNoArgs(t);
+        Py_DECREF(t);
+        return o;
+    }
+    if (IS("bad_repr")) {
+        if (PyType_Ready(&BadRepr_Type) < 0) return NULL;
+        return PyObject_New(PyObject, &BadRepr_Type);
+    }
+    /* A str the caller also holds, doubled the way Cython's ``s += t'' does
+       it: PyUnicode_Resize, then the new characters written at the end. */
+    if (IS("double_str")) {
+        PyObject *u = Py_NewRef(a);
+        Py_ssize_t n = PyUnicode_GET_LENGTH(a);
+        if (PyUnicode_Resize(&u, 2 * n) < 0) return NULL;
+        if (PyUnicode_CopyCharacters(u, n, a, 0, n) < 0) { Py_DECREF(u); return NULL; }
+        return u;
+    }
     /* PyArg_ParseTuple's "(...)" unit, "U", and "O!" given a subtype of
        the type it names. */
     if (IS("parse_paren")) {

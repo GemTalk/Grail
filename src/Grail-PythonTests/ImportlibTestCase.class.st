@@ -2,7 +2,8 @@ Class {
 	#name : 'ImportlibTestCase',
 	#superclass : 'PythonTestCase',
 	#instVars : [
-		'savedCodegenTraceDir'
+		'savedCodegenTraceDir',
+		'savedSysPath'
 	],
 	#category : 'Grail-SUnit'
 }
@@ -94,6 +95,8 @@ ImportlibTestCase >> setUp [
 	calls write the trace files."
 
 	importlib @env1:modules.
+	savedSysPath := (self eval: 'import sys
+sys.path') copy.
 	savedCodegenTraceDir := System gemEnvironmentVariable: 'GRAIL_CODEGEN_TRACE_DIR'.
 	System gemEnvironmentVariable: 'GRAIL_CODEGEN_TRACE_DIR' put: (self tmp: 'codegen').
 	importlib ___codegenTraceDirInvalidate___
@@ -107,11 +110,18 @@ ImportlibTestCase >> tearDown [
 	to ``$TMP/codegen''.  An unset incoming value (nil) restores to the empty
 	string — Grail treats that as ``tracing off'', and there is no gem API
 	to truly unset a session env var.  Invalidate the cached value so the
-	next reader re-reads the env var."
+	next reader re-reads the env var.
 
+	sys.path goes back too: a test that runs src/python/hello.py as a script
+	leaves src/python on it, where a folder named grail is a package."
+
+	| path |
 	System gemEnvironmentVariable: 'GRAIL_CODEGEN_TRACE_DIR'
 		put: (savedCodegenTraceDir ifNil: ['']).
-	importlib ___codegenTraceDirInvalidate___
+	importlib ___codegenTraceDirInvalidate___.
+	path := self eval: 'import sys
+sys.path'.
+	path size: 0; addAll: savedSysPath
 
 ]
 
@@ -497,6 +507,28 @@ ImportlibTestCase >> testGeneratedModuleClassInPythonModules [
 
 	self assert: (PythonModules at: #'python_hello' ifAbsent: [nil]) notNil.
 	self assert: (UserGlobals at: #'python_hello' ifAbsent: [nil]) isNil
+
+]
+
+{ #category : 'Grail-Tests - Builtin Shadowing' }
+ImportlibTestCase >> testGrailIsTheBuiltinWhateverSysPathHolds [
+	"``import grail'' is Grail's builtin module although sys.path names a folder
+	holding a package called grail, as src/python does.  _typing, _types and
+	_pyio call the builtin, so the package in its place made the next of them
+	to be built fail: module 'grail' has no attribute '_hide_frame'."
+
+	| mods held |
+	mods := importlib @env1:modules.
+	held := mods at: #'grail' otherwise: nil.
+	mods removeKey: #'grail' ifAbsent: [].
+	[(self eval: 'import sys
+sys.path') add: importlib grailDir , '/src/python'.
+	self assert: (self eval: 'import grail
+callable(grail._hide_frame)') equals: true]
+		ensure: [
+			held == nil
+				ifTrue: [mods removeKey: #'grail' ifAbsent: []]
+				ifFalse: [mods at: #'grail' put: held]]
 
 ]
 
