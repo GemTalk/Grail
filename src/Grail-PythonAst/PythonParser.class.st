@@ -3704,6 +3704,37 @@ PythonParser >> ___lastTokenOfLine___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___lastTokenReadBefore___: stop [
+	"The index of the last token CPython has read when it reports an ``Invalid
+	star expression'' in an operand whose parse stopped at token stop: where
+	that message goes (#3939).
+
+	Past stop when a ``*'' inside the operand was read as an expression: one
+	whose operand failed (___readStarExpressionErrorAt___: has noted it), and
+	the first item of a display, ``[*a or b'', whose ``*'' takes only a
+	bitwise_or.  invalid_comprehension reads that one, and no later item."
+
+	| depth open end |
+	tokens == sourceTokens ifFalse: [^ stop].
+	depth := 0.
+	open := stop - 1.
+	[open > 0 and: [depth > 0 or: [(#('(' '[' '{') anySatisfy: [:each |
+		(tokens at: open) isOp: each]) not]]] whileTrue: [
+			(#(')' ']' '}') anySatisfy: [:each | (tokens at: open) isOp: each])
+				ifTrue: [depth := depth + 1].
+			(#('(' '[' '{') anySatisfy: [:each | (tokens at: open) isOp: each])
+				ifTrue: [depth := depth - 1].
+			open := open - 1].
+	(open > 0 and: [(tokens at: open + 1) isOp: '*']) ifTrue: [
+		end := self ___lookAheadAt___: open + 2 do: [
+			[self ___withWalrus___: #leave do: [self parseExpression]. position]
+				on: SyntaxError do: [:ex | ex return: (self ___tokenIndexOfError___: ex)]].
+		self ___readsToTheEndAt___: end].
+	^ stop max: furthestRead
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___legacyOperandReadsToTheEndFrom___: anIndex memoized: aBoolean [
 	"Does invalid_legacy_expression's operand, parsed from the token at
 	anIndex after a name that is not called, read to the end of the input?
@@ -5946,16 +5977,18 @@ PythonParser >> ___readStarExpressionErrorAt___: start [
 	position := start.
 	"Under #leave, so a ``:='' after the operand is not the operand
 	failing: ``f(*x := 1)'' is invalid syntax at the ``:='' (#3454)."
-	stop := [self ___readStarredExpressionFrom___: start. ^ nil]
+	stop := [self ___readStarredExpressionFrom___: start. self ___noteRead___. ^ nil]
 		on: SyntaxError do: [:probe |
 			(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
 			probe return: (self ___tokenIndexOfError___: probe)].
+	position := stop.
+	self ___noteRead___.
 	(self ___expressionPrefixFrom___: start before: stop + 1) ifTrue: [^ nil].
 	^ self ___syntaxError___: 'Invalid star expression'
 		at: (tokens at: ((stop < tokens size and: [#('pass' 'break' 'continue') anySatisfy: [:each |
 				(tokens at: stop) isKeyword: each]])
 			ifTrue: [self ___endOfStatementBeforeIfFrom___: stop]
-			ifFalse: [stop]))
+			ifFalse: [self ___lastTokenReadBefore___: stop]))
 
 ]
 
