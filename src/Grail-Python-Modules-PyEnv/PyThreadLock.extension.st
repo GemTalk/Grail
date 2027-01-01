@@ -70,6 +70,14 @@ PyThreadLock class >> ___acquireTimeout___: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Instantiation' }
+PyThreadLock class >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
+	"CPython's type has no Py_TPFLAGS_BASETYPE."
+
+	^ TypeError ___signal___: 'type ''_thread.lock'' is not an acceptable base type'
+
+]
+
 { #category : 'Grail-Introspection' }
 PyThreadLock class >> __module__ [
 	"CPython's lock type is _thread's, ``_thread.lock''."
@@ -133,9 +141,13 @@ PyThreadLock >> ___acquireFor___: seconds [
 	"Take the lock, waiting at most seconds: -1 for as long as it takes, 0 for
 	one try.  Answers whether it took it."
 
-	seconds @env0:= 0 ifTrue: [^ self @env0:_sem @env0:tryLock].
-	seconds @env0:< 0 ifTrue: [self @env0:_sem @env0:wait. ^ true].
-	^ self @env0:_sem @env0:waitForMilliseconds: (seconds @env0:* 1000) @env0:ceiling
+	| taken |
+	seconds @env0:< 0 ifTrue: [^ self acquire].
+	taken := seconds @env0:= 0
+		ifTrue: [self @env0:_sem @env0:tryLock]
+		ifFalse: [self @env0:_sem @env0:waitForMilliseconds: (seconds @env0:* 1000) @env0:ceiling].
+	taken ifTrue: [PyThreadLock @env0:___hold___: self].
+	^ taken
 
 ]
 
@@ -144,14 +156,16 @@ PyThreadLock >> __enter__ [
 	"True, as acquire() answers."
 
 	self @env0:_sem @env0:wait.
+	PyThreadLock @env0:___hold___: self.
 	^ true
 
 ]
 
 { #category : 'Grail-Lock' }
 PyThreadLock >> __exit__: excType _: excValue _: tb [
-	self @env0:_sem @env0:signal.
-	PyThreadLock @env0:___yieldIfSliceSpent___.
+	"Refuses a lock released inside the with, as release() does."
+
+	self release.
 	^ false
 
 ]
@@ -184,6 +198,7 @@ PyThreadLock >> acquire [
 	"Block until the lock is available, then take it.  Returns True."
 
 	self @env0:_sem @env0:wait.
+	PyThreadLock @env0:___hold___: self.
 	^ true
 
 ]
@@ -214,8 +229,12 @@ PyThreadLock >> locked [
 { #category : 'Grail-Lock' }
 PyThreadLock >> release [
 	"Release the lock (signal one waiter), and switch threads if this one has
-	had its slice (PyThreadLock class >> ___yieldIfSliceSpent___)."
+	had its slice (PyThreadLock class >> ___yieldIfSliceSpent___).  One that is
+	not locked is refused: signalled, the mutex would let two threads in."
 
+	self @env0:_sem @env0:isLocked ifFalse: [
+		^ RuntimeError ___signal___: 'release unlocked lock'].
+	PyThreadLock @env0:___letGo___: self.
 	self @env0:_sem @env0:signal.
 	PyThreadLock @env0:___yieldIfSliceSpent___.
 	^ None

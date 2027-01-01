@@ -270,8 +270,8 @@ AbstractPyFloat >> truncated [
 
 { #category : 'Grail-Accessors' }
 AbstractPyFloat >> value [
-	"The underlying SmallDouble."
+	"The underlying SmallDouble; see AbstractPyInt >> value."
 
-	^ self dynamicInstVarAt: #value
+	^ (self dynamicInstVarAt: #'___builtinValue___') ifNil: [self dynamicInstVarAt: #value]
 
 ]

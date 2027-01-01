@@ -208,6 +208,70 @@ def email_message():
 check('runs.email_message', email_message)
 check('runs.pickle_namedtuple',
       lambda: expect_equal(pickle.loads(pickle.dumps(stored['pair'])), stored['pair']))
+
+
+def in_thread(func):
+    import threading
+    t = threading.Thread(target=func)
+    t.start()
+    return t
+
+
+def stored_queue():
+    q = stored['queue']
+    q.put('c')
+    got = [q.get(timeout=5) for _ in range(3)]
+    t = in_thread(lambda: q.put('late'))
+    got.append(q.get(timeout=5))
+    t.join()
+    return expect_equal(got, ['a', 'b', 'c', 'late'])
+
+
+def stored_event():
+    e = stored['event']
+    got = [e.wait(0.01)]
+    t = in_thread(e.set)
+    got.append(e.wait(5))
+    t.join()
+    e.clear()
+    return expect_equal(got + [e.is_set()], [False, True, False])
+
+
+def stored_condition():
+    # On an RLock, held twice: wait() has to let go of both.
+    c = stored['condition']
+    seen = []
+
+    def notify():
+        with c:
+            seen.append('notified')
+            c.notify()
+
+    with c:
+        c.acquire()
+        t = in_thread(notify)
+        seen.append(c.wait(5))
+        c.release()
+    t.join()
+    return expect_equal(seen, ['notified', True])
+
+
+def stored_locks():
+    s, lock, rlock = stored['semaphore'], stored['lock'], stored['rlock']
+    got = [s.acquire(), s.acquire(), s.acquire(blocking=False)]
+    s.release()
+    with lock:
+        got.append(lock.acquire(blocking=False))
+    with rlock:
+        got.append(rlock.acquire(blocking=False))
+        rlock.release()
+    return expect_equal(got, [True, True, False, False, True])
+
+
+check('runs.stored_queue', stored_queue)
+check('runs.stored_event', stored_event)
+check('runs.stored_condition', stored_condition)
+check('runs.stored_locks', stored_locks)
 check('runs.equal_to_new', equal_to_new)
 check('runs.mutate', mutate)
 

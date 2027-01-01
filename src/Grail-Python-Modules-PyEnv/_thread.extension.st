@@ -22,6 +22,25 @@ _thread >> ___localTypeTakes___: aSym of: aLocal [
 
 ]
 
+{ #category : 'Grail-Threading' }
+_thread >> _at_thread_end: callback [
+	"Grail-only, for threading: call callback as the calling thread ends,
+	before a join() of it returns.  Nothing for the main thread."
+
+	(_thread @env0:___contextProcess___)
+		@env0:ifNotNil: [:p | p @env0:environmentAt: #'GrailPyThreadEnd' put: callback].
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> _count [
+	"How many threads that _thread started are running: not the main one."
+
+	^ _thread @env0:___liveThreads___ @env0:size
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 _thread >> _get_context [
 	"Grail-only, for contextvars: the calling thread's current Context, or
@@ -57,6 +76,14 @@ _thread >> _get_main_thread_ident [
 	| ident |
 	ident := _thread @env0:___mainThreadIdent___.
 	^ ident == nil ifTrue: [None] ifFalse: [ident]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> _is_main_interpreter [
+	"A Grail session has no other."
+
+	^ true
 
 ]
 
@@ -161,6 +188,27 @@ _thread >> _local_setattr: aLocal _: name _: value [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+_thread >> _main_thread_handle [
+	"Grail-only, for threading: the session's handle for its main thread."
+
+	^ PyThreadHandle @env0:mainThreadHandle
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread >> _make_thread_handle: ident [
+	"A handle for a thread that something else started, the main thread's
+	being the session's one."
+
+	(ident @env0:isKindOf: Integer) ifFalse: [
+		^ TypeError ___signal___: 'ident must be an integer'].
+	^ ident @env0:= (_thread @env0:___mainThreadIdent___)
+		ifTrue: [PyThreadHandle @env0:mainThreadHandle]
+		ifFalse: [PyThreadHandle @env0:forIdent: ident]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 _thread >> _set_context: aContext [
 	"Grail-only: make aContext the calling thread's current Context.  See
 	_get_context."
@@ -174,11 +222,88 @@ _thread >> _set_context: aContext [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+_thread >> _shutdown [
+	"Wait for every thread start_joinable_thread() started that is not a
+	daemon, those that such a thread starts meanwhile included."
+
+	| me waiting |
+	me := (importlib @env0:___pythonThreadOf___: GsProcess @env0:current) @env0:asOop.
+	[waiting := PyThreadHandle @env0:_running
+		@env0:detect: [:h | (h @env0:_isDaemon or: [h @env0:_ident @env0:= me]) @env0:not]
+		ifNone: [nil].
+	waiting == nil] @env0:whileFalse: [waiting @env0:_waitSeconds: nil].
+	^ None
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread >> _start_joinable_thread: positional kw: kwargs [
+	"``start_joinable_thread(function, handle=None, daemon=True)'': start a
+	thread that a handle can join, and answer the handle."
+
+	| n values function handle daemon |
+	values := { nil. None. true }.
+	n := positional @env0:size.
+	n @env0:+ (kwargs == nil ifTrue: [0] ifFalse: [kwargs @env0:size]) @env0:> 3 ifTrue: [
+		^ TypeError ___signal___: 'start_joinable_thread() takes at most 3 arguments ('
+			@env0:, (n @env0:+ (kwargs == nil ifTrue: [0] ifFalse: [kwargs @env0:size])) @env0:printString
+			@env0:, ' given)'].
+	1 @env0:to: n do: [:i | values @env0:at: i put: (positional @env0:at: i)].
+	kwargs == nil ifFalse: [
+		kwargs @env0:keysAndValuesDo: [:k :v | | i |
+			i := #( 'function' 'handle' 'daemon' ) @env0:indexOf: k @env0:asString.
+			i @env0:= 0 ifTrue: [
+				^ TypeError ___signal___: 'start_joinable_thread() got an unexpected keyword argument '''
+					@env0:, k @env0:asString @env0:, ''''].
+			i @env0:<= n ifTrue: [
+				^ TypeError ___signal___: 'argument for start_joinable_thread() given by name ('''
+					@env0:, k @env0:asString @env0:, ''') and position (' @env0:, i @env0:printString @env0:, ')'].
+			values @env0:at: i put: v]].
+	function := values @env0:at: 1.
+	function == nil ifTrue: [
+		^ TypeError ___signal___: 'start_joinable_thread() missing required argument ''function'' (pos 1)'].
+	((Python @env0:at: #builtins) @env1:instance @env1:callable: function) ifFalse: [
+		^ TypeError ___signal___: 'thread function must be callable'].
+	handle := values @env0:at: 2.
+	handle == None
+		ifTrue: [handle := PyThreadHandle @env0:create]
+		ifFalse: [
+			(handle @env0:isKindOf: PyThreadHandle) ifFalse: [
+				^ TypeError ___signal___: '''handle'' must be a _ThreadHandle']].
+	handle @env0:_isNew ifFalse: [
+		^ RuntimeError ___signal___: 'thread already started'].
+	daemon := (values @env0:at: 3) ___isTruthy___.
+	handle @env0:_started: daemon.
+	_thread @env0:_spawnProcess: function args: #() kwargs: nil handle: handle.
+	^ handle
+
+]
+
 { #category : 'Grail-Threading' }
 _thread >> _start_new_thread: positional kw: kwargs [
-	"Varargs ``start_new_thread(function, args[, kwargs])``."
+	"``start_new_thread(function, args[, kwargs])``, with CPython's checks
+	(Modules/_threadmodule.c, thread_PyThread_start_new_thread)."
 
-	^ _thread @env0:_spawnProcess: (positional @env0:at: 1) args: (positional @env0:at: 2)
+	| n function args named |
+	(kwargs ~~ nil and: [kwargs @env0:notEmpty]) ifTrue: [
+		^ TypeError ___signal___: 'start_new_thread() takes no keyword arguments'].
+	n := positional @env0:size.
+	n @env0:< 2 ifTrue: [
+		^ TypeError ___signal___: 'start_new_thread expected at least 2 arguments, got ' @env0:, n @env0:printString].
+	n @env0:> 3 ifTrue: [
+		^ TypeError ___signal___: 'start_new_thread expected at most 3 arguments, got ' @env0:, n @env0:printString].
+	function := positional @env0:at: 1.
+	args := positional @env0:at: 2.
+	((Python @env0:at: #builtins) @env1:instance @env1:callable: function) ifFalse: [
+		^ TypeError ___signal___: 'first arg must be callable'].
+	(args @env0:isKindOf: tuple) ifFalse: [
+		^ TypeError ___signal___: '2nd arg must be a tuple'].
+	n @env0:= 3 ifTrue: [
+		named := positional @env0:at: 3.
+		(named @env0:isKindOf: dict) ifFalse: [
+			^ TypeError ___signal___: 'optional 3rd arg must be a dictionary']].
+	^ _thread @env0:_spawnProcess: function args: args kwargs: named handle: nil
 
 ]
 
@@ -208,6 +333,12 @@ _thread >> allocate_lock [
 	"A fresh unlocked mutex (``_thread.allocate_lock()``)."
 
 	^ PyThreadLock @env0:create
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> daemon_threads_allowed [
+	^ true
 
 ]
 
@@ -245,6 +376,20 @@ _thread >> get_ident [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+_thread >> get_native_id [
+	"An integer that identifies the thread system-wide while it lives, as
+	CPython documents it.  Every Python thread of a session runs on the gem's
+	one operating-system thread, so the system's own identifier would be the
+	same for all of them: the main thread answers it (on Linux it is the
+	process's), and any other thread its get_ident()."
+
+	^ (_thread @env0:___contextProcess___) == nil
+		ifTrue: [System @env0:gemProcessId]
+		ifFalse: [self get_ident]
+
+]
+
 { #category : 'Grail-Initialization' }
 _thread >> initialize [
 	"``RLock'' is a CLASS, so it has to be the SymbolDictionary entry
@@ -263,14 +408,59 @@ _thread >> initialize [
 	self @env0:at: #RLock put: PyThreadRLock.
 	self @env0:at: #LockType put: PyThreadLock.
 	self @env0:at: #lock put: PyThreadLock.
+	self @env0:at: #'_ThreadHandle' put: PyThreadHandle.
+	self @env0:at: #error put: RuntimeError.
 	self @env0:at: #TIMEOUT_MAX put: 9223372036.0
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> interrupt_main [
+	"SIGINT, as CPython's default."
+
+	^ self interrupt_main: 2
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread >> interrupt_main: signum [
+	"Simulate the arrival of a signal in the main thread: see _signal's
+	_interrupt_main."
+
+	^ ((importlib @env0:___instance___) @env1:import_module: '_signal')
+		@env1:_interrupt_main: signum
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> stack_size [
+	"The size asked for with stack_size(size), 0 for the default."
+
+	^ SessionTemps @env0:current @env0:at: #'GrailPyThreadStackSize' otherwise: 0
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread >> stack_size: size [
+	"Remember size and answer the one before.  It changes nothing else: a
+	GsProcess's stack grows as it is used, to a limit the gem's configuration
+	sets for every process."
+
+	| old |
+	size @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: 'size must be 0 or a positive value'].
+	(size @env0:> 0 and: [size @env0:< 32768]) ifTrue: [
+		^ ValueError ___signal___: 'size not valid: ' @env0:, size @env0:printString @env0:, ' bytes'].
+	old := self stack_size.
+	SessionTemps @env0:current @env0:at: #'GrailPyThreadStackSize' put: size.
+	^ old
 
 ]
 
 { #category : 'Grail-Threading' }
 _thread >> start_new_thread: function _: args [
-	"``start_new_thread(function, args)`` — see ``_spawnProcess:args:``."
+	"``start_new_thread(function, args)'' -- see _start_new_thread:kw:."
 
-	^ _thread @env0:_spawnProcess: function args: args
+	^ self _start_new_thread: { function. args } kw: nil
 
 ]

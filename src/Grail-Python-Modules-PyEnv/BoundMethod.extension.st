@@ -414,7 +414,9 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 		inst := self @env0:new.
 		inst @env0:_setReceiver: aReceiver selector: aSymbol.
 		(aSymbol == #'__new__' and: [self ___isStaticNewType___: aReceiver])
-			ifTrue: [inst @env0:_setStaticNew]].
+			ifTrue: [inst @env0:_setStaticNew].
+		(aSymbol == #'__new__' and: [aReceiver == object])
+			ifTrue: [inst @env0:_setObjectNew]].
 	per @env0:at: aSymbol put: inst.
 	^ inst
 

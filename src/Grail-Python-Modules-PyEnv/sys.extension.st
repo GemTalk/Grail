@@ -308,18 +308,17 @@ sys >> ___callUnraisableHook___: anException object: obj errMsg: errMsg [
 	another reason -- and letting it out would replace the exception the caller
 	IS propagating with one from the reporting machinery.
 
-	An exception with NO traceback is reported with one for the frame running
-	now, as CPython's format_unraisable does: an exception a finalizer catches
-	at the Smalltalk level never passed a Python ``except'' and so never had a
-	traceback built -- close() refusing a generator that ignored GeneratorExit
-	is one -- where CPython's reaches the hook with exc_traceback set."
+	anException is what a Smalltalk handler caught, a carrier too
+	(BaseException class >> ___payloadOf___:), or any exception Python handed
+	over.  A Smalltalk handler attaches no traceback, so the one it has in
+	CPython is made here (___unraisableTracebackOf___:)."
 
-	| args hook tb |
-	tb := [anException @env1:__traceback__]
+	| exc args hook tb |
+	tb := [self ___unraisableTracebackOf___: anException]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	(tb @env0:isNil or: [tb == None]) ifTrue: [tb := self ___currentFrameTraceback___].
-	args := PyUnraisableHookArgs @env0:excType: (anException @env0:class)
-		excValue: anException
+	exc := BaseException @env0:___payloadOf___: anException.
+	args := PyUnraisableHookArgs @env0:excType: (exc @env0:class)
+		excValue: exc
 		excTraceback: tb
 		errMsg: (errMsg @env0:isNil ifTrue: [None] ifFalse: [errMsg])
 		object: (obj @env0:isNil ifTrue: [None] ifFalse: [obj]).
@@ -353,6 +352,59 @@ sys >> ___currentFrameTraceback___ [
 			((ex @env0:isKindOf: AlmostOutOfStack) or: [ex @env0:isKindOf: AlmostOutOfStackError])
 				ifTrue: [ex @env0:pass].
 			ex @env0:return: None]
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___formattedTraceback___: aTraceback [
+	"What CPython's PyTraceBack_Print writes for aTraceback (Python/traceback.c):
+	the header, then each frame's place and source line.  Not the text of the
+	traceback module: this one marks no columns, and writes at most 1000 frames,
+	the innermost.  An int sys.tracebacklimit is that number instead, and one
+	below 1 leaves out the header too."
+
+	| limit nodes out getline blanks last count repeated |
+	limit := [self ___pyAttrLoad___: #tracebacklimit]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: 1000].
+	limit := limit == true ifTrue: [1] ifFalse: [limit == false ifTrue: [0] ifFalse: [
+		(limit @env0:isKindOf: Integer) ifTrue: [limit] ifFalse: [1000]]].
+	limit @env0:<= 0 ifTrue: [^ ''].
+	nodes := OrderedCollection @env0:new.
+	[ | node |
+		node := aTraceback.
+		[node == None] @env0:whileFalse: [
+			nodes @env0:addLast: node.
+			node := node ___pyAttrLoad___: #'tb_next']] @env0:value.
+	getline := (((Python @env0:at: #builtins) @env1:instance)
+		___import__: { 'linecache' } kw: nil) ___pyAttrLoad___: #getline.
+	out := 'Traceback (most recent call last):' @env0:, (String @env0:with: Character @env0:lf).
+	blanks := String @env0:with: Character @env0:space with: Character @env0:tab with: Character @env0:newPage.
+	last := nil.
+	count := 0.
+	repeated := [
+		count @env0:> 3 ifTrue: [
+			out := out @env0:, '  [Previous line repeated ' @env0:, (count @env0:- 3) @env0:printString
+				@env0:, (count @env0:= 4 ifTrue: [' more time]'] ifFalse: [' more times]'])
+				@env0:, (String @env0:with: Character @env0:lf)]].
+	((nodes @env0:size @env0:- limit @env0:+ 1) @env0:max: 1) @env0:to: nodes @env0:size do: [:k | | node code place line |
+		node := nodes @env0:at: k.
+		code := (node ___pyAttrLoad___: #'tb_frame') ___pyAttrLoad___: #'f_code'.
+		place := { code ___pyAttrLoad___: #'co_filename'. node ___pyAttrLoad___: #'tb_lineno'.
+			code ___pyAttrLoad___: #'co_name' }.
+		place @env0:= last ifFalse: [
+			repeated @env0:value.
+			last := place.
+			count := 0].
+		count := count @env0:+ 1.
+		count @env0:<= 3 ifTrue: [
+			out := out @env0:, '  File "' @env0:, (place @env0:at: 1) @env0:, '", line '
+				@env0:, (place @env0:at: 2) __str__ @env0:, ', in ' @env0:, (place @env0:at: 3)
+				@env0:, (String @env0:with: Character @env0:lf).
+			line := getline value: { place @env0:at: 1. place @env0:at: 2 } value: nil.
+			line @env0:isEmpty ifFalse: [
+				out := out @env0:, '    ' @env0:, (line lstrip: blanks)]]].
+	repeated @env0:value.
+	^ out
 
 ]
 
@@ -682,6 +734,80 @@ sys >> ___requiredAttribute___: aName [
 		do: [:missing | lost := true. missing @env0:return: nil].
 	lost ifTrue: [^ RuntimeError ___signal___: (self @env0:class ___lostAttributeMessageFor: aName)].
 	^ value
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___traceback___: aTraceback isAt: codeAndLine [
+	"Is aTraceback's frame at this place, a running frame's { code. line }?  The
+	code by name and file: a traceback's frame may have a PyCode of its own."
+
+	| code live |
+	(aTraceback ___pyAttrLoad___: #'tb_lineno') @env0:= (codeAndLine @env0:at: 2) ifFalse: [^ false].
+	code := (aTraceback ___pyAttrLoad___: #'tb_frame') ___pyAttrLoad___: #'f_code'.
+	live := codeAndLine @env0:at: 1.
+	^ ((code ___pyAttrLoad___: #'co_name') @env0:= (live ___pyAttrLoad___: #'co_name'))
+		and: [(code ___pyAttrLoad___: #'co_filename') @env0:= (live ___pyAttrLoad___: #'co_filename')]
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___unraisableTracebackOf___: anException [
+	"The traceback of an unraisable exception: from the callback, __del__ or
+	generator that was run, to the raise, as CPython's has it.
+
+	The walk of the raise's stack goes on out to the module
+	(BaseException >> ensurePythonTraceback), through the frames that were
+	running when the callback was called.  They are running still, so they are
+	the ones to leave out: the outermost of the chain that are also the
+	outermost of the live stack, at the same line.
+
+	One with no frame of its own is reported with the frame running now, as
+	CPython's format_unraisable does: close() refusing a generator that ignored
+	GeneratorExit is one."
+
+	| exc before tb live node frame |
+	exc := BaseException @env0:___payloadOf___: anException.
+	(exc @env0:isKindOf: BaseException) ifFalse: [^ self ___currentFrameTraceback___].
+	"A traceback that this raise is not to be put in front of is complete."
+	before := exc __traceback__.
+	(before ~~ None and: [exc == anException and: [exc @env0:___tbUserAttached___ @env0:not]])
+		ifTrue: [^ before].
+	anException @env0:ensurePythonTraceback.
+	tb := exc __traceback__.
+	tb == None ifTrue: [^ self ___currentFrameTraceback___].
+	live := OrderedCollection @env0:new.
+	frame := [self _getframe: 0]
+		@env0:on: BaseException do: [:ex | ex @env0:return: None].
+	[frame == None] @env0:whileFalse: [
+		live @env0:addLast: { frame ___pyAttrLoad___: #'f_code'. frame ___pyAttrLoad___: #'f_lineno' }.
+		frame := frame ___pyAttrLoad___: #'f_back'].
+	node := tb.
+	[node ~~ None and: [live @env0:notEmpty
+		and: [self ___traceback___: node isAt: live @env0:last]]] @env0:whileTrue: [
+			live @env0:removeLast.
+			node := node ___pyAttrLoad___: #'tb_next'].
+	node == tb ifTrue: [^ tb].
+	node == None ifTrue: [^ self ___currentFrameTraceback___].
+	exc @env0:___replaceTraceback___: node.
+	^ node
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___unraisableTypeName___: aClass [
+	"The class of an unraisable exception as sys.unraisablehook writes it: its
+	qualified name, after its module's unless that is builtins or __main__."
+
+	| module name |
+	module := [aClass ___pyAttrLoad___: #'__module__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	name := [aClass ___pyAttrLoad___: #'__qualname__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(name @env0:isKindOf: CharacterCollection) ifFalse: [name := '<unknown>'].
+	(module @env0:isKindOf: CharacterCollection) ifFalse: [^ '<unknown>' @env0:, name].
+	((module @env0:= 'builtins') or: [module @env0:= '__main__']) ifTrue: [^ name].
+	^ module @env0:, '.' @env0:, name
 
 ]
 
@@ -1258,6 +1384,22 @@ sys >> _set_asyncgen_hooks: positional kw: kwargs [
 					hook == None
 						ifTrue: [SessionTemps @env0:current @env0:removeKey: (pair @env0:at: 2) ifAbsent: [nil]]
 						ifFalse: [SessionTemps @env0:current @env0:at: (pair @env0:at: 2) put: hook]]]].
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+sys >> _setprofileallthreads: profilefunc [
+	"Accepted and ignored, as setprofile: is."
+
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+sys >> _settraceallthreads: tracefunc [
+	"Accepted and ignored, as settrace: is."
+
 	^ None
 
 ]
@@ -2441,40 +2583,58 @@ sys >> stdout [
 { #category : 'Grail-Built-in Functions' }
 sys >> unraisablehook: unraisable [
 	"unraisablehook(args) - the DEFAULT hook: report an exception that had
-	nowhere to propagate to.
+	nowhere to propagate to, on sys.stderr: what was going on, the traceback and
+	the exception, in the words of CPython's write_unraisable_exc_file
+	(Python/errors.c:1449-1583).  No chained exception, no note and no colour, as
+	there.  A None sys.stderr prints nothing.
 
-	CPython writes ``Exception ignored in: <obj>'' plus the traceback to stderr.
-	Grail writes the same line to the GEM LOG, the channel sys.excepthook
-	already uses -- deliberately not to sys.stdout, because an unraisable can
-	surface in the middle of a test run and stdout is where the harness reads
-	its GRAIL_TEST| lines from.
+	It wrote one line in GemStone's wording to the gem log, which is stdout
+	under ./grail (#3852).
 
-	Reporting rather than discarding is the whole point: the exception is
-	already un-propagatable, so a silent hook would erase it completely.
+	A repr, a traceback or a str that cannot be had is replaced or left out, for
+	there is no one to tell.  An error of the stream's own is raised: CPython's
+	hook returns it, and ___callUnraisableHook___:object:errMsg: drops it.
 
-	Any other argument is refused, as CPython refuses it (Python/errors.c,
-	_PyErr_WriteUnraisableDefaultHook)."
+	Any other argument is refused, as CPython refuses it
+	(_PyErr_WriteUnraisableDefaultHook)."
 
-	| obj msg exc line |
+	| obj msg type exc tb file write hasMsg text |
 	(unraisable @env0:isKindOf: PyUnraisableHookArgs) ifFalse: [
 		^ TypeError ___signal___: 'sys.unraisablehook argument type must be UnraisableHookArgs'].
-	obj := [unraisable @env1:___pyAttrLoad___: #'object']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	msg := [unraisable @env1:___pyAttrLoad___: #'err_msg']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	exc := [unraisable @env1:___pyAttrLoad___: #'exc_value']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	"CPython's default prints ``{err_msg}: {object!r}'' when it has a message and
-	``Exception ignored in: {object!r}'' when it does not -- and the two callers
-	fill exactly one of the pair, so appending the object unconditionally would
-	print ``: None'' after every formatted message."
-	line := ((msg @env0:== None) @env0:or: [msg @env0:isNil])
-		ifTrue: ['Exception ignored in: ' @env0:, ([obj @env0:printString]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: '<unprintable>'])]
-		ifFalse: [msg @env0:asString].
-	line := line @env0:, ' -- ' @env0:, ([exc @env0:printString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: '<unprintable>']).
-	GsFile @env0:gciLogServer: line.
+	file := [self ___pyAttrLoad___: #stderr]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: None].
+	file == None ifTrue: [^ None].
+	write := [:aString | (file ___pyAttrLoad___: #write) value: { aString } value: nil].
+	obj := unraisable ___pyAttrLoad___: #'object'.
+	msg := unraisable ___pyAttrLoad___: #'err_msg'.
+	type := unraisable ___pyAttrLoad___: #'exc_type'.
+	exc := unraisable ___pyAttrLoad___: #'exc_value'.
+	tb := unraisable ___pyAttrLoad___: #'exc_traceback'.
+	hasMsg := msg ~~ None.
+	obj == None
+		ifFalse: [
+			text := [(builtins @env1:instance) repr: obj]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: '<object repr() failed>'].
+			write @env0:value: (hasMsg ifTrue: [msg __str__ @env0:, ': '] ifFalse: ['Exception ignored in: ']).
+			write @env0:value: text.
+			write @env0:value: (String @env0:with: Character @env0:lf)]
+		ifTrue: [
+			hasMsg ifTrue: [
+				write @env0:value: msg __str__.
+				write @env0:value: (':' @env0:, (String @env0:with: Character @env0:lf))]].
+	tb == None ifFalse: [
+		text := [self ___formattedTraceback___: tb]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
+		write @env0:value: text].
+	type == None ifTrue: [^ None].
+	write @env0:value: (self ___unraisableTypeName___: type).
+	exc == None ifFalse: [
+		text := [exc __str__]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: '<exception str() failed>'].
+		write @env0:value: ': '.
+		write @env0:value: text].
+	write @env0:value: (String @env0:with: Character @env0:lf).
+	(file ___pyAttrLoad___: #flush) value: #() value: nil.
 	^ None
 
 ]
