@@ -106,6 +106,7 @@ BaseException class >> ___beginHandler___: payload token: aTokenOrNil [
 
 	| st saved |
 	self ___probeStack___: 40.
+	self ___nowSeen___: payload.
 	st := self ___threadExceptionState___.
 	saved := st at: #'GrailCurrentException' otherwise: nil.
 	st at: #'GrailHandlerDepth'
@@ -114,6 +115,35 @@ BaseException class >> ___beginHandler___: payload token: aTokenOrNil [
 		addLast: aTokenOrNil.
 	self ___storeSlot___: #'GrailCurrentException' in: st value: payload.
 	^ saved
+
+]
+
+{ #category : 'Grail-Signaling' }
+BaseException class >> ___builtInTraits___ [
+	"For a built-in exception class, what a raise asks of it, as
+	{ ___hasUserNew___. ___hasUserInit___. ___hasUserDel___.
+	___runsExceptionInit___ }; nil for a class a program made.  The answers
+	never change for a built-in class, and working them out walked its
+	superclasses' method dictionaries on every raise (#1399).  A program's class
+	is asked each time: it can be given a method later, and a table of them would
+	keep every one of them in memory."
+
+	| st cache traits |
+	st := SessionTemps current.
+	cache := st at: #'GrailExceptionTraits' otherwise: nil.
+	cache == nil ifTrue: [
+		cache := IdentityKeyValueDictionary new.
+		st at: #'GrailExceptionTraits' put: cache].
+	traits := cache at: self otherwise: nil.
+	traits == nil ifFalse: [^ traits].
+	self @env1:___grailIsPythonClass___ ifTrue: [^ nil].
+	traits := {
+		self ___findsUserNew___.
+		self ___findsUserInit___.
+		self ___findsUserDel___.
+		self ___findsExceptionInit___ }.
+	cache at: self put: traits.
+	^ traits
 
 ]
 
@@ -418,16 +448,17 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException outside
 	from another stack: a generator section, a re-raise across processes), or on
 	any error."
 
-	| execMeth outerMeth onDoMeth onExcMeth lvl fc aBlock execLvl anchor1 anchor2 offset limit i meth |
+	| meths execMeth outerMeth onDoMeth onExcMeth lvl fc aBlock execLvl anchor1 anchor2 offset limit i meth |
 	(st isNil or: [st size < 5]) ifTrue: [^ nil].
 	anchor1 := st at: 2.
 	anchor2 := st at: 5.
 	(anchor1 isNil or: [anchor2 isNil]) ifTrue: [^ nil].
 	^ [
-		execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
-		outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
-		onDoMeth := ExecBlock compiledMethodAt: #'on:do:'.
-		onExcMeth := ExecBlock compiledMethodAt: #'onException:do:'.
+		meths := self ___handlerMethods___.
+		execMeth := meths at: 1.
+		outerMeth := meths at: 2.
+		onDoMeth := meths at: 3.
+		onExcMeth := meths at: 4.
 		"1. The handler running now."
 		lvl := 1.
 		execLvl := nil.
@@ -1377,6 +1408,80 @@ BaseException class >> ___exitHandler___ [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+BaseException class >> ___findsExceptionInit___ [
+	"What ___runsExceptionInit___ answers, by a walk of the superclasses."
+
+	| c |
+	c := self.
+	[c == BaseException] whileFalse: [ | md |
+		(c isNil or: [c @env1:___grailIsPythonClass___]) ifTrue: [^ false].
+		md := c methodDictForEnv: 1.
+		((md includesKey: #'__init__')
+			or: [(md includesKey: #'__init__:')
+			or: [md includesKey: #'___init__:kw:']])
+				ifTrue: [^ c == (Python at: #'Exception')].
+		c := c superclass].
+	^ true
+
+]
+
+{ #category : 'Grail-Initialization' }
+BaseException class >> ___findsUserDel___ [
+	"What ___hasUserDel___ answers, by a walk of the superclasses."
+
+	| c |
+	c := self.
+	[c notNil and: [c ~~ BaseException]] whileTrue: [
+		((c methodDictForEnv: 1) includesKey: #'__del__') ifTrue: [^ true].
+		c := c superclass.
+	].
+	^ false
+
+]
+
+{ #category : 'Grail-Initialization' }
+BaseException class >> ___findsUserInit___ [
+	"What ___hasUserInit___ answers, by a walk of the superclasses."
+
+	| c |
+	c := self.
+	[c notNil and: [c ~~ BaseException]] whileTrue: [
+		| md |
+		md := c methodDictForEnv: 1.
+		((md includesKey: #'__init__')
+			or: [(md includesKey: #'__init__:')
+			or: [(md includesKey: #'__init__:_:')
+			or: [(md includesKey: #'__init__:_:_:')
+			or: [md includesKey: #'___init__:kw:']]]])
+				ifTrue: [^ true].
+		c := c superclass.
+	].
+	^ false
+
+]
+
+{ #category : 'Grail-Initialization' }
+BaseException class >> ___findsUserNew___ [
+	"What ___hasUserNew___ answers, by a walk of the superclasses."
+
+	| c |
+	c := self.
+	[c notNil and: [c ~~ BaseException]] whileTrue: [
+		| md |
+		md := c methodDictForEnv: 1.
+		((md includesKey: #'__new__')
+			or: [(md includesKey: #'__new__:')
+			or: [(md includesKey: #'__new__:_:')
+			or: [(md includesKey: #'__new__:_:_:')
+			or: [md includesKey: #'___new__:kw:']]]])
+				ifTrue: [^ true].
+		c := c superclass.
+	].
+	^ false
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___firstLineForFrameNamed___: aName [
 	"co_firstlineno for a code object built for a frame that has no PyCode of
@@ -1458,7 +1563,7 @@ BaseException class >> ___forgetMethodCaches___ [
 	st := SessionTemps current.
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
-	  #'GrailFrameNameCache' #'GrailMarkedMethodCache')
+	  #'GrailFrameNameCache' #'GrailFrameMethodKinds')
 		do: [:k | st removeKey: k otherwise: nil]
 
 ]
@@ -1871,6 +1976,27 @@ BaseException class >> ___handlerDepth___ [
 
 ]
 
+{ #category : 'Grail-Stack Capture' }
+BaseException class >> ___handlerMethods___ [
+	"The kernel's { _executeHandler:. _executeOuterHandler:. on:do:.
+	onException:do: }, by which a walk of the stack knows a handler that runs and
+	the try it belongs to.  Looked up once for the session: each raise and each
+	catch wants them, and the lookup was 4% of both (#1399)."
+
+	| st methods |
+	st := SessionTemps current.
+	methods := st at: #'GrailHandlerMethods' otherwise: nil.
+	methods == nil ifTrue: [
+		methods := {
+			AbstractException compiledMethodAt: #'_executeHandler:'.
+			AbstractException compiledMethodAt: #'_executeOuterHandler:'.
+			ExecBlock compiledMethodAt: #'on:do:'.
+			ExecBlock compiledMethodAt: #'onException:do:' }.
+		st at: #'GrailHandlerMethods' put: methods].
+	^ methods
+
+]
+
 { #category : 'Grail-Handler Depth' }
 BaseException class >> ___handlerTokenActive___: aToken [
 	"Is one of THIS try activation's own handler bodies currently running?
@@ -1940,13 +2066,11 @@ BaseException class >> ___hasUserDel___ [
 	watch, rather than let the kernel's #signal allocate it unwatched.  Walked
 	as ___hasUserInit___ walks; built-in exceptions have no __del__."
 
-	| c |
-	c := self.
-	[c notNil and: [c ~~ BaseException]] whileTrue: [
-		((c methodDictForEnv: 1) includesKey: #'__del__') ifTrue: [^ true].
-		c := c superclass.
-	].
-	^ false
+	| traits |
+	traits := self ___builtInTraits___.
+	^ traits == nil
+		ifTrue: [self ___findsUserDel___]
+		ifFalse: [traits at: 3]
 
 ]
 
@@ -1957,20 +2081,11 @@ BaseException class >> ___hasUserInit___ [
 	werkzeug's HTTPException/BuildError) that must run __init__ when raised.
 	Built-in exceptions inherit BaseException's __init__ and return false."
 
-	| c |
-	c := self.
-	[c notNil and: [c ~~ BaseException]] whileTrue: [
-		| md |
-		md := c methodDictForEnv: 1.
-		((md includesKey: #'__init__')
-			or: [(md includesKey: #'__init__:')
-			or: [(md includesKey: #'__init__:_:')
-			or: [(md includesKey: #'__init__:_:_:')
-			or: [md includesKey: #'___init__:kw:']]]])
-				ifTrue: [^ true].
-		c := c superclass.
-	].
-	^ false
+	| traits |
+	traits := self ___builtInTraits___.
+	^ traits == nil
+		ifTrue: [self ___findsUserInit___]
+		ifFalse: [traits at: 2]
 
 ]
 
@@ -1988,20 +2103,11 @@ BaseException class >> ___hasUserNew___ [
 	owes a TypeError rather than the class it was given.  Allocating directly,
 	which is what ___signalNew___ does, cannot see any of that."
 
-	| c |
-	c := self.
-	[c notNil and: [c ~~ BaseException]] whileTrue: [
-		| md |
-		md := c methodDictForEnv: 1.
-		((md includesKey: #'__new__')
-			or: [(md includesKey: #'__new__:')
-			or: [(md includesKey: #'__new__:_:')
-			or: [(md includesKey: #'__new__:_:_:')
-			or: [md includesKey: #'___new__:kw:']]]])
-				ifTrue: [^ true].
-		c := c superclass.
-	].
-	^ false
+	| traits |
+	traits := self ___builtInTraits___.
+	^ traits == nil
+		ifTrue: [self ___findsUserNew___]
+		ifFalse: [traits at: 1]
 
 ]
 
@@ -2988,6 +3094,27 @@ BaseException class >> ___isRetryBlock___: anObject [
 
 	^ (anObject isKindOf: ExecBlock) and: [
 		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:')]
+
+]
+
+{ #category : 'Grail-Signaling' }
+BaseException class >> ___isSeen___: anException [
+	"Must the traceback of anException be built, though the except clause taking
+	it cannot look at it (ExceptHandlerAst >> ___cannotSeeItsException___)?
+
+	Not when nobody else can either: the raise made the object
+	(BaseException >> ___signal___:), and no finally, __exit__ or other handler
+	has run for it on the way (___beginHandler___:token:).  It is then gone once
+	the clause has taken it.
+
+	But the frames the catch unwinds are renewed from that walk, for whoever
+	holds one (___refreshLiveFramesUnwoundBy___:catcher:), so also when this
+	process has handed out a frame."
+
+	| frames |
+	(anException dynamicInstVarAt: #'___unseen___') == true ifFalse: [^ true].
+	frames := GsProcess _current environmentAt: #'GrailFrameIdentity' ifAbsent: [nil].
+	^ (frames isNil or: [frames isEmpty]) not
 
 ]
 
@@ -4733,6 +4860,17 @@ BaseException class >> ___noteStackOverflowConverted___ [
 
 ]
 
+{ #category : 'Grail-Signaling' }
+BaseException class >> ___nowSeen___: anObject [
+	"anObject, an exception as a rule, is about to be shown to Python code, or is
+	raised by code that holds it: see ___isSeen___:."
+
+	(anObject isKindOf: BaseException) ifFalse: [^ self].
+	(anObject dynamicInstVarAt: #'___unseen___') == true ifTrue: [
+		anObject dynamicInstVarAt: #'___unseen___' put: false]
+
+]
+
 { #category : 'Grail-Python Positions' }
 BaseException class >> ___ownCurPosStoresIn___: src [
 	"Private to the position readers: the index of every ``___curPos___ :=''
@@ -6082,17 +6220,11 @@ BaseException class >> ___runsExceptionInit___ [
 	false for every class a program made, defining an __init__ or not: it can be
 	given one later, by assignment."
 
-	| c |
-	c := self.
-	[c == BaseException] whileFalse: [ | md |
-		(c isNil or: [c @env1:___grailIsPythonClass___]) ifTrue: [^ false].
-		md := c methodDictForEnv: 1.
-		((md includesKey: #'__init__')
-			or: [(md includesKey: #'__init__:')
-			or: [md includesKey: #'___init__:kw:']])
-				ifTrue: [^ c == (Python at: #'Exception')].
-		c := c superclass].
-	^ true
+	| traits |
+	traits := self ___builtInTraits___.
+	^ traits == nil
+		ifTrue: [self ___findsExceptionInit___]
+		ifFalse: [traits at: 4]
 
 ]
 
@@ -6229,6 +6361,7 @@ BaseException class >> ___signalCarrying___: payload [
 	#signal was impossible, and nowhere else."
 
 	| carrier |
+	self ___nowSeen___: payload.
 	((payload @env0:isKindOf: AbstractException)
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
@@ -6283,6 +6416,7 @@ BaseException class >> ___signalOnward___: payload [
 	memory on the way out (#3458)."
 
 	| carrier |
+	self ___nowSeen___: payload.
 	((payload @env0:isKindOf: AbstractException)
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
@@ -7916,8 +8050,8 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	pushed := 0.
 	boundaryIdx := 1.
 	skipTo := 0.
-	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
-	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
+	execMeth := BaseException ___handlerMethods___ at: 1.
+	outerMeth := BaseException ___handlerMethods___ at: 2.
 	startIdx to: st @env0:size by: 3 do: [:i |
 		| meth ip name home isDoitFrame |
 		"The generator/consumer boundary: everything before it ran in the
