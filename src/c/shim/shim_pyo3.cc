@@ -881,16 +881,17 @@ const char *_grail_raised_message(PyObject *o) {
     return r ? r->msg : NULL;
 }
 
+int _grail_is_c_exception(PyObject *o);
 PyObject *PyException_GetCause(PyObject *exc) {
-    GrailRaisedException *r = as_raised(exc);
-    if (r && r->cause) { Py_INCREF(r->cause); return r->cause; }
-    return NULL;
+    if (exc == NULL || !_grail_is_c_exception(exc)) return NULL;
+    PyObject *cause = ((GrailRaisedException *)exc)->cause;
+    Py_XINCREF(cause);
+    return cause;
 }
 
 /* A C-level exception object (a token, or a wheel's own instance) keeps its
    traceback in the struct, where Cython reads it; the shim makes none, so
    this answers what was stored, usually NULL. */
-int _grail_is_c_exception(PyObject *o);
 PyObject *PyException_GetTraceback(PyObject *exc) {
     if (exc != NULL && _grail_is_c_exception(exc)) {
         PyObject *tb = ((GrailRaisedException *)exc)->traceback;

@@ -190,6 +190,45 @@ grail_same_object(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     return PyBool_FromLong(args[0] == args[1]);
 }
 
+/* metaclass_in_c(cls, meta): Py_TYPE(cls), whether that is the object meta
+   crosses as, and whether cls is a type and meta one of its metaclass's
+   bases -- the comparisons pydantic_core and PyO3 make to know a class. */
+static PyObject *
+grail_metaclass_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "metaclass_in_c() takes 2 arguments");
+        return NULL;
+    }
+    PyTypeObject *mt = Py_TYPE(args[0]);
+    return Py_BuildValue("(Oiii)", (PyObject *)mt, (PyObject *)mt == args[1],
+                         PyType_IsSubtype(mt, &PyType_Type),
+                         PyType_IsSubtype(mt, (PyTypeObject *)args[1]));
+}
+
+/* iter_check(x): PyIter_Check. */
+static PyObject *
+grail_iter_check(PyObject *module, PyObject *x)
+{
+    (void)module;
+    return PyBool_FromLong(PyIter_Check(x));
+}
+
+/* instance_in_c(a, b, sub): PyObject_IsInstance, or PyObject_IsSubclass. */
+static PyObject *
+grail_instance_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "instance_in_c() takes 3 arguments");
+        return NULL;
+    }
+    int r = args[2] == Py_True ? PyObject_IsSubclass(args[0], args[1])
+                               : PyObject_IsInstance(args[0], args[1]);
+    return r < 0 ? NULL : PyBool_FromLong(r);
+}
+
 /* ------------------------------------------------------------------ */
 /* Box: the shape of numpy's _ArrayFunctionDispatcher and dtype as     */
 /* Grail sees them -- an object of the wheel's own type, never a Grail */
@@ -1879,6 +1918,11 @@ typedef struct { PyBaseExceptionObject base; Py_ssize_t code; } CodedErrorObject
 static PyObject *
 coded_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
+    if (PyTuple_GET_SIZE(args) == 1 && PyUnicode_Check(PyTuple_GET_ITEM(args, 0))
+            && PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(args, 0), "refused") == 0) {
+        PyErr_SetString(PyExc_LookupError, "no such CodedError");
+        return NULL;
+    }
     PyObject *self = ((PyTypeObject *)PyExc_ValueError)->tp_new(type, args, kwds);
     if (self != NULL) ((CodedErrorObject *)self)->code = 42;
     return self;
@@ -1889,6 +1933,19 @@ coded_code(PyObject *self, void *closure)
     (void)closure;
     return PyLong_FromSsize_t(((CodedErrorObject *)self)->code);
 }
+static PyObject *
+coded_repr(PyObject *self)
+{
+    return PyUnicode_FromFormat("<coded %zd %R>", ((CodedErrorObject *)self)->code,
+                                ((CodedErrorObject *)self)->base.args);
+}
+static int
+coded_init(PyObject *self, PyObject *args, PyObject *kwds)
+{
+    if (((PyTypeObject *)PyExc_ValueError)->tp_init(self, args, kwds) < 0) return -1;
+    ((CodedErrorObject *)self)->code += PyTuple_GET_SIZE(args);
+    return 0;
+}
 static PyGetSetDef coded_getset[] = { {"code", coded_code, NULL, NULL, NULL}, {0} };
 static PyTypeObject CodedError_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
@@ -1896,8 +1953,59 @@ static PyTypeObject CodedError_Type = {
     .tp_basicsize = sizeof(CodedErrorObject),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
     .tp_new = coded_new,
+    .tp_init = coded_init,
     .tp_getset = coded_getset,
+    .tp_repr = coded_repr,
 };
+
+/* One that prints itself and has everything else from its base. */
+static PyObject *
+plain_str(PyObject *self)
+{
+    return PyUnicode_FromFormat("plain %R", ((PyBaseExceptionObject *)self)->args);
+}
+static PyTypeObject PlainError_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.PlainError",
+    .tp_basicsize = sizeof(PyBaseExceptionObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_str = plain_str,
+};
+
+/* error_as(how, type, value): raise type from C each way C can.  None is
+   CodedError, and True PlainError. */
+static PyObject *
+grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "error_as() takes 3 arguments");
+        return NULL;
+    }
+    PyObject *t = args[1] == Py_None ? (PyObject *)&CodedError_Type
+                : args[1] == Py_True ? (PyObject *)&PlainError_Type : args[1];
+    const char *how = PyUnicode_AsUTF8(args[0]);
+    if (how == NULL) return NULL;
+    if (strcmp(how, "object") == 0) PyErr_SetObject(t, args[2]);
+    else if (strcmp(how, "none") == 0) PyErr_SetNone(t);
+    else if (strcmp(how, "string") == 0) PyErr_SetString(t, PyUnicode_AsUTF8(args[2]));
+    else if (strcmp(how, "format") == 0) PyErr_Format(t, "%U and %d", args[2], 7);
+    else if (strcmp(how, "restore") == 0) {
+        PyObject *a, *b, *c;
+        PyErr_SetObject(t, args[2]);
+        PyErr_Fetch(&a, &b, &c);
+        PyErr_Restore(a, b, c);
+    }
+    else if (strcmp(how, "cause") == 0) {
+        PyObject *a, *b, *c, *cause = PyObject_CallFunction(PyExc_KeyError, "s", "why");
+        PyErr_SetObject(t, args[2]);
+        PyErr_Fetch(&a, &b, &c);
+        PyErr_NormalizeException(&a, &b, &c);
+        PyException_SetCause(b, cause);
+        PyErr_Restore(a, b, c);
+    }
+    return NULL;
+}
 
 /* Leave a function on an error with an object of its own still to release. */
 static PyObject *
@@ -2696,6 +2804,10 @@ static PyMethodDef grail_demo_methods[] = {
      METH_FASTCALL, "ml_name of a builtin function, else None."},
     {"same_object", (PyCFunction)(void *)grail_same_object,
      METH_FASTCALL, "Whether two arguments are one C object."},
+    {"metaclass_in_c", (PyCFunction)(void *)grail_metaclass_in_c, METH_FASTCALL, NULL},
+    {"error_as", (PyCFunction)(void *)grail_raise_as, METH_FASTCALL, NULL},
+    {"iter_check", (PyCFunction)grail_iter_check, METH_O, NULL},
+    {"instance_in_c", (PyCFunction)(void *)grail_instance_in_c, METH_FASTCALL, NULL},
     {"make_box", (PyCFunction)(void *)grail_make_box,
      METH_FASTCALL, "A Box holding a value."},
     {"getattr_in_c", (PyCFunction)(void *)grail_getattr_in_c,
@@ -2826,6 +2938,10 @@ grail_demo_exec(PyObject *mod) {
             || PyModule_AddObjectRef(mod, "Dual", (PyObject *)&Dual_Type) < 0
             || PyModule_AddObjectRef(mod, "DualC", (PyObject *)&DualC_Type) < 0
             || PyModule_AddObjectRef(mod, "Buf", (PyObject *)&Buf_Type) < 0)
+        return -1;
+    PlainError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
+    if (PyType_Ready(&PlainError_Type) < 0
+            || PyModule_AddObjectRef(mod, "PlainError", (PyObject *)&PlainError_Type) < 0)
         return -1;
     CodedError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
     if (PyType_Ready(&CodedError_Type) < 0

@@ -220,8 +220,11 @@ ShimForeignObject >> ___pyAttrLoad___: aSym [
 	the miss raised MessageNotUnderstood instead of the AttributeError.
 	Inside a C extension's init that turned an ordinary hasattr-style probe
 	(PyO3 asking a module for __all__) into an unwind across the user action."
-	^ AttributeError ___signal___:
-		(('foreign object has no attribute ''' @env0:, aSym @env0:asString) @env0:, '''')
+	^ AttributeError ___signal___: (((((self ___grailForeignTypeCheck___: self subclass: true) @env0:isNil
+		ifTrue: [''''] ifFalse: ['type object ''']) @env0:, typeName @env0:asString)
+			@env0:, ((self ___grailForeignTypeCheck___: self subclass: true) @env0:isNil
+				ifTrue: [''' object'] ifFalse: [''''])) @env0:, ' has no attribute ''')
+			@env0:, aSym @env0:asString @env0:, ''''
 
 ]
 
