@@ -16530,7 +16530,7 @@ importlib class >> ___replayExitCallbacksOf___: aModuleName [
 	Straight into atexit's session state, whose shape src/python/stdlib/atexit.py
 	gives, so that binding a module does not import atexit."
 
-	| seen deps record state callbacks |
+	| seen deps record module state callbacks |
 	seen := self ___exitCallbacksRegistered___.
 	(seen includes: aModuleName asString) ifTrue: [^ self].
 	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
@@ -16542,6 +16542,13 @@ importlib class >> ___replayExitCallbacksOf___: aModuleName [
 		(deps at: 2) do: [:pair | self ___replayExitCallbacksOf___: (pair at: 1)]].
 	record := self ___bodyRecord___: #'GrailCanonicalExitCallbacks' of: aModuleName.
 	(record isNil or: [record isEmpty]) ifTrue: [^ self].
+	"A module that another imports is not bound yet, and its callback reads its
+	globals: logging's shutdown() a list that __session_init__ makes.  Bound
+	here, as an import would; this method is then done for it (seen)."
+	module := self ___canonicalModules___ at: aModuleName asString otherwise: nil.
+	(module notNil and: [
+		(module class ___sessionInstances___ at: module class otherwise: nil) isNil])
+			ifTrue: [self ___canonicalInstanceForModuleClass___: module class].
 	state := (Python at: #gemstone) @env1:instance @env1:sessionDict: 'atexit'.
 	callbacks := state @env1:get: 'callbacks'.
 	(callbacks == nil or: [callbacks == None]) ifTrue: [

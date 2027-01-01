@@ -4,7 +4,8 @@ output pushnew runExitCallbacksBindTest.out
 ! What a deployed module's body gives to atexit.register() is registered in a
 ! session that BINDS the module too, where the body does not run (#3853).
 !
-!   grail_exitcb_dep.py   registers one callback
+!   grail_exitcb_dep.py   registers one callback, which reads a global that its
+!                         __session_init__ makes, as logging's shutdown() does
 !   grail_exitcb_mod.py   imports it, and registers four: with arguments, as a
 !                         decorator, a lambda; and one it unregisters again
 !
@@ -47,8 +48,20 @@ write := [:name :source | | file |
 write value: 'grail_exitcb_dep' value: 'import atexit
 from _grail_session import SessionDict
 
+__transient__ = ["state"]
+state = []
+
+
+def __session_init__():
+    global state
+    try:
+        state
+    except NameError:
+        state = []
+
 
 def dep():
+    state.append("run")
     SessionDict("grail_exitcb").setdefault("ran", []).append("dep")
 
 
