@@ -39,12 +39,19 @@ def cpu_count():
 
 def active_children():
     """Always empty -- Grail has no child processes."""
-    return []
+    from multiprocessing.process import active_children
+    return active_children()
 
 
 def current_process():
-    from multiprocessing.pool import _MainProcess
-    return _MainProcess()
+    from multiprocessing.process import current_process
+    return current_process()
+
+
+def parent_process():
+    """None: this is the main process."""
+    from multiprocessing.process import parent_process
+    return parent_process()
 
 
 class Process:

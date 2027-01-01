@@ -1984,3 +1984,24 @@ test.test_selectors
 # CPython 3.14.8's, vendored verbatim: _thread's start_new_thread, locks and
 # thread handles.  Skipped: the two that need os.fork.
 test.test_thread
+
+# --- test_concurrent_futures (added 2026-12-31) ---
+#
+# CPython 3.14.8's, one submodule at a time: threads and futures, verbatim but
+# for the interpreter pool's mixin in util.py, which skips.  Left out, because Grail does not start processes or have
+# sub-interpreters: test_process_pool, test_deadlock and test_interpreter_pool.
+# In the submodules below the classes for those two executors skip themselves.
+test.test_concurrent_futures.test_future
+test.test_concurrent_futures.test_wait
+test.test_concurrent_futures.test_init
+test.test_concurrent_futures.test_as_completed
+test.test_concurrent_futures.test_shutdown
+test.test_concurrent_futures.test_thread_pool
+
+# --- test_threading and test_threading_local (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own threading.py (#3867)
+# and _threading_local.py.  Besides the six on the skip list, test_threading
+# skips what needs os.fork, a child Python, a sub-interpreter or _testcapi.
+test.test_threading
+test.test_threading_local
