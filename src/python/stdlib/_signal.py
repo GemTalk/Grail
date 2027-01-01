@@ -8,7 +8,9 @@
 # down, SIGALRM is ignored, and one more -- SIGUSR2 on Darwin -- interrupts
 # its threads' system calls).  The one signal that IS delivered
 # is the one Python raises itself -- raise_signal() runs the handler before it
-# returns, as CPython's raise(3) followed by PyErr_CheckSignals does.
+# returns, as CPython's raise(3) followed by PyErr_CheckSignals does.  Raised
+# on another thread, it is the main thread that runs the handler, when it is
+# next back from a wait or releases a lock (_thread's ___runPendingSignals___).
 #
 # signal.py is CPython's own, vendored verbatim: it star-imports this module
 # and converts the integers to the Signals / Handlers IntEnums anyio imports.
@@ -149,9 +151,10 @@ def raise_signal(signalnum, /):
 
     Refused, with NotImplementedError, where CPython would leave Python:
     SIG_DFL for a signal whose default action ends or stops the process (the
-    process is the gem), and a handler raised for from a thread other than
-    the main one, which CPython runs later on the main thread -- Grail has no
-    point at which to interrupt it."""
+    process is the gem).
+
+    From a thread other than the main one it returns at once, and the main
+    thread runs the handler (_run_pending)."""
     signalnum = _index(signalnum)
     if not -2**31 <= signalnum < 2**31:
         raise OverflowError("Python int too large to convert to C int")
@@ -167,11 +170,11 @@ def raise_signal(signalnum, /):
             "signal %d's default action would end or stop the process, "
             "which in Grail is the gem; raise_signal does not deliver it"
             % signalnum)
-    if not _on_main_thread():
-        raise NotImplementedError(
-            "a signal handler runs on the main thread, and Grail cannot "
-            "deliver signal %d to it from another thread" % signalnum)
     _write_wakeup_fd(signalnum)
+    if not _on_main_thread():
+        import _thread
+        _thread.___postSignal___(signalnum)
+        return
     import sys
     try:
         frame = sys._getframe(1)
@@ -180,13 +183,26 @@ def raise_signal(signalnum, /):
     handler(signalnum, frame)
 
 
+def _run_pending():
+    """Run, on the main thread, the handlers of the signals other threads have
+    raised, lowest number first.  One raised twice before this runs its handler
+    once.  An exception from a handler leaves the rest for the next time."""
+    import _thread
+    import sys
+    while (signalnum := _thread.___takePendingSignal___()) is not None:
+        handler = _handler(signalnum)
+        if callable(handler):
+            try:
+                frame = sys._getframe(1)
+            except ValueError:
+                frame = None
+            handler(signalnum, frame)
+
+
 def _interrupt_main(signum=2):
     """_thread.interrupt_main: simulate the signal's arrival, which runs its
-    handler if Python has one for it and is nothing otherwise.
-
-    From another thread CPython's main thread runs the handler later.  Grail
-    has no point at which to interrupt it, so that is refused, as
-    raise_signal's is."""
+    handler if Python has one for it and is nothing otherwise.  From another
+    thread, the main thread runs it, as for raise_signal."""
     signum = _index(signum)
     if not 0 < signum < NSIG:
         raise ValueError("signal number out of range")
