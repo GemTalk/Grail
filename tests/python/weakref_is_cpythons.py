@@ -451,6 +451,18 @@ def names():
         del e[1]
         return len(d), len(e)
     row('copy_is_its_own', copied)
+
+    def set_copied():
+        b, c = A(6), A(7)
+        s = WeakSet([a, b])
+        s.note = ['n']
+        deep = copy.deepcopy(s)
+        deep.add(c)
+        shallow = copy.copy(s)
+        return (deep == WeakSet([a, b, c]), len(s), len(deep),
+                deep.note == s.note, deep.note is s.note, shallow.note is s.note,
+                shallow == s, shallow is s)
+    row('set_copied', set_copied)
     row('pickle_a_ref', lambda: outcome(lambda: pickle.dumps(ref(a)))[:9])
 
 
@@ -633,6 +645,8 @@ EXPECTED = {
         ['weakref.WeakKeyDictionary[int]', 'weakref.ReferenceType[int]'],
     'copy_is_its_own':
         (1, 0),
+    'set_copied':
+        (True, 2, 3, True, False, True, True, False),
     'pickle_a_ref':
         'TypeError',
 }

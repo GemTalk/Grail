@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 WeakrefIsCPythonsTestCase >> fixtureCheckCount [
 
-	^ 88
+	^ 89
 
 ]
 
