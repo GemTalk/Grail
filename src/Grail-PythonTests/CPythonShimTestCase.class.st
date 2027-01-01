@@ -2810,6 +2810,24 @@ repr(r)') equals: '{''missing'': [[], [], [], []], ''dir'': [True, True, True, T
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCInstancesWithNoDictRefuseAnAttribute [
+	"An instance of a C type with no __dict__ refuses a new attribute, and a
+	store over a method: Grail kept both on its proxy (#4133).  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(f):
+    try: return f()
+    except Exception as e: return (type(e).__name__, str(e))
+r = [(t(lambda: setattr(o, "zz", 1)), t(lambda: delattr(o, "zz")), t(lambda: setattr(o, "__dir__", 1)), hasattr(o, "zz")) for o in (d.Plain(), d.Text("ab"), d.MyFloat(2.5), d.Buf())]
+repr(r)') equals: '[((''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Plain'' object attribute ''__dir__'' is read-only"), False), ((''AttributeError'', "''_grail_demo.Text'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Text'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Text'' object attribute ''__dir__'' is read-only"), False), ((''AttributeError'', "''_grail_demo.MyFloat'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.MyFloat'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.MyFloat'' object attribute ''__dir__'' is read-only"), False), ((''AttributeError'', "''_grail_demo.Buf'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Buf'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Buf'' object attribute ''__dir__'' is read-only"), False)]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testCMakesMoreTuplesThanTheRegistryOnceHeld [
 	"C can build any number of tuples and fill each one.  The shim records
