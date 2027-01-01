@@ -2211,8 +2211,8 @@ sys >> initialize_runtime_info [
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
 		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_random'.
 		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_subprocess'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
-		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'itertools'. 'math'.
-		'numbers'. 'posix'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
+		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'grp'. 'html'. 'io'. 'itertools'. 'math'.
+		'numbers'. 'posix'. 'pwd'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
 	the interpreter, not a runtime scan of the stdlib directory, so vendoring the
