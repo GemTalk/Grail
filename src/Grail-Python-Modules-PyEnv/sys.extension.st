@@ -2224,8 +2224,8 @@ sys >> initialize_runtime_info [
 	files, so BuiltinImporter and _imp.is_builtin refused zlib, json and every
 	other module whose own spec says built-in (#3448)."
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
-		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_random'.
-		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_subprocess'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
+		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_posixsubprocess'. '_random'.
+		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
 		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'grp'. 'html'. 'io'. 'itertools'. 'math'.
 		'numbers'. 'posix'. 'pwd'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).

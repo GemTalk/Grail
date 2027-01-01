@@ -30,7 +30,7 @@ see the deviation notes in the next section for what "partial" means.
 | Cryptographic Services | hashlib, hmac, secrets | — |
 | Generic OS Services | os, io (full file objects), time, logging (CPython's package, with config and handlers), platform, errno, ctypes (C data types only: CDLL raises OSError) | ctypes FFI |
 | Command-line Interface | argparse, getpass | optparse, fileinput, curses, cmd |
-| Concurrent Execution | threading (cooperative), queue, contextvars, _thread, subprocess (real, over GsHostProcess), concurrent.futures (stub), multiprocessing (ThreadPool only, inline) | sched |
+| Concurrent Execution | threading (cooperative), queue, contextvars, _thread, subprocess (CPython's, over posix_spawn(3)), concurrent.futures (stub), multiprocessing (ThreadPool only, inline) | sched |
 | Networking & IPC | socket, ssl, select, selectors, asyncio (stub), signal (stub) | mmap |
 | Internet Data Handling | email (message model + utils), json, mimetypes, base64, binascii, quopri | mailbox |
 | Structured Markup | html, html.entities, html.parser, xml.etree (partial) | xml.dom, xml.sax, xml.parsers.expat |
@@ -205,15 +205,13 @@ the same name):
   instead, and that cannot be papered over.
 
   **subprocess is no longer in this list.**  The claim that a gem has no
-  fork/exec model was wrong: `GsHostProcess` forks with an argv array, hands
-  back the pipes as `GsSocket`s, reaps with waitpid and kills with a timeout.
-  `subprocess` is now real — Popen, run, check_output and friends, with
-  `cwd=`/`env=`/`shell=`/`timeout=` — see `src/smalltalk/Python/subprocess_module.gs`
-  and `SubprocessTestCase`.  What it still cannot do is anything needing
-  per-child fd or signal control (`preexec_fn`, `pass_fds`,
-  `start_new_session`, a file object as a stream), and those raise rather than
-  no-op.  `os.fork()` itself remains impossible: a gem cannot fork and remain
-  a gem.
+  fork/exec model was wrong.  `subprocess` is CPython's own module, and
+  `_posixsubprocess.fork_exec` starts the child with posix_spawn(3)
+  (`PyProcessSpawner`), so streams, `pass_fds`, `close_fds`,
+  `start_new_session`, `process_group`, `umask`, `cwd` and `env` are CPython's.
+  What posix_spawn(3) cannot do raises rather than doing nothing: `preexec_fn`,
+  `user`, `group` and `extra_groups`.  `os.fork()` itself remains impossible: a
+  gem cannot fork and remain a gem.
 - asyncio — cooperative green threads exist, but the event-loop surface
   is enormous; revisit if a target library demands it (an import stub
   covers the synchronous paths of asgiref/django/jinja2).

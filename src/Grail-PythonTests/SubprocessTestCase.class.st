@@ -17,17 +17,6 @@ SubprocessTestCase >> fixtureResults [
 
 ]
 
-{ #category : 'Grail-Tests - Resolution' }
-SubprocessTestCase >> testAbsolutePathBypassesSearch [
-	"A name containing '/' is used as given, never searched."
-
-	| m |
-	m := _subprocess ___instance___.
-	self assert: (m @env1:which: '/bin/sh') @env0:asString equals: '/bin/sh'.
-	self assert: (m @env1:which: '/bin/no_such_thing_xyz') == None
-
-]
-
 { #category : 'Grail-Tests - Signals' }
 SubprocessTestCase >> testKillReportsNegativeSignal [
 	"CPython reports a signal death as the negated signal number.  Both are
@@ -66,21 +55,6 @@ subprocess.run(["no_such_program_xyz_abc"])'] raise: FileNotFoundError
 
 ]
 
-{ #category : 'Grail-Tests - Resolution' }
-SubprocessTestCase >> testPathLookupFindsAndRejects [
-	"GsHostProcess>>fork: demands a complete path and performs no PATH
-	search, so the wrapper does the lookup execvp would -- which is also what
-	makes a missing program a FileNotFoundError raised BEFORE any child
-	exists, as in CPython."
-
-	| m |
-	m := _subprocess ___instance___.
-	self assert: (m @env1:which: 'sh') notNil.
-	self assert: ((m @env1:which: 'sh') @env0:asString includesString: 'sh').
-	self assert: (m @env1:which: 'no_such_program_xyz_abc') == None
-
-]
-
 { #category : 'Grail-Tests - Pipes' }
 SubprocessTestCase >> testStdinStdoutRoundTrip [
 	self assert: (self eval: 'import subprocess
@@ -107,14 +81,11 @@ SubprocessTestCase >> testSubprocessSurface [
 
 { #category : 'Grail-Tests - Errors' }
 SubprocessTestCase >> testUnsupportedOptionsRaiseRatherThanLie [
-	"The options the fork primitive cannot express are refused explicitly; a
-	silent no-op would be worse than an error."
+	"The options that posix_spawn does not have are refused: a silent no-op would be
+	worse than an error."
 
-	self should: [self eval: 'import subprocess
-subprocess.run(["echo"], preexec_fn=lambda: None)'] raise: ValueError.
-	self should: [self eval: 'import subprocess
-subprocess.run(["echo"], pass_fds=(3,))'] raise: ValueError.
-	self should: [self eval: 'import subprocess
-subprocess.run(["echo"], stdout=42)'] raise: ValueError
+	#('preexec_fn=lambda: None' 'extra_groups=[0]') do: [:option |
+		self should: [self eval: 'import subprocess
+subprocess.run(["/bin/echo"], ' , option , ')'] raise: ValueError]
 
 ]

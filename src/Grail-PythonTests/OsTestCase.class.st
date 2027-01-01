@@ -1191,11 +1191,8 @@ OsTestCase >> testSystem [
 	| o result |
 	o := os @env1:instance.
 
-	"Execute a simple command"
-	result := o @env1:system: 'echo "test"'.
-
-	"Result should not be nil (exit code or output)"
-	self assert: result notNil
+	result := o @env1:system: 'exit 3'.
+	self assert: result equals: 768
 
 ]
 
