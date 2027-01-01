@@ -76,9 +76,7 @@ set >> __dict__ [
 	have no instance dict, as in CPython.  test_pickle's round trips compare
 	subclass instances' __dict__."
 
-	((self @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-		environmentId: 1) @env0:isNil
-			and: [self @env0:class ___grailIsPythonClass___ @env0:not]) ifTrue: [
+	self ___grailIsPythonMadeInstance___ ifFalse: [
 		^ AttributeError ___signal___:
 			'''set'' object has no attribute ''__dict__'''].
 	^ self ___grailInstanceDictView___

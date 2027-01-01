@@ -303,6 +303,15 @@ PyTimedelta >> ___new__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyTimedelta >> ___pyHiddenStateNames___ [
+	"The timedelta's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #_days #_seconds #_microseconds )
+
+]
+
 { #category : 'Grail-Accessors' }
 PyTimedelta >> ___totalMicros___ [
 	"Internal: signed total microseconds."
