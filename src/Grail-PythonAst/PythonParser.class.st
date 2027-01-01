@@ -10541,13 +10541,19 @@ PythonParser >> parseClassDefWithDecorators: decorators [
 		| result openIdx |
 		openIdx := position - 1.
 		result := self parseCallArgList.
-		"A class's bases are arguments, but not a generator expression:
-		``class C(x for x in y)'' is invalid syntax at the ``for''."
-		(result first anySatisfy: [:b | b isKindOf: GeneratorExpAst]) ifTrue: [
-			| k |
-			k := openIdx + 1.
-			[k < position and: [((tokens at: k) isKeyword: 'for') not]] whileTrue: [k := k + 1].
-			^ self ___invalidSyntaxAt___: (tokens at: k)].
+		"A class's bases are arguments, but not a generator expression without
+		parentheses of its own, which spans the class's: ``class C(x for x in
+		y)'' is invalid syntax at the ``for'' (#4041)."
+		(result first size = 1 and: [(result first first isKindOf: GeneratorExpAst)
+			and: [result first first position = (tokens at: openIdx) position]]) ifTrue: [
+				| k depth |
+				k := openIdx + 1.
+				depth := 0.
+				[k < position and: [depth > 0 or: [((tokens at: k) isKeyword: 'for') not]]] whileTrue: [
+					(#('(' '[' '{') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth + 1].
+					(#(')' ']' '}') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth - 1].
+					k := k + 1].
+				^ self ___invalidSyntaxAt___: (tokens at: k)].
 		bases := result first.
 		keywords := result last.
 		self expect: #OP value: ')'.
