@@ -202,24 +202,39 @@ PyGeneratorBase >> ___capturedArgsOf___: aMethod [
 
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> ___capturedSlots___: allowed [
-	"{ context . slot . f_locals name } for each variable the body block closed
-	over, innermost context first, kept to the names in ``allowed'', or all of
-	them when it is nil.  ___unstartedSlots___ says how they are found."
+	"___capturedSlots___:free:, for the generator function's own variables."
 
-	| vc meth home m out |
+	^ self ___capturedSlots___: allowed free: #()
+
+]
+
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___capturedSlots___: ownNames free: freeNames [
+	"{ context . slot . f_locals name } for each variable the body block closed
+	over, innermost context first, kept to the names in ``ownNames'', or all of
+	them when it is nil.  ___unstartedSlots___ says how they are found.
+
+	Past the generator function's boundary are the enclosing functions'
+	variables, kept to the ones in freeNames."
+
+	| vc meth home m out allowed |
+	allowed := ownNames.
 	vc := block @env0:staticLink.
 	meth := block @env0:method.
 	home := meth @env0:homeMethod.
 	out := OrderedCollection @env0:new.
 	m := self ___enclosingMethodOf___: meth in: home.
 	[m @env0:notNil @env0:and: [vc @env0:notNil]] whileTrue: [
-		(self ___ownsContext___: m) ifTrue: [
+		((self ___ownsContext___: m) @env0:and: [allowed @env0:~~ freeNames
+			@env0:or: [self ___declaresAContext___: m in: home]]) ifTrue: [
 			(self ___slotNamesOf___: vc from: m) @env0:doWithIndex: [:nm :i |
 				(nm @env0:notNil @env0:and: [allowed @env0:isNil @env0:or: [allowed @env0:includes: nm]])
 					ifTrue: [out @env0:add: { vc . i . nm }]].
 			vc := vc @env0:parent].
 		(m @env0:isMethodForBlock @env0:not @env0:or: [m @env0:numArgs @env0:> 0])
-			ifTrue: [^ out].
+			ifTrue: [
+				freeNames @env0:isEmpty ifTrue: [^ out].
+				allowed := freeNames].
 		m := self ___enclosingMethodOf___: m in: home].
 	^ out
 
@@ -435,6 +450,44 @@ PyGeneratorBase >> ___coercedThrowArg___: anException [
 ]
 
 { #category : 'Grail-Private' }
+PyGeneratorBase >> ___declaresAContext___: aMethod in: aRoot [
+	"Whether the context aMethod names at lexical level 0 is its own, for a
+	method that names one (___ownsContext___:).
+
+	The kernel lists a variable a block only refers to like one it declares, and
+	gives both level 0 when the block runs in its enclosing context.  A block
+	with no arguments is a part of some def's body, and a def declares a variable
+	once: if the code around it, out to the def's own block, has each of these
+	names, that code built the context.  The receiver, which a method's own list
+	leaves out, is never a block's."
+
+	| names ofs outer known |
+	aMethod @env0:numArgs @env0:> 0 ifTrue: [^ true].
+	aMethod @env0:isMethodForBlock ifFalse: [^ true].
+	known := Set @env0:with: 'self'.
+	outer := aMethod.
+	[outer := self ___enclosingMethodOf___: outer in: aRoot.
+	outer @env0:notNil @env0:and: [
+		names := outer @env0:argsAndTemps.
+		ofs := outer @env0:_argsAndTempsOffsets.
+		1 @env0:to: (ofs @env0:size @env0:min: names @env0:size) do: [:j |
+			(j @env0:<= outer @env0:numArgs @env0:or: [(ofs @env0:at: j) @env0:> 0
+				@env0:and: [((ofs @env0:at: j) @env0:bitAnd: 16rFF) @env0:= 0]])
+					ifTrue: [known @env0:add: (names @env0:at: j) @env0:asString]].
+		outer @env0:numArgs @env0:= 0 @env0:and: [outer @env0:isMethodForBlock]]] whileTrue.
+	names := aMethod @env0:argsAndTemps.
+	ofs := aMethod @env0:_argsAndTempsOffsets.
+	1 @env0:to: (ofs @env0:size @env0:min: names @env0:size) do: [:j | | o nm |
+		o := ofs @env0:at: j.
+		nm := (names @env0:at: j) @env0:asString.
+		((o @env0:> 0 @env0:and: [(o @env0:bitAnd: 16rFF) @env0:= 0])
+			@env0:and: [(known @env0:includes: nm) @env0:not])
+				ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-Private' }
 PyGeneratorBase >> ___delegationTargetWhenParked___ [
 	^ (started == true
 		and: [done ~~ true
@@ -469,6 +522,24 @@ PyGeneratorBase >> ___enclosingMethodOf___: aMethod in: aRoot [
 			found := self ___enclosingMethodOf___: aMethod in: m.
 			found @env0:notNil ifTrue: [^ found]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___expressionFreeNames___ [
+	"The co_freevars of a generator with no function of its own, as Strings: a
+	generator expression's (#3155).  Empty for one that has a function, whose
+	cells answer for them (___freeVariablesDo___:)."
+
+	| code names |
+	(codeFunction @env0:notNil @env0:or: [codeThunk @env0:isNil]) ifTrue: [^ #()].
+	code := [self ___codeObjectOrSignal___: 'gi_code']
+		@env0:on: Error do: [:ex | ex @env0:return: nil].
+	code @env0:isNil ifTrue: [^ #()].
+	names := [code @env0:dynamicInstVarAt: #'___freevars___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	names @env0:isNil ifTrue: [^ #()].
+	^ names @env0:collect: [:each | each @env0:asString]
 
 ]
 
@@ -2000,7 +2071,7 @@ PyGeneratorBase >> ___unstartedLocals___ [
 		ifTrue: [out := found]
 		ifFalse: [
 			out := PyDict @env0:new.
-			order @env0:do: [:nm |
+			(order @env0:, self ___expressionFreeNames___) @env0:do: [:nm |
 				(found @env0:includesKey: nm) ifTrue: [out @env0:at: nm put: (found @env0:at: nm)]].
 			found @env0:keysAndValuesDo: [:nm :v |
 				(out @env0:includesKey: nm) ifFalse: [out @env0:at: nm put: v]]].
@@ -2057,10 +2128,13 @@ PyGeneratorBase >> ___unstartedSlots___ [
 	Names are kept to ___unstartedNameFilter___'s.  A closure's free
 	variables are not found here: they are in a context past the boundary, or
 	copied into one without a name.  ___unstartedLocals___ takes them from the
-	function's cells instead (___freeVariablesDo___:)."
+	function's cells instead (___freeVariablesDo___:).  A generator expression
+	has no function to ask, so for its free variables, and for no other name,
+	the walk goes on past the boundary (___expressionFreeNames___)."
 
 	(started == true @env0:or: [block @env0:isNil]) ifTrue: [^ nil].
 	^ self ___capturedSlots___: self ___unstartedNameFilter___
+		free: self ___expressionFreeNames___
 
 ]
 
