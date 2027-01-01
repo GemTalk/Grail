@@ -488,26 +488,21 @@ LambdaAst >> ___emitIRValueOn___: aBuilder [
 	aBuilder atNode: self.
 	hasOuter ifFalse: [^ self ___emitIRLambdaBlockOn___: aBuilder].
 	[
-		| names exprs outer |
+		| names values outer |
 		names := OrderedCollection new.
-		exprs := OrderedCollection new.
-		defaults doWithIndex: [:d :i |
-			names add: ('___lamdef_' , (posNames at: firstWithDefault + i - 1) , suffix) asSymbol.
-			exprs add: d].
+		1 to: defaults size do: [:i |
+			names add: ('___lamdef_' , (posNames at: firstWithDefault + i - 1) , suffix) asSymbol].
 		hasKwonly ifTrue: [names add: #'___kwdefaults___'].
-		outer := aBuilder blockWithTemps: names asArray do: [:leaves |
+		values := self ___argCountCheckDef___ ___emitIRDefaultValuesOn___: aBuilder.
+		aBuilder atNode: self.
+		outer := aBuilder blockWithArgs: #( #'___defs___' ) temps: names asArray do: [:argLeaves :leaves |
 			aBuilder withLocals: ((1 to: names size) collect: [:i | (names at: i) -> (leaves at: i)]) do: [
-				exprs doWithIndex: [:d :i |
-					| v |
-					v := d ___emitIRValueOn___: aBuilder.
-					aBuilder atNode: self.
-					aBuilder add: (aBuilder assign: (leaves at: i) from: v)].
-				hasKwonly ifTrue: [
-					self ___argCountCheckDef___ ___emitIRKwDefaultsCellOn___: aBuilder into: leaves last.
-					aBuilder atNode: self].
+				self ___argCountCheckDef___
+					___emitIRDefaultTemps___: leaves from: (argLeaves at: 1) on: aBuilder.
+				aBuilder atNode: self.
 				aBuilder add: (self ___emitIRLambdaBlockOn___: aBuilder)]].
 		aBuilder atNode: self.
-		^ aBuilder send: #value to: outer with: { } env: 0
+		^ aBuilder send: #value: to: outer with: { values } env: 0
 	] value
 
 ]
@@ -1258,8 +1253,12 @@ LambdaAst >> printSmalltalkOn: aStream [
 	once and answers the inner block.  Parenthesised so the trailing
 	``value'' send can't be captured by a surrounding binary/keyword message.
 
-	KEYWORD-ONLY PARAMETERS GET A DEF'S CELL, ``___kwdefaults___ := { <dict
-	or nil> }'', built by the def's own emitter (emitKwDefaultsCellInitOn:)
+	THE DEFAULTS ARE EVALUATED OUTSIDE that block and handed to it in an
+	array, so that it, and the function in it, do not hold the enclosing
+	method's variables (FunctionDefAst >> ___emitDefaultValuesOn___:).
+
+	KEYWORD-ONLY PARAMETERS GET A DEF'S CELL, ``{ <dict or nil> }'', built by
+	the def's own emitter (emitKwDefaultsCellOn:)
 	and read by the binding below, so they need the wrapper even with no
 	default at all.  Each keyword-only default used to be a ``___lamdef_''
 	temp of its own, which the binding read directly: there was no mapping
@@ -1272,7 +1271,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 	table write per evaluation.  The plain name can shadow an enclosing
 	def's or lambda's cell, because each lives in its own wrapper block."
 	hasOuter ifTrue: [
-		aStream nextPutAll: '(['; lf; nextPutAll: '| '.
+		aStream nextPutAll: '([:___defs___ |'; lf; nextPutAll: '| '.
 		1 to: defaults size do: [:i |
 			aStream nextPutAll: '___lamdef_';
 				nextPutAll: (transport at: firstWithDefault + i - 1);
@@ -1282,10 +1281,11 @@ LambdaAst >> printSmalltalkOn: aStream [
 		1 to: defaults size do: [:i |
 			aStream nextPutAll: '___lamdef_';
 				nextPutAll: (transport at: firstWithDefault + i - 1);
-				nextPutAll: suffix; nextPutAll: ' := '.
-			(defaults at: i) printSmalltalkOn: aStream.
-			aStream nextPut: $.; lf].
-		hasKwonly ifTrue: [self ___argCountCheckDef___ emitKwDefaultsCellInitOn: aStream]].
+				nextPutAll: suffix; nextPutAll: ' := ___defs___ @env0:at: ';
+				nextPutAll: i printString; nextPut: $.; lf].
+		hasKwonly ifTrue: [
+			aStream nextPutAll: '___kwdefaults___ := ___defs___ @env0:at: ';
+				nextPutAll: (defaults size + 1) printString; nextPut: $.; lf]].
 
 	"Underscored sentinels, not bare ``positional''/``keywords'': a lambda
 	parameter spelled like the dispatch temp would otherwise collide with it."
@@ -1583,7 +1583,10 @@ LambdaAst >> printSmalltalkOn: aStream [
 	"And its closure cells, as a def gets them (#2822)."
 	self emitClosureCellsOn: aStream.
 	hasOuter
-		ifTrue: [aStream nextPutAll: '] @env0:value)']
+		ifTrue: [
+			aStream nextPutAll: '] @env0:value: '.
+			self ___argCountCheckDef___ ___emitDefaultValuesOn___: aStream.
+			aStream nextPut: $)]
 		ifFalse: [aStream nextPut: $)].
 
 ]
