@@ -8542,9 +8542,13 @@ BaseException >> ___materialisePythonTraceback___: wasReraised [
 	| saved |
 	tracebackObj isNil ifTrue: [
 		^ self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: true].
-	"A chain the user attached with with_traceback() is not a partial unwind
-	record: leave it, as ___pushCatchingFrame___ would."
-	(wasReraised and: [self ___tbUserAttached___ not]) ifFalse: [^ false].
+	"A chain attached with with_traceback(), or the one ``raise e'' found on e,
+	is not a partial unwind record.  The frames of this raise go in front of it,
+	as ___pushCatchingFrameWork___:pos: puts them, which consumes the mark too."
+	self ___tbUserAttached___ ifTrue: [
+		self @env0:dynamicInstVarAt: #'___tbUserAttached___' put: false.
+		^ self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: true].
+	wasReraised ifFalse: [^ false].
 	saved := tracebackObj.
 	tracebackObj := nil.
 	(self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: false)
@@ -9265,6 +9269,9 @@ BaseException >> ensurePythonTraceback [
 	    frame up to the top (case 3 there; measured: ``f@3'' alone became
 	    ``<module>@7 f@3'');
 	  * a traceback, no carrier -- leave it, so the call is idempotent.
+	Where the raise found a traceback already (``raise e'' of one caught before,
+	with_traceback()), its frames go in front of that in any state, once.
+	A carrier remembers that it was asked, so a second call changes nothing.
 
 	Never raises: a traceback is a diagnostic, and must not cost the caller a
 	second failure.  Guarded broadly but PASSING AlmostOutOfStackError, the Error
@@ -9277,7 +9284,12 @@ BaseException >> ensurePythonTraceback [
 
 	| payload |
 	payload := BaseException ___payloadOf___: self.
-	[payload ___materialisePythonTraceback___: payload ~~ self]
+	[payload == self
+		ifTrue: [payload ___materialisePythonTraceback___: false]
+		ifFalse: [
+			(self dynamicInstVarAt: #'___tbMaterialised___') == true ifFalse: [
+				self dynamicInstVarAt: #'___tbMaterialised___' put: true.
+				payload ___materialisePythonTraceback___: true]]]
 		on: Error, BaseException do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil].
