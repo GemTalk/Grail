@@ -310,8 +310,12 @@ importlib class >> ___assignBases___: newBases to: aClass [
 				oldEntry isNil
 					ifTrue: [reg removeKey: aClass ifAbsent: [nil]]
 					ifFalse: [reg at: aClass put: oldEntry]].
+			PyKnownCall forgetAll.
 			ex pass].
 	(self ___basesRecordOf___: aClass) == newArray ifFalse: [^ self].
+	"The known method calls are of what the old bases had: now, for the steps
+	below may run Python code, and again after them."
+	PyKnownCall forgetAll.
 	self ___restructureForBases___: aClass.
 	records do: [:each |
 		(each at: 1) == aClass ifFalse: [self ___restructureForBases___: (each at: 1)]].
@@ -319,7 +323,8 @@ importlib class >> ___assignBases___: newBases to: aClass [
 	class below it, keeps in a slot."
 	aClass ___grailClassesBelow___ do: [:each | each ___grailForwardMergedDataDescriptors___].
 	self ___rehomeSubclass___: aClass.
-	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0
+	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0.
+	PyKnownCall forgetAll
 ]
 
 { #category : 'Grail-Naming' }
