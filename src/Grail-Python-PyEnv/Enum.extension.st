@@ -3845,7 +3845,7 @@ Enum class >> ___grailLookupValue: cls value: aValue [
 	(self ___grailHasUserMissing: cls)
 		ifTrue: [^ self ___grailMissing: cls value: aValue].
 	^ ValueError ___signal___: (Enum ___grailValueRepr: aValue)
-		@env0:, ' is not a valid ' @env0:, cls @env0:name @env0:asString
+		@env0:, ' is not a valid ' @env0:, cls __qualname__ @env0:asString
 
 ]
 
@@ -4119,7 +4119,7 @@ Enum class >> ___grailMissing: cls value: aValue [
 	veExc := ValueError @env0:new.
 	veExc @env0:perform: #'__init__:' env: 1 withArguments: {
 		(Enum ___grailValueRepr: aValue)
-			@env0:, ' is not a valid ' @env0:, cls @env0:name @env0:asString }.
+			@env0:, ' is not a valid ' @env0:, cls __qualname__ @env0:asString }.
 	"A _missing_ bound as a value is called as CPython calls it, through the
 	class's attribute; a value need not be behind any compiled selector
 	(#3035)."
