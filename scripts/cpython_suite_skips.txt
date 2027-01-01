@@ -683,3 +683,15 @@ test.test_socket|TestLinuxAbstractNamespace.testNameOverflow|needs an AF_UNIX so
 test.test_socket|TestLinuxAbstractNamespace.testStrName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
 # test_import: a test that edits the constants of a code object.
 test.test_import|PycRewritingTests.test_foreign_code|reads a compiled module's marshalled code object from its .pyc, puts another function's code object among its constants with code.replace(co_consts=...), and writes it back.  Grail keeps no bytecode and compiles a module to GemStone methods, so there is no constants table to edit
+# test_concurrent_futures: a test that waits for a collection that only
+# reference counting makes at once.  It ends the session: every thread waits.
+test.test_concurrent_futures.test_shutdown|ThreadPoolShutdownTest.test_del_shutdown|deletes the executor's last name and joins its threads, which end only once the executor is gone, with no gc.collect() -- refcount finalization; on Grail the join waits for ever and the scheduler deadlocks.  Its siblings test_thread_names_assigned and test_thread_names_default collect first, and are scored
+# test_threading: two that need a feature Grail does not have, two that need
+# sys.gettrace() to answer a function, one that needs two threads to run at the
+# same moment, and one that needs reference counting.
+test.test_threading|SubinterpThreadingTests.test_threads_join_with_no_main|runs its threads in a sub-interpreter: out of scope, Grail has one interpreter to a session
+test.test_threading|ThreadTests.test_PyThreadState_SetAsyncExc|calls ctypes.pythonapi.PyThreadState_SetAsyncExc, a function of CPython's own C library; Grail's ctypes has no foreign function interface
+test.test_threading|ThreadTests.test_gettrace_all_threads|expects sys.gettrace() to answer the function that threading.settrace_all_threads() set.  Grail does not trace (out of scope, as in test_patma's TestTracing), so sys.gettrace() answers None: no trace function is active
+test.test_threading|ThreadTests.test_getprofile_all_threads|as test_gettrace_all_threads, for sys.getprofile()
+test.test_threading|ThreadTests.test_no_refcycle_through_target|expects an object to be gone the moment its last name is deleted, with no gc.collect() -- refcount finalization; Grail's GC is not refcounted
+test.test_threading|InterruptMainTests.test_can_interrupt_tight_loops|needs two threads to run at once: a worker loops without ever waiting until the main thread changes a variable, and the main thread loops the same way until the worker has started.  Grail's threads do not preempt one another, so one of the two loops runs to its end first, or for ever

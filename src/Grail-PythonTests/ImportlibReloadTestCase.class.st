@@ -13,7 +13,7 @@ ImportlibReloadTestCase >> cachedMethodsAmong: methods [
 	found := IdentitySet new.
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
-	  #'GrailFrameNameCache' #'GrailMarkedMethodCache') do: [:k |
+	  #'GrailFrameNameCache' #'GrailFrameMethodKinds') do: [:k |
 		(SessionTemps current at: k otherwise: KeyValueDictionary new) keysDo: [:key | | m |
 			m := (key isKindOf: Array) ifTrue: [key first] ifFalse: [key].
 			((m isKindOf: GsNMethod)
