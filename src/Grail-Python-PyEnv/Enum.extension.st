@@ -1025,12 +1025,12 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 									foreign-mixin enum (else the raw value)."
 									memberValue := effVal].
 							built := true.
-							"An int, float or str keeps its own number or text in
-							#value, which is what int.__new__ was given and need not be
-							_value_: ``o = int.__new__(cls, x); o._value_ = x + 100''
+							"The enum value.  The number or text an int, float or str
+							member is has a slot of its own (AbstractPyInt >> value),
+							which int.__new__ set and which need not be _value_:
+							``o = int.__new__(cls, x); o._value_ = x + 100''
 							makes a member that is the number x (#3922)."
-							(hasUserNew and: [Enum ___grailHoldsOwnContent: member]) ifFalse: [
-								member @env0:dynamicInstVarAt: #value put: memberValue].
+							member @env0:dynamicInstVarAt: #value put: memberValue.
 							member @env0:dynamicInstVarAt: #name put: nameStr.
 							"CPython's canonical sunder attributes; stored as dynamic
 							instVars so attribute READS see values (the attr-load path
@@ -2959,17 +2959,6 @@ Enum class >> ___grailHasUserMissing: cls [
 	dc == Enum @env0:class ifTrue: [^ false].
 	^ ((dc @env0:sourceCodeAt: #'_missing_:' environmentId: 1)
 		@env0:= (Enum @env0:class @env0:sourceCodeAt: #'_missing_:' environmentId: 1)) @env0:not
-
-]
-
-{ #category : 'Grail-Enum Metaclass' }
-Enum class >> ___grailHoldsOwnContent: aMember [
-	"Is aMember an int, float or str whose own number or text __new__ has set?"
-
-	^ ((aMember isKindOf: AbstractPyInt)
-		or: [(aMember isKindOf: AbstractPyFloat)
-		or: [aMember isKindOf: AbstractPyStr]])
-			and: [(aMember @env0:dynamicInstVarAt: #value) ~~ nil]
 
 ]
 
