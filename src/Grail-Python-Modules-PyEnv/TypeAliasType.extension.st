@@ -1,6 +1,26 @@
 Extension { #name : 'TypeAliasType' }
 
 { #category : 'Grail-Instance Creation' }
+TypeAliasType class >> ___named___: aString valueFunction: aBlock [
+	"Build the alias of a plain ``type X = V''.  aBlock is NOT run here --
+	see the class comment for why the laziness is load-bearing.  It answers V
+	and has a Python callable's (positional, keywords) shape and a code object
+	named for the alias, so a frame of it is the alias's (#2568).
+
+	___named___:valueThunk: is the same for a block without arguments, which a
+	module compiled before this one sends."
+
+	^ (((importlib @env0:___instance___) @env1:import_module: '_typing')
+		@env1:___pyAttrLoad___: #'_grail_type_alias')
+			@env1:value: {
+				aString @env0:asUnicodeString.
+				aBlock.
+				tuple @env0:new }
+			value: nil
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 TypeAliasType class >> ___named___: aString valueThunk: aBlock [
 	"Build the alias of a plain ``type X = V''.  aBlock is NOT run here --
 	see the class comment for why the laziness is load-bearing.
