@@ -1332,8 +1332,14 @@ importlib class >> ___moduleNameToPath___: aName [
 	A parent that is loaded but is a module, with no __path__, has no
 	submodules.  The roots are still searched for a dotted name whose parent
 	is not loaded (___parentEntriesIfPackage___:): Grail's own resolution of a
-	name it has not imported yet, by ___sourceHashNowOf___: for one."
+	name it has not imported yet, by ___sourceHashNowOf___: for one.
 
+	``grail'' has no file to find: it is a builtin module, and Grail's own
+	_types, _typing and _pyio call it.  A directory on sys.path that holds a
+	package of that name (src/python does, the CPython side of an embedding)
+	would take its place, and the next of them built in the session would fail."
+
+	aName @env0:= 'grail' ifTrue: [^ nil].
 	(self ___parentEntriesIfPackage___: aName) == nil
 		ifFalse: [^ self ___probeParentPathFor___: aName].
 	^ self ___probeSourcePathFor___: aName roots: self ___importSearchRoots___
