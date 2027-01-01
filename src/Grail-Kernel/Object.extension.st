@@ -3607,6 +3607,52 @@ Object >> ___unaryOperandErrorMessage___: aSelector [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___valueField___: aName [
+	"The field aName (#'___year___') of a date, datetime, time or timedelta.
+	CPython keeps these in C fields, out of Python's reach; under
+	``_year'' a subclass that stored self._year changed the value (#3952).  On
+	Object, as the fields are: an enum with a date mixin holds them too.
+
+	An object committed by an earlier Grail holds them as _year, and keeps
+	them.  It is one with none of the fields its constructor always stores: a
+	nil alone does not say so, as tzinfo is nil for a naive time, and storing
+	nil stores nothing."
+
+	| value |
+	(value := self dynamicInstVarAt: aName) == nil ifFalse: [^ value].
+	^ self ___valueFieldsHaveOldNames___
+		ifTrue: [
+			| s |
+			s := aName asString.
+			self dynamicInstVarAt: ('_' , (s copyFrom: 4 to: s size - 3)) asSymbol]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueFieldNames___: names [
+	"The names of this object's fields, for ___pyHiddenStateNames___: names, and
+	the ones an earlier Grail gave them in an object that it committed."
+
+	self ___valueFieldsHaveOldNames___ ifFalse: [^ names].
+	^ names , (names collect: [:each | | s |
+		s := each asString.
+		('_' , (s copyFrom: 4 to: s size - 3)) asSymbol])
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueFieldsHaveOldNames___ [
+	"Whether the fields are under the names an earlier Grail gave them, or are
+	absent: see ___valueField___:."
+
+	^ (self dynamicInstVarAt: #'___hour___') == nil
+		and: [(self dynamicInstVarAt: #'___year___') == nil
+		and: [(self dynamicInstVarAt: #'___days___') == nil]]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	"Bound-method-via-attribute-load fallback.
 
