@@ -63,6 +63,18 @@ ShimForeignObject >> ___callArrayDispatch: parts args: args kwargs: kwargs [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___defaultReduction___: aProtocol [
+	"CPython's object.__reduce_ex__(aProtocol) for this C instance, as
+	pickle.py computes it (_grail_c_reduce_ex)."
+
+	| pickle |
+	pickle := (Python @env0:at: #builtins) @env1:instance @env1:___import__: { 'pickle' } kw: nil.
+	^ (pickle @env1:___pyAttrLoad___: #'_grail_c_reduce_ex')
+		@env1:___pyCallValue___: { self. aProtocol } kw: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___foreignIsSequence___ [
 	"Whether this wheel object passes CPython's PySequence_Check: its type has
 	sq_item and is not a dict subclass.  nil when C cannot say.
@@ -245,6 +257,21 @@ ShimForeignObject >> ___pyAttrLoad___: aSym [
 	((aSym == #mro or: [aSym == #'__subclasses__'])
 		and: [(self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil])
 			ifTrue: [^ super ___pyAttrLoad___: aSym].
+	"The rest of object's methods, which an instance of any C type inherits:
+	__reduce_ex__ (copy and pickle ask for it), __dir__, __init__ and so on
+	(#4128).  Bound to the instance, or to its type for the three that are
+	the type's.  A type's own read is left to C."
+	((aSym @env0:at: 1) @env0:== $_ and: [
+		(#(#'__delattr__' #'__dir__' #'__eq__' #'__format__' #'__ge__'
+			#'__getattribute__' #'__getstate__' #'__gt__' #'__hash__' #'__init__'
+			#'__init_subclass__' #'__le__' #'__lt__' #'__ne__' #'__new__'
+			#'__reduce__' #'__reduce_ex__' #'__repr__' #'__setattr__'
+			#'__sizeof__' #'__str__' #'__subclasshook__') @env0:includesIdentical: aSym)
+				and: [(self ___grailForeignTypeCheck___: self subclass: true) @env0:isNil]])
+		ifTrue: [
+			^ (#(#'__init_subclass__' #'__new__' #'__subclasshook__') @env0:includesIdentical: aSym)
+				ifTrue: [self ___pyMetaclass___ ___pyAttrLoad___: aSym]
+				ifFalse: [super ___pyAttrLoad___: aSym]].
 	"``__hash__'' that C does not answer is object's: a PyO3 class inherits
 	tp_hash, which no dict carries, and CPython's dataclasses reads
 	``default.__class__.__hash__'' for every field (pydantic's defaults are
@@ -540,7 +567,7 @@ ShimForeignObject >> __format__: aSpec [
 
 	| found fn |
 	found := true.
-	fn := [self ___pyAttrLoad___: #'__format__']
+	fn := [(CPythonShim @env0:current) @env0:foreignGetAttr: cPtr name: '__format__']
 		@env0:on: AttributeError do: [:ex | found := false. ex @env0:return: nil].
 	found ifFalse: [^ super __format__: aSpec].
 	^ fn value: (Array @env0:with: aSpec) value: nil
@@ -560,6 +587,17 @@ ShimForeignObject >> __ge__: other [
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __getitem__: key [
 	^ self ___foreignOp: '__getitem__' with: key with: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __getstate__ [
+	"object.__getstate__ of a C instance: its instance dict, which C holds, or
+	None."
+
+	self ___isForeignType___ ifTrue: [^ super __getstate__].
+	^ [(CPythonShim @env0:current) @env0:foreignGetAttr: cPtr name: '__dict__']
+		@env0:on: AttributeError do: [:ex | ex @env0:return: None]
 
 ]
 
@@ -834,6 +872,30 @@ ShimForeignObject >> __rand__: other [
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __rdivmod__: other [
 	^ self ___foreignOp: '__rdivmod__' with: other with: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __reduce__ [
+	"object.__reduce__ of a C instance, the protocol 0 form."
+
+	self ___isForeignType___ ifTrue: [^ super __reduce__].
+	^ self ___defaultReduction___: 0
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __reduce_ex__: protocol [
+	"object.__reduce_ex__ of a C instance: what its type's own __reduce__
+	answers, as CPython's calls it, or else object's reduction."
+
+	| proto fn |
+	self ___isForeignType___ ifTrue: [^ super __reduce_ex__: protocol].
+	proto := protocol ___asIndex___.
+	fn := [(CPythonShim @env0:current) @env0:foreignGetAttr: cPtr name: '__reduce__']
+		@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+	fn == nil ifFalse: [^ fn value: #() value: nil].
+	^ self ___defaultReduction___: proto
 
 ]
 

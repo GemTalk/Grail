@@ -528,12 +528,16 @@ BoundMethod class >> ___nativeMethodRepr___: aKind name: aName receiver: aReceiv
 	EnumType object'' for a class), read by the attribute protocol, which
 	every metaclass answers; the address is the receiver's, as CPython prints
 	it.  BoundMethod >> __repr__ and MethodBinding >> __repr__ both print this
-	form."
+	form.  A C extension's type is named by its tp_name, ``numpy.int64''."
 
+	| type |
+	type := builtins @env1:instance @env1:type: aReceiver.
 	^ ((aKind @env0:= 'method-wrapper'
 			ifTrue: ['<method-wrapper ''' @env0:, aName @env0:asString @env0:, '''']
 			ifFalse: ['<built-in method ' @env0:, aName @env0:asString])
-		@env0:, ' of ' @env0:, ((builtins @env1:instance @env1:type: aReceiver) @env1:___pyAttrLoad___: #'__name__') @env0:asString
+		@env0:, ' of ' @env0:, ((type @env0:isKindOf: ShimForeignObject)
+			ifTrue: [type @env0:typeName]
+			ifFalse: [type @env1:___pyAttrLoad___: #'__name__']) @env0:asString
 		@env0:, ' object at 0x'
 		@env0:, (aReceiver ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
 		@env0:, '>') @env0:asUnicodeString

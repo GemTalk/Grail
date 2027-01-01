@@ -5847,7 +5847,7 @@ static PyMethodDef grail_tp_new_def = {
 static int is_builtin_static_type(PyTypeObject *t) {
     PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
         &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
-        &PyDict_Type, &PyTuple_Type, &_PyNone_Type };
+        &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type };
     for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
         if (t == statics[i]) return 1;
     return 0;
@@ -6218,6 +6218,10 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (v == NULL && ml == NULL && gs == NULL && mb == NULL) continue;
         /* Grail's str comes before numpy.generic in numpy.str_'s MRO, and its
            __format__ and __sizeof__ before generic's. */
+        /* Not for the value type itself: value_type_defines reads its
+           attribute, which is this walk, and it recursed to the end of the C
+           stack (hasattr(np.complex128(2.5), '__getattribute__')). */
+        if (value_base == start && is_type) return NULL;
         if (value_base != NULL && value_base != t && value_type_defines(value_base, name))
             return is_type ? PyObject_GetAttrString((PyObject *)value_base, name)
                            : foreign_value_attr(obj, value_base, name);
