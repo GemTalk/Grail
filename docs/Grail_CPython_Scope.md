@@ -42,9 +42,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 92 | 0 | 1 | 93 |
 | P2 | 33 | 1 | 2 | 36 |
-| P3 | 73 | 2 | 6 | 81 |
+| P3 | 73 | 4 | 4 | 81 |
 | P4 | 69 | 7 | 6 | 82 |
-| **In-scope** | **267** | **10** | **15** | **292** |
+| **In-scope** | **267** | **12** | **13** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **277 are wired into the harness** (P1 92 · P2 34 · P3 75 · P4 76) and **267 of those score OK**.
+Of the 292 in-scope modules, **279 are wired into the harness** (P1 92 · P2 34 · P3 77 · P4 76) and **267 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -378,7 +378,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
-|  | `test_glob` | glob — pathname patterns over directories. |
+| ❗ | `test_glob` | glob — pathname patterns over directories. |
 | ✅ | `test_gzip` | gzip — over Grail's zlib. *(edge — see below)* |
 | ✅ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ✅ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
@@ -403,7 +403,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_sched` | sched — pure event scheduler. |
 | ✅ | `test_shelve` | shelve — dbm and pickle persistence. |
 | ✅ | `test_shlex` | shlex — pure lexer. |
-|  | `test_shutil` | shutil — high-level file operations. |
+| ❗ | `test_shutil` | shutil — high-level file operations. |
 | ✅ | `test_signal` | Signal handlers, masks and timers. |
 | ✅ | `test_stat` | stat — file mode constants and helpers. |
 | ✅ | `test_strftime` | time.strftime formatting — pure. |
@@ -872,6 +872,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
 - `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_glob`, `test_shutil`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

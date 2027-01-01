@@ -1937,3 +1937,18 @@ test.test_logging
 # needs __del__ to run as the last reference goes, with no gc.collect().
 #
 test.test_tempfile
+
+# --- test_glob, test_shutil (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own glob.py and shutil.py.
+# test_shutil's TestWhich is under requires_subprocess() and starts no program,
+# so test.support lets this module's run (_MAY_START_PROGRAMS).  Its skips on
+# Linux: Windows (34), macOS (7), no extended attributes in CI's container (3),
+# grp and pwd, which Grail does not have (2), bz2, lzma and zstd (3), and six
+# that depend on the machine.
+# Measured in CI (Linux x86_64):
+#
+#   test_glob     24t 0F 0E  2 skip,  84 s
+#   test_shutil  224t 0F 0E 55 skip, 160 s
+test.test_glob
+test.test_shutil

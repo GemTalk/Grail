@@ -1476,13 +1476,22 @@ class disable_gc:
         return False
 
 
-# Grail has no subprocess / os.spawn support; tests that need one skip.
+# Most of the tests that ask for this start sys.executable, which in Grail is
+# another database session and takes about a second, so they skip.
 has_subprocess_support = False
+
+# The modules whose tests under requires_subprocess() run all the same.  Those of
+# test_shutil start no program, or a short one.
+_MAY_START_PROGRAMS = {
+    'test.test_shutil',
+}
 
 
 def requires_subprocess():
-    """Skip when subprocess support is unavailable (always so in Grail)."""
-    return unittest.skipUnless(has_subprocess_support, "requires subprocess support")
+    """Skip in Grail, except in the modules _MAY_START_PROGRAMS names."""
+    allowed = os.environ.get('GRAIL_TEST_MODULE') in _MAY_START_PROGRAMS
+    return unittest.skipUnless(has_subprocess_support or allowed,
+                               "requires subprocess support")
 
 
 def optim_args_from_interpreter_flags():
