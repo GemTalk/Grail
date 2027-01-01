@@ -10,7 +10,7 @@ Class {
 { #category : 'Grail-Fixture' }
 SyntaxErrorLineTestCase >> fixtureCheckCount [
 
-	^ 162
+	^ 165
 
 ]
 
