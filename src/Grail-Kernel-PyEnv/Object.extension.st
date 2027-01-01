@@ -4655,6 +4655,31 @@ Object class >> ___grailOwnClassCellValueForSuper___ [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailOwnModuleAccessor___ [
+	"Give this class, made by type() or the functional Enum API, a __module__ of
+	its own where a built-in base would answer for it.  date, io.BytesIO and
+	functools.partial answer theirs from a class-side method, which every
+	subclass inherits and which is found before the value stored on the class:
+	``type('Y', (date,), {}).__module__'' was 'datetime', whatever was stored
+	(#3944).  A class statement compiles this pair on every class (ClassDefAst);
+	a base that one made has the setter, and passes its getter on rightly."
+
+	| provider |
+	provider := self @env0:class @env0:whichClassIncludesSelector: #'__module__' environmentId: 1.
+	(provider == nil
+		or: [(provider @env0:includesSelector: #'__module__:' environmentId: 1)
+		or: [provider @env0:isMeta @env0:not]]) ifTrue: [^ self].
+	self @env0:class
+		___compileMethod: '__module__
+	^ self ___classAttrOwnOrInherited___: #''__module__'''
+			category: 'Grail-Class Attrs';
+		___compileMethod: '__module__: ___1
+	self ___classHolderAttrStore___: #''__module__'' put: ___1.'
+			category: 'Grail-Class Attrs'
+
+]
+
 { #category : 'Grail-Class Attrs' }
 Object class >> ___grailOwnPropertyNames___ [
 	"No @property declared here.  ClassDefAst compiles a class-side override

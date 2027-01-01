@@ -2493,6 +2493,7 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 	___dynInstVars___ := ___1.'.
 		[newCls @env0:class ___compileMethod: holderSrc category: 'Grail-Class Attrs']
 			@env0:on: AbstractException do: [:e | nil]]] @env0:value.
+	newCls ___grailOwnModuleAccessor___.
 	"With no ``module='' the module is the CALLER's, which is what CPython's
 	_create_ reads through sys._getframemodulename.  Without the fallback
 	``Enum('F', 'A B')'' had no __module__ at all -- an AttributeError, and a
