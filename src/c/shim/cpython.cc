@@ -1992,8 +1992,12 @@ extern "C" double PyFloat_AsDouble(PyObject *obj) {
     /* Foreign numpy scalar: take its own nb_float (or nb_index for ints). */
     if (is_foreign(obj)) {
         OopType fo = foreign_number_oop(obj, 1);
-        if (fo == OOP_NIL) fo = foreign_number_oop(obj, 0);
-        if (fo == OOP_NIL) { PyErr_BadArgument(); return -1.0; }
+        if (fo == OOP_NIL && !PyErr_Occurred()) fo = foreign_number_oop(obj, 0);
+        if (fo == OOP_NIL) {
+            if (!PyErr_Occurred())
+                PyErr_Format(PyExc_TypeError, "must be real number, not %.50s", Py_TYPE(obj)->tp_name);
+            return -1.0;
+        }
         return GCI_OOP_IS_SMALL_INT(fo) ? (double)GciOopToI64(fo) : GciOopToFlt(fo);
     }
     OopType oop = pyobj_oop(obj);
@@ -2068,6 +2072,7 @@ extern "C" PyObject *PyLong_FromLong(long v) {
  * PyLong_AsSsize_t / PyLong_AsUnsignedLong as if the OOP were
  * always a plain SmallInteger. */
 static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
+    if (oop == OOP_NIL) return -1;      /* int_conv_oop refused it, and said why */
     if (GCI_OOP_IS_SMALL_INT(oop)) {
         return GciOopToI64(oop);
     }
@@ -2106,7 +2111,10 @@ static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
     GciErrSType e;
     int64 v = GciOopToI64(indexed);
     if (!GciErr(&e)) return v;
-    PyErr_Format(PyExc_OverflowError, "Python int too large to convert to C %s", ctype);
+    if (ctype == NULL)                  /* PyLong_AsLongLong's own words */
+        PyErr_SetString(PyExc_OverflowError, "int too big to convert");
+    else
+        PyErr_Format(PyExc_OverflowError, "Python int too large to convert to C %s", ctype);
     return -1;
 }
 
@@ -2125,8 +2133,7 @@ static OopType foreign_number_oop(PyObject *obj, int want_float) {
     if (want_float) {
         if (nb->nb_float) r = nb->nb_float(obj);
     } else {
-        if (nb->nb_index)     r = nb->nb_index(obj);
-        else if (nb->nb_int)  r = nb->nb_int(obj);
+        if (nb->nb_index) r = nb->nb_index(obj);     /* not nb_int: int(1.5) is no index */
     }
     /* r must be Grail-backed (the slot built it via our PyLong_/PyFloat_ ctors);
        guard against NULL or a still-foreign result to avoid bad reads. */
@@ -2134,10 +2141,17 @@ static OopType foreign_number_oop(PyObject *obj, int want_float) {
     return pyobj_oop(r);
 }
 
-/* OOP to feed an integer conversion: a foreign object goes through its nb_*
-   slot, everything else through the normal wrapper. */
-static inline OopType int_conv_oop(PyObject *obj) {
-    return is_foreign(obj) ? foreign_number_oop(obj, 0) : pyobj_oop(obj);
+/* OOP to feed an integer conversion: a foreign object goes through its
+   nb_index slot, everything else through the normal wrapper.  OOP_NIL, with
+   an exception set, for a foreign object that is no integer: its caller used
+   to go on with the nil, and named UndefinedObject in the error. */
+static OopType int_conv_oop(PyObject *obj) {
+    if (!is_foreign(obj)) return pyobj_oop(obj);
+    OopType oop = foreign_number_oop(obj, 0);
+    if (oop == OOP_NIL && !PyErr_Occurred())
+        PyErr_Format(PyExc_TypeError, "'%.200s' object cannot be interpreted as an integer",
+                     Py_TYPE(obj)->tp_name);
+    return oop;
 }
 
 extern "C" Py_ssize_t PyLong_AsSsize_t(PyObject *obj) {
@@ -11138,7 +11152,7 @@ extern "C" PyObject *PyLong_FromLongLong(long long v) {
 
 extern "C" long long PyLong_AsLongLong(PyObject *obj) {
     if (obj == NULL) return -1;
-    return (long long)oopToLongWithIndex(int_conv_oop(obj));
+    return (long long)oopToLongWithIndex(int_conv_oop(obj), NULL);
 }
 
 /* Unsigned 64-bit values, which GemStone holds as LargeIntegers from 2^60
@@ -11150,6 +11164,7 @@ extern "C" long long PyLong_AsLongLong(PyObject *obj) {
    fit (docs/Support_Pydantic.md, Phase 6). */
 static int u64_parts(PyObject *obj, int mask, unsigned long long *out) {
     OopType args[2] = { int_conv_oop(obj), mask ? OOP_TRUE : OOP_FALSE };
+    if (args[0] == OOP_NIL) return -1;
     OopType r = GciPerform(server, "PyLong_U64Parts:mask:", args, 2);
     if (check_gci_error()) return -1;
     if (r == OOP_NIL) return -1;

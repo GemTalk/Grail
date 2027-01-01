@@ -246,17 +246,21 @@ extern "C" double PyComplex_ImagAsDouble(PyObject *op) {
 extern "C" Py_complex PyComplex_AsCComplex(PyObject *op) {
     if (complex_in_layout(op)) return *(Py_complex *)((char *)op + 16);
     Py_complex z = { -1.0, 0.0 };
-    double re, im;
-    int gotRe = complex_part(op, "real", &re);
-    if (gotRe < 0) return z;
-    int gotIm = gotRe ? complex_part(op, "imag", &im) : 0;
-    if (gotIm < 0) return z;
-    if (!gotRe) {
-        re = PyFloat_AsDouble(op);
-        if (re == -1.0 && PyErr_Occurred()) return z;
+    /* __complex__ of the type, else a float, as in CPython.  This read the
+       attributes real and imag of whatever it was given, and a class has
+       those of its instances. */
+    if (PyObject_HasAttrString((PyObject *)Py_TYPE(op), "__complex__")) {
+        PyObject *c = PyObject_CallMethod(op, "__complex__", NULL);
+        if (c == NULL) return z;
+        if (complex_in_layout(c))
+            z = *(Py_complex *)((char *)c + 16);
+        else
+            PyErr_Format(PyExc_TypeError, "__complex__ returned non-complex (type %.200s)",
+                         Py_TYPE(c)->tp_name);
+        Py_DECREF(c);
+        return z;
     }
-    z.real = re;
-    z.imag = gotIm ? im : 0.0;
+    z.real = PyFloat_AsDouble(op);
     return z;
 }
 extern "C" PyObject * PyComplex_FromDoubles(double real, double imag) {

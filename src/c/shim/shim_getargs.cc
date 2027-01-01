@@ -135,7 +135,6 @@ static Py_ssize_t convertbuffer(PyObject *arg, const void **p, const char **errm
     PyBufferProcs *pb = PyByteArray_Check(arg) ? NULL : Py_TYPE(arg)->tp_as_buffer;
     Py_buffer view;
     if (PyObject_GetBuffer(arg, &view, PyBUF_SIMPLE) != 0) {
-        PyErr_Clear();
         *errmsg = "bytes-like object";
         return -1;
     }
