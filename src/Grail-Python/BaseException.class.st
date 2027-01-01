@@ -234,35 +234,14 @@ BaseException class >> ___captureHandlerState___ [
 
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___captureOf___: anException [
-	"anException's ``_gsStack'', with every method in it the method itself.
+	"anException's ``_gsStack'', with every method in it the method itself, its
+	ips as the VM left them.  A caller that reads one capture often, or wants
+	portable ips, asks ___portableCaptureOf___:."
 
-	Past slot 2033, where the array outgrows one page, the VM puts in something
-	else: an object with the method's oop, class and answers that is not
-	identical to it (measured on 4.0.0.a11, in plain Smalltalk, and reported in
-	#3902).  The walks know a block's method by ``homeMethod ==''.  So beyond
-	some 677 Smalltalk frames a function whose frame has a block lost its
-	entry, every one after it on the text arm, and a module's statement was
-	named for its helper.
-
-	Done in place and once: the array is marked, since no one slot tells (a
-	method with a frame before slot 2033 too is right after it).  It is 30 us
-	for 1,000 frames, and a runaway recursion that handles its error on every
-	level reads one capture thousands of times.  A committed capture is not
-	written to."
-
-	| st copied |
+	| st |
 	st := anException _gsStack.
 	(st isNil or: [st size < 2033]) ifTrue: [^ st].
-	(st dynamicInstVarAt: #'___methodsPutBack___') == true ifTrue: [^ st].
-	copied := st isCommitted not.
-	2033 to: (self ___endOfCapture___: st) - 1 by: 3 do: [:i | | meth own |
-		meth := st at: i.
-		own := Object _objectForOop: meth asOop.
-		own == meth ifFalse: [
-			copied ifFalse: [st := st copy. copied := true].
-			st at: i put: own]].
-	copied ifTrue: [st dynamicInstVarAt: #'___methodsPutBack___' put: true].
-	^ st
+	^ self ___withRealMethods___: st
 
 ]
 
@@ -5028,6 +5007,30 @@ BaseException class >> ___payloadOf___: anException [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___portableCaptureOf___: anException [
+	"anException's ``_gsStack'' as a traceback walk reads it: every method the
+	method itself (___withRealMethods___:), and portable ips
+	(___toPortableIps___:).
+
+	A capture past slot 2033 is made ready once and kept on the exception, until
+	___releaseCapturedStack___ drops both or the exception is raised afresh.
+	A runaway recursion that handles its error on every level reads one capture
+	of 35,000 frames thousands of times, and on a native gem each of those reads
+	converted every ip again."
+
+	| st memo ready |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ self ___toPortableIps___: st].
+	memo := anException dynamicInstVarAt: #'___deepCapture___'.
+	(memo notNil and: [(memo at: 1) == st]) ifTrue: [^ memo at: 2].
+	ready := self ___toPortableIps___: (self ___withRealMethods___: st).
+	anException isCommitted ifFalse: [
+		anException dynamicInstVarAt: #'___deepCapture___' put: { st. ready }].
+	^ ready
+
+]
+
 { #category : 'Grail-Python Positions' }
 BaseException class >> ___positionIn___: src kind: kind at: anInteger marker: marker stores: stores [
 	"Private to the position API: pythonPositionForMethod:atSourceIndex: with
@@ -6962,6 +6965,31 @@ BaseException class >> ___withExitTraceback___: anException code: aCode pos: pos
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___withRealMethods___: st [
+	"The capture st with every method in it the method itself: a copy of st when
+	one had to be replaced.  st is the VM's, and is not written to.
+
+	Past slot 2033, where the array outgrows one page, the VM puts in something
+	else: an object with the method's oop, class and answers that is not
+	identical to it (measured on 4.0.0.a11, in plain Smalltalk, and reported in
+	#3902).  The walks know a block's method by ``homeMethod ==''.  So beyond
+	some 677 Smalltalk frames a function whose frame has a block lost its
+	entry, every one after it on the text arm, and a module's statement was
+	named for its helper."
+
+	| out |
+	out := st.
+	2033 to: (self ___endOfCapture___: st) - 1 by: 3 do: [:i | | meth own |
+		meth := st at: i.
+		own := Object _objectForOop: meth asOop.
+		own == meth ifFalse: [
+			out == st ifTrue: [out := st copy].
+			out at: i put: own]].
+	^ out
+
+]
+
 { #category : 'Grail-Exception handling' }
 BaseException class >> handles: anException [
 	"Whether ``except self:'' catches anException.  ``on:do:'' resolves every
@@ -8219,7 +8247,7 @@ BaseException >> ___catchIndexIn___: walkable outside: aCount [
 	boundary := walkable at: 2.
 	(boundary isNil or: [boundary isEmpty]) ifTrue: [
 		^ BaseException ___catchingHandlerIndexIn___: (walkable at: 1) for: self outside: aCount].
-	idx := BaseException ___catchingHandlerIndexIn___: (BaseException ___captureOf___: self) for: self outside: aCount.
+	idx := BaseException ___catchingHandlerIndexIn___: (BaseException ___portableCaptureOf___: self) for: self outside: aCount.
 	^ idx isNil ifTrue: [nil] ifFalse: [idx - 2 + boundary last]
 
 ]
@@ -9037,6 +9065,8 @@ BaseException >> ___releaseCapturedStack___ [
 	propagating, so the capture is spent."
 
 	self _gsStack: nil.
+	(self dynamicInstVarAt: #'___deepCapture___') isNil
+		ifFalse: [self dynamicInstVarAt: #'___deepCapture___' put: _remoteNil].
 	^ self
 
 ]
@@ -9231,7 +9261,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
 	(levels isNil or: [levels size <= skipped]) ifTrue: [
-		^ { BaseException ___toPortableIps___: (BaseException ___captureOf___: self). nil. nil.
+		^ { BaseException ___portableCaptureOf___: self. nil. nil.
 			levels isNil ifTrue: [0] ifFalse: [levels size]. nil }].
 	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
