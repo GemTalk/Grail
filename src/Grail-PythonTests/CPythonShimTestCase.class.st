@@ -2757,6 +2757,59 @@ repr((C(''call_no_args'', r) is a, t(''call_no_args'', 5)))') equals: '(True, ('
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCInstancesCopyThroughReduceEx [
+	"copy and deepcopy of an instance of a C type with no __reduce__ of its own go
+	through object.__reduce_ex__, which C instances lacked: un(shallow)copyable
+	object (#2692).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import copy
+def t(f):
+    try: return f()
+    except Exception as e: return (type(e).__name__, str(e)[:70])
+objs = (d.Text("ab"), d.Plain(), d.MyFloat(2.5), d.LoudStr("ab"))
+r = {}
+for o in objs:
+    x = o.__reduce_ex__(4)
+    c, e = copy.copy(o), copy.deepcopy(o)
+    r[type(o).__name__] = (x[0].__name__, x[1][0] is type(o), x[1][1:], x[2:], type(c) is type(o), type(e) is type(o), c is o)
+r["values"] = repr(copy.copy(objs[0])), str(copy.copy(objs[3])), copy.copy(objs[2]) + 1
+repr(r)') equals: '{''Text'': (''__newobj__'', True, (''ab'',), (None, None, None), True, True, False), ''Plain'': (''__newobj__'', True, (), (None, None, None), True, True, False), ''MyFloat'': (''__newobj__'', True, (2.5,), (None, None, None), True, True, False), ''LoudStr'': (''__newobj__'', True, (''ab'',), (None, None, None), True, True, False), ''values'': ("Text(''ab'')", ''ab'', 3.5)}'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCInstancesHaveObjectsMethods [
+	"An instance of a C type has every method of object, bound to it: most were
+	missing (#4128).  Asking one of a complex type for __getattribute__ ended the
+	process (#4127).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import copy
+def t(f):
+    try: return f()
+    except Exception as e: return (type(e).__name__, str(e)[:70])
+names = [n for n in dir(object) if n not in ("__class__", "__doc__")]
+objs = (d.Text("ab"), d.Plain(), d.MyFloat(2.5), d.Buf())
+r = {"missing": [[n for n in names if not hasattr(o, n)] for o in objs]}
+r["dir"] = [sorted(o.__dir__()) == sorted(dir(o)) for o in objs]
+r["called"] = [(o.__getstate__(), o.__init__(), o.__init_subclass__(), o.__subclasshook__(int)) for o in objs]
+r["eq"] = [o.__eq__(3) for o in objs]
+r["sizeof"] = [o.__sizeof__() > 0 for o in objs]
+r["same"] = [(o.__format__("") == str(o), o.__hash__() == hash(o)) for o in objs]
+r["nope"] = t(lambda: d.Plain().nope)
+r["complex"] = hasattr(d.Cplx(1j), "__getattribute__"), hasattr(d.Cplx, "__getattribute__")
+repr(r)') equals: '{''missing'': [[], [], [], []], ''dir'': [True, True, True, True], ''called'': [(None, None, None, NotImplemented), (None, None, None, NotImplemented), (None, None, None, NotImplemented), (None, None, None, NotImplemented)], ''eq'': [NotImplemented, NotImplemented, False, NotImplemented], ''sizeof'': [True, True, True, True], ''same'': [(True, True), (True, True), (True, True), (True, True)], ''nope'': (''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''nope''"), ''complex'': (True, True)}'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testCMakesMoreTuplesThanTheRegistryOnceHeld [
 	"C can build any number of tuples and fill each one.  The shim records

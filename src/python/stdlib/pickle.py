@@ -798,6 +798,20 @@ def _grail_default_reduce_ex(obj, proto):
     return _grail_object_reduce_ex(obj, proto)
 
 
+def _grail_c_reduce_ex(obj, proto):
+    """GRAIL: object.__reduce_ex__(proto) of an instance of a C extension's
+    type with no __reduce__ of its own (ShimForeignObject >> __reduce_ex__:).
+    One that holds more in C than object does, and has no __getnewargs__ to
+    say what, cannot be pickled: object_getstate_default's check."""
+    if proto >= 2 and not _getnewargs(obj)[2]:
+        cls = type(obj)
+        # 16 is object's own __basicsize__.
+        size = 16 + 8 * (bool(cls.__dictoffset__) + bool(cls.__weakrefoffset__))
+        if cls.__itemsize__ or cls.__basicsize__ > size:
+            raise TypeError(f"cannot pickle '{cls.__module__}.{cls.__qualname__}' object")
+    return _grail_object_reduce_ex(obj, proto)
+
+
 def _reduce_ordered_dict(obj, proto):
     # CPython's OrderedDict.__reduce__.
     getstate = getattr(obj, '__getstate__', None)

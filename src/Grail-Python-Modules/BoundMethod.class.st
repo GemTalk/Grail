@@ -483,10 +483,12 @@ BoundMethod >> ___instanceCallableTypeName___ [
 	CPython's built-in types (UnboundMethod >> ___isBuiltinTypeMethod___) --
 	and not by whether the receiver's class backs a kernel type: ``set().add''
 	is set's native method although no kernel class stands behind Grail's set,
-	and it was reported as a bound Python method."
+	and it was reported as a bound Python method.  Every method bound to a C
+	extension's object is native: the class behind it is the shim's proxy."
 
-	((UnboundMethod @env1:definingClass: receiver class selector: selector)
-		___isBuiltinTypeMethod___) ifFalse: [^ 'method'].
+	((receiver isKindOf: ShimForeignObject)
+		or: [(UnboundMethod @env1:definingClass: receiver class selector: selector)
+			___isBuiltinTypeMethod___]) ifFalse: [^ 'method'].
 	^ self ___isSlotWrapper___
 		ifTrue: ['method-wrapper']
 		ifFalse: ['builtin_function_or_method']
