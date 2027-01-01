@@ -231,6 +231,7 @@ def mismatches():
 
 
 if __name__ == '__main__':
+    for k in sorted(set(r) | set(EXPECTED)):
+        print('OK  ' if r.get(k) == EXPECTED.get(k) else 'FAIL', k)
     for line in mismatches():
         print(line)
-    print('%d of %d agree' % (len(r) - len(mismatches()), len(r)))
