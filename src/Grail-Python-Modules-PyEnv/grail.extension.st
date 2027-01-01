@@ -42,7 +42,7 @@ grail >> ___moduleFunctionForCode___: aCode [
 		@env0:and: [name @env0:isKindOf: CharacterCollection]) ifFalse: [^ nil].
 	(importlib @env1:modules) @env0:do: [:mod |
 		((mod @env0:isKindOf: module)
-			@env0:and: [((importlib @env0:___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__'))
+			@env0:and: [((importlib @env0:___moduleCodeFilename___: mod)
 				@env0:= file) @env0:== true])
 				ifTrue: [ | table |
 					table := mod @env0:class ___grailMethodCodeTable___.
@@ -120,6 +120,15 @@ grail >> _code_reads_only_its_arguments: aCode [
 
 	(aCode @env0:isKindOf: PyCode) ifFalse: [^ false].
 	^ aCode @env0:___readsOnlyItsArguments___
+
+]
+
+{ #category : 'Grail-Function Support' }
+grail >> _command_lines: aCode [
+	"grail._command_lines(code) -- the lines of the code given to ./grail -c, if
+	code is a function of it, else an empty list."
+
+	^ importlib @env0:___commandLinesFor___: aCode
 
 ]
 
@@ -277,6 +286,15 @@ grail >> _hide_frame: aCode [
 
 	(aCode @env0:isKindOf: PyCode) ifTrue: [BaseException @env0:___hideFrameCode___: aCode].
 	^ None
+
+]
+
+{ #category : 'Grail-Function Support' }
+grail >> _is_command_line: aLine _: aNumber [
+	"grail._is_command_line(line, n) -- is line the n-th line of the code given
+	to ./grail -c?  traceback shows only those lines of a file <string>."
+
+	^ importlib @env0:___isCommandLine___: aLine at: aNumber
 
 ]
 

@@ -354,33 +354,9 @@ FunctionDefAst >> ___classMethodIsOutermost___ [
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___coCellvars___ [
 	"The names ``co_cellvars'' reports for this def, as Strings
-	(___coCellvarsFrom___:)."
+	(CompileOrderLocals >> cellsAmong:in:)."
 
-	body isNil ifTrue: [^ #()].
-	^ self ___coCellvarsFrom___: body cellNames
-
-]
-
-{ #category : 'Grail-code generation' }
-FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
-	"The cell variables in aSetOrNil as ``co_cellvars'' reports them, as Strings:
-	first the ones that are parameters, in ___coParameterNames___'s order, then the
-	rest by code point -- Python's string order, where GemStone's own compares
-	by collation.  That is CPython's order: a cell that is a parameter keeps
-	its slot among the parameters, and the others come after them sorted
-	(Python/compile.c, dictbytype).  Measured: ``def f(zz, aa): yy = 1; bb = 2;
-	def g(): return bb, yy, zz'' has co_cellvars ('zz', 'bb', 'yy')."
-
-	| out rest |
-	(aSetOrNil isNil or: [aSetOrNil isEmpty]) ifTrue: [^ #()].
-	out := OrderedCollection new.
-	self ___coParameterNames___ do: [:p |
-		(aSetOrNil includes: p asSymbol) ifTrue: [out add: p]].
-	rest := (aSetOrNil asArray collect: [:each | each asString])
-		reject: [:each | out includes: each].
-	(rest asSortedCollection: [:a :b | (a @env1:___codePointCompare___: b) <= 0])
-		do: [:each | out add: each].
-	^ out asArray
+	^ self ___coVarnamesAndCells___ last
 
 ]
 
@@ -485,7 +461,18 @@ FunctionDefAst >> ___coVarnames___ [
 	unordered, and CPython's order is compile order, which has to be
 	replayed from the tree."
 
-	^ self ___coParameterNames___ , (CompileOrderLocals localsOf: self)
+	^ self ___coVarnamesAndCells___ first
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___coVarnamesAndCells___ [
+	"co_varnames and co_cellvars, from one walk of the body."
+
+	| walk names |
+	walk := CompileOrderLocals new.
+	names := self ___coParameterNames___ , (walk localsOf: self).
+	^ { names. walk cellsAmong: (body ifNotNil: [:b | b cellNames]) in: names }
 
 ]
 
@@ -880,9 +867,14 @@ FunctionDefAst >> ___docString___ [
 	non-Latin-1 text (a Unicode16/32 literal) is still recognised.
 
 	Cleaned as CPython 3.13's compiler cleans it (AbstractNode class >>
-	___cleanDoc___:)."
+	___cleanDoc___:).
+
+	nil at optimize level 2: ``python -OO'' drops docstrings, and compile(...,
+	optimize=2) is the same request one compile at a time.  A class's method
+	table reads this too, and kept them (#3877)."
 
 	| stmts first inner |
+	self ___grailOptimizeLevel___ >= 2 ifTrue: [^ nil].
 	body isNil ifTrue: [^ nil].
 	stmts := body body.
 	(stmts isNil or: [stmts isEmpty]) ifTrue: [^ nil].
@@ -1290,7 +1282,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
 	___codeConstScopes___ and ___emitsBodySource___ decide here exactly as
 	they decide there."
 
-	| code freeNames varNames cellNames scopes consts text |
+	| code freeNames pair varNames cellNames scopes consts text |
 	code := aBuilder send: #'___setFlags___:' to: codeNode
 		with: { aBuilder obj: self ___coFlags___ } env: 0.
 	self ___readsOnlyItsArguments___ ifTrue: [
@@ -1301,17 +1293,18 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
 		code := aBuilder send: #'___setFreevars___:' to: code
 			with: { aBuilder obj: (freeNames collect: [:each | NameAst ___writtenSpellingOf___: each]) asArray }
 			env: 0].
-	varNames := self ___coVarnames___.
+	pair := self ___coVarnamesAndCells___.
+	varNames := pair first.
 	varNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setVarnames___:' to: code
 			with: { aBuilder obj: (varNames collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
-	cellNames := self ___coCellvars___.
+	cellNames := pair last.
 	cellNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setCellvars___:' to: code
 			with: { aBuilder obj: (cellNames collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
-	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+	(CompileOrderNames stampFor: self) ifNotNil: [:stamp |
 		code := aBuilder send: #'___setNames___:' to: code
-			with: { aBuilder obj: pair } env: 0].
+			with: { aBuilder obj: stamp } env: 0].
 	scopes := self ___codeConstScopes___.
 	scopes isEmpty ifFalse: [
 		"PyCode objects are built at RUN time, as the text builds them -- a code
@@ -2110,8 +2103,7 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 		ifTrue: [inner]
 		ifFalse: [aBuilder send: #shallowCopy to: inner with: { } env: 0].
 	specs := OrderedCollection new.
-	"No docstring at optimize level 2, as printSmalltalkOn: (plan P5.3)."
-	doc := self ___grailOptimizeLevel___ >= 2 ifFalse: [self ___docString___].
+	doc := self ___docString___.
 	"The name stamp is ONE keyword send with the optional annotate: and doc:
 	parts -- ``___pyNamed___:'' / ``:annotate:'' / ``:doc:'' / ``:annotate:doc:''
 	-- as printSmalltalkOn: emits it."
@@ -6290,14 +6282,9 @@ FunctionDefAst >> ___printFunctionValueOn___: aStream [
 	self hasAnnotations ifTrue: [
 		aStream nextPutAll: ' annotate: '.
 		self emitAnnotateBlockOn: aStream].
-	"NO DOCSTRING AT optimize >= 2.  ``python -OO'' strips them, and
-	compile(..., optimize=2) is the same request one compile at a time --
-	test_compile reads ``f.__doc__'' back at each level and expects None only
-	at 2."
-	(self ___docString___ notNil and: [self ___grailOptimizeLevel___ < 2])
-		ifTrue: [
-			aStream nextPutAll: ' doc: '.
-			self emitStringLiteral: self ___docString___ on: aStream].
+	self ___docString___ ifNotNil: [:doc |
+		aStream nextPutAll: ' doc: '.
+		self emitStringLiteral: doc on: aStream].
 		"Stamp func.__code__ (a PyCode) at def-time -- a CASCADE onto the same
 		block receiver as ___pyNamed___ (chaining another keyword send would
 		instead form one combined selector).  ___pyCode___: returns self, so the

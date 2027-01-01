@@ -12,21 +12,29 @@ Class {
 	#category : 'Grail-Weak'
 }
 
+{ #category : 'Grail-Weak-private' }
+WeakReferenceHolder >> _ephemeron [
+	"nil once the referent died, or in a later session."
+
+	^ ephemeron
+
+]
+
 { #category : 'Grail-Weak-finalization' }
 WeakReferenceHolder >> _ephemeronFired [
-	"Dispatched by the inner ephemeron's #mourn. Mark dead first so the
-	 callback observes #value == nil (Python's 'referent is None inside the
-	 callback'), then run the user callback (wrapped at construction time to
-	 substitute the outer WeakReference for its argument), then release
-	 internal references."
+	"The referent died (WeakReferenceEphemeron >> _die).  The callback runs
+	 later, once every reference of the batch is dead, and so observes
+	 #value == nil (Python's 'referent is None inside the callback')."
 
-	dead == true ifTrue: [^self].
 	dead := true.
-	ephemeron := nil.
-	callback == nil ifTrue: [^ self].
-	"gc.collect() has the records of the session's classes put aside: the
-	callback, which is Python, waits for them (ClassRecordEphemeron)."
-	(ClassRecordEphemeron _deferCallbackOf: self) ifFalse: [self _runCallback]
+	ephemeron := nil
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+WeakReferenceHolder >> _hasCallback [
+
+	^ callback ~~ nil
 
 ]
 

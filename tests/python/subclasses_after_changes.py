@@ -9,6 +9,8 @@ Every value was printed by CPython.
 """
 
 import collections.abc as cabc
+import dataclasses
+import gc
 
 r = {}
 
@@ -44,6 +46,50 @@ class MyList(list):
 
 r['a built-in'] = (MyList in list.__subclasses__(), MyList in object.__subclasses__(),
                    OSError in Exception.__subclasses__())
+
+
+class MyInt(int):
+    pass
+
+
+class MyStr(str):
+    pass
+
+
+class MyFloat(float):
+    pass
+
+
+r['int, str and float'] = [
+    [c.__name__ for c in b.__subclasses__()
+     if c in (bool, MyInt, MyStr, MyFloat, int, float, str)]
+    for b in (int, str, float)]
+r['not a subclass'] = (bytearray in bytes.__subclasses__(),
+                       bool in object.__subclasses__(),
+                       dict in dict.__subclasses__())
+r['object'] = [c in object.__subclasses__() for c in (Base, One, MyList, MyInt)]
+
+
+@dataclasses.dataclass(slots=True)
+class Slotted:
+    x: int
+
+    def method(self):
+        return self.x
+
+
+@dataclasses.dataclass(slots=True)
+class SlottedOne(Base, cabc.Sized):
+    x: int
+
+    def __len__(self):
+        return self.x
+
+
+gc.collect()
+r['a class that dataclass replaced'] = [
+    [c is k for c in b.__subclasses__() if c.__name__ == k.__name__]
+    for b, k in ((object, Slotted), (Base, SlottedOne), (cabc.Sized, SlottedOne))]
 
 
 class Plain:
@@ -117,6 +163,14 @@ EXPECTED = {
         True,
     'a built-in':
         (True, False, True),
+    'int, str and float':
+        [['bool', 'MyInt'], ['MyStr'], ['MyFloat']],
+    'not a subclass':
+        (False, False, False),
+    'object':
+        [True, False, False, False],
+    'a class that dataclass replaced':
+        [[True], [True], [True]],
     'a plain object':
         ['Hashable'],
     '__hash__ = None':

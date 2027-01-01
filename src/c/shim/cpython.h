@@ -952,6 +952,7 @@ Py_ssize_t PySlice_AdjustIndices(Py_ssize_t length, Py_ssize_t *start,
 #define PyBUF_C_CONTIGUOUS   (0x0020 | PyBUF_STRIDES)
 #define PyBUF_F_CONTIGUOUS   (0x0040 | PyBUF_STRIDES)
 #define PyBUF_ANY_CONTIGUOUS (0x0080 | PyBUF_STRIDES)
+#define PyBUF_INDIRECT  (0x0100 | PyBUF_STRIDES)
 #define PyBUF_READ      0x100
 #define PyBUF_WRITE     0x200
 
@@ -959,6 +960,7 @@ int  PyObject_GetBuffer(PyObject *obj, Py_buffer *view, int flags);
 int  PyBuffer_FillInfo(Py_buffer *view, PyObject *obj, void *buf,
                        Py_ssize_t len, int readonly, int flags);
 void PyBuffer_Release(Py_buffer *view);
+int PyBuffer_IsContiguous(const Py_buffer *view, char order);   /* shim_cffi.cc */
 int  PyObject_CheckBuffer(PyObject *obj);
 
 /* ========== Dict API (additional) ========== */

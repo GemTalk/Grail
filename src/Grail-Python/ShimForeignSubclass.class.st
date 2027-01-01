@@ -82,6 +82,14 @@ ShimForeignSubclass class >> ___grailNoFallbackFor: anObject name: aSym [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___foreignBufferProxy___ [
+	"The C half, whose type has the buffer: ``bytes(m)'' of a numpy.matrix."
+
+	^ grailForeignBody isNil ifTrue: [nil] ifFalse: [self ___grailBodyProxy___]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> ___grailBodyProxy___ [
 	"A ShimForeignObject over the body: what the base type does -- its
 	attributes, operators and C protocol -- is asked of it.  Its pointer is the

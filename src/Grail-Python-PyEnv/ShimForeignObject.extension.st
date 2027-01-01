@@ -1,6 +1,16 @@
 Extension { #name : 'ShimForeignObject' }
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject class >> ___grailIsTableDunder___: aSym [
+	"Is aSym a special method that a C type keeps in its method table, having
+	no slot for it, so that a proxy compiles no method of that name?"
+
+	^ #( #'__round__' #'__trunc__' #'__floor__' #'__ceil__' #'__complex__' #'__bytes__'
+		#'__length_hint__' #'__sizeof__' #'__enter__' #'__exit__') @env0:includesIdentical: aSym
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___arrayDispatchParts [
 	"{ dispatcher. implementation } when the receiver is one of numpy's
 	public functions, else nil.  Asked of C once per proxy (proxies are
@@ -62,6 +72,34 @@ ShimForeignObject >> ___foreignIsSequence___ [
 	sequence's or a mapping's or absent.  reversed() asks it (#2313)."
 
 	^ (CPythonShim @env0:current) @env0:foreignSequenceCheck: cPtr
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___foreignIterates___ [
+	"Does my C type iterate?  A proxy understands __iter__ whatever it is."
+
+	^ (self ___foreignTypeAttr___: #'__iter__') ~~ nil
+		or: [(self ___foreignTypeAttr___: #'__getitem__') ~~ nil]
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___foreignNumberValue___ [
+	"The float or complex I am, for an instance of a C subtype of one
+	(numpy.float64, numpy.complex128), or nil.  CPython's C code reads the
+	value of such an instance as it reads a float's: json writes np.float64(1.5)
+	as 1.5 (#2684)."
+
+	| mro |
+	(self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil ifTrue: [^ nil].
+	mro := (self ___pyAttrLoad___: #'__class__') ___pyAttrLoad___: #'__mro__'.
+	(mro @env0:includesIdentical: float) ifTrue: [^ self __float__].
+	(mro @env0:includesIdentical: complex) ifTrue: [
+		^ complex
+			__new__: (self ___pyAttrLoad___: #real) __float__
+			_: (self ___pyAttrLoad___: #imag) __float__].
+	^ nil
 
 ]
 
@@ -217,8 +255,11 @@ ShimForeignObject >> ___pyAttrLoad___: aSym [
 	the miss raised MessageNotUnderstood instead of the AttributeError.
 	Inside a C extension's init that turned an ordinary hasattr-style probe
 	(PyO3 asking a module for __all__) into an unwind across the user action."
-	^ AttributeError ___signal___:
-		(('foreign object has no attribute ''' @env0:, aSym @env0:asString) @env0:, '''')
+	^ AttributeError ___signal___: (((((self ___grailForeignTypeCheck___: self subclass: true) @env0:isNil
+		ifTrue: [''''] ifFalse: ['type object ''']) @env0:, typeName @env0:asString)
+			@env0:, ((self ___grailForeignTypeCheck___: self subclass: true) @env0:isNil
+				ifTrue: [''' object'] ifFalse: [''''])) @env0:, ' has no attribute ''')
+			@env0:, aSym @env0:asString @env0:, ''''
 
 ]
 
@@ -322,6 +363,50 @@ ShimForeignObject >> ___subclass___: aSymbol instVarNames: ivarNames classInstVa
 
 ]
 
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___typeAttrBound___: aValue [
+	"What ___typeDunder___: answered, which C has bound already."
+
+	^ aValue
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___typeDunder___: baseSym [
+	"The special method baseSym of this object's C type, bound to it, or nil
+	when the type has none.
+
+	``with'', round(), math.trunc(), bytes() and the others ask this after
+	they found no compiled method.  A proxy compiles the operators and the
+	container protocol, whose slots it sends to C, and nothing for a name that
+	lives in a method table, so np.nditer was no context manager and
+	np.float64 had no __round__ (#4045, #2684).
+
+	Looked up on the TYPE, as CPython's _PyObject_LookupSpecial does, and read
+	off the object, where C binds it -- to the value, for a method numpy.float64
+	has from float.  A C type is not an instance of itself: only its metatype's
+	method would do for it, so a type has none here."
+
+	| found |
+	(ShimForeignObject ___grailIsTableDunder___: baseSym)
+		ifFalse: [^ super ___typeDunder___: baseSym].
+	(self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil ifTrue: [^ nil].
+	found := self ___foreignTypeAttr___: baseSym.
+	(found == nil or: [found == None]) ifTrue: [^ nil].
+	^ [self ___pyAttrLoad___: baseSym]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___typeDunderMayHold___: baseSym [
+	"bytes() and math ask this before ___typeDunder___:, to spare a Python
+	instance the walk.  Only C knows what its type holds."
+
+	^ true
+
+]
+
 { #category : 'Grail-Calling' }
 ShimForeignObject >> ___unboundSelfFor: aClass [
 	"The receiver as ``self'' for ``aClass.method(self, ...)'' (UnboundMethod>>
@@ -332,8 +417,12 @@ ShimForeignObject >> ___unboundSelfFor: aClass [
 	else is itself."
 
 	| v |
-	(aClass @env0:isBehavior and: [aClass @env0:isSubclassOf: CharacterCollection])
-		ifFalse: [^ self].
+	aClass @env0:isBehavior ifFalse: [^ self].
+	"An instance of a float or complex subtype, for ``float.__repr__(x)''."
+	((aClass @env0:isSubclassOf: Float) or: [aClass @env0:isSubclassOf: complex]) ifTrue: [
+		v := self ___foreignNumberValue___.
+		^ (v @env0:isKindOf: aClass) ifTrue: [v] ifFalse: [self]].
+	(aClass @env0:isSubclassOf: CharacterCollection) ifFalse: [^ self].
 	v := [(CPythonShim @env0:current) @env0:foreignStrValue: cPtr]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ v == nil ifTrue: [self] ifFalse: [v]

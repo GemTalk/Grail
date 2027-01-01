@@ -58,10 +58,10 @@ CompileOrderBindings >> noteTargetNamesIn: aTarget [
 ]
 
 { #category : 'Grail-co_varnames' }
-CompileOrderBindings >> visitComprehension: generators element: elements [
+CompileOrderBindings >> visitComprehension: aComprehension elements: elements [
 	"A walrus in a comprehension binds the module's name; the targets do not."
 
-	generators do: [:g | self visit: g iter; visit: g ifs].
+	aComprehension generators do: [:g | self visit: g iter; visit: g ifs].
 	self visit: elements
 
 ]

@@ -18,9 +18,7 @@ parameters first, in parameter order, then the rest sorted by code point.
 
 Not checked:
 - a lambda in a list comprehension that reads the comprehension's own
-  variable (``[lambda: y for y in z]``).  CPython inlines the comprehension
-  (PEP 709), so y is a cell of the enclosing function; Grail gives the
-  comprehension's variables no place in the function and answers ().
+  variable (``[lambda: y for y in z]``): comprehension_target_cells.py.
 - co_varnames, co_nlocals and co_names, the rest of #1698.
 
 Every EXPECTED value was produced by running this file under CPython 3.14

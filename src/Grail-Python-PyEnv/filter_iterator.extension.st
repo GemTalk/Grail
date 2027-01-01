@@ -1,6 +1,15 @@
 Extension { #name : 'filter_iterator' }
 
 { #category : 'Grail-Instance Creation' }
+filter_iterator class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ filter_iterator
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 filter_iterator class >> ___construct___: positional kw: kwargs [
 	"An instance of the RECEIVER class -- so ``class F(filter)'' builds an F
 	-- from filter's two arguments, a function (or None) and an iterable,

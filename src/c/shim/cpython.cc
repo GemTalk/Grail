@@ -31,7 +31,22 @@ extern "C" {
 #include <stdarg.h>
 #include <dlfcn.h>
 #include <ctype.h>
+#include <fenv.h>
 #include "grail_case_tables.h"   /* generated simple Unicode case tables */
+
+/* A call into Smalltalk leaves the floating-point exception flags as it found
+   them.  numpy clears them, runs a cast's loop and reads them: what the VM
+   itself had raised while answering the loop's callbacks was reported as
+   "RuntimeWarning: invalid value encountered in cast" for
+   np.array(['2020-01-01'], 'M8[D]').astype(str) (#2697). */
+struct KeepFloatFlags {
+    int before;
+    KeepFloatFlags() : before(fetestexcept(FE_ALL_EXCEPT)) {}
+    ~KeepFloatFlags() {
+        int raised = fetestexcept(FE_ALL_EXCEPT) & ~before;
+        if (raised) feclearexcept(raised);
+    }
+};
 
 /* GRAIL_SHIM_PROFILE=1: count every GciPerform the shim makes, by selector,
    and print the table at exit -- each one is a crossing into Smalltalk, which
@@ -61,6 +76,7 @@ static OopType grail_counted_perform(OopType r, const char *sel, const OopType *
         if (i == g_prof_count && g_prof_count < 256) { g_prof[i].sel = sel; g_prof[i].n = 0; g_prof_count++; }
         if (i < 256) g_prof[i].n++;
     }
+    KeepFloatFlags keep;
     return GciPerform(r, sel, a, n);
 }
 #define GciPerform(r, s, a, n) grail_counted_perform((r), (s), (a), (n))
@@ -209,11 +225,18 @@ static inline int is_type_mirror(PyObject *obj) {
     if (is_grail_wrapper_magic(*(uint64_t *)((char *)obj + 24))) return 0;
     PyTypeObject *mt = obj->ob_type;
     if (mt == NULL || !plausible_pyobj(mt)) return 0;
-    /* Its metatype is type, or itself a mirror (a Grail metaclass). */
-    if (mt != &PyType_Type
-            && !(mt->ob_base.ob_base.ob_type == &PyType_Type
-                 && (uint64_t)(uintptr_t)mt->tp_cache == GRAIL_MIRROR_MAGIC))
-        return 0;
+    /* Its metatype is type, or itself a mirror (a Grail metaclass), whose own
+       metatype is again one or the other.  Each ob_type is checked before
+       anything further into the object is read. */
+    if (mt != &PyType_Type) {
+        PyTypeObject *mm = mt->ob_base.ob_base.ob_type;
+        if (mm != &PyType_Type
+                && !(mm != NULL && plausible_pyobj(mm)
+                     && mm->ob_base.ob_base.ob_type == &PyType_Type
+                     && (uint64_t)(uintptr_t)mm->tp_cache == GRAIL_MIRROR_MAGIC))
+            return 0;
+        if ((uint64_t)(uintptr_t)mt->tp_cache != GRAIL_MIRROR_MAGIC) return 0;
+    }
     return (uint64_t)(uintptr_t)((PyTypeObject *)obj)->tp_cache == GRAIL_MIRROR_MAGIC;
 }
 
@@ -231,9 +254,12 @@ static inline int is_subtype_mirror(PyTypeObject *t) {
     return t != NULL && (uint64_t)(uintptr_t)t->tp_subclasses == GRAIL_SUBTYPE_MAGIC
         && (uint64_t)(uintptr_t)t->tp_cache == GRAIL_MIRROR_MAGIC;
 }
-/* For shim_pyo3.cc's PyType_GetQualName / GetModuleName: a subtype
-   mirror's tp_name is the bare class name, as a CPython heap type's is. */
-extern "C" int _grail_is_subtype_mirror(PyTypeObject *t) { return is_subtype_mirror(t); }
+/* For shim_pyo3.cc's PyType_GetName / GetQualName / GetModuleName: a mirror's
+   tp_name is what CPython prints, which has no module for a class statement's
+   class.  Such a type's names are the Grail class's. */
+extern "C" int _grail_is_mirror(PyTypeObject *t) {
+    return t != NULL && (is_subtype_mirror(t) || is_type_mirror((PyObject *)t));
+}
 static inline int is_subtype_body(PyObject *obj) {
     if (is_grail_wrapper_magic(*(uint64_t *)((char *)obj + 24))) return 0;
     PyTypeObject *t = obj->ob_type;
@@ -612,6 +638,22 @@ static int grail_mp_ass_subscript(PyObject *obj, PyObject *key, PyObject *value)
 static PyMappingMethods grail_builtin_as_mapping = {
     PyObject_Length, grail_mp_subscript, grail_mp_ass_subscript };
 
+/* T.__new__ of int, bool, list, dict and tuple, which C calls through the type
+   (``PyLong_Type.tp_new(&PyLong_Type, args, NULL)''): it was NULL, a jump to 0.
+   A C subtype's own instances are not made here, as before. */
+static PyObject *builtin_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    if (type != &PyLong_Type && type != &PyBool_Type && type != &PyList_Type
+            && type != &PyDict_Type && type != &PyTuple_Type) {
+        PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", type->tp_name);
+        return NULL;
+    }
+    /* list's and dict's tp_init is what reads the arguments. */
+    if (type == &PyList_Type) return PyList_New(0);
+    if (type == &PyDict_Type) return PyDict_New();
+    PyObject *r = grail_static_type_call(type, args, kwds);
+    return r == NULL ? NULL : type == &PyTuple_Type ? real_layout_arg(r, 0) : r;
+}
+
 static void init_types(void) {
     init_type(&PyType_Type, "type", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_TYPE_SUBCLASS);
@@ -744,6 +786,9 @@ static void init_types(void) {
     register_shim_type(&PySlice_Type);
     register_shim_type(&PyByteArray_Type);
 
+    PyTypeObject *const made_by_grail[] = {
+        &PyLong_Type, &PyBool_Type, &PyList_Type, &PyDict_Type, &PyTuple_Type };
+    for (PyTypeObject *t : made_by_grail) t->tp_new = builtin_tp_new;
     init_exception_types();
     install_value_type_slots();
 }
@@ -933,6 +978,39 @@ static PyObject *exc_tp_new(PyTypeObject *subtype, PyObject *args, PyObject *kwd
     e->args = args;
     return (PyObject *)e;
 }
+/* BaseException_init and BaseException_dealloc, which a wheel's type inherits.
+   PyO3 gives its base's tp_new no arguments and leaves them to the tp_init,
+   and frees an instance through tp_free: with none, ``type missing tp_free''
+   was a panic in the destructor. */
+static int exc_tp_init(PyObject *self, PyObject *args, PyObject *kwds) {
+    if (kwds != NULL && PyDict_Size(kwds) > 0) {
+        PyErr_Format(PyExc_TypeError, "%.200s() takes no keyword arguments", Py_TYPE(self)->tp_name);
+        return -1;
+    }
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)self;
+    PyObject *old = e->args;
+    Py_XINCREF(args);
+    e->args = args;
+    Py_XDECREF(old);
+    return 0;
+}
+static void exc_tp_dealloc(PyObject *self) {
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)self;
+    PyObject *held[] = { e->dict, e->args, e->notes, e->traceback, e->context, e->cause };
+    e->dict = e->args = e->notes = e->traceback = e->context = e->cause = NULL;
+    for (PyObject *o : held) Py_XDECREF(o);
+    Py_TYPE(self)->tp_free(self);
+}
+/* PyException_SetCause (1), SetContext (0) and SetTraceback (2) of an
+   exception C made: fields of its struct.  Takes the reference; NULL clears. */
+extern "C" void _grail_c_exception_set(PyObject *self, int field, PyObject *v) {
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)self;
+    PyObject **slot = field == 1 ? &e->cause : field == 0 ? &e->context : &e->traceback;
+    PyObject *old = *slot;
+    *slot = v;
+    if (field == 1) e->suppress_context = 1;
+    Py_XDECREF(old);
+}
 
 static void init_exc_type(PyTypeObject *t, const char *name) {
     memset(t, 0, sizeof(PyTypeObject));
@@ -941,6 +1019,9 @@ static void init_exc_type(PyTypeObject *t, const char *name) {
     t->tp_name = name;
     t->tp_basicsize = sizeof(ShimBaseExceptionObject);
     t->tp_new = exc_tp_new;
+    t->tp_init = exc_tp_init;
+    t->tp_dealloc = exc_tp_dealloc;
+    t->tp_free = PyObject_Free;
     t->tp_alloc = PyType_GenericAlloc;
     t->tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE
                 | Py_TPFLAGS_BASE_EXC_SUBCLASS | Py_TPFLAGS_READY;
@@ -1343,12 +1424,66 @@ extern "C" void _grail_err_set_from_grail(int v) { current_error_from_grail = v;
 extern "C" void _grail_err_set_instance(PyObject *exc) { current_error_instance = exc; err_publish(); }
 extern "C" PyObject *_grail_err_instance(void) { err_adopt(); return current_error_instance; }
 
-extern "C" void PyErr_SetString(PyObject *type, const char *message) {
+static void err_set_text(PyObject *type, const char *message) {
     forget_saved_gs_error();
     current_error_type = type;
     strncpy(current_error_msg, message, sizeof(current_error_msg) - 1);
     current_error_msg[sizeof(current_error_msg) - 1] = '\0';
     err_publish();
+}
+
+/* An error set as a type and a value that is no instance of it: CPython makes
+   the instance, type(*value) for a tuple, type() for None and type(value) for
+   the rest.  So does this, where a type and a text would lose something: a
+   wheel's own type or a Python class, which reached Grail as their nearest
+   built-in base -- PyO3 raises every error this way, and ``except
+   pydantic_core.SchemaError'' caught nothing -- and a built-in type with a
+   value that is no str, whose args became its str().  Answers 0, with nothing
+   done, for the rest; an error the constructor raises is left pending in its
+   place, as in CPython. */
+static int is_foreign_type(PyObject *obj);
+extern "C" const char *_grail_static_exc_name(PyObject *t);
+extern "C" PyObject *_grail_call_in_grail(PyObject *callable, PyObject *args);
+/* A wheel's own exception type, or a Python class. */
+static int exc_type_of_its_own(PyObject *type) {
+    return is_type_mirror(type)
+        || (_grail_static_exc_name(type) == NULL && is_foreign_type(type));
+}
+static int err_set_made(PyObject *type, PyObject *value) {
+    if (type == NULL || is_dyn_exception(type)) return 0;
+    int no_value = value == NULL || value == Py_None;
+    if (!exc_type_of_its_own(type)
+            && (no_value || PyUnicode_Check(value) || type->ob_type != &PyType_Type))
+        return 0;
+    if (!PyType_IsSubtype((PyTypeObject *)type, (PyTypeObject *)PyExc_BaseException)) return 0;
+    err_set_none();
+    err_publish();
+    PyObject *args;
+    if (no_value) args = PyTuple_New(0);
+    else if (PyTuple_Check(value)) { args = value; Py_INCREF(args); }
+    else args = PyTuple_Pack(1, value);
+    PyObject *exc = args == NULL ? NULL
+        : _grail_static_exc_name(type) != NULL ? _grail_call_in_grail(type, args)
+        : PyObject_Call(type, args, NULL);
+    Py_XDECREF(args);
+    if (exc == NULL) return PyErr_Occurred() != NULL;
+    /* The pending error holds what it needs: a C instance in the thread
+       state's slot, a Grail exception on the server. */
+    int made = 1;
+    if (is_foreign_exc_instance(exc)) err_set_c_instance((PyObject *)Py_TYPE(exc), exc);
+    else made = keep_grail_exc_instance(type, exc);
+    Py_DECREF(exc);
+    return made;
+}
+
+extern "C" void PyErr_SetString(PyObject *type, const char *message) {
+    if (type != NULL && exc_type_of_its_own(type)) {
+        PyObject *text = PyUnicode_FromString(message);
+        int made = err_set_made(type, text);
+        Py_XDECREF(text);
+        if (made) return;
+    }
+    err_set_text(type, message);
 }
 
 extern "C" void PyErr_Format(PyObject *type, const char *format, ...) {
@@ -1366,10 +1501,7 @@ extern "C" void PyErr_Format(PyObject *type, const char *format, ...) {
     va_start(args, format);
     shim_format_into(msg, sizeof(msg), format, args);
     va_end(args);
-    forget_saved_gs_error();
-    current_error_type = type;
-    memcpy(current_error_msg, msg, sizeof(current_error_msg));
-    err_publish();
+    PyErr_SetString(type, msg);
 }
 
 extern "C" PyObject *PyErr_Occurred(void) {
@@ -1383,7 +1515,7 @@ extern "C" void PyErr_Clear(void) {
 }
 
 extern "C" void PyErr_SetNone(PyObject *type) {
-    PyErr_SetString(type, "");
+    if (!err_set_made(type, NULL)) err_set_text(type, "");
 }
 
 /* Both answers are new references, and PyErr_Restore takes both over. */
@@ -1412,7 +1544,7 @@ extern "C" void PyErr_Restore(PyObject *type, PyObject *value, PyObject *tb) {
     } else if (!keep_grail_exc_instance(type, value)) {
         if (value != NULL && is_foreign_exc_instance(value)) {
             err_set_c_instance(type, value);
-        } else {
+        } else if (!err_set_made(type, value)) {
             const char *msg = value != NULL ? PyUnicode_AsUTF8(value) : NULL;
             PyErr_SetString(type, msg != NULL ? msg : "");
         }
@@ -1828,7 +1960,7 @@ static void take_callback_error(void) {
     OopType arr = GciPerform(server, "___takeCallbackError", NULL, 0);
     GciErrSType e;
     if (GciErr(&e) || arr == OOP_NIL || arr == OOP_ILLEGAL) {
-        PyErr_SetString(PyExc_RuntimeError, "a Grail callback raised");
+        err_set_text(PyExc_RuntimeError, "a Grail callback raised");
         return;
     }
     char base[128], msg[1024];
@@ -1858,17 +1990,18 @@ static void take_callback_error(void) {
         }
         fflush(stderr);
     }
+    /* The text only: the exception itself exists, in Grail. */
     if (ptr != 0 && plausible_pyobj(inst) && plausible_pyobj(inst->ob_type)) {
-        PyErr_SetString((PyObject *)inst->ob_type, msg);
+        err_set_text((PyObject *)inst->ob_type, msg);
         current_error_instance = inst;
     } else if (typ != 0 && is_type_mirror((PyObject *)(intptr_t)typ)) {
         /* The class's own type object (a mirror, for a class Python defined),
            so PyErr_GivenExceptionMatches can tell decimal.InvalidOperation
            from any other ArithmeticError. */
-        PyErr_SetString((PyObject *)(intptr_t)typ, msg);
+        err_set_text((PyObject *)(intptr_t)typ, msg);
     } else {
         PyObject *t = static_exc_named(base);
-        PyErr_SetString(t ? t : PyExc_Exception, msg);
+        err_set_text(t ? t : PyExc_Exception, msg);
     }
     current_error_from_grail = 1;
     current_error_grail_exc = grail_exc ? (PyObject *)(intptr_t)grail_exc : NULL;
@@ -1909,9 +2042,9 @@ static int check_gci_error(void) {
             }
             fflush(stderr);
         }
-        PyErr_Format(PyExc_RuntimeError, "%s", msg);
+        err_set_text(PyExc_RuntimeError, msg);
 
-        /* AFTER PyErr_Format, which clears any previous save.  `msg' above is
+        /* AFTER err_set_text, which clears any previous save.  `msg' above is
            EMPTY whenever the exception came from a callback, so ask Smalltalk
            what it actually was -- GciErr() has already CLEARED the error
            state, which is what makes a perform legal here (the same ordering
@@ -2054,6 +2187,7 @@ static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
         PyErr_SetString(PyExc_TypeError, "'str' object cannot be interpreted as an integer");
         return -1;
     }
+    KeepFloatFlags keep;
     OopType indexed = GciPerform_(oop, "__index__", NULL, 0, 1);
     /* Same shape as the encodeAsUTF8 probes: "no __index__" is an expected
        answer for this send, but __index__ EXISTING AND RAISING is not.
@@ -2932,7 +3066,18 @@ static OopType foreign_proxy_oop(PyObject *obj) {
         for (PyTypeObject *b = t->tp_base; base == NULL && b != NULL; b = b->tp_base)
             base = name_for_exc_type((PyObject *)b);
         char cms[4096];
-        foreign_class_method_names(t, cms, sizeof(cms));
+        foreign_class_method_names(t, cms, sizeof(cms) - 30);
+        /* ... and whether the type prints or initializes itself: str(), repr()
+           and __init__ of an instance are then C's. */
+        int str = 0, repr = 0, init = 0;
+        for (PyTypeObject *b = t; b != NULL && name_for_exc_type((PyObject *)b) == NULL; b = b->tp_base) {
+            str |= b->tp_str != NULL;
+            repr |= b->tp_repr != NULL;
+            init |= b->tp_init != NULL && b->tp_init != exc_tp_init;
+        }
+        if (str) strcat(cms, " __str__");
+        if (repr) strcat(cms, " __repr__");
+        if (init) strcat(cms, " __init__");
         OopType args[5] = { GciI64ToOop((int64)(intptr_t)obj), GciNewString(nm),
                             GciNewString(base ? base : "Exception"),
                             own ? OOP_TRUE : OOP_FALSE, GciNewString(cms) };
@@ -4096,10 +4241,13 @@ static int is_shim_module(PyObject *obj);
    Grail-side proxy is consulted. */
 extern "C" PyObject *PyObject_GenericGetAttr(PyObject *, PyObject *);  /* below */
 
-static int is_foreign_type(PyObject *obj) {
-    if (!is_foreign(obj)) return 0;
+static int is_type_object(PyObject *obj) {
     PyTypeObject *mt = obj->ob_type;
     return mt != NULL && (mt == &PyType_Type || PyType_IsSubtype(mt, &PyType_Type));
+}
+
+static int is_foreign_type(PyObject *obj) {
+    return is_foreign(obj) && is_type_object(obj);
 }
 
 /* The types t has attributes from, in the order CPython looks: its MRO, or
@@ -4663,6 +4811,11 @@ extern "C" Py_hash_t PyObject_HashNotImplemented(PyObject *v) {
     return -1;
 }
 
+/* numpy.float64, numpy.complex128: a C type over float or complex. */
+static int is_number_subtype(PyTypeObject *t) {
+    return PyType_IsSubtype(t, &PyFloat_Type) || PyType_IsSubtype(t, &PyComplex_Type);
+}
+
 static hashfunc foreign_tp_hash(PyTypeObject *t, int *unhashable) {
     *unhashable = 0;
     for (; t != NULL && !FOREIGN_SLOT_STOP(t); t = t->tp_base) {
@@ -4690,9 +4843,9 @@ static int64 foreign_compare_hash_bits(PyObject *obj) {
     if (foreign_tp_richcompare(t) != NULL) bits |= 1;
     if (foreign_tp_hash(t, &unhashable) != NULL) bits |= 2;
     if (unhashable) bits |= 4;
-    /* A subclass of float, str or bytes compares and hashes as they do
-       (float_subtype_op, text_subtype_op), whatever slots its own type lacks. */
-    if (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t)) {
+    /* A subclass of float, complex, str or bytes compares and hashes as they do
+       (number_subtype_op, text_subtype_op), whatever slots its own type lacks. */
+    if (is_number_subtype(t) || is_text_subtype(t)) {
         bits |= 1;
         if (!unhashable) bits |= 2;
     }
@@ -4740,15 +4893,15 @@ static ForeignOpSlots foreign_op_slots(PyTypeObject *t, const ForeignOpDef *d) {
             break;
         case FOP_HASH:
             s.a = (void *)foreign_tp_hash(t, &s.unhashable);
-            /* A subtype of float, str or bytes that compares but has no hash
-               slot hashes as the built-in does (float_subtype_op,
+            /* A subtype of float, complex, str or bytes that compares but has no
+               hash slot hashes as the built-in does (number_subtype_op,
                text_subtype_op), so it is hashable, by a hash of its own
                where its base has none: numpy.float64's tp_hash is a copy of
                float's, which CPython's dict lists as float64's own, and
                which is NULL in the shim.  &PyFloat_Type stands for that
                hash. */
             if (s.a == NULL && s.unhashable
-                    && (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t))) {
+                    && (is_number_subtype(t) || is_text_subtype(t))) {
                 s.a = (void *)&PyFloat_Type;
                 s.unhashable = 0;
             }
@@ -4904,11 +5057,11 @@ static Py_ssize_t foreign_seq_index(PyTypeObject *t, PyObject *self, PyObject *k
    only __hash__ (object's identity hash applies) and __contains__ (no
    sq_contains, so search by iteration) answer that way, and the
    searching is done here.  New reference, or NULL with an error. */
-/* An instance of a wheel's own SUBCLASS OF FLOAT, for an operator its type
-   does not implement itself: float's.  In CPython the subclass inherits
-   float's C slots; the shim's float has none -- Grail does float arithmetic
-   -- so the instance's value (its ob_fval, real since float_tp_new) goes to
-   the shim's number API as a float.  NULL with no error: not applicable. */
+/* An instance of a wheel's own SUBCLASS OF FLOAT OR COMPLEX, for an operator
+   its type does not implement itself: the built-in's.  In CPython the subclass
+   inherits the built-in's C slots; the shim's have none -- Grail does the
+   arithmetic -- so the instance's value (its ob_fval or cval) goes to the
+   shim's number API as a float or complex.  NULL with no error: not applicable. */
 extern "C" PyObject *PyNumber_Add(PyObject *, PyObject *);
 extern "C" PyObject *PyNumber_Subtract(PyObject *, PyObject *);
 extern "C" PyObject *PyNumber_Multiply(PyObject *, PyObject *);
@@ -4921,8 +5074,10 @@ extern "C" PyObject *PyNumber_Negative(PyObject *);
 extern "C" PyObject *PyNumber_Positive(PyObject *);
 extern "C" PyObject *PyNumber_Absolute(PyObject *);
 extern "C" PyObject *PyNumber_Long(PyObject *);
-static PyObject *float_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
-    PyObject *f = PyFloat_FromDouble(*(double *)((char *)self + 16));
+static PyObject *number_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
+    const double *v = (const double *)((char *)self + 16);
+    int is_float = PyType_IsSubtype(Py_TYPE(self), &PyFloat_Type);
+    PyObject *f = is_float ? PyFloat_FromDouble(v[0]) : PyComplex_FromDoubles(v[0], v[1]);
     if (f == NULL) return NULL;
     PyObject *x = d->kind == FOP_RBIN ? a : f, *y = d->kind == FOP_RBIN ? f : a;
     switch (d->kind) {
@@ -4945,10 +5100,11 @@ static PyObject *float_subtype_op(PyObject *self, const ForeignOpDef *d, PyObjec
             if (d->off == (int)offsetof(PyNumberMethods, nb_negative)) return PyNumber_Negative(f);
             if (d->off == (int)offsetof(PyNumberMethods, nb_positive)) return PyNumber_Positive(f);
             if (d->off == (int)offsetof(PyNumberMethods, nb_absolute)) return PyNumber_Absolute(f);
+            if (!is_float) break;      /* complex has no __float__ or __int__ */
             if (d->off == (int)offsetof(PyNumberMethods, nb_float))    return f;
             if (d->off == (int)offsetof(PyNumberMethods, nb_int))      return PyNumber_Long(f);
             break;
-        case FOP_BOOL:  return foreign_bool_obj(*(double *)((char *)self + 16) != 0.0);
+        case FOP_BOOL:  return foreign_bool_obj(v[0] != 0.0 || (!is_float && v[1] != 0.0));
         case FOP_HASH: {
             Py_hash_t h = PyObject_Hash(f);
             if (h == -1 && PyErr_Occurred()) return NULL;
@@ -5055,8 +5211,8 @@ extern "C" PyObject *PySeqIter_New(PyObject *seq);
 static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b, PyTypeObject *owner) {
     PyTypeObject *t = owner ? owner : Py_TYPE(self);
     const char *tn = (Py_TYPE(self) && Py_TYPE(self)->tp_name) ? Py_TYPE(self)->tp_name : "?";
-    if (t != NULL && PyType_IsSubtype(t, &PyFloat_Type) && !foreign_op_present(t, d)) {
-        PyObject *r = float_subtype_op(self, d, a, b);
+    if (t != NULL && is_number_subtype(t) && !foreign_op_present(t, d)) {
+        PyObject *r = number_subtype_op(self, d, a, b);
         if (r != NULL || PyErr_Occurred()) return r;
     }
     switch (d->kind) {
@@ -5947,6 +6103,17 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (strcmp(name, "__mro__") == 0 && t->tp_mro != NULL) return Py_NewRef(t->tp_mro);
         if (strcmp(name, "__doc__") == 0) return foreign_type_doc(t);
         if (strcmp(name, "__dict__") == 0) return foreign_type_dict(t);
+        /* type's getsets, which come before T's own: numpy.ufunc has a
+           ``__name__'' getset for its instances, and ``np.ufunc.__name__''
+           answered that, so copyreg's name for a ufunc was no str (#4045).
+           A str in T's dict is a name somebody stored. */
+        if (strcmp(name, "__name__") == 0 || strcmp(name, "__qualname__") == 0) {
+            PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, name) : NULL;
+            if (v != NULL && PyUnicode_Check(v)) return Py_NewRef(v);
+            const char *tn = t->tp_name ? t->tp_name : "?";
+            const char *dot = strrchr(tn, '.');
+            return PyUnicode_FromString(dot ? dot + 1 : tn);
+        }
     }
     /* ``T.__new__'': the tp_new_wrapper of the type T's tp_new comes from,
        kept in that type's dict as CPython keeps it, so every read answers
@@ -6166,7 +6333,16 @@ static PyObject *foreign_getattr_c(PyObject *obj, const char *name) {
         if (n == NULL) return NULL;
         return mt->tp_getattro(obj, n);
     }
-    return foreign_generic_getattr(obj, name);
+    PyObject *v = foreign_generic_getattr(obj, name);
+    if (v != NULL || PyErr_Occurred() || !is_foreign_exc_instance(obj)) return v;
+    /* BaseException's own members, which the shim's types have no table for. */
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)obj;
+    if (strcmp(name, "args") == 0) v = e->args != NULL ? e->args : PyTuple_New(0);
+    else if (strcmp(name, "__cause__") == 0) v = e->cause != NULL ? e->cause : Py_None;
+    else if (strcmp(name, "__context__") == 0) v = e->context != NULL ? e->context : Py_None;
+    else return NULL;
+    Py_INCREF(v);
+    return v;
 }
 
 extern "C" PyObject *PyObject_GetAttrString(PyObject *obj, const char *name) {
@@ -6758,13 +6934,29 @@ extern "C" PyObject *PyLong_FromUnsignedLong(unsigned long v) {
     return PyLong_FromUnsignedLongLong((unsigned long long)v);
 }
 
+/* As numpy.random reads a uint64 key: 2**63 and up were refused (#2693). */
+extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj);
+extern "C" int _PyLong_Sign(PyObject *obj);      /* shim_cffi.cc */
 extern "C" unsigned long PyLong_AsUnsignedLong(PyObject *obj) {
-    if (obj == NULL) return 0;
-    return (unsigned long)oopToLongWithIndex(int_conv_oop(obj));
+    unsigned long v = (unsigned long)PyLong_AsUnsignedLongLong(obj);
+    if (v == (unsigned long)-1 && PyErr_Occurred() &&
+        PyErr_ExceptionMatches(PyExc_OverflowError)) {
+        /* The same refusals, in this function's own words. */
+        PyErr_Clear();
+        PyErr_SetString(PyExc_OverflowError, _PyLong_Sign(obj) < 0
+            ? "can't convert negative value to unsigned int"
+            : "Python int too large to convert to C unsigned long");
+    }
+    return v;
 }
 
+/* Whether the object's type has an nb_index, as CPython asks: a class with an
+   __index__ and a C extension's integer have one.  It answered for an int
+   only. */
 extern "C" int PyIndex_Check(PyObject *obj) {
-    return PyLong_Check(obj);
+    if (PyLong_Check(obj)) return 1;
+    PyNumberMethods *nb = Py_TYPE(obj)->tp_as_number;
+    return nb != NULL && nb->nb_index != NULL;
 }
 
 /* int(o), float(o) and operator.index(o).  A Grail object goes to the
@@ -6793,21 +6985,47 @@ extern "C" PyObject *PyNumber_Index(PyObject *obj) {
                  Py_TYPE(obj)->tp_name);
     return NULL;
 }
+/* int(o) and float(o) for an object of a C type: its number slot, then the
+   text of a str or bytes -- numpy casts an array of strings by converting each
+   numpy.str_ -- and otherwise CPython's refusal.  Both read the slot's answer
+   through a C integer or double, so text failed and a wide int overflowed. */
+extern "C" PyObject *PyLong_FromUnicodeObject(PyObject *u, int base);   /* shim_numpy.cc */
+extern "C" PyObject *PyFloat_FromString(PyObject *v);
+extern "C" PyObject *PyNumber_Float(PyObject *o);
+static PyObject *foreign_to_number(PyObject *o, int want_float) {
+    PyTypeObject *t = Py_TYPE(o);
+    PyNumberMethods *nb = t->tp_as_number;
+    unaryfunc first = nb == NULL ? NULL : want_float ? nb->nb_float : nb->nb_int;
+    if (first != NULL) return first(o);
+    if (nb != NULL && nb->nb_index != NULL) {
+        PyObject *i = nb->nb_index(o);
+        if (i == NULL || !want_float) return i;
+        PyObject *f = PyNumber_Float(i);
+        Py_DECREF(i);
+        return f;
+    }
+    if (is_text_subtype(t) || PyObject_CheckBuffer(o))
+        return want_float ? PyFloat_FromString(o) : PyLong_FromUnicodeObject(o, 10);
+    PyErr_Format(PyExc_TypeError, want_float
+                     ? "float() argument must be a string or a real number, not '%.200s'"
+                     : "int() argument must be a string, a bytes-like object or a real number, not '%.200s'",
+                 t->tp_name);
+    return NULL;
+}
 extern "C" PyObject *PyNumber_Long(PyObject *o) {
     if (o == NULL) return NULL;
-    if (PyLong_Check(o)) { Py_INCREF(o); return o; }
+    if (PyLong_CheckExact(o)) { Py_INCREF(o); return o; }
     if (!is_foreign(o)) return number_op("int", 1, o, NULL, NULL);
-    Py_ssize_t v = PyLong_AsSsize_t(o);
-    if (v == -1 && PyErr_Occurred()) return NULL;
-    return PyLong_FromSsize_t(v);
+    return foreign_to_number(o, 0);
 }
 extern "C" PyObject *PyNumber_Float(PyObject *o) {
     if (o == NULL) return NULL;
-    if (PyFloat_Check(o)) { Py_INCREF(o); return o; }
+    if (PyFloat_CheckExact(o)) { Py_INCREF(o); return o; }
     if (!is_foreign(o)) return number_op("float", 1, o, NULL, NULL);
-    double v = PyFloat_AsDouble(o);
-    if (v == -1.0 && PyErr_Occurred()) return NULL;
-    return PyFloat_FromDouble(v);
+    /* float(x) of a float subtype's instance is its value, a plain float. */
+    if (Py_TYPE(o)->tp_as_number == NULL || Py_TYPE(o)->tp_as_number->nb_float == NULL)
+        if (PyFloat_Check(o)) return PyFloat_FromDouble(PyFloat_AsDouble(o));
+    return foreign_to_number(o, 1);
 }
 
 extern "C" PyObject *PyLong_FromSize_t(size_t v) {
@@ -7346,6 +7564,7 @@ extern "C" PyObject *PyNumber_Invert(PyObject *a)   { return number_op("invert",
    'int' and 'int'" from SeedSequence when they were NULL.  Each is the
    shim's PyNumber_* function, which asks the server and never a slot. */
 static PyNumberMethods grail_value_number_methods;
+static PyNumberMethods grail_float_number_methods;    /* a float is no index */
 static void install_value_type_slots(void) {
     PyNumberMethods *m = &grail_value_number_methods;
     m->nb_add = PyNumber_Add;           m->nb_subtract = PyNumber_Subtract;
@@ -7376,7 +7595,9 @@ static void install_value_type_slots(void) {
     m->nb_inplace_matrix_multiply = PyNumber_InPlaceMatrixMultiply;
     PyLong_Type.tp_as_number = m;
     PyBool_Type.tp_as_number = m;
-    PyFloat_Type.tp_as_number = m;
+    grail_float_number_methods = *m;
+    grail_float_number_methods.nb_index = NULL;
+    PyFloat_Type.tp_as_number = &grail_float_number_methods;
     PyLong_Type.tp_repr = number_tp_repr;
     PyBool_Type.tp_repr = number_tp_repr;
     PyFloat_Type.tp_repr = number_tp_repr;
@@ -8701,12 +8922,38 @@ static int note_static_exc_instance(PyObject *inst) {
     PyObject *args = ((ShimBaseExceptionObject *)inst)->args;
     Py_ssize_t n = args != NULL && PyTuple_Check(args) ? PyTuple_Size(args) : 0;
     OopType size = GciI64ToOop(n);
-    OopType a[2] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1) };
+    PyObject *cause = ((ShimBaseExceptionObject *)inst)->cause;
+    OopType a[3] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1),
+                     cause != NULL ? pyobj_oop(cause) : OOP_NIL };
     for (Py_ssize_t i = 0; i < n; i++)
         GciStoreOop(a[1], i + 1, pyobj_oop(PyTuple_GetItem(args, i)));
-    GciPerform(server, "___noteStaticException:args:", a, 2);
+    GciPerform(server, "___noteStaticException:args:cause:", a, 3);
     GciErrSType e; GciErr(&e);      /* not made: the text is raised */
     return 1;
+}
+
+/* The same for an error that is only a type and a text, when C gave the object
+   standing for it a cause: the text alone would lose it. */
+static void note_cause_of_text(const char *text) {
+    PyObject *exc = *tstate_exc_slot();
+    if (exc == NULL || !is_foreign_exc_instance(exc)) return;
+    PyObject *cause = ((ShimBaseExceptionObject *)exc)->cause;
+    PyObject *type = (PyObject *)exc->ob_type;
+    if (cause == NULL || is_dyn_exception(type) || _grail_static_exc_name(type) == NULL) return;
+    OopType size = GciI64ToOop(1);
+    OopType a[3] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1), pyobj_oop(cause) };
+    GciStoreOop(a[1], 1, pyobj_oop(PyUnicode_FromString(text)));
+    GciPerform(server, "___noteStaticException:args:cause:", a, 3);
+    GciErrSType e; GciErr(&e);
+}
+
+/* PyException_SetCause of a Grail exception to one C made, which takes the
+   reference: Grail is given an exception for it. */
+extern "C" void _grail_set_c_cause(PyObject *exc, PyObject *cause) {
+    OopType a[2] = { pyobj_oop(cause), pyobj_oop(exc) };
+    GciPerform(server, "___setCause:of:", a, 2);
+    if (check_gci_error()) PyErr_Clear();
+    Py_DECREF(cause);
 }
 
 /* Report whatever error is outstanding -- Python-level, GemStone-level, or
@@ -8777,10 +9024,12 @@ static void check_and_raise_error(void) {
             PyObject *inst = current_error_instance;
             PyTypeObject *it = inst->ob_type;
             OopType args[3] = { GciI64ToOop((int64)(intptr_t)inst),
-                                GciI64ToOop((int64)(intptr_t)it),
+                                pyobj_oop((PyObject *)it),
                                 GciNewString((it && it->tp_name) ? it->tp_name : "") };
             GciPerform(server, "___noteForeignException:type:typeName:", args, 3);
             GciErrSType tmp; GciErr(&tmp);
+        } else if (current_error_instance == NULL) {
+            note_cause_of_text(errMsg ? errMsg : "");
         }
         PyErr_Clear();
         raise_error(msg);
@@ -8932,8 +9181,6 @@ static OopType shimCall(OopType modOop, OopType methOop,
  * METH_VARARGS|METH_KEYWORDS methods get a dict instead.
  * ==================================================================== */
 
-#define SHIM_KW_MAX_ARGS 16
-
 static OopType shimCallKw(OopType modOop, OopType methOop,
                           OopType posArrOop, OopType kwNamesOop,
                           OopType kwValsOop)
@@ -8959,13 +9206,13 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
 
     Py_ssize_t npos = (Py_ssize_t)GciFetchSize_(posArrOop);
     Py_ssize_t nkw = (Py_ssize_t)GciFetchSize_(kwNamesOop);
-    if (npos + nkw > SHIM_KW_MAX_ARGS) {
-        raise_error("shimCallKw: too many arguments");
-        return OOP_NIL;
-    }
 
-    /* args = positionals followed by keyword values */
-    PyObject *args[SHIM_KW_MAX_ARGS];
+    /* args = positionals followed by keyword values, and the same again for
+       release_arg_copy.  On the heap past a few: np.result_type takes any
+       number, and there was a limit of 16. */
+    PyObject *few[32], **args = few;
+    if (npos + nkw > 16) args = (PyObject **)malloc(sizeof(PyObject *) * 2 * (size_t)(npos + nkw));
+    PyObject **given = args + npos + nkw;
     for (Py_ssize_t i = 0; i < npos; i++) {
         OopType idxOop = GciI64ToOop(i + 1);
         OopType addrOop = GciFetchOop(posArrOop, GciOopToI64(idxOop));
@@ -8973,6 +9220,7 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
     }
     PyObject *kwnames = PyTuple_New(nkw);
     if (!kwnames) {
+        if (args != few) free(args);
         raise_error("shimCallKw: could not allocate kwnames");
         return OOP_NIL;
     }
@@ -8989,7 +9237,6 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
         args[npos + i] = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);
     }
 
-    PyObject *given[SHIM_KW_MAX_ARGS];
     memcpy(given, args, sizeof(PyObject *) * (size_t)(npos + nkw));
     if (is_wheel_module(modName))
         for (Py_ssize_t i = 0; i < npos + nkw; i++) args[i] = real_layout_arg(args[i], 0);
@@ -9002,9 +9249,10 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
 
     buffer_cache_clear();
     for (Py_ssize_t i = 0; i < npos + nkw; i++) release_arg_copy(args[i], given[i]);
+    if (args != few) free(args);
     Py_DECREF(kwnames);
     check_and_raise_error();
-    
+
     if (!result) return OOP_NIL;
     OopType res = take_result(result);
     check_and_raise_error();
@@ -9322,9 +9570,9 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
         INHERIT_SLOT(tp_free);
         /* tp_init, as CPython's inherit_slots copies it: a wheel type that
            defines no __init__ runs its base's, whether it is called (see
-           call_foreign) or its C calls ``T->tp_init'' itself.  None of the
-           shim's own static types has one, so object's and the built-ins'
-           stay NULL. */
+           call_foreign) or its C calls ``T->tp_init'' itself.  Of the shim's
+           own static types only the exceptions have one, so object's and the
+           other built-ins' stay NULL. */
         INHERIT_SLOT(tp_init);
         INHERIT_SLOT(tp_dealloc);
         INHERIT_SLOT(tp_getattro);
@@ -10309,6 +10557,13 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
         check_and_raise_error();
         return OOP_NIL;
     }
+    if (strcmp(name, "args") == 0 && is_foreign_exc_instance(obj) && PyTuple_Check(value)) {
+        PyObject **slot = &((ShimBaseExceptionObject *)obj)->args, *old = *slot;
+        Py_INCREF(value);
+        *slot = value;
+        Py_XDECREF(old);
+        return OOP_TRUE;
+    }
     if (is_foreign(obj) && !is_foreign_type(obj) && foreign_dict_slot(obj) == NULL
             && !foreign_has_data_descr(obj->ob_type, name)
             && (obj->ob_type->tp_setattro == NULL
@@ -10732,7 +10987,23 @@ static OopType shimForeignDirNames(OopType ptrOop)
    bytes, C-contiguous, as a ByteArray -- asked again for every read, so the
    view sees writes through the array; mode 2: byte ``index'' set to
    ``value''.  ``memoryview(ndarray)'' raised ``a bytes-like object is
-   required''. */
+   required''.  mode 3: the bytes of a buffer of any layout, in C order, as
+   PyBytes_FromObject copies them (PyBuffer_ToContiguous), for bytes(x); nil
+   for an object that exports no buffer.  ``bytes(a[::2])'' was the items of
+   the array, one byte each. */
+static ByteType *copy_strided(const Py_buffer *v, int dim, const char *p, ByteType *to) {
+    if (dim == v->ndim) {
+        memcpy(to, p, (size_t)v->itemsize);
+        return to + v->itemsize;
+    }
+    for (Py_ssize_t i = 0; i < v->shape[dim]; i++, p += v->strides[dim]) {
+        const char *at = p;
+        if (v->suboffsets != NULL && v->suboffsets[dim] >= 0)
+            at = *(char *const *)p + v->suboffsets[dim];
+        to = copy_strided(v, dim + 1, at, to);
+    }
+    return to;
+}
 static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexOop, OopType valueOop)
 {
     PyObject *obj = (PyObject *)(intptr_t)GciOopToI64(ptrOop);
@@ -10743,8 +11014,10 @@ static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexO
         check_and_raise_error();
         return OOP_NIL;
     }
+    if (mode == 3 && !PyObject_CheckBuffer(obj)) return OOP_NIL;
     Py_buffer view;
-    int flags = PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | (mode == 2 ? PyBUF_WRITABLE : 0);
+    int flags = mode == 3 ? PyBUF_INDIRECT | PyBUF_FORMAT
+        : PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | (mode == 2 ? PyBUF_WRITABLE : 0);
     if (PyObject_GetBuffer(obj, &view, flags) < 0) {
         if (!PyErr_Occurred())
             PyErr_Format(PyExc_TypeError, "memoryview: a bytes-like object is required, not '%s'",
@@ -10764,6 +11037,22 @@ static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexO
         OopType sizeOop = GciI64ToOop(view.len);
         res = GciPerform(OOP_CLASS_BYTE_ARRAY, "new:", &sizeOop, 1);
         if (view.len > 0) GciStoreBytes(res, 1, (const ByteType *)view.buf, (int64)view.len);
+    } else if (mode == 3) {
+        OopType sizeOop = GciI64ToOop(view.len);
+        res = GciPerform(OOP_CLASS_BYTE_ARRAY, "new:", &sizeOop, 1);
+        if (view.len > 0 && (view.strides == NULL || view.shape == NULL
+                || (view.suboffsets == NULL && PyBuffer_IsContiguous(&view, 'C')))) {
+            GciStoreBytes(res, 1, (const ByteType *)view.buf, (int64)view.len);
+        } else if (view.len > 0) {
+            ByteType *copy = (ByteType *)malloc((size_t)view.len);
+            if (copy == NULL) {
+                PyErr_NoMemory();
+            } else {
+                copy_strided(&view, 0, (const char *)view.buf, copy);
+                GciStoreBytes(res, 1, copy, (int64)view.len);
+                free(copy);
+            }
+        }
     } else {
         int64 i = GciOopToI64(indexOop);
         if (i < 0 || i >= view.len)
@@ -10921,6 +11210,10 @@ static int c_answers_subtype(PyObject *t) {
 
 extern "C" int PyObject_IsInstance(PyObject *obj, PyObject *cls) {
     if (obj == NULL || cls == NULL) return -1;
+    /* An exact instance is one whatever the metaclass, as in CPython; past
+       that, only a class whose metaclass is type itself has no
+       __instancecheck__ to ask. */
+    if (obj->ob_type == (PyTypeObject *)cls) return 1;
     if (cls->ob_type == &PyType_Type && (is_foreign(cls) || is_type_mirror(cls))
             && obj->ob_type != NULL && PyType_IsSubtype(obj->ob_type, (PyTypeObject *)cls))
         return 1;
@@ -10941,7 +11234,9 @@ extern "C" int PyObject_IsInstance(PyObject *obj, PyObject *cls) {
 
 extern "C" int PyObject_IsSubclass(PyObject *derived, PyObject *cls) {
     if (derived == NULL || cls == NULL) return -1;
-    if (derived->ob_type == &PyType_Type && cls->ob_type == &PyType_Type
+    /* Only a class whose metaclass is type itself: another may define
+       __subclasscheck__, which the server asks. */
+    if (cls->ob_type == &PyType_Type && is_type_object(derived)
             && PyType_IsSubtype((PyTypeObject *)derived, (PyTypeObject *)cls))
         return 1;
     /* Both C's to answer -- see PyObject_IsInstance. */
@@ -11232,7 +11527,7 @@ PyObject *PyErr_NewException(const char *name, PyObject *base, PyObject *dict) {
        types; a tuple of bases, or anything else, keeps Exception, which is
        also what PyErr_GivenExceptionMatches below assumes for a NULL base. */
     dyn_exceptions[idx].obj.tp_base =
-        (base != NULL && base->ob_type == &PyType_Type)
+        (base != NULL && is_type_object(base))
             ? (PyTypeObject *)base : &_exc_Exception;
     dyn_exceptions[idx].base = base;
     return (PyObject *)&dyn_exceptions[idx].obj;
@@ -11260,7 +11555,7 @@ static int keep_grail_exc_instance(PyObject *type, PyObject *value) {
     if (GciErr(&e) || kept != OOP_TRUE) return 0;
     PyObject *str = PyObject_Str(value);
     const char *text = str ? PyUnicode_AsUTF8(str) : NULL;
-    PyErr_SetString(type, text ? text : "");
+    err_set_text(type, text ? text : "");
     if (str == NULL) PyErr_Clear();
     current_error_type = type;
     current_error_instance = value;
@@ -11276,6 +11571,7 @@ void PyErr_SetObject(PyObject *type, PyObject *value) {
         err_set_c_instance(type, value);
         return;
     }
+    if (err_set_made(type, value)) return;
     if (value != NULL && PyUnicode_Check(value)) {
         PyErr_SetString(type, PyUnicode_AsUTF8(value));
         return;
@@ -12172,10 +12468,18 @@ extern "C" PyObject *PySeqIter_New(PyObject *seq) {
 }
 
 extern "C" int PyIter_Check(PyObject *obj) {
-    /* Best effort: anything with __next__ would pass; cheap heuristic is
-       to say yes and let PyIter_Next raise if not. Type-level info isn't
-       tracked for Smalltalk-backed objects. */
-    return obj != NULL;
+    /* Whether the type has __next__.  A wheel's own object, and an instance of
+       a Python class over one, say so in tp_iternext.  The server knows for the
+       rest: one Smalltalk class can stand for several Python types, so a
+       wrapper's ob_type does not decide it.  It answered yes for everything,
+       and pydantic_core read any object it did not know as an iterator. */
+    if (obj == NULL) return 0;
+    if (is_foreign(obj) || is_subtype_body(obj))
+        return Py_TYPE(obj) != NULL && Py_TYPE(obj)->tp_iternext != NULL;
+    OopType arg = pyobj_oop(obj);
+    OopType r = GciPerform(server, "PyIter_Check:", &arg, 1);
+    if (check_gci_error()) { PyErr_Clear(); return 0; }
+    return r == OOP_TRUE;
 }
 
 /* --- Integer 64-bit family --- */
@@ -12216,16 +12520,26 @@ extern "C" PyObject *PyLong_FromUnsignedLongLong(unsigned long long v) {
     return addr_to_pyobj(r);
 }
 
+/* Each refuses what is no int before asking for its parts, as CPython's does:
+   the server took a str's apart without end. */
 extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj) {
     unsigned long long v;
     if (obj == NULL) return (unsigned long long)-1;
+    if (!PyLong_Check(obj)) {
+        PyErr_SetString(PyExc_TypeError, "an integer is required");
+        return (unsigned long long)-1;
+    }
     return u64_parts(obj, 0, &v) < 0 ? (unsigned long long)-1 : v;
 }
 
 extern "C" unsigned long long PyLong_AsUnsignedLongLongMask_impl(PyObject *obj) {
     unsigned long long v;
     if (obj == NULL) return (unsigned long long)-1;
-    return u64_parts(obj, 1, &v) < 0 ? (unsigned long long)-1 : v;
+    PyObject *i = PyNumber_Index(obj);      /* the int itself, or an __index__ */
+    if (i == NULL) return (unsigned long long)-1;
+    int rc = u64_parts(i, 1, &v);
+    Py_DECREF(i);
+    return rc < 0 ? (unsigned long long)-1 : v;
 }
 
 extern "C" unsigned long PyLong_AsUnsignedLongMask(PyObject *obj) {
@@ -12233,12 +12547,19 @@ extern "C" unsigned long PyLong_AsUnsignedLongMask(PyObject *obj) {
 }
 
 extern "C" PyObject *PyLong_FromDouble(double v) {
-    return PyLong_FromSsize_t((Py_ssize_t)v);  /* truncates toward zero */
+    if (v > -9e18 && v < 9e18) return PyLong_FromSsize_t((Py_ssize_t)v);  /* truncates toward zero */
+    return number_op("int", 1, PyFloat_FromDouble(v), NULL, NULL);  /* a wide one; inf and nan raise */
 }
 
 extern "C" double PyLong_AsDouble(PyObject *obj) {
     if (obj == NULL) return -1.0;
-    return (double)oopToLongWithIndex(int_conv_oop(obj));
+    if (!PyLong_Check(obj)) { PyErr_SetString(PyExc_TypeError, "an integer is required"); return -1.0; }
+    /* float(obj), for an int wider than 64 bits as well. */
+    PyObject *f = PyNumber_Float(obj);
+    if (f == NULL) return -1.0;
+    double v = PyFloat_AsDouble(f);
+    Py_DECREF(f);
+    return v;
 }
 
 /* --- Object protocol: PyObject* attribute names --- */

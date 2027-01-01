@@ -46,3 +46,13 @@ PropertyDescriptor class >> ___grailUnwritableOwnerName___ [
 	^ 'property'
 
 ]
+
+{ #category : 'Grail-Python Attribute Hook' }
+PropertyDescriptor class >> ___pythonValueAttrs___ [
+	"``p.__dict__'' is a value read, not a method -- see __dict__."
+
+	^ super ___pythonValueAttrs___
+		add: #'__dict__';
+		yourself
+
+]
