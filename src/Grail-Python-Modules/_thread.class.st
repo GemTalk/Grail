@@ -124,7 +124,7 @@ _thread class >> _spawnProcess: function args: args kwargs: kwargs handle: aHand
 						ifFalse: [BaseException ___payloadOf___: e].
 					(exc isKindOf: SystemExit) ifFalse: [
 						[(sys @env1:instance)
-							@env1:___callUnraisableHook___: exc
+							@env1:___callUnraisableHook___: e
 							object: nil
 							errMsg: 'Exception ignored in thread started by '
 								, (self ___reprForReport___: function)]

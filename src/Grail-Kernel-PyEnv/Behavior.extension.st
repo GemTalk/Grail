@@ -672,12 +672,19 @@ Behavior >> ___grailForwardMergedClassSide___: selectors [
 	receiver's class side (importlib >> ___mergeSecondaryBases___:bases:
 	resolved:).  One that shadows an ordinary def of the PRIMARY chain needs
 	what the receiver's own would have: an instance-side entry point, and the
-	marker that has a class read ask which side is nearer."
+	marker that has a class read ask which side is nearer.
+
+	``value:value:'' is no Python name: it is how Grail calls an object, and a
+	class with class attributes answers it.  Read as a spelling of ``value'' it
+	gave ``class A(Mixin, StopIteration)'' an instance-side ``value'', which hid
+	StopIteration's attribute (#3846)."
 
 	| names lf installed |
 	names := IdentitySet @env0:new.
 	selectors @env0:do: [:sel | | family |
-		family := importlib @env0:___pythonNameFamilyOf___: sel.
+		family := sel == #'value:value:'
+			ifTrue: [#()]
+			ifFalse: [importlib @env0:___pythonNameFamilyOf___: sel].
 		(family @env0:size @env0:> 1
 			and: [((family @env0:at: 1) @env0:asString @env0:beginsWith: '__') not])
 				ifTrue: [names @env0:add: (family @env0:at: 1)]].

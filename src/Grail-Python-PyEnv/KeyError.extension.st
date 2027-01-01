@@ -18,11 +18,16 @@ KeyError >> __str__ [
 
 	Consequence worth knowing: every traceback rendering a KeyError changes, since
 	traceback.py reports an exception through str().  ``KeyError: 'missing''' is
-	CPython's line and was not Grail's."
+	CPython's line and was not Grail's.
+
+	BaseException's by name and not by ``super'': importlib class >>
+	___mergeKeyErrorStr___: copies this method to a class built on another
+	exception, OSError say, whose own __str__ super would reach."
 
 	| argsArray |
 	argsArray := self args.
-	argsArray @env0:size == 1 ifFalse: [^ super __str__].
+	argsArray @env0:size == 1 ifFalse: [
+		^ self @env0:performMethod: (BaseException @env0:compiledMethodAt: #'__str__' environmentId: 1)].
 	^ (builtins instance) repr: (argsArray @env0:at: 1)
 
 ]

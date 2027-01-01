@@ -377,7 +377,7 @@ PyGeneratorBase >> ___closeDelegate___: anIterator [
 		@env0:on: AbstractException
 		do: [:ex |
 			(sys instance)
-				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				@env1:___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while closing generator '
 					@env0:, (self ___safeReprOf___: anIterator)).

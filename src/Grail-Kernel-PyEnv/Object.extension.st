@@ -4244,6 +4244,21 @@ Object class >> ___grailNewClassCell___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailNewIsObjects___ [
+	"Is the receiver, a built-in class, one whose __new__ is object's in CPython?
+	False for the types written in C with a tp_new of their own, which are told
+	by their module; a type CPython writes in Python (enum's, functools' most) is
+	built natively here and answers true."
+
+	(self == object or: [self == TextIOWrapper]) ifTrue: [^ true].
+	self == PyMersenneTwister ifTrue: [^ false].
+	(self ___clsFirstTypeFor___: self) == nil ifFalse: [^ false].
+	^ (#('builtins' 'datetime' 'itertools' 'types' 'weakref' '_struct') @env0:includes:
+		(self ___pyAttrLoad___: #'__module__') @env0:asString) not
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailNsBind___: aName [
 	"One class-body ``def'' or nested ``class'', seen by the namespace if there
@@ -6624,6 +6639,13 @@ Object class >> ___new__: positional kw: kwargs [
 	Ignores extra positional / keyword args (object.__new__ accepts
 	them silently when __init__ is overridden)."
 
+	self == object ifTrue: [
+		| cls |
+		positional @env0:isEmpty ifTrue: [
+			^ TypeError ___signal___: 'object.__new__(): not enough arguments'].
+		cls := positional @env0:at: 1.
+		self ___checkStaticNewClass___: cls.
+		self ___refuseUnsafeNewOf___: cls].
 	"...EXCEPT when the class is a built-in whose own class-side __new__
 	CONSTRUCTS from those arguments (str, bytes, bytearray, tuple, ...).
 	``T.__new__(cls, value)'' is how a hand-written subclass __new__ forwards
@@ -7718,6 +7740,35 @@ Object class >> ___pyTpName___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___refuseUnsafeNewOf___: cls [
+	"``object.__new__(cls)'' is refused when cls is, or descends from, a type
+	whose own __new__ builds the instance: object's makes one without the state
+	that type needs (tp_new_wrapper, Objects/typeobject.c; #3844).
+
+	Asked of a call written on object.  super() reaching object's __new__ goes by
+	the class being built, not here."
+
+	| type named |
+	type := cls.
+	[type ___grailIsPythonClass___] @env0:whileTrue: [type := type @env0:superclass].
+	(type == PythonInstance or: [type == object]) ifTrue: [^ self].
+	"The first base CPython did not make with a class statement is the type; the
+	class whose tp_new is that type's own, not a Python __new__, is the one the
+	message says to use.  (An enum's __new__ is always Enum's.)"
+	type := cls.
+	[type ___grailIsPythonClass___] @env0:whileTrue: [
+		(named == nil and: [(type ___pythonClassDefines: #'__new__') not
+			and: [((importlib @env0:___visibleMroOf___: type) @env0:includesIdentical: Enum) not]])
+			ifTrue: [named := type].
+		type := type __base__].
+	type ___grailNewIsObjects___ ifTrue: [^ self].
+	TypeError ___signal___: 'object.__new__(' @env0:, cls ___grailTpName___
+		@env0:, ') is not safe, use '
+		@env0:, (named @env0:ifNil: [type]) ___grailTpName___ @env0:, '.__new__()'
+
+]
+
 { #category : 'Grail-Annotations' }
 Object class >> ___removeOwnHolderEntry___: aSymbol [
 	"Remove aSymbol from this class's own attribute holder, answering whether it
@@ -8061,6 +8112,7 @@ Object class >> __new__: cls [
 		^ TypeError ___signal___: self __name__ @env0:asString
 			@env0:, '.__new__(X): X is not a type object ('
 			@env0:, cls ___pyTypeNameForError___ @env0:asString @env0:, ')'].
+	self == object ifTrue: [self ___refuseUnsafeNewOf___: cls].
 	"Watched for __del__ here, where the instance is made (#2755)."
 	^ ([cls @env0:new]
 		@env0:on: Error
@@ -17114,7 +17166,7 @@ Object >> ___grailRunDel___ [
 				or: [ex @env0:isKindOf: AlmostOutOfStackError])
 					ifTrue: [ex @env0:pass].
 			(sys instance)
-				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				@env1:___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while calling deallocator '
 					@env0:, ([(builtins @env1:instance @env1:repr:
