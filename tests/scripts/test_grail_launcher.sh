@@ -163,6 +163,10 @@ exit_case "sys.exit(1.5)"                 1   "1.5"  # non-int: str() to stderr
 # A lone surrogate is written escaped, as CPython's backslashreplace stderr
 # writes it (#2976); the launcher's asString refused it.
 exit_case "sys.exit('bad \\udc80')"      1   "bad \\udc80"
+# The builtins do as sys.exit does (#4098: the status was always 0).
+exit_case "exit(3)"                       3   ""
+exit_case "quit('no')"                    1   "no"
+exit_case "exit()"                        0   ""
 
 # A SystemExit the script itself catches must not exit at all.
 cat > "$TMP/caught.py" <<'EOF'
