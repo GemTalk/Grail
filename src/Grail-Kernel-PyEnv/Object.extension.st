@@ -2298,14 +2298,15 @@ Object class >> ___grailForwardsAssignedDunder___: aName [
 	"Does an ASSIGNED function under aName get an instance-side forwarder?  The
 	protocol dunders (___grailIsProtocolDunderName___:), plus __setattr__ and
 	__delattr__, which ``obj.x = v'' and ``del obj.x'' reach only as sends --
-	CPython's dataclasses installs a frozen class's pair with setattr().  NOT
+	CPython's dataclasses installs a frozen class's pair with setattr() -- and
+	__del__, which the collector's watch sends (___grailRunDel___).  NOT
 	__init__ / __new__: instantiation already reads an assigned one
 	(___dynamicClassAttr___:), and a forwarder there would be stale code once a
 	reload empties the holder."
 
 	| s |
 	s := aName @env0:asString.
-	(s @env0:= '__setattr__' or: [s @env0:= '__delattr__']) ifTrue: [^ true].
+	(#('__setattr__' '__delattr__' '__del__') @env0:includes: s) ifTrue: [^ true].
 	^ self ___grailIsProtocolDunderName___: aName
 
 ]
@@ -3685,12 +3686,13 @@ Object class >> ___grailInternedNameString___: aString [
 Object class >> ___grailIsAttributeHookName___: aName [
 	"Is aName a hook an attribute store or delete reaches only as a SEND to a
 	compiled method -- __setattr__ and __delattr__ of the instance's class,
-	__set__ and __delete__ of a data descriptor's?  The other protocol dunders
+	__set__ and __delete__ of a data descriptor's -- or the collector does, as
+	__del__ of an instance it found dead?  The other protocol dunders
 	find a canonical class's assigned value by READING the class attribute
-	(___typeDunder___:), and a forwarder for one of them outlives a ``del'':
-	``del C.__bool__'' then raised where CPython falls back to truth."
+	(___typeDunder___:), and need none."
 
-	^ #('__setattr__' '__delattr__' '__set__' '__delete__') @env0:includes: aName @env0:asString
+	^ #('__setattr__' '__delattr__' '__set__' '__delete__' '__del__')
+		@env0:includes: aName @env0:asString
 
 ]
 
@@ -17165,15 +17167,30 @@ Object >> ___grailRemoveProtocolForwarders___: aName [
 	``class C: __eq__ = lambda s, o: True; del __eq__'' made ``C() == C()''
 	raise, where CPython falls back to object's identity comparison; and
 	``del C.p'' left an inherited property p unreachable behind them.  Own
-	methods only, and only those categories."
+	methods only, and only those categories.
 
-	| fam |
+	A hook assigned to an IMPORTED class has its forwarder in a SESSION method,
+	which has no category: it is the marked one (___grailCompileForwarder___:
+	asSessionMethod:) with no ``___grailOrig_'' shadow beside it, which a
+	self-send dispatcher has.  Left behind, hasattr(C, '__set__') stayed true
+	after the ``del'', and a dead instance's __del__ was sent and raised."
+
+	| fam session |
 	(self @env0:isKindOf: Behavior) ifFalse: [^ self].
 	fam := importlib @env0:___pythonNameFamilyOf___: aName @env0:asString @env0:asSymbol.
 	fam @env0:do: [:sel |
 		((self @env0:includesSelector: sel environmentId: 1)
 			and: [#(#'Grail-Protocol Forwarders' #'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows')
 				@env0:includes: (self @env0:categoryOfSelector: sel environmentId: 1)])
+			ifTrue: [
+				[self @env1:___removeSelector: sel environmentId: 1]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+		session := self @env0:transientMethodDictForEnv: 1.
+		(session ~~ nil
+			and: [(session @env0:at: sel otherwise: nil) ~~ nil
+			and: [(session @env0:at: ('___grailOrig_' @env0:, sel @env0:asString) @env0:asSymbol otherwise: nil) == nil
+			and: [(session @env0:at: sel) @env0:pragmas
+				@env0:anySatisfy: [:each | each @env0:keyword == #grailCallForwarder]]]])
 			ifTrue: [
 				[self @env1:___removeSelector: sel environmentId: 1]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
@@ -20601,6 +20618,7 @@ Object >> ___pyAttrDelete___: aName [
 		gave the name shows through again (docs/Persistent_Modules_and_Classes.md,
 		D3): it is not one session's to take from a shared class."
 		(self ___classAttrOverlayRemove___: self name: sym) ifTrue: [
+			self ___grailRemoveProtocolForwarders___: sym.
 			importlib @env0:___nameDeleted___: sym from: self wasDef: false.
 			^ self].
 		"Class receiver — remove from ___dynInstVars___ dict (Python user
