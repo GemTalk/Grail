@@ -144,6 +144,7 @@ Foundation License Version 2.
 | `src/python/stdlib/test/test_thread.py` | `Lib/test/test_thread.py` | Verbatim from 3.14.8 |
 | `src/python/stdlib/tempfile.py`, `src/python/stdlib/test/test_tempfile.py` | `Lib/tempfile.py`, `Lib/test/test_tempfile.py` | Verbatim from 3.14.8. The module replaces Grail's earlier small `tempfile`, which always used `/tmp` (#3596) |
 | `src/python/stdlib/test/test_glob.py`, `test/test_shutil.py` | `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/test/test_file.py`, `test/test_posix.py`, `test/test_tarfile.py`, `test/archivetestdata/` (`recursion.tar`, `testtar.tar`, `testtar.tar.xz`) | `Lib/test/` | Verbatim from 3.14.8 |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
