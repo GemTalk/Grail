@@ -5803,6 +5803,53 @@ CPythonShimTestCase >> testSliceUnpackDefaults [
 
 ]
 
+{ #category : 'Grail-Tests - Dynamic Loading' }
+CPythonShimTestCase >> testSpecialMethodsOfACType [
+	"The special methods a C type keeps in its method table, where a proxy has
+	no Smalltalk method to find: ``with'', round(), math.trunc() and bytes(),
+	for the type and for Python classes over it (#4045, #2684).  Then the
+	arithmetic and the hash of a type over complex (#2686), and bytes() of an
+	object whose __index__ raises TypeError.  The expected text is what CPython
+	3.14 prints for this extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import math, _grail_demo as d
+def t(f, *a):
+    try: return f(*a)
+    except Exception as e: return type(e).__name__ + '': '' + str(e)
+def w(g, e=None):
+    with g as x:
+        if e: raise e
+    return x is g, [getattr(v, ''__name__'', type(v).__name__) for v in g.seen]
+class Sub(d.Guard): pass
+class Own(d.Guard):
+    def __enter__(self): return super().__enter__()
+    def __exit__(self, *a): return super().__exit__(*a)
+    def __round__(self, n=None): return ''own'', n
+    def __bytes__(self): return b''own''
+class Arr:
+    def __index__(self): raise TypeError(''no count'')
+    def __iter__(self): return iter([1, 2])
+class NoIter:
+    def __index__(self): raise TypeError(''no count'')
+class Bad:
+    def __index__(self): raise ValueError(''bad'')
+G = d.Guard
+def rows():
+    for k in (G, Sub, Own):
+        g = k()
+        yield k.__name__, k.__qualname__, t(w, g), t(w, g, KeyError(''k'')), t(w, g, ValueError(''v'')), t(round, g), t(round, g, 2), t(math.trunc, g), t(bytes, g), t(math.floor, g)[:9], g.__name__
+    yield t(w, d.Cell(1)), t(w, G), t(w, d.Dual(1.5)), t(round, d.Cell(1)), t(math.trunc, d.Cell(1))
+    f, c = d.Dual(2.5), d.Cplx(1+2j)
+    yield t(round, f), t(round, d.Dual(1.25), 1), t(math.trunc, f), t(math.floor, f), t(math.ceil, f)
+    yield hash(c) == hash(1+2j), {1+2j: 5}.get(c), len({c, 1+2j}), c == 1+2j, 1+2j == c, c != 1j, t(hash, d.make_nohash()), c + 1, 2 * c, -c, t(lambda: c < 1), t(int, c), bool(d.DualC(1j)), d.DualC(1j) == 1j, d.DualC(1j) + 1, bool(d.Cplx(0j))
+    yield t(bytes, Arr()), t(bytearray, Arr()), t(bytes, NoIter()), t(bytearray, NoIter()), t(bytes, Bad()), t(bytearray, Bad())
+repr(list(rows()))') equals: '[(''Guard'', ''Guard'', (True, [''NoneType'', ''NoneType'', ''NoneType'']), (True, [''KeyError'', ''KeyError'', ''traceback'']), ''ValueError: v'', (''round'', ()), (''round'', (2,)), ''trunc'', b''guard'', ''TypeError'', ''a guard''), (''Sub'', ''Sub'', (True, [''NoneType'', ''NoneType'', ''NoneType'']), (True, [''KeyError'', ''KeyError'', ''traceback'']), ''ValueError: v'', (''round'', ()), (''round'', (2,)), ''trunc'', b''guard'', ''TypeError'', ''a guard''), (''Own'', ''Own'', (True, [''NoneType'', ''NoneType'', ''NoneType'']), (True, [''KeyError'', ''KeyError'', ''traceback'']), ''ValueError: v'', (''own'', None), (''own'', 2), ''trunc'', b''own'', ''TypeError'', ''a guard''), ("TypeError: ''_grail_demo.Cell'' object does not support the context manager protocol (missed __exit__ method)", "TypeError: ''type'' object does not support the context manager protocol (missed __exit__ method)", "TypeError: ''_grail_demo.Dual'' object does not support the context manager protocol (missed __exit__ method)", "TypeError: type _grail_demo.Cell doesn''t define __round__ method", "TypeError: type _grail_demo.Cell doesn''t define __trunc__ method"), (2, 1.2, 2, 2, 3), (True, 5, 1, True, True, True, "TypeError: unhashable type: ''_grail_demo.NoHash''", (2+2j), (2+4j), (-1-2j), "TypeError: ''<'' not supported between instances of ''complex'' and ''int''", "TypeError: int() argument must be a string, a bytes-like object or a real number, not ''_grail_demo.Cplx''", True, True, (1+1j), False), (b''\x01\x02'', bytearray(b''\x01\x02''), "TypeError: cannot convert ''NoIter'' object to bytes", "TypeError: cannot convert ''NoIter'' object to bytearray", ''ValueError: bad'', ''ValueError: bad'')]'
+
+]
+
 { #category : 'Grail-Tests - SRE' }
 CPythonShimTestCase >> testSreAsciiIscasedDigit [
 	"ascii_iscased('0') => 0 (digit is not cased)."

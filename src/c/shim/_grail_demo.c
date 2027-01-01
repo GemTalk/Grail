@@ -313,6 +313,23 @@ static PyTypeObject MyFloat_Type = {
     .tp_flags = Py_TPFLAGS_DEFAULT,
 };
 
+/* Cplx: numpy.complex128's hash in miniature.  It compares by a slot of its
+   own, and its tp_hash is the one complex has, copied before PyType_Ready. */
+static PyObject *cplx_richcompare(PyObject *a, PyObject *b, int op) {
+    const double *x = (const double *)((char *)a + sizeof(PyObject));
+    PyObject *v = PyComplex_FromDoubles(x[0], x[1]);
+    PyObject *r = v ? PyObject_RichCompare(v, b, op) : NULL;
+    Py_XDECREF(v);
+    return r;
+}
+static PyTypeObject Cplx_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Cplx",
+    .tp_basicsize = sizeof(PyComplexObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_richcompare = cplx_richcompare,
+};
+
 /* Marker, Dual and DualC: numpy's scalar types in miniature.  numpy.float64
    has two bases, (numpy.floating, float), set in tp_bases before
    PyType_Ready -- float's layout is the instance's, and float is in the MRO
@@ -335,6 +352,71 @@ static PyTypeObject DualC_Type = {
     .tp_name = "_grail_demo.DualC",
     .tp_basicsize = sizeof(PyComplexObject),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+};
+
+/* Guard: a context manager, as numpy.nditer is, with the special methods a
+   type keeps in its method table (round(), math.trunc(), bytes()).  __exit__
+   answers what it was given in Guard.seen and suppresses a KeyError.  Its
+   instances have a __name__ of their own, as a ufunc does. */
+typedef struct { PyObject_HEAD PyObject *seen; } GuardObject;
+static PyObject *guard_enter(PyObject *self, PyObject *unused) {
+    (void)unused;
+    return Py_NewRef(self);
+}
+static PyObject *guard_exit(PyObject *self, PyObject *args) {
+    PyObject *type = PyTuple_GetItem(args, 0);
+    if (type == NULL) return NULL;
+    Py_INCREF(args);
+    Py_XSETREF(((GuardObject *)self)->seen, args);
+    return PyBool_FromLong(type == PyExc_KeyError);
+}
+static PyObject *guard_round(PyObject *self, PyObject *args) {
+    (void)self;
+    return Py_BuildValue("(sO)", "round", args);
+}
+static PyObject *guard_trunc(PyObject *self, PyObject *unused) {
+    (void)self; (void)unused;
+    return PyUnicode_FromString("trunc");
+}
+static PyObject *guard_bytes(PyObject *self, PyObject *unused) {
+    (void)self; (void)unused;
+    return PyBytes_FromString("guard");
+}
+static PyObject *guard_seen(PyObject *self, void *closure) {
+    (void)closure;
+    PyObject *seen = ((GuardObject *)self)->seen;
+    return Py_NewRef(seen ? seen : Py_None);
+}
+static PyObject *guard_name(PyObject *self, void *closure) {
+    (void)self; (void)closure;
+    return PyUnicode_FromString("a guard");
+}
+static void guard_dealloc(PyObject *self) {
+    Py_XDECREF(((GuardObject *)self)->seen);
+    Py_TYPE(self)->tp_free(self);
+}
+static PyMethodDef guard_methods[] = {
+    {"__enter__", guard_enter, METH_NOARGS, NULL},
+    {"__exit__", guard_exit, METH_VARARGS, NULL},
+    {"__round__", guard_round, METH_VARARGS, NULL},
+    {"__trunc__", guard_trunc, METH_NOARGS, NULL},
+    {"__bytes__", guard_bytes, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyGetSetDef guard_getset[] = {
+    {"seen", guard_seen, NULL, NULL, NULL},
+    {"__name__", guard_name, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyTypeObject Guard_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Guard",
+    .tp_basicsize = sizeof(GuardObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = PyType_GenericNew,
+    .tp_dealloc = guard_dealloc,
+    .tp_methods = guard_methods,
+    .tp_getset = guard_getset,
 };
 
 /* Text: numpy.str_ in miniature -- a str subtype whose instance str's own
@@ -2675,6 +2757,14 @@ grail_demo_exec(PyObject *mod) {
     CodedError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
     if (PyType_Ready(&CodedError_Type) < 0
             || PyModule_AddObjectRef(mod, "CodedError", (PyObject *)&CodedError_Type) < 0)
+        return -1;
+    Cplx_Type.tp_base = &PyComplex_Type;
+    Cplx_Type.tp_hash = PyComplex_Type.tp_hash;
+    if (PyType_Ready(&Cplx_Type) < 0
+            || PyModule_AddObjectRef(mod, "Cplx", (PyObject *)&Cplx_Type) < 0)
+        return -1;
+    if (PyType_Ready(&Guard_Type) < 0
+            || PyModule_AddObjectRef(mod, "Guard", (PyObject *)&Guard_Type) < 0)
         return -1;
     if (PyType_Ready(&KwInit_Type) < 0
             || PyModule_AddObjectRef(mod, "KwInit", (PyObject *)&KwInit_Type) < 0)

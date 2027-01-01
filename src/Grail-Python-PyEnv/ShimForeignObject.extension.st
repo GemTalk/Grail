@@ -287,6 +287,51 @@ ShimForeignObject >> ___subclass___: aSymbol instVarNames: ivarNames classInstVa
 
 ]
 
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___typeAttrBound___: aValue [
+	"What ___typeDunder___: answered, which C has bound already."
+
+	^ aValue
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___typeDunder___: baseSym [
+	"The special method baseSym of this object's C type, bound to it, or nil
+	when the type has none.
+
+	``with'', round(), math.trunc(), bytes() and the others ask this after
+	they found no compiled method.  A proxy compiles the operators and the
+	container protocol, whose slots it sends to C, and nothing for a name that
+	lives in a method table, so np.nditer was no context manager and
+	np.float64 had no __round__ (#4045, #2684).
+
+	Looked up on the TYPE, as CPython's _PyObject_LookupSpecial does, and read
+	off the object, where C binds it -- to the value, for a method numpy.float64
+	has from float.  A C type is not an instance of itself: only its metatype's
+	method would do for it, so a type has none here."
+
+	| found |
+	(#( #'__round__' #'__trunc__' #'__floor__' #'__ceil__' #'__complex__' #'__bytes__'
+		#'__length_hint__' #'__sizeof__' #'__enter__' #'__exit__') @env0:includesIdentical: baseSym)
+			ifFalse: [^ super ___typeDunder___: baseSym].
+	(self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil ifTrue: [^ nil].
+	found := self ___foreignTypeAttr___: baseSym.
+	(found == nil or: [found == None]) ifTrue: [^ nil].
+	^ [self ___pyAttrLoad___: baseSym]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___typeDunderMayHold___: baseSym [
+	"bytes() and math ask this before ___typeDunder___:, to spare a Python
+	instance the walk.  Only C knows what its type holds."
+
+	^ true
+
+]
+
 { #category : 'Grail-Calling' }
 ShimForeignObject >> ___unboundSelfFor: aClass [
 	"The receiver as ``self'' for ``aClass.method(self, ...)'' (UnboundMethod>>

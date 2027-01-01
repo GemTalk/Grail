@@ -179,6 +179,20 @@ ShimForeignSubclass >> ___pyAttrStore___: aName put: aValue [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___typeDunder___: baseSym [
+	"A special method the Python classes do not define is the C base's, read
+	off the body: ``class It(np.nditer)'' is a context manager too.  See
+	ShimForeignObject >> ___typeDunder___:."
+
+	(super ___typeDunder___: baseSym) @env0:ifNotNil: [:found | ^ found].
+	(grailForeignBody @env0:isNil
+		or: [self ___methodDefinedFrom___: self @env0:class upTo: ShimForeignSubclass name: baseSym])
+			ifTrue: [^ nil].
+	^ self @env0:___grailBodyProxy___ ___typeDunder___: baseSym
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> __abs__ [
 	^ self @env0:___grailBodyProxy___ __abs__
 

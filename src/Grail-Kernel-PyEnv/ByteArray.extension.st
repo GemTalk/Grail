@@ -556,10 +556,15 @@ ByteArray class >> __new__: source [
 
 	"A non-integer source with __index__ (and not a sequence handled above)
 	is treated as a count, like bytes(n) -- so bytes(Indexable(5)) is five
-	zero bytes and bytes(BadInt()) propagates BadInt.__index__'s exception."
+	zero bytes and bytes(BadInt()) propagates BadInt.__index__'s exception.
+	A TypeError is the exception: CPython then reads the source as a buffer or
+	an iterable, which is how bytes(array) is the array's bytes although
+	ndarray has an __index__ that refuses all but one element."
 	((source isKindOf: Integer) @env0:not
 		and: [source ___hasIndexDunder___]) ifTrue: [
-		^ self __new__: (source __index__)
+		| count |
+		count := [source __index__] @env0:on: TypeError do: [:ex | ex @env0:return: nil].
+		count == nil ifFalse: [^ self __new__: count]
 	].
 
 	"A C extension's object that exports a buffer, after __index__ as in
