@@ -935,6 +935,8 @@ Integer >> ___intToBytes___: length _: byteorder _: signed [
 	| numBytes isBigEndian isSigned val bytes |
 	numBytes := length ___asSsizeT___.
 	isBigEndian := int ___isBigEndian___: byteorder.
+	(numBytes @env0:< 0) ifTrue: [
+		ValueError ___signal___: 'length argument must be non-negative'].
 	isSigned := (signed == true) or: [signed == true].
 	val := self.
 

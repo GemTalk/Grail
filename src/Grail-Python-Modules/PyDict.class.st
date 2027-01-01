@@ -294,6 +294,26 @@ PyDict >> ___tableKeysAndValuesDo___: aBlock [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDict >> ___valueOfStored___: aStoredKey otherwise: aDefault [
+	"The value of the entry whose key is the very object aStoredKey, which a walk
+	of the order list handed over, or aDefault when the dict no longer has it.
+	Found by identity, so no key's __eq__ runs: CPython's walks read the entry and
+	compare nothing.  at: compared it with the keys of its collision bucket, and
+	an __eq__ that removes keys made the walk fail on a missing key (#2834).  The
+	order list may hold an equal key instead of the table's own; only then is it
+	looked up by comparing."
+
+	| slot bucket |
+	slot := self hashFunction: aStoredKey.
+	(self keyAt: slot) == aStoredKey ifTrue: [^ self valueAt: slot].
+	((self keyAt: slot) == nil and: [(bucket := self valueAt: slot) ~~ nil]) ifTrue: [
+		1 to: bucket tableSize do: [:i |
+			(bucket keyAt: i) == aStoredKey ifTrue: [^ bucket valueAt: i]]].
+	^ self at: aStoredKey otherwise: aDefault
+
+]
+
 { #category : 'Grail-Order' }
 PyDict >> ___version___ [
 	"A monotonic counter bumped by every STRUCTURAL mutation (a key added or
@@ -325,8 +345,7 @@ PyDict >> add: anAssociation [
 { #category : 'Grail-Iteration' }
 PyDict >> associationAt: aKey [
 	"KeyValueDictionary has no Association-based storage, so associationAt:
-	is undefined here -- build one on demand from the current value.  Used by
-	associationsDo: (hence printOn:/printString); previously a bare printString
+	is undefined here -- build one on demand from the current value.  Previously a bare printString
 	of a PyDict raised ``does not understand associationAt:''.  Raises if the
 	key is absent, matching the kernel associationAt: contract."
 	^ aKey -> (self at: aKey)
@@ -341,9 +360,12 @@ PyDict >> associationsDo: aBlock [
 	keys := self ___order___.
 	i := 1.
 	[i <= keys size] whileTrue: [
-		| k |
+		| k v |
 		k := keys at: i.
-		k == nil ifFalse: [aBlock value: (self associationAt: k)].
+		k == nil ifFalse: [
+			"The order list stands for a missing value: no dict holds it."
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: k -> v]].
 		i := i + 1]
 
 ]
@@ -511,9 +533,12 @@ PyDict >> keysAndValuesDo: aBlock [
 	keys := self ___order___.
 	i := 1.
 	[i <= keys size] whileTrue: [
-		| k |
+		| k v |
 		k := keys at: i.
-		k == nil ifFalse: [aBlock value: k value: (self at: k)].
+		k == nil ifFalse: [
+			"The order list stands for a missing value: no dict holds it."
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: k value: v]].
 		i := i + 1]
 
 ]
@@ -601,9 +626,11 @@ PyDict >> valuesDo: aBlock [
 	keys := self ___order___.
 	i := 1.
 	[i <= keys size] whileTrue: [
-		| k |
+		| k v |
 		k := keys at: i.
-		k == nil ifFalse: [aBlock value: (self at: k)].
+		k == nil ifFalse: [
+			v := self ___valueOfStored___: k otherwise: keys.
+			v == keys ifFalse: [aBlock value: v]].
 		i := i + 1]
 
 ]
