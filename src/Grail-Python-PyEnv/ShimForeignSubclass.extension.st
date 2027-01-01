@@ -170,6 +170,16 @@ ShimForeignSubclass >> ___foreignBaseDunder___: baseSym [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___foreignNumberValue___ [
+	"The float or complex the C half is, or nil."
+
+	^ grailForeignBody @env0:isNil
+		ifTrue: [nil]
+		ifFalse: [self @env0:___grailBodyProxy___ ___foreignNumberValue___]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> ___init__: positional kw: kwargs [
 	<grailNotAnAttribute>
 	"The C base's __init__, its tp_init, which a CPython subtype inherits

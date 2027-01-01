@@ -10298,7 +10298,23 @@ static OopType shimForeignDirNames(OopType ptrOop)
    bytes, C-contiguous, as a ByteArray -- asked again for every read, so the
    view sees writes through the array; mode 2: byte ``index'' set to
    ``value''.  ``memoryview(ndarray)'' raised ``a bytes-like object is
-   required''. */
+   required''.  mode 3: the bytes of a buffer of any layout, in C order, as
+   PyBytes_FromObject copies them (PyBuffer_ToContiguous), for bytes(x); nil
+   for an object that exports no buffer.  ``bytes(a[::2])'' was the items of
+   the array, one byte each. */
+static ByteType *copy_strided(const Py_buffer *v, int dim, const char *p, ByteType *to) {
+    if (dim == v->ndim) {
+        memcpy(to, p, (size_t)v->itemsize);
+        return to + v->itemsize;
+    }
+    for (Py_ssize_t i = 0; i < v->shape[dim]; i++, p += v->strides[dim]) {
+        const char *at = p;
+        if (v->suboffsets != NULL && v->suboffsets[dim] >= 0)
+            at = *(char *const *)p + v->suboffsets[dim];
+        to = copy_strided(v, dim + 1, at, to);
+    }
+    return to;
+}
 static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexOop, OopType valueOop)
 {
     PyObject *obj = (PyObject *)(intptr_t)GciOopToI64(ptrOop);
@@ -10309,8 +10325,10 @@ static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexO
         check_and_raise_error();
         return OOP_NIL;
     }
+    if (mode == 3 && !PyObject_CheckBuffer(obj)) return OOP_NIL;
     Py_buffer view;
-    int flags = PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | (mode == 2 ? PyBUF_WRITABLE : 0);
+    int flags = mode == 3 ? PyBUF_INDIRECT | PyBUF_FORMAT
+        : PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | (mode == 2 ? PyBUF_WRITABLE : 0);
     if (PyObject_GetBuffer(obj, &view, flags) < 0) {
         if (!PyErr_Occurred())
             PyErr_Format(PyExc_TypeError, "memoryview: a bytes-like object is required, not '%s'",
@@ -10330,6 +10348,22 @@ static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexO
         OopType sizeOop = GciI64ToOop(view.len);
         res = GciPerform(OOP_CLASS_BYTE_ARRAY, "new:", &sizeOop, 1);
         if (view.len > 0) GciStoreBytes(res, 1, (const ByteType *)view.buf, (int64)view.len);
+    } else if (mode == 3) {
+        OopType sizeOop = GciI64ToOop(view.len);
+        res = GciPerform(OOP_CLASS_BYTE_ARRAY, "new:", &sizeOop, 1);
+        if (view.len > 0 && (view.strides == NULL || view.shape == NULL
+                || (view.suboffsets == NULL && PyBuffer_IsContiguous(&view, 'C')))) {
+            GciStoreBytes(res, 1, (const ByteType *)view.buf, (int64)view.len);
+        } else if (view.len > 0) {
+            ByteType *copy = (ByteType *)malloc((size_t)view.len);
+            if (copy == NULL) {
+                PyErr_NoMemory();
+            } else {
+                copy_strided(&view, 0, (const char *)view.buf, copy);
+                GciStoreBytes(res, 1, copy, (int64)view.len);
+                free(copy);
+            }
+        }
     } else {
         int64 i = GciOopToI64(indexOop);
         if (i < 0 || i >= view.len)

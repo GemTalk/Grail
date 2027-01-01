@@ -75,6 +75,23 @@ ShimForeignObject >> ___foreignIsSequence___ [
 
 ]
 
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___foreignNumberValue___ [
+	"The float or complex I am, for an instance of a C subtype of one
+	(numpy.float64, numpy.complex128), or nil.  CPython's C code reads the
+	value of such an instance as it reads a float's: json writes np.float64(1.5)
+	as 1.5 (#2684)."
+
+	| mro |
+	(self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil ifTrue: [^ nil].
+	mro := (self ___pyAttrLoad___: #'__class__') ___pyAttrLoad___: #'__mro__'.
+	(mro @env0:includesIdentical: float) ifTrue: [^ self __float__].
+	(mro @env0:includesIdentical: complex) ifTrue: [
+		^ (self ___typeDunder___: #'__complex__') ___pyCallValue___: #() kw: nil].
+	^ nil
+
+]
+
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> ___foreignOp: aDunder with: a with: b [
 	"Python's operators on a wheel's own object are its C slots
@@ -351,8 +368,12 @@ ShimForeignObject >> ___unboundSelfFor: aClass [
 	else is itself."
 
 	| v |
-	(aClass @env0:isBehavior and: [aClass @env0:isSubclassOf: CharacterCollection])
-		ifFalse: [^ self].
+	aClass @env0:isBehavior ifFalse: [^ self].
+	"An instance of a float or complex subtype, for ``float.__repr__(x)''."
+	((aClass @env0:isSubclassOf: Float) or: [aClass @env0:isSubclassOf: complex]) ifTrue: [
+		v := self ___foreignNumberValue___.
+		^ (v @env0:isKindOf: aClass) ifTrue: [v] ifFalse: [self]].
+	(aClass @env0:isSubclassOf: CharacterCollection) ifFalse: [^ self].
 	v := [(CPythonShim @env0:current) @env0:foreignStrValue: cPtr]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ v == nil ifTrue: [self] ifFalse: [v]

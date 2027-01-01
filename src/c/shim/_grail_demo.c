@@ -419,6 +419,63 @@ static PyTypeObject Guard_Type = {
     .tp_getset = guard_getset,
 };
 
+/* Grid: a 2 x 3 array of int16 whose buffer has strides, columns first, as
+   numpy's for an array's transpose: no contiguous request is granted.  It has
+   an __index__ that refuses, as ndarray has. */
+typedef struct { PyObject_HEAD Py_ssize_t shape[2], strides[2]; short items[6]; } GridObject;
+static PyObject *grid_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    (void)args; (void)kwds;
+    GridObject *g = (GridObject *)type->tp_alloc(type, 0);
+    if (g == NULL) return NULL;
+    g->shape[0] = 2; g->shape[1] = 3;
+    g->strides[0] = 2; g->strides[1] = 4;
+    for (short i = 0; i < 6; i++) g->items[i] = (short)(i + 1);
+    return (PyObject *)g;
+}
+static int grid_getbuffer(PyObject *self, Py_buffer *view, int flags) {
+    GridObject *g = (GridObject *)self;
+    if ((flags & PyBUF_STRIDES) != PyBUF_STRIDES
+            || (flags & PyBUF_C_CONTIGUOUS) == PyBUF_C_CONTIGUOUS) {
+        PyErr_SetString(PyExc_BufferError, "Grid is not contiguous");
+        view->obj = NULL;
+        return -1;
+    }
+    view->buf = g->items;
+    view->obj = Py_NewRef(self);
+    view->len = sizeof(g->items);
+    view->itemsize = sizeof(short);
+    view->readonly = 1;
+    view->ndim = 2;
+    view->format = (flags & PyBUF_FORMAT) ? (char *)"h" : NULL;
+    view->shape = g->shape;
+    view->strides = g->strides;
+    view->suboffsets = NULL;
+    view->internal = NULL;
+    return 0;
+}
+static PyObject *grid_index(PyObject *self) {
+    (void)self;
+    PyErr_SetString(PyExc_TypeError, "only one item can be an index");
+    return NULL;
+}
+static PyObject *grid_item(PyObject *self, Py_ssize_t i) {
+    if (i < 0 || i >= 6) { PyErr_SetNone(PyExc_IndexError); return NULL; }
+    return PyLong_FromLong(((GridObject *)self)->items[i]);
+}
+static PyBufferProcs grid_as_buffer = { .bf_getbuffer = grid_getbuffer };
+static PyNumberMethods grid_as_number = { .nb_index = grid_index };
+static PySequenceMethods grid_as_sequence = { .sq_item = grid_item };
+static PyTypeObject Grid_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Grid",
+    .tp_basicsize = sizeof(GridObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = grid_new,
+    .tp_as_buffer = &grid_as_buffer,
+    .tp_as_number = &grid_as_number,
+    .tp_as_sequence = &grid_as_sequence,
+};
+
 /* Text: numpy.str_ in miniature -- a str subtype whose instance str's own
    tp_new builds, printing through str's tp_str and tp_repr on a fresh exact
    str, as numpy's unicodetype_str does. */
@@ -2762,6 +2819,9 @@ grail_demo_exec(PyObject *mod) {
     Cplx_Type.tp_hash = PyComplex_Type.tp_hash;
     if (PyType_Ready(&Cplx_Type) < 0
             || PyModule_AddObjectRef(mod, "Cplx", (PyObject *)&Cplx_Type) < 0)
+        return -1;
+    if (PyType_Ready(&Grid_Type) < 0
+            || PyModule_AddObjectRef(mod, "Grid", (PyObject *)&Grid_Type) < 0)
         return -1;
     if (PyType_Ready(&Guard_Type) < 0
             || PyModule_AddObjectRef(mod, "Guard", (PyObject *)&Guard_Type) < 0)

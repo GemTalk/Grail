@@ -151,12 +151,33 @@ ByteArray class >> ___foreignBufferBytes___: value [
 	foreignBuffer:mode:index:value:).  argon2's hash_secret_raw answers
 	``bytes(ffi.buffer(buf, hash_len))'', which went to the __index__ branch
 	of bytes(): '_cffi_backend.buffer' object cannot be interpreted as an
-	integer."
+	integer.
 
-	value @env0:___foreignProxy___ @env0:isNil ifTrue: [^ nil].
-	^ [(CPythonShim @env0:current) @env0:foreignBuffer: value @env0:___foreignProxy___ @env0:cPtr
+	The bytes must be contiguous, as for any operand CPython takes with a
+	simple request.  An instance of a Python class over a C type exports its C
+	base's buffer."
+
+	| proxy |
+	proxy := value @env0:___foreignBufferProxy___.
+	proxy == nil ifTrue: [^ nil].
+	^ [(CPythonShim @env0:current) @env0:foreignBuffer: proxy @env0:cPtr
 			mode: 1 index: 0 value: 0]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+ByteArray class >> ___foreignBytesOf___: value [
+	"bytes(value) for a C extension's object that exports a buffer, else nil.
+	Any layout will do, and is copied in C order, as PyBytes_FromObject copies
+	it: an array with a step has its bytes here, not its items.  What the
+	exporter raises passes, as in CPython."
+
+	| proxy |
+	proxy := value @env0:___foreignBufferProxy___.
+	proxy == nil ifTrue: [^ nil].
+	^ (CPythonShim @env0:current) @env0:foreignBuffer: proxy @env0:cPtr
+		mode: 3 index: 0 value: 0
 
 ]
 
@@ -569,7 +590,7 @@ ByteArray class >> __new__: source [
 
 	"A C extension's object that exports a buffer, after __index__ as in
 	CPython (bytes_new_impl, then PyBytes_FromObject)."
-	(self ___foreignBufferBytes___: source) @env0:ifNotNil: [:b |
+	(self ___foreignBytesOf___: source) @env0:ifNotNil: [:b |
 		^ self ___copyBytesOf___: b].
 
 	"Any other iterable (generators, reversed_iterator, __iter__/__next__

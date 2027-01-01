@@ -2396,7 +2396,9 @@ CPythonShim >> foreignBuffer: cPtr mode: mode index: anIndex value: aByte [
 	"A wheel's object's buffer, for memoryview (shimForeignBuffer): mode 0
 	its metadata, ''format itemsize readonly ndim shape...''; mode 1 its
 	bytes, C-contiguous; mode 2 sets byte anIndex to aByte.  Raises what
-	PyObject_GetBuffer raised -- a TypeError for an object with no buffer."
+	PyObject_GetBuffer raised -- a TypeError for an object with no buffer.
+	Mode 3 its bytes whatever its layout, in C order, or nil for an object
+	with no buffer."
 
 	^ self ___shimUserAction: #shimForeignBuffer withArgs: { cPtr . mode . anIndex . aByte }
 
