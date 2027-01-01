@@ -244,20 +244,24 @@ BaseException class >> ___captureOf___: anException [
 	entry, every one after it on the text arm, and a module's statement was
 	named for its helper.
 
-	Done in place, so once per capture in effect: 30 us for 1,000 frames.  A
-	committed capture is not written to."
+	Done in place and once: the array is marked, since no one slot tells (a
+	method with a frame before slot 2033 too is right after it).  It is 30 us
+	for 1,000 frames, and a runaway recursion that handles its error on every
+	level reads one capture thousands of times.  A committed capture is not
+	written to."
 
 	| st copied |
 	st := anException _gsStack.
 	(st isNil or: [st size < 2033]) ifTrue: [^ st].
+	(st dynamicInstVarAt: #'___methodsPutBack___') == true ifTrue: [^ st].
 	copied := st isCommitted not.
-	2033 to: st size by: 3 do: [:i | | meth own |
+	2033 to: (self ___endOfCapture___: st) - 1 by: 3 do: [:i | | meth own |
 		meth := st at: i.
-		meth isNil ifTrue: [^ st].
 		own := Object _objectForOop: meth asOop.
 		own == meth ifFalse: [
 			copied ifFalse: [st := st copy. copied := true].
 			st at: i put: own]].
+	copied ifTrue: [st dynamicInstVarAt: #'___methodsPutBack___' put: true].
 	^ st
 
 ]
@@ -8659,11 +8663,7 @@ BaseException >> ___noteCatcherPosition___: pushedFrames capture: st code: aCode
 		o := part @env0:at: 1.
 		(o notNil and: [o @env0:> ord]) ifTrue: [ord := o. meth := part @env0:at: 2]].
 	(ord @env0:= 0 or: [meth isNil]) ifTrue: [^ self].
-	n := 0.
-	2 to: st @env0:size by: 3 do: [:i |
-		(st @env0:at: i) isNil ifTrue: [
-			^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth].
-		n := n @env0:+ 1].
+	n := ((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3.
 	^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth
 
 ]
