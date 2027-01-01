@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 GreenThreadsYieldTestCase >> fixtureCheckCount [
 
-	^ 13
+	^ 15
 
 ]
 
