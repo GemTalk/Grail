@@ -15,16 +15,26 @@ PythonAsyncGenerator >> ___asendOwner___ [
 ]
 
 { #category : 'Grail-Async Generator Protocol' }
-PythonAsyncGenerator >> ___asyncYield___: aValue [
-	"``yield aValue'' inside an async generator body.  YieldAst emits this
-	instead of ___yield___: when the enclosing function is an async generator.
+PythonAsyncGenerator >> ___asyncHandOver___: aValue [
+	"The first half of ``yield aValue'' inside an async generator body
+	(PyGeneratorBase >> ___handOver___:).  YieldAst emits this instead when the
+	enclosing function is an async generator.
 
 	Tags the value so the step driver can tell it from an ``await'' suspension
-	arriving by the same route, then parks exactly as an ordinary yield does.
-	Answers what the consumer sent -- so ``x = yield v'' binds the value passed
+	arriving by the same route.  The ___suspend___ that follows parks exactly as
+	an ordinary yield does and answers what the consumer sent -- so ``x = yield v'' binds the value passed
 	to asend(), and None for a plain __anext__()."
 
-	^ self ___yield___: (PyAsyncYield @env0:___value___: aValue)
+	^ self ___handOver___: (PyAsyncYield @env0:___value___: aValue)
+
+]
+
+{ #category : 'Grail-Async Generator Protocol' }
+PythonAsyncGenerator >> ___asyncYield___: aValue [
+	"Both halves in one send, as code compiled before ___asyncHandOver___: sends
+	it (PyGeneratorBase >> ___yield___:)."
+
+	^ (self ___asyncHandOver___: aValue) ___suspend___
 
 ]
 

@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ThreadingAsCPythonsTestCase >> fixtureCheckCount [
 
-	^ 39
+	^ 41
 
 ]
 

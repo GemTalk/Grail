@@ -798,7 +798,7 @@ logout
 ! Session 2c -- an instance only another vanished class holds.
 ! ===========================================================================
 ! Two logins, because the class set is an RcIdentityBag: what one session adds
-! and another removes stays in it until cleanupBag
+! and another removes stays in it until the removal is applied
 ! (importlib ___grailForgetVanishedClasses___:).
 login
 run

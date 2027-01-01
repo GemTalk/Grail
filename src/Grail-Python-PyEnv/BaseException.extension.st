@@ -682,7 +682,9 @@ BaseException class >> ___signalNew___: positional kw: kwargs cause: aCause [
 	finalized, where ``e = E(); raise e'' was."
 	instance := cls ___new___ ___grailWatchForDel___.
 	instance ___args___: positional.
-	(cls @env0:___hasUserInit___) ifTrue: [
+	"The __init__ of a built-in exception without one of its own does what
+	___args___: has just done, unless it has keywords to refuse."
+	((cls @env0:___runsExceptionInit___) and: [kwargs isNil or: [kwargs @env0:isEmpty]]) ifFalse: [
 		((instance ___pyAttrLoad___: #'__init__') value: positional value: kwargs)
 			@env0:___checkInitResult___
 	].
@@ -1095,30 +1097,21 @@ BaseException >> ___captureFrameLocalsIfSuggestible___ [
 	[ | snapshot locals rcvrName names |
 	  snapshot := PyFrame @env0:___innermostPythonFrameSnapshot___.
 	  snapshot @env0:notNil ifTrue: [
-		locals := snapshot @env0:at: 1.
 		rcvrName := snapshot @env0:at: 2.
-		"f_locals for the innermost TRACEBACK frame, stored for every exception.
-		 A PyDict because the consumer is Python code asking len() and iterating;
+		"f_locals for the innermost TRACEBACK frame, kept for every exception:
 		 ___pushTracebackFrame___ hands it to the first frame it builds, which is
-		 the innermost one."
-		(locals @env0:notNil and: [(snapshot @env0:at: 4) @env0:notNil]) ifTrue: [
-			"THE RECEIVER GOES IN TOO, under the name the def declared for it.
-			 Grail passes a Python method's ``self'' as the Smalltalk RECEIVER, so
-			 it is not among the frame's temporaries and ___isInternalTempName___
-			 drops the spelling besides; the walk above has already found both the
-			 name and the value (elements 2 and 3) for the SUGGESTION half, and
-			 f_locals wants exactly the same pair.  Without it a ``capture_locals''
-			 rendering of a method frame showed every local except the one CPython
-			 always shows.  Added to the PyDict rather than to ``locals'', which
-			 the suggestion half below reads and already contributes rcvrName to
-			 on its own."
-			| fl |
-			fl := PyFrame @env0:___pyDictFrom___: locals.
-			(rcvrName @env0:notNil and: [(snapshot @env0:at: 3) @env0:notNil]) ifTrue: [
-				[(fl @env0:includesKey: rcvrName @env0:asString) ifFalse: [
-					fl @env0:at: rcvrName @env0:asString put: (snapshot @env0:at: 3)]]
-					@env0:on: AbstractException do: [:e | e @env0:return: nil]].
-			self @env0:dynamicInstVarAt: #'___frameLocals___' put: fl.
+		 the innermost one.  Kept as what was read, with the receiver, and made
+		 into a dict when somebody asks (PyPendingLocals): naming the variables is
+		 most of the work, and hardly any exception's are asked for.
+
+		THE RECEIVER GOES IN TOO, under the name the def declared for it.  Grail
+		 passes a Python method's ``self'' as the Smalltalk RECEIVER, so it is not
+		 among the frame's temporaries, and the walk above has already found both
+		 the name and the value (elements 2 and 3)."
+		(snapshot @env0:at: 4) @env0:notNil ifTrue: [
+			self @env0:dynamicInstVarAt: #'___frameLocals___'
+				put: (PyPendingLocals @env0:snapshot: (snapshot @env0:at: 1)
+					receiver: (snapshot @env0:at: 3) named: rcvrName).
 			"The NAME of the frame these locals came from, so the push can refuse to
 			 hand them to a different frame."
 			self @env0:dynamicInstVarAt: #'___frameLocalsName___'
@@ -1138,6 +1131,7 @@ BaseException >> ___captureFrameLocalsIfSuggestible___ [
 		 Converting here rather than there keeps the Python side free of any
 		 Smalltalk-shaped special case."
 		names := OrderedCollection @env0:new.
+		locals := PyFrame @env0:___frameTempsWithoutTransports___: (snapshot @env0:at: 1).
 		locals @env0:notNil ifTrue: [locals @env0:keysDo: [:k | names @env0:add: k]].
 		"AT MODULE SCOPE THE LOCALS ARE THE SCOPE, not the frame's temporaries --
 		 a module body declares only ___curPos___ -- so the walk above finds

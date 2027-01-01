@@ -54,7 +54,11 @@ BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
 	answer the same interned one (___internedAnnotateForClass___:name:), and a
 	module function's is its def's block -- and a redefinition makes a new one,
 	so it starts a new dict.  A function with nothing annotated has no annotate
-	object, and is keyed by the module or class it is read through and its name."
+	object, and is keyed by the module or class it is read through and its name.
+
+	The annotate object is not kept alive by its entry: held strongly, every one
+	whose annotations were read stayed for the session, with the class it was
+	compiled in."
 
 	| temps token owner table perOwner |
 	temps := SessionTemps current.
@@ -62,7 +66,7 @@ BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
 	(token isNil or: [token == None]) ifFalse: [
 		table := aBoolean
 			ifTrue: [temps at: #'GrailFunctionAnnotationsCache'
-				ifAbsentPut: [IdentityKeyValueDictionary new]]
+				ifAbsentPut: [GrailFunctionTable new]]
 			ifFalse: [temps at: #'GrailFunctionAnnotationsCache' otherwise: nil].
 		^ table isNil ifTrue: [nil] ifFalse: [{ table. token }]].
 	owner := aFunction @env1:___annotationsCacheOwner___.
@@ -477,6 +481,25 @@ BoundMethod >> ___instanceCallableTypeName___ [
 
 ]
 
+{ #category : 'Grail-Testing' }
+BoundMethod >> ___isHandleOf___: aSymbol in: aModule [
+	"See Object >> ___isHandleOf___:in:.  A module's slot holds me once the
+	program has read the def as a value (module >> ___functionHandleFor___:),
+	and my call would end in the same send.
+
+	Not when that send could differ: __defaults__ or __kwdefaults__ assigned in
+	a shape that only my own call path binds (___writeDefaultsThrough___:value:
+	leaves the attribute here), or a selector pinned in this session
+	(___pinnedSelectorFor___:receiver:)."
+
+	^ receiver == aModule
+		and: [selector == aSymbol
+		and: [GrailPinnedSelectors == nil
+		and: [(self dynamicInstVarAt: #'__defaults__') == nil
+		and: [(self dynamicInstVarAt: #'__kwdefaults__') == nil]]]]
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___isSlotWrapper___ [
 	"A native slot method: one of UnboundMethod class >> ___slotWrapperNames___
@@ -544,6 +567,15 @@ BoundMethod >> _setObjectNew [
 	would send is ``object()'' (#3844)."
 
 	sel0 := #'___staticNewWithoutClass___'
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> _setPinGeneration: aGeneration [
+	"Count as made when aGeneration was the latest pin (PyKnownCall >>
+	boundMethod)."
+
+	pinGeneration := aGeneration
 
 ]
 
@@ -638,6 +670,14 @@ BoundMethod >> definingClass [
 { #category : 'Grail-Comparison' }
 BoundMethod >> hash [
 	^ receiver identityHash bitXor: selector hash
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> pinGeneration [
+	"The latest pin when I was made, or nil: see _setReceiver:selector:."
+
+	^ pinGeneration
 
 ]
 
