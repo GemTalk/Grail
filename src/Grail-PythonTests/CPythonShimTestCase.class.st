@@ -3442,10 +3442,10 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 	self assert: methodNames asSortedCollection asArray
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
 			'dict_values_inline' 'dot_product' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
-			'inherits_init' 'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
-			'make_plain' 'match_kw'
-			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
-			'sum_inline' 'unicode_compare').
+			'inherits_init' 'instance_in_c' 'interp_matches' 'is_cell' 'iter_check' 'keep' 'kept' 'kw_conv'
+			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'match_kw' 'metaclass_in_c' 'optional_attr'
+			'raise_as' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons' 'sum_inline'
+			'unicode_compare').
 
 ]
 
