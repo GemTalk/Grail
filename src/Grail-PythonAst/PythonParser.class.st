@@ -948,6 +948,21 @@ PythonParser >> ___checkAnnotationTarget___: expr [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___checkBareLambdaStar___ [
+	"After a ``*'' among a lambda's parameters: CPython's
+	invalid_lambda_star_etc, a bare one that no parameter follows, ``'*' (':' |
+	',' (':' | '**'))''.  The error is at the last of those, where a def's is at
+	the star."
+
+	| last |
+	last := position.
+	((tokens at: last) isOp: ',') ifTrue: [last := last + 1].
+	(((tokens at: last) isOp: ':') or: [last > position and: [(tokens at: last) isOp: '**']])
+		ifTrue: [^ self ___syntaxError___: 'named arguments must follow bare *' at: (tokens at: last)]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___checkedFStringConversionIn___: aFieldText at: anIndex token: aTok fieldAt: aFieldStart [
 	"The conversion the ``!'' at anIndex opens, checked as CPython checks it
@@ -2088,6 +2103,8 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	{'' is the bracket, ``x = a if b f('' the missing else."
 
 	| other own at |
+	"Raised as soon as the operand parses, so what follows is not read."
+	aString = 'cannot use a starred expression in a dictionary value' ifTrue: [^ false].
 	aString = 'invalid syntax. Perhaps you forgot a comma?' ifTrue: [
 		other := self ___endOfExpressionFrom___: anIndex withErrorRules: false.
 		^ furthestRead >= tokens size
@@ -3499,6 +3516,21 @@ PythonParser >> ___isRaisedWithoutErrorRules___: aSyntaxError [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___isRepeatedStarBefore___: endOp annotations: aBoolean [
+	"At a second ``*'' among parameters: does CPython name it?  Only when a
+	comma or a whole parameter with no default follows (invalid_parameters_kwds
+	and its lambda twin); any other is plain invalid syntax, ``def f(*a, *)''."
+
+	^ self ___lookAheadAt___: position + 1 do: [
+		(self atOp: ',') or: [
+			(self peek notNil and: [self peekType == #NAME]) and: [
+				[self parseSingleParamWithAnnotations: aBoolean.
+				 (self atOp: ',') or: [self atOp: endOp]]
+					on: SyntaxError do: [:ex | ex return: false]]]]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___isTargetAt___: anIndex error: aSyntaxError [
 	"Did CPython take the subscript at anIndex, where an expression could
 	start, as a target?  The target rules come before the error rules, so it
@@ -4692,8 +4724,7 @@ PythonParser >> ___parseDictValue___ [
 			at: self lastToken].
 	(tok notNil and: [tok isOp: '*']) ifTrue: [
 		self advance.
-		^ self ___syntaxError___: 'cannot use a starred expression in a dictionary value'
-			from: tok to: self ___endOfNextExpression___].
+		^ self ___signalStarredDictValue___: tok].
 	"CPython's kvpair value is ``expression'': no walrus (#3454)."
 	^ self ___withWalrus___: false do: [self parseExpression]
 
@@ -7894,6 +7925,31 @@ PythonParser >> ___signalRuleErrorOfExpressionAt___: anIndex [
 			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
 			ex return: nil].
 	position := start
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalStarredDictValue___: starTok [
+	"After the ``*'' of a dictionary value: CPython's ``expression ':' a='*'
+	bitwise_or'', an error from the star to where its tokenizer stands
+	(RAISE_SYNTAX_ERROR_STARTING_FROM), after the token that ended the operand.
+	The operand is the longest that parses, so the ``+'' of ``{a: *b +}'' was
+	read on past; where none does, its own error stands."
+
+	| start last |
+	start := position.
+	last := [self parseBitwiseOr. position] on: SyntaxError do: [:ex | | stop |
+		stop := self ___tokenIndexOfError___: ex.
+		((self ___messageOf___: ex) = 'invalid syntax' and: [stop > start
+			and: [self ___expressionPrefixFrom___: start before: stop + 1]])
+				ifFalse: [ex pass].
+		ex return: stop].
+	position := last min: tokens size.
+	self ___noteRead___.
+	^ PythonParser ___signal___: SyntaxError
+		message: 'cannot use a starred expression in a dictionary value'
+		located: (PythonParser ___locationIn___: source
+			from: starTok position upToTheEndOf: (tokens at: position) endPosition)
 
 ]
 
@@ -11861,18 +11917,16 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					"CPython's three placement refusals, in its precedence:
 					after any * (bare, *args, or inside the keyword-only
 					section) the slash is too late; a second slash may not
-					appear; and SOMETHING must precede it -- with the bare
-					``def f(/)`` shape reporting plain invalid syntax, the
-					grammar having nothing to say about an empty prefix."
+					appear; and SOMETHING must precede it, which the grammar
+					says only of a slash that a comma follows: ``def f(/)`` is
+					plain invalid syntax, at the slash."
 					sawStar ifTrue: [
 						^ self ___syntaxError___: '/ must be ahead of *' at: slashTok].
 					sawSlash ifTrue: [
 						^ self ___syntaxError___: '/ may appear only once' at: slashTok].
 					args isEmpty ifTrue: [
-						((self peek notNil) and: [self peek isOp: endOp])
-							ifTrue: [^ self ___invalidSyntaxAt___: self peek]
-							ifFalse: [^ self ___syntaxError___:
-								'at least one argument must precede /' at: slashTok]].
+						(self atOp: ',') ifFalse: [^ self ___invalidSyntaxAt___: slashTok].
+						^ self ___syntaxError___: 'at least one argument must precede /' at: slashTok].
 					posonlyargs := args.
 					args := Array new.
 					"Move defaults to posonlyargs"
@@ -11886,9 +11940,12 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 				"Check for * (keyword-only separator or *args)"
 				(tok isOp: '*') ifTrue: [
 					sawStar ifTrue: [
+						(self ___isRepeatedStarBefore___: endOp annotations: allowAnnotations)
+							ifFalse: [^ self ___invalidSyntaxAt___: tok].
 						^ self ___syntaxError___: '* argument may appear only once' at: tok].
 					starTok := self advance.
 					sawStar := true.
+					allowAnnotations ifFalse: [self ___checkBareLambdaStar___].
 					"If followed by name, it's *args"
 					(self peek notNil and: [self peekType == #NAME]) ifTrue: [
 						| argNode |
