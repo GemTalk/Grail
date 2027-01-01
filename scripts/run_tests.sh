@@ -577,15 +577,42 @@ if [ "$IR_STRICT_SHARDS" -gt 0 ] && [ $((IR_FALLBACKS + IR_INVARIANTS)) -gt 0 ];
 fi
 if [ "$S_SEEN" -ne "$N_SHARDS" ] || [ "$F_SEEN" -ne "$FRESH_N" ] || [ "$S_FAIL" -ne 0 ] || [ "$S_ERR" -ne 0 ]; then EXIT=1; fi
 
+# THE FOLLOW-UP CHECKS: everything below runs after the shards, one check at a
+# time, each a session or a shell driver of its own.  None of them depends on
+# which shards ran here, so a run split over several runners need not repeat
+# them on each: GRAIL_FOLLOWUP_PART="K/N" runs every Nth one, starting with the
+# Kth (from 0), and N runners with K = 0..N-1 run each exactly once.  CI sets
+# it; unset, all of them run, in order.  They took 213 to 250 seconds of every
+# CI job when each job ran them all (2027-01-01).
+FOLLOWUP_K=0; FOLLOWUP_N=1
+if [ -n "${GRAIL_FOLLOWUP_PART:-}" ]; then
+  if [[ "$GRAIL_FOLLOWUP_PART" =~ ^([0-9]+)/([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -lt "${BASH_REMATCH[2]}" ]; then
+    FOLLOWUP_K="${BASH_REMATCH[1]}"; FOLLOWUP_N="${BASH_REMATCH[2]}"
+  else
+    # Running all of them is the safe reading of a part that means nothing.
+    echo "ERROR: GRAIL_FOLLOWUP_PART=$GRAIL_FOLLOWUP_PART is not K/N with K < N; running every follow-up check" >&2
+    EXIT=1
+  fi
+fi
+FOLLOWUP_I=0; FOLLOWUP_RAN=0
+FOLLOWUP_T0=$SECONDS
+followup() {
+  local i=$FOLLOWUP_I
+  FOLLOWUP_I=$((FOLLOWUP_I + 1))
+  [ $((i % FOLLOWUP_N)) -eq "$FOLLOWUP_K" ] || return 0
+  FOLLOWUP_RAN=$((FOLLOWUP_RAN + 1))
+  timed "$@"
+}
+
 # Run embedded CPython tests in a separate session (can't coexist with shim)
-timed "cpython-embedded" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCPythonTests.gs < /dev/null || EXIT=$?
+followup "cpython-embedded" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCPythonTests.gs < /dev/null || EXIT=$?
 
 # Regression for commit 4a46289 (boxed SrePattern/SreMatch C pointers). The
 # bug only manifests across a commit + session boundary, so it can't live in
 # the in-session SUnit suite -- this script commits a pattern/match, re-logs
 # in to fault them with a NULL CPointer, asserts the guards signal instead of
 # SEGVing, then removes the key and commits to leave the repository clean.
-timed "issue2-sre-ptr" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runIssue2Test.gs < /dev/null || EXIT=$?
+followup "issue2-sre-ptr" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runIssue2Test.gs < /dev/null || EXIT=$?
 
 # Functional test for gemstone.system.commit()/abort() (env-1 class-side
 # methods on System reached via the gemstone module). Commit/abort cannot
@@ -593,7 +620,7 @@ timed "issue2-sre-ptr" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/r
 # gemstone.system.commit(), re-logs in to verify persistence, discards an
 # uncommitted overwrite via gemstone.system.abort(), then removes the key
 # and commits to leave the repository clean.
-timed "gemstone-system" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runGemstoneSystemTest.gs < /dev/null || EXIT=$?
+followup "gemstone-system" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runGemstoneSystemTest.gs < /dev/null || EXIT=$?
 
 # Functional test for the gemdb module (the public Python persistence API:
 # gemdb.root, gemdb.transaction(), commit/abort/refresh and their guard
@@ -601,43 +628,43 @@ timed "gemstone-system" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/
 # suite; session 2 asserts the fresh-session properties (import leaves
 # nothing to commit; committed values visible). The commit-conflict path
 # needs two concurrent sessions and lives in run_gemdb_conflict_test.sh.
-timed "gemdb" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runGemdbTest.gs < /dev/null || EXIT=$?
-timed "gemdb-conflict" tests/scripts/run_gemdb_conflict_test.sh || EXIT=$?
+followup "gemdb" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runGemdbTest.gs < /dev/null || EXIT=$?
+followup "gemdb-conflict" tests/scripts/run_gemdb_conflict_test.sh || EXIT=$?
 # How much temporary memory a call across the C-extension shim leaves behind
 # (docs/Shim_Memory.md, Step 0): a SHIM-MEMORY line with bytes per call. It
 # reports and does not fail until a later step gives it a threshold; it fails
 # only when the workload cannot run. Its own session, because it measures one.
-timed "shim-memory" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runShimMemoryTest.gs < /dev/null || EXIT=$?
+followup "shim-memory" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runShimMemoryTest.gs < /dev/null || EXIT=$?
 # contextvars' current Context, and a committed regex's recompiled pointer,
 # are per-session state: two RPC sessions set one ContextVar and do Decimal
 # arithmetic with overlapping transactions, and every commit must succeed.
-timed "contextvars-session" tests/scripts/run_contextvars_session_test.sh || EXIT=$?
+followup "contextvars-session" tests/scripts/run_contextvars_session_test.sh || EXIT=$?
 # The CPython shim across logout + login in ONE linked gem: a dlopen'd
 # extension initialised in an earlier session must be refused with an
 # ImportError (it used to segfault the gem), and the shim's built-in modules
 # must keep working (docs/Support_Pydantic.md, W8).
-timed "shim-relogin" tests/scripts/run_shim_relogin_test.sh || EXIT=$?
+followup "shim-relogin" tests/scripts/run_shim_relogin_test.sh || EXIT=$?
 
 # Durable execution on GemStone continuations (stdlib durable, docs/Durable_Execution.md):
 # one workflow crosses six gems -- parked on sleep() and recv(), resumed by
 # timer and by send(), and one gem is kill -9ed after a checkpoint so another
 # recovers it from the committed continuation.  Each phase is its own `grail`
 # gem, so it lives in a shell driver rather than SUnit.
-timed "durable" tests/scripts/run_durable_test.sh || EXIT=$?
+followup "durable" tests/scripts/run_durable_test.sh || EXIT=$?
 # A program's change to a Grail-shipped module (stdlib, gemdb, durable) stays
 # in its session (Persistent_Modules D14): one gem patches and commits, the
 # next must see the modules as shipped.  Two gems, so a shell driver.
-timed "module-globals" tests/scripts/run_module_globals_test.sh || EXIT=$?
+followup "module-globals" tests/scripts/run_module_globals_test.sh || EXIT=$?
 # What exec() binds dies with its namespace (test_generators'
 # test_generator_resurrect), and GrailMethodTable lets a dead method go.  Fresh
 # gems, not SUnit: near a shard's memory cap the VM did not reclaim a method
 # that had just died, which says nothing about Grail.
-timed "exec-namespace" tests/scripts/run_exec_namespace_test.sh || EXIT=$?
+followup "exec-namespace" tests/scripts/run_exec_namespace_test.sh || EXIT=$?
 # unicodedata's databases are deployed built (#1508): a fresh gem finds both
 # in the committed cache, answers from them, and has nothing to commit.  It
 # deploys first (scripts/deployUnicodedata.gs, idempotent), then a second gem
 # checks, so a shell driver.
-timed "unicodedata-deploy" tests/scripts/run_unicodedata_deploy_test.sh || EXIT=$?
+followup "unicodedata-deploy" tests/scripts/run_unicodedata_deploy_test.sh || EXIT=$?
 
 # Functional test for gemdb.schema (layout/report/drop/rename/compact, the
 # public surface for deliberate schema change). Every operation but layout()
@@ -645,52 +672,52 @@ timed "unicodedata-deploy" tests/scripts/run_unicodedata_deploy_test.sh || EXIT=
 # so needs a clean transaction, and they commit themselves -- neither of
 # which the in-session SUnit suite can do. IndexedSlotRebuildTestCase covers
 # the same primitives over their session-only entry points.
-timed "gemdb-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSchemaTest.gs < /dev/null || EXIT=$?
-timed "gemdb-class-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassSchemaTest.gs < /dev/null || EXIT=$?
+followup "gemdb-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSchemaTest.gs < /dev/null || EXIT=$?
+followup "gemdb-class-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassSchemaTest.gs < /dev/null || EXIT=$?
 # A class that leaves the schema (drop_class, forget, an install's drop of a
 # vanished class) leaves the committed self-send override record too, unless a
 # class that stays inherits from it (#2454). Two sessions and commits, so not
 # SUnit.
-timed "override-record-drop" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runOverrideRecordDropTest.gs < /dev/null || EXIT=$?
+followup "override-record-drop" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runOverrideRecordDropTest.gs < /dev/null || EXIT=$?
 # A deployed module name stands for one source file (Persistent_Modules D10):
 # a different file with different source under it is refused, and
 # gemdb.modules.relocate / forget are the two ways past. Commits, so not SUnit.
-timed "module-source-path" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModulePathTest.gs < /dev/null || EXIT=$?
+followup "module-source-path" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModulePathTest.gs < /dev/null || EXIT=$?
 # Every build of a module from a file is reported to Rowan's source registry,
 # and gemdb.modules.deployed() reads it back -- including under an app.
 # Commits, and the app case needs a session of its own, so not SUnit.
-timed "source-registry" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSourceRegistryTest.gs < /dev/null || EXIT=$?
+followup "source-registry" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSourceRegistryTest.gs < /dev/null || EXIT=$?
 # Two apps each deploy a module of the same name from their own file and keep
 # their own code (docs/App_Namespaces_Design.md, cut 2). Commits, so not SUnit.
-timed "app-namespaces" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAppNamespaceTest.gs < /dev/null || EXIT=$?
+followup "app-namespaces" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAppNamespaceTest.gs < /dev/null || EXIT=$?
 # __main__ in an app: persistent globals, a re-run that writes nothing,
 # __transient__, gemdb.root as the alias, abort (cut 3). Commits.
-timed "app-main" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAppMainTest.gs < /dev/null || EXIT=$?
+followup "app-main" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAppMainTest.gs < /dev/null || EXIT=$?
 # Class methods install directly, by def id, with no source literal (IR plan
 # P4.6b): an app's committed class statement run in a later session (a probe
 # miss) rebuilds its defs from the source by id; a reload and an
 # abort-and-reimport build from their own registrations. Commits.
-timed "direct-install" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDirectInstallTest.gs < /dev/null || EXIT=$?
+followup "direct-install" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDirectInstallTest.gs < /dev/null || EXIT=$?
 # A method of a class a script defined, called from another session, never
 # re-runs the script: builtins resolve, names only its body bound raise
 # NameError, and nothing is written or committed (#1662). Commits.
-timed "main-script-method" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runMainScriptMethodTest.gs < /dev/null || EXIT=$?
+followup "main-script-method" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runMainScriptMethodTest.gs < /dev/null || EXIT=$?
 # A method of a committed class, in a session holding no instance of its
 # module, reads the module's committed instance -- one a deploy un-registered,
 # or an app's, from outside the app -- and never runs the module's body to
 # make one (#2768, #2853). Commits.
-timed "committed-module-instance" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedModuleInstanceTest.gs < /dev/null || EXIT=$?
+followup "committed-module-instance" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedModuleInstanceTest.gs < /dev/null || EXIT=$?
 # A frame of a deployed module the session never imported -- reached through
 # committed code after a warm bind -- still has its f_globals. Commits.
-timed "frame-globals-warm" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFrameGlobalsWarmTest.gs < /dev/null || EXIT=$?
+followup "frame-globals-warm" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFrameGlobalsWarmTest.gs < /dev/null || EXIT=$?
 # Class-level __transient__: never committed, survives an abort, rebuilt by
 # __session_init__ in a new session (docs/App_Namespaces_Design.md §6.3). Commits.
-timed "class-transient" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassTransientTest.gs < /dev/null || EXIT=$?
+followup "class-transient" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassTransientTest.gs < /dev/null || EXIT=$?
 # Class-level __session_local__: after the module is built, a committed
 # object's declared attributes change per session and are never written; a
 # module body's store is the object's. logging's configuration is per session
 # (docs/Persistent_Modules_and_Classes.md D15, #3495). Commits.
-timed "session-local-attrs" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSessionLocalAttrsTest.gs < /dev/null || EXIT=$?
+followup "session-local-attrs" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSessionLocalAttrsTest.gs < /dev/null || EXIT=$?
 
 # An abort rolls the repository back but not the session: sys.modules keeps
 # every module imported before it, while the generated class, the registry
@@ -701,7 +728,7 @@ timed "session-local-attrs" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scri
 # Session 1 imports, aborts, re-imports (which must be COLD -- a fresh class)
 # and commits an instance; session 2 asks whether the committed object is an
 # instance of the class it just imported.
-timed "abort-reimport" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAbortReimportTest.gs < /dev/null || EXIT=$?
+followup "abort-reimport" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAbortReimportTest.gs < /dev/null || EXIT=$?
 
 # Grail-side WeakReference commit-safety regression. Builds a Grail
 # WeakReference, commits the UserGlobals graph that holds it, re-logs in,
@@ -709,7 +736,7 @@ timed "abort-reimport" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/r
 # holder reference persists by identity, the holder's slots come back nil
 # (including the link to the inner ephemeron), the ref reports dead, and
 # the frozen hashCache survives so the ref stays usable as a dict key.
-timed "ephemeron-commit" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runEphemeronCommitTest.gs < /dev/null || EXIT=$?
+followup "ephemeron-commit" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runEphemeronCommitTest.gs < /dev/null || EXIT=$?
 
 # Phase-1 canonical-class regression (docs/Persistent_Modules_and_Classes.md).
 # Reuse can only be observed across a commit + logout + login boundary, so it
@@ -718,7 +745,7 @@ timed "ephemeron-commit" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts
 # re-imported class IS the committed instance's class, then removes the
 # UserGlobals keys and commits to leave the repository clean. Also asserts
 # the flag defaults OFF in a fresh session.
-timed "canonical-class" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCanonicalClassTest.gs < /dev/null || EXIT=$?
+followup "canonical-class" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCanonicalClassTest.gs < /dev/null || EXIT=$?
 
 # Slot compaction (docs/Instance_Attribute_Indexed_Slots.md par.4 item 5).
 # The maintenance entry point scans the repository for the instances to move,
@@ -727,7 +754,7 @@ timed "canonical-class" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/
 # subclass, drops a slot (tombstone), asserts the dirty-transaction refusal,
 # commits and compacts; session 2 faults the instances back and verifies the
 # compact layouts, moved values and shrunk sizes, then restores the registries.
-timed "slot-compaction" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSlotCompactionTest.gs < /dev/null || EXIT=$?
+followup "slot-compaction" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSlotCompactionTest.gs < /dev/null || EXIT=$?
 
 # Phase-2 persistent-module-state regression (__persistent__ marker; see
 # docs/Persistent_Modules_and_Classes.md). Session 1 imports a module that
@@ -736,7 +763,7 @@ timed "slot-compaction" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/
 # point); session 2 re-imports and asserts the committed values win over the
 # re-run initializers while unlisted globals stay session-local. Cleans up
 # the store key and temp module file.
-timed "persistent-state" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runPersistentStateTest.gs < /dev/null || EXIT=$?
+followup "persistent-state" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runPersistentStateTest.gs < /dev/null || EXIT=$?
 
 # Canonical-class session-local attribute-overlay regression
 # (docs/Persistent_Modules_and_Classes.md par.7). The overlay only carries
@@ -746,7 +773,7 @@ timed "persistent-state" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts
 # per-class ___resetClassAttrOverlay___ (no stale overlay leaks across a
 # re-import) and the instance-read descriptor binding through the overlay
 # (a class-stored function binds self). No commit.
-timed "overlay-reuse" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runOverlayReuseTest.gs < /dev/null || EXIT=$?
+followup "overlay-reuse" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runOverlayReuseTest.gs < /dev/null || EXIT=$?
 
 # A runtime store on a DEPLOYED class is session-local whichever name it uses
 # (docs/Persistent_Modules_and_Classes.md D3).  Needs its own script rather than
@@ -755,36 +782,36 @@ timed "overlay-reuse" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/ru
 # the class body declared leaves an accessor pair behind, __setattr__ dispatched
 # to it before the overlay, and the store reached the COMMITTED holder -- so two
 # gems configuring one framework class conflicted on commit.
-timed "class-attr-session-local" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassAttrSessionLocalTest.gs < /dev/null || EXIT=$?
+followup "class-attr-session-local" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassAttrSessionLocalTest.gs < /dev/null || EXIT=$?
 # An lru_cache in a DEPLOYED module is per-session, as CPython's is
 # per-process (#1229).  Its own script because the wrapper under test has to be
 # COMMITTED, and the suite must not commit.  Guards the leak where a module-level
 # cache kept its entries in the committed wrapper: every hit wrote a shared
 # object, and every miss's argument reached the repository with the next commit.
-timed "lru-cache-session-local" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runLruCacheSessionLocalTest.gs < /dev/null || EXIT=$?
+followup "lru-cache-session-local" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runLruCacheSessionLocalTest.gs < /dev/null || EXIT=$?
 
 # A signal handler belongs to the session that set it.  _signal is deployed,
 # and its handler table was a module-level dict, so a handler set before a
 # commit was every later session's.  Its own script because the handlers under
 # test have to be COMMITTED, and the suite must not commit.
-timed "signal-handlers-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSignalHandlersSessionTest.gs < /dev/null || EXIT=$?
+followup "signal-handlers-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSignalHandlersSessionTest.gs < /dev/null || EXIT=$?
 
 # A WeakSet that has been COMMITTED does not grow with dead references (#1229):
 # a committed weak reference reads back dead in every later session with no
 # callback to remove it, so add() has to drop dead entries itself.
-timed "committed-weakset" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedWeakSetTest.gs < /dev/null || EXIT=$?
+followup "committed-weakset" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedWeakSetTest.gs < /dev/null || EXIT=$?
 
 # A module-level store to the module's own class survives deployment (#1242):
 # a fresh session warm-binds the module without running its body, so the store
 # has to be replayed.  Jinja2's Environment.template_class depends on it.
-timed "module-body-store-replay" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModuleBodyStoreReplayTest.gs < /dev/null || EXIT=$?
+followup "module-body-store-replay" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModuleBodyStoreReplayTest.gs < /dev/null || EXIT=$?
 
 # re.sub / subn / Match.expand with a callable or a template, on a pattern from
 # a DEPLOYED module (#1253).  A fresh session that warm-binds such a module has
 # never registered re._parser, and the substitution path looked it up by name:
 # an uncatchable LookupError that ended the process.  Also guards callability
 # being decided by Python's callable(), not by class.
-timed "re-sub-on-deployed-pattern" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runReSubOnDeployedPatternTest.gs < /dev/null || EXIT=$?
+followup "re-sub-on-deployed-pattern" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runReSubOnDeployedPatternTest.gs < /dev/null || EXIT=$?
 
 # Phase-5 module-bind acceptance (docs/Persistent_Modules_and_Classes.md
 # par.10.6). Session A (flag on) imports a fixture exercising @dataclass,
@@ -793,7 +820,7 @@ timed "re-sub-on-deployed-pattern" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tes
 # instances get their defaults), importlib.reload() must be the explicit
 # cold path, and delete-and-reimport of the deployed module must raise the
 # par.10.5 ImportError. Session C cleans the repository.
-timed "module-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModuleBindTest.gs < /dev/null || EXIT=$?
+followup "module-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModuleBindTest.gs < /dev/null || EXIT=$?
 
 # Dependency coherence (docs/Persistent_Modules_and_Classes.md par.4.4): a
 # deployed module is stale when anything its body imported changed, and a
@@ -801,7 +828,7 @@ timed "module-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runM
 # leaf of a three-module chain between sessions and checks all three rebuild
 # in place, captures included, then that the next session binds warm and
 # writes nothing.
-timed "module-coherence" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModuleCoherenceTest.gs < /dev/null || EXIT=$?
+followup "module-coherence" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runModuleCoherenceTest.gs < /dev/null || EXIT=$?
 
 # A deployed package's carried submodules (issue #1223): a submodule bound on
 # a committed package is reachable as ``pkg.mod'' without an import, so binding
@@ -809,7 +836,7 @@ timed "module-coherence" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts
 # (one nested) and checks that binding the package alone rebuilds both in place,
 # leaves an unchanged one unimported, writes nothing when nothing changed, and
 # leaves a broken one to fail its own import.
-timed "carried-submodule" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCarriedSubmoduleTest.gs < /dev/null || EXIT=$?
+followup "carried-submodule" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCarriedSubmoduleTest.gs < /dev/null || EXIT=$?
 
 # The lazy first-touch bind never serves a stale module (issue #1805): committed
 # code reaches a module it never imported through ``module class >> instance''.
@@ -817,35 +844,35 @@ timed "carried-submodule" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/script
 # GRAIL_NO_REDEPLOY=1 leaves it, and checks that the lazy bind rebuilds a module
 # and a submodule into their committed instances, writes nothing once they are
 # current, and refuses one whose rebuild fails. Commits; restores the generation.
-timed "lazy-bind-stale" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runLazyBindStaleTest.gs < /dev/null || EXIT=$?
+followup "lazy-bind-stale" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runLazyBindStaleTest.gs < /dev/null || EXIT=$?
 
 # A warm-bound package imports what its body imported (issue #1475): the
 # body does not run on a warm bind, so ``from . import api'' left pkg.api out
 # of sys.modules and its __session_init__ unrun.  Checks the body's
 # submodules, a sibling one of them imported, and an untouched one left alone.
-timed "body-submodule-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runBodySubmoduleBindTest.gs < /dev/null || EXIT=$?
+followup "body-submodule-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runBodySubmoduleBindTest.gs < /dev/null || EXIT=$?
 
 # A deployed package's NAMESPACE subpackage (no __init__.py, so no hash to
 # warm-bind by) binds without writing (#1239, #1667): the warm bind and a
 # direct import both reuse the committed one rather than storing a new one on
 # the committed parent. Commits.
-timed "namespace-package-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runNamespacePackageBindTest.gs < /dev/null || EXIT=$?
+followup "namespace-package-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runNamespacePackageBindTest.gs < /dev/null || EXIT=$?
 
 # A deployed module's functions keep their defaults where it is BOUND (#1717):
 # __defaults__ / __kwdefaults__ read what a call binds, and the body's own
 # assignments to them (same-shape and shape-changing) are in effect. Commits.
-timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFunctionDefaultsBindTest.gs < /dev/null || EXIT=$?
+followup "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFunctionDefaultsBindTest.gs < /dev/null || EXIT=$?
 
 # What a deployed module's body gives to atexit.register() is registered where
 # the module is BOUND, too (#3853). Three sessions and commits, so not SUnit.
-timed "exit-callbacks-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runExitCallbacksBindTest.gs < /dev/null || EXIT=$?
+followup "exit-callbacks-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runExitCallbacksBindTest.gs < /dev/null || EXIT=$?
 
 # ...and their def-time names where it is BOUND (#2407): a def under a
 # class-body if, a closure a function returned into a class body, a
 # functools.wraps wrapper (with __wrapped__) and a PEP 695 generic method read
 # CPython's __name__/__qualname__/__code__, not <closure>; a rebuild from new
 # source replaces the record, and forgetting the module drops it. Commits.
-timed "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedFunctionNamesTest.gs < /dev/null || EXIT=$?
+followup "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedFunctionNamesTest.gs < /dev/null || EXIT=$?
 
 # ...and one IDENTITY per function in every session (#3033): a module built
 # against a committed one holds the handle a later session's ``a.f'' answers
@@ -853,39 +880,39 @@ timed "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/
 # pair that differs), after a rebuild too, with rebinding still seen by a bare
 # call; and a repr() of a committed dataclass, recursive_repr class, deque,
 # defaultdict or ast node leaves nothing to commit (#2939). Commits.
-timed "committed-handles" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedHandlesTest.gs < /dev/null || EXIT=$?
+followup "committed-handles" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedHandlesTest.gs < /dev/null || EXIT=$?
 
 # ...and one __annotations__ dict per function per session (#2922): the same
 # dict on every read, a key added to it kept, and neither the read nor the
 # change written to the committed module -- a later session starts from the
 # compiled annotations again. A PEP 563 module's namespace has no __annotate__
 # (#2923). Commits.
-timed "deployed-annotations" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedAnnotationsTest.gs < /dev/null || EXIT=$?
+followup "deployed-annotations" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedAnnotationsTest.gs < /dev/null || EXIT=$?
 
 # A deployed module rebuilt from changed source holds what a fresh build would
 # (#2779): the globals only the previous build bound are dropped, while one
 # stored from outside, a package's submodule and what reload() leaves stay, and
 # a module built before the record existed keeps its leftovers once. The body
 # runs without those globals, as a fresh build does (#3097). Commits.
-timed "rebuild-drops-globals" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runRebuildDropsGlobalsTest.gs < /dev/null || EXIT=$?
+followup "rebuild-drops-globals" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runRebuildDropsGlobalsTest.gs < /dev/null || EXIT=$?
 
 # A codec lookup's cache entry is never committed (#1731): encodings' and
 # _codecs' caches are per session, so a lookup made before a commit cannot
 # leave a later session a CodecInfo whose codec module nothing deploys --
 # whose first use rebuilt that module's classes in place. Commits.
-timed "codec-cache-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCodecCacheSessionTest.gs < /dev/null || EXIT=$?
+followup "codec-cache-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCodecCacheSessionTest.gs < /dev/null || EXIT=$?
 
 # A deployed threading knows each session's main thread: main_thread().ident is
 # the caller's get_ident() on it, so signal.raise_signal delivers, and its
 # thread registries are per session, so a thread running across a commit is
 # not listed by later sessions. Deploys threading itself and commits.
-timed "deployed-threading-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedThreadingSessionTest.gs < /dev/null || EXIT=$?
+followup "deployed-threading-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedThreadingSessionTest.gs < /dev/null || EXIT=$?
 
 # A monkey-patch belongs to its session (docs/Persistent_Modules_and_Classes.md
 # D8): patching builtins.len and a class's method writes no persistent object,
 # and after a commit a fresh session sees both originals -- where persistent
 # forwarders used to survive the commit and break len() in every later session.
-timed "session-patch" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSessionPatchTest.gs < /dev/null || EXIT=$?
+followup "session-patch" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSessionPatchTest.gs < /dev/null || EXIT=$?
 
 # A runtime compile writes nothing it was not asked to (#1970): a class's
 # __transient__, a module past 255 globals and a C extension import each
@@ -893,13 +920,13 @@ timed "session-patch" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/ru
 # user's committed session-method package. Each script, run and re-run
 # session-local, and a deployed module's warm re-import leave the session
 # clean. Commits, so not SUnit.
-timed "runtime-compile-writes" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runRuntimeCompileWritesTest.gs < /dev/null || EXIT=$?
+followup "runtime-compile-writes" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runRuntimeCompileWritesTest.gs < /dev/null || EXIT=$?
 
 # The install removes the change stamps those compiles left before #2108
 # (#1971): a stamp-only entry in the session-method package for a class Grail
 # built kept the class persistent. Seeds stale and legitimate entries and
 # checks the cleanup removes exactly the stale ones, idempotently. Commits.
-timed "stale-change-stamps" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runStaleChangeStampsTest.gs < /dev/null || EXIT=$?
+followup "stale-change-stamps" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runStaleChangeStampsTest.gs < /dev/null || EXIT=$?
 
 # REAL-APPLICATION acceptance (par.10): session A deploys a module-level
 # Flask app (committing the whole flask/werkzeug closure); session B
@@ -907,38 +934,40 @@ timed "stale-change-stamps" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scri
 # context, dynamic converters, jsonify, 404s). Exercises the session-tier
 # fixes this surfaced: dbTransient PyThreadLock, SrePattern per-session
 # recompile, lazy first-touch canonical bind, strong-ref flask provider.
-timed "flask-deploy" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFlaskDeployTest.gs < /dev/null || EXIT=$?
+followup "flask-deploy" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFlaskDeployTest.gs < /dev/null || EXIT=$?
 
 # Interleaved-commit concurrency (par.10.7 phase 8): two concurrent topaz
 # processes cold-import disjoint modules flag-on with overlapping
 # transactions, then commit in sequence; the loser follows the abort-retry
 # protocol and a fresh session must see both registry entries merged.
-timed "concurrent-import" ./tests/scripts/run_concurrent_import_test.sh || EXIT=$?
+followup "concurrent-import" ./tests/scripts/run_concurrent_import_test.sh || EXIT=$?
 
 # The ./grail launcher: console encoding and exit status. Both defects it
 # guards live in the shell wrapper + scripts/grail.tpz, so neither is reachable
 # from the in-session SUnit suite -- the evidence is the BYTES the command wrote
 # and the STATUS it exited with, which only running the command can produce.
-timed "grail-launcher" ./tests/scripts/test_grail_launcher.sh || EXIT=$?
+followup "grail-launcher" ./tests/scripts/test_grail_launcher.sh || EXIT=$?
 
 # The stone lock's acquire/wait/break rules.  Needs no stone (it locks a scratch
 # name), and guards a rule whose failure mode is silent: a lock seized from a
 # live holder launches a second run's sessions into a stone that has none left,
 # and the losing shards produce a green total rather than an error.
-timed "stone-lock" ./tests/scripts/run_stone_lock_test.sh || EXIT=$?
+followup "stone-lock" ./tests/scripts/run_stone_lock_test.sh || EXIT=$?
 
 # The launch gate's hold/release/cap rules.  Needs no stone: it fakes the load
 # average and the gem count.
-timed "launch-gate" ./tests/scripts/run_launch_gate_test.sh || EXIT=$?
+followup "launch-gate" ./tests/scripts/run_launch_gate_test.sh || EXIT=$?
 
 # install.sh fails when its redeploy step dies without a summary, and warns
 # when modules failed.  Needs no stone: it writes the step's output itself.
-timed "redeploy-verdict" ./tests/scripts/run_redeploy_verdict_test.sh || EXIT=$?
+followup "redeploy-verdict" ./tests/scripts/run_redeploy_verdict_test.sh || EXIT=$?
 
 # new_worktree.sh takes this machine's stone from the main checkout's .setenv,
 # from the main checkout or any worktree.  Needs no stone: it builds a scratch
 # repository and a fake product directory.
-timed "new-worktree" ./tests/scripts/run_new_worktree_test.sh || EXIT=$?
+followup "new-worktree" ./tests/scripts/run_new_worktree_test.sh || EXIT=$?
 
+echo "follow-up checks: part $FOLLOWUP_K of $FOLLOWUP_N, ran $FOLLOWUP_RAN of $FOLLOWUP_I"
+printf 'TIMING | %-26s | %4ds\n' "follow-up checks" "$((SECONDS - FOLLOWUP_T0))"
 printf 'TIMING | %-26s | %4ds\n' "TOTAL run_tests.sh" "$((SECONDS - SUITE_T0))"
 exit $EXIT
