@@ -385,7 +385,9 @@ BaseException class >> ___pyRaise___: excValue cause: aCause [
 		___signalNew___ allocates directly and the fast path does not even do
 		that -- so this is decided first (test_raise
 		test_new_returns_invalid_instance)."
-		(excValue @env0:___hasUserNew___) ifTrue: [
+		"So can a metaclass's __call__ (#4119)."
+		((excValue @env0:___hasUserNew___)
+			or: [excValue ___grailMetaclassCallHandler___ ~~ nil]) ifTrue: [
 			^ self ___pyRaise___: (self ___exceptionFromClass___: excValue)
 				cause: aCause].
 		"A bare class has no instance to hang __cause__ on, so ``raise Cls from
@@ -516,8 +518,10 @@ BaseException class >> ___pyRaiseNew___: cls args: positional kw: kwargs cause: 
 	goes back through ___pyRaise___:, which is where a __new__ that answered a
 	non-exception becomes ``exceptions must derive from BaseException'' -- the
 	message CPython gives for the CALL form, as against the ``should have
-	returned an instance of'' one it gives for a bare class."
-	(cls @env0:___hasUserNew___) ifTrue: [
+	returned an instance of'' one it gives for a bare class.  The same for a
+	metaclass's __call__, which is what the call runs (#4119)."
+	((cls @env0:___hasUserNew___)
+		or: [cls ___grailMetaclassCallHandler___ ~~ nil]) ifTrue: [
 		^ self ___pyRaise___: (cls @env1:value: positional value: kwargs)
 			cause: aCause].
 	^ cls ___signalNew___: positional kw: kwargs cause: aCause

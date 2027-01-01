@@ -1713,6 +1713,22 @@ module >> ___storeAnnotationAttribute___: aName value: aValue [
 ]
 
 { #category : 'Grail-Attribute Access' }
+module >> ___unaryRead___: aSym [
+	"m.<aSym> for a unary method that is filed under none of the function
+	categories (___isFunctionCategory___:): its value, as for math.pi -- but the
+	methods every object has are methods of a module too, and reading one must
+	not run it.  ``m.__repr__()'' called the string that the read had answered
+	(#4029).  Bound here and not kept (___functionHandleFor___:), because a
+	module's __dict__ does not list them."
+
+	(#(#'__repr__' #'__str__' #'__dir__' #'__hash__' #'__sizeof__')
+		@env0:includesIdentical: aSym) ifTrue: [
+			^ BoundMethod @env1:receiver: self selector: aSym].
+	^ self @env0:perform: aSym env: 1
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 module >> ___unboundDefAttrLoad___: aSym [
 	"``m.f'' -- getattr, hasattr, ``from m import f'' -- for a top-level def of
 	m whose statement has not run yet (GrailUnboundDef in its slot: m's body is

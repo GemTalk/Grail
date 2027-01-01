@@ -21268,7 +21268,7 @@ Object >> ___pyAttrLoad___: aSym [
 			(self ___isFunctionCategory___:
 				(owner @env0:categoryOfSelector: aSym environmentId: 1))
 				ifTrue: [^ self ___functionHandleFor___: aSym]
-				ifFalse: [^ self @env0:perform: aSym env: 1]
+				ifFalse: [^ self ___unaryRead___: aSym]
 		].
 		"Class-body attributes of a Python SUBCLASS of ``module''.
 		ClassDefAst compiles ``class M(ModuleType): attr = ...'' into an

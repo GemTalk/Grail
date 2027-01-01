@@ -84,6 +84,28 @@ Super >> ___definesAnyFormOf___: aSym in: aClass [
 ]
 
 { #category : 'Grail-Private' }
+Super >> ___functionCalledBy___: aSelector [
+	"The plain function that a direct send of aSelector to super(C, C) calls, or
+	nil when the name reads as anything else."
+
+	| s v |
+	s := aSelector asString.
+	s := (s endsWith: ':kw:')
+		ifTrue: [s copyFrom: 2 to: s size - 4]
+		ifFalse: [s copyUpTo: $:].
+	"An earlier read came to a compiled method: no function, and nothing has
+	changed since (___knownMethod___:)."
+	(self ___knownMethod___: s asSymbol) == nil ifFalse: [^ nil].
+	(self @env1:___readsUnbound___: s asSymbol) ifFalse: [^ nil].
+	v := [self @env1:___pyAttrLoad___: s asSymbol]
+		on: AttributeError do: [:ex | ex return: nil].
+	^ ((v isKindOf: UnboundMethod) or: [obj @env1:___isDescriptorCallable___: v])
+		ifTrue: [v]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Private' }
 Super >> ___knownMethod___: aSym [
 	"The bound parent method for aSym when an earlier super() from cls, for an
 	object of obj's class, came to a compiled method and nothing has changed what
@@ -152,6 +174,23 @@ Super >> ___linearizationListingCls___ [
 	idx + 1 to: mro size do: [:i |
 		(cls inheritsFrom: (mro at: i)) ifFalse: [^ mro]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Private' }
+Super >> ___objIsASubclass___ [
+	"Is this super(C, D) for a class D that is C or derives from it, as issubclass
+	decides, and not for an instance, or a class that a metaclass's method
+	serves?"
+
+	| mro |
+	((obj isKindOf: Behavior) and: [cls isKindOf: Behavior]) ifFalse: [^ false].
+	(obj == cls or: [obj inheritsFrom: cls]) ifTrue: [^ true].
+	"A second base is on no superclass chain."
+	mro := [(Python at: #importlib) ___mroOf___: obj] on: Error do: [:e |
+		BaseException ___passStackOverflow___: e.
+		e return: nil].
+	^ mro ~~ nil and: [mro includesIdentical: cls]
 
 ]
 
@@ -551,6 +590,16 @@ Super >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	envId = 1 ifFalse: [
 		^ super doesNotUnderstand: aSelector args: anArray envId: envId
 	].
+	"super(C, C).m(obj) calls a plain function: what the name reads as, which
+	binds nothing (Super >> ___readsUnbound___:).  Before the recovery, which
+	takes the one-argument send for a store of the class attribute."
+	(obj isKindOf: Behavior) ifTrue: [
+		| fn |
+		fn := self ___functionCalledBy___: aSelector.
+		fn == nil ifFalse: [
+			^ (aSelector asString endsWith: ':kw:')
+				ifTrue: [fn @env1:value: (anArray at: 1) value: (anArray at: 2)]
+				ifFalse: [fn @env1:value: anArray value: nil]]].
 	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___pyattrRecover___: aSelector args: anArray).
 	"Per-class probe of BOTH arity forms (fixed first, then the
 	varargs ``_<base>:kw:`` fallback) so the nearest parent wins —
