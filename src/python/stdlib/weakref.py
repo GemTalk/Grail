@@ -1056,19 +1056,6 @@ _WeakMethod.__name__ = 'WeakMethod'
 WeakMethod = _WeakMethod
 
 
-class _FinalizerRegistry(_SessionDict):
-    # GRAIL: a finalizer's callback takes its entry out, and may run in the
-    # middle of a store into the same dict.
-
-    __slots__ = ()
-
-    def __setitem__(self, key, value):
-        _holding_callbacks(self._dict().__setitem__, (key, value))
-
-    def pop(self, key, default=None):
-        return _holding_callbacks(self._dict().pop, (key, default))
-
-
 class finalize:
     """Class for finalization of weakrefable objects
 
@@ -1089,18 +1076,19 @@ class finalize:
 
     # GRAIL: the registry and what goes with it are the session's.  There is no
     # ``__slots__ = ()'' because a database may hold finalizers of an older
-    # Grail, which had attributes.
-    _registry = _FinalizerRegistry("weakref.finalize")
+    # Grail, which had attributes.  A finalizer's callback takes its entry out of
+    # _registry, and may run in the middle of a store into the same dict, so
+    # the callbacks wait while _registry changes (_holding_callbacks).
+    _registry = _SessionDict("weakref.finalize")
     _session = _SessionDict("weakref.finalize state")
 
     class _Info:
         __slots__ = ("weakref", "func", "args", "kwargs", "atexit", "index")
 
     def __init__(self, obj, func, /, *args, **kwargs):
-        # GRAIL: ``Info'' and ``session'' are read once: self._Info() is slow,
-        # and so is each access to a SessionDict.
+        # GRAIL: ``Info'' is read once: self._Info() is slow.
         Info = self._Info
-        session = self._session._dict()
+        session = self._session
         if not session.get('registered_with_atexit'):
             # We may register the exit function more than once because
             # of a thread race, but that is harmless
@@ -1114,13 +1102,13 @@ class finalize:
         info.kwargs = kwargs or None
         info.atexit = True
         info.index = session['index'] = session.get('index', 0) + 1
-        self._registry[self] = info
+        _holding_callbacks(self._registry.__setitem__, (self, info))
         session['dirty'] = True
 
     def __call__(self, _=None):
         """If alive then mark as dead and return func(*args, **kwargs);
         otherwise return None"""
-        info = self._registry.pop(self, None)
+        info = _holding_callbacks(self._registry.pop, (self, None))
         if info and not self._session.get('shutdown'):
             return info.func(*info.args, **(info.kwargs or {}))
 
@@ -1129,7 +1117,7 @@ class finalize:
         otherwise return None"""
         info = self._registry.get(self)
         obj = info and info.weakref()
-        if obj is not None and self._registry.pop(self, None):
+        if obj is not None and _holding_callbacks(self._registry.pop, (self, None)):
             return (obj, info.func, info.args, info.kwargs or {})
 
     def peek(self):
