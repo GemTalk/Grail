@@ -3500,6 +3500,23 @@ PythonParser >> ___isExpression___: aWrappedSource [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isInsideAToken___: aSyntaxError [
+	"Whether aSyntaxError is located inside a token, not at the start of one:
+	in a field of an f-string, which is one token here."
+
+	| lineno offset index |
+	lineno := aSyntaxError dynamicInstVarAt: #'lineno'.
+	offset := aSyntaxError dynamicInstVarAt: #'offset'.
+	((lineno isKindOf: Integer) and: [(offset isKindOf: Integer) and: [offset > 0]])
+		ifFalse: [^ false].
+	index := PythonParser ___indexIn___: source line: lineno offset: offset.
+	^ tokens anySatisfy: [:tok |
+		tok position notNil and: [tok endPosition notNil
+			and: [tok position < index and: [index <= tok endPosition]]]]
+
+]
+
 { #category : 'Grail-parsing - type params' }
 PythonParser >> ___isKeywordArgument___: aSegment [
 	"``name=value'' or ``**mapping'' -- the class arguments that must follow
@@ -3808,6 +3825,23 @@ PythonParser >> ___joinStringParts___: parts [
 			ifTrue: [cps addAll: p ___codePoints___]
 			ifFalse: [p do: [:c | cps add: c codePoint]]].
 	^ PyStrSurrogate ___fromCodePoints___: cps
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___lastLineReadFor___: aFieldError [
+	"The line of the last token CPython had read when it raised aFieldError,
+	an error in a field of an f-string, as far as it is known here: the one
+	the error ends on, or one after its first line
+	(___signalFieldError___:of:in:token:field:at:)."
+
+	| first last |
+	first := aFieldError dynamicInstVarAt: #'lineno'.
+	last := aFieldError dynamicInstVarAt: #'end_lineno'.
+	(last isKindOf: Integer) ifFalse: [last := first].
+	^ (aFieldError dynamicInstVarAt: #'___linePassed___') == true
+		ifTrue: [last max: first + 1]
+		ifFalse: [last]
 
 ]
 
@@ -9780,6 +9814,10 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	  is the missing handler, ``f(a=1, b) ('' the positional argument, and
 	  ``f(x for x in y, ('' the bracket (#3341).
 
+	An error inside a field of an f-string stands as well, for CPython's parser
+	stopped in it: ``x = (f'{a b}'''.  In a triple-quoted one it may have
+	stopped on a later line than the bracket's.
+
 	Every other case is the bracket: an error CPython raises only after a
 	parse (#3254).
 
@@ -9818,7 +9856,9 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	(self ___isDictionaryError___: aSyntaxError) ifTrue: [
 		^ self ___readALaterLineThan___: innermost].
 	index := self ___tokenIndexOf___: aSyntaxError.
-	index isNil ifTrue: [^ true].
+	index isNil ifTrue: [
+		(self ___isInsideAToken___: aSyntaxError) ifFalse: [^ true].
+		^ (self ___lastLineReadFor___: aSyntaxError) > (innermost at: 3)].
 	"Placed past a bare ``not'' or a type statement's name
 	(___tokenReadPast___:), the parse failed at it."
 	(bareNotIndex = (index - 1)
