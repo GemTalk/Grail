@@ -23432,6 +23432,7 @@ Object >> ___pyMethodToCall___: aSym [
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
+				plan @env0:class == BoundMethod ifTrue: [^ plan].
 				^ PyKnownCall @env0:on: self plan: plan table: table]]].
 	method := self ___pyAttrLoad___: aSym.
 	method @env0:class == BoundMethod ifTrue: [

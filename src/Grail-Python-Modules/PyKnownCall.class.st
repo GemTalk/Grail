@@ -26,6 +26,10 @@ the bound method this stands for, which raises its TypeError.  So is a call
 whose table is no longer the session's: evaluating the arguments changed what
 the name means, and Python calls what it loaded before them.
 
+A @classmethod or @staticmethod called on an instance has for its plan the handle
+the full load answered, which is bound to the class and the same for each
+instance (#3999).
+
 A METHOD READ OFF A PYTHON CLASS, ``Base.m'', is in the table too, under the
 metaclass, which no plan above is made for: the UnboundMethod the full load
 answered, or false for a name that came to something else (#2809).
@@ -107,6 +111,36 @@ PyKnownCall class >> markReadOf: aClass name: aSym [
 ]
 
 { #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteClassSideLoad: aBoundMethod of: anObject name: aSym [
+	"A full load of anObject's attribute aSym has answered aBoundMethod, which is
+	bound to anObject's class.  Remember it when it is a @classmethod or
+	@staticmethod that a Python class defines with a def: not a function stored
+	under the name, nor anything of a class that takes attribute reads over, nor a
+	name the instance may hold in a slot.
+
+	Not for a dunder, which a call of an instance's looks up on the type, nor for
+	a class whose statement is still running."
+
+	| cls sel owner |
+	cls := anObject class.
+	(aBoundMethod selector == aSym and: [(anObject isKindOf: Behavior) not]) ifFalse: [^ self].
+	(aSym size > 2 and: [(aSym at: 1) == $_ and: [(aSym at: 2) == $_]]) ifTrue: [^ self].
+	(cls whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == Object
+		ifFalse: [^ self].
+	(anObject @env1:___pySlotIndexFor___: aSym) = 0 ifFalse: [^ self].
+	(cls @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
+	((cls @env1:___classChainRawLookup___: aSym) == nil
+		and: [(cls @env1:___classAttrOverlayLookup___: cls name: aSym) == nil])
+			ifFalse: [^ self].
+	sel := ('_' , aSym asString , ':kw:') asSymbol.
+	owner := cls class whichClassIncludesSelector: sel environmentId: 1.
+	(owner ~~ nil and: [(owner thisClass @env1:___grailIsPythonClass___) == true])
+		ifFalse: [^ self].
+	self putPlan: aBoundMethod for: cls name: aSym
+
+]
+
+{ #category : 'Grail-Known Calls' }
 PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	"A full load of anObject's attribute aSym has just answered aBoundMethod.
 	When that is a plain method of anObject's class, make the plan.
@@ -119,7 +153,9 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	instance.  Nor for the three dunders whose def binds the class, called from an
 	instance or not."
 
-	| cls varargs varargsHome unaryHome plan known byName |
+	| cls varargs varargsHome unaryHome plan |
+	aBoundMethod receiver == anObject class
+		ifTrue: [^ self noteClassSideLoad: aBoundMethod of: anObject name: aSym].
 	(aBoundMethod receiver == anObject
 		and: [aBoundMethod definingClass == nil
 		and: [aBoundMethod selector == aSym]]) ifFalse: [^ self].
@@ -169,13 +205,7 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 			home := plan at: i.
 			(home == nil or: [(home @env1:___grailIsPythonClass___) == true])
 				ifFalse: [^ self]]].
-	known := self tableToFill at: 1.
-	(known at: #names) add: aSym.
-	byName := known at: cls otherwise: nil.
-	byName == nil ifTrue: [
-		byName := IdentityKeyValueDictionary new.
-		known at: cls put: byName].
-	byName at: aSym put: plan
+	self putPlan: plan for: cls name: aSym
 
 ]
 
@@ -254,6 +284,20 @@ PyKnownCall class >> noteSuper: pairs from: aClass of: anObject name: aSym [
 PyKnownCall class >> on: anObject plan: aPlan table: aTable [
 
 	^ self basicNew _on: anObject plan: aPlan table: aTable
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> putPlan: aPlan for: aClass name: aSym [
+
+	| known byName |
+	known := self tableToFill at: 1.
+	(known at: #names) add: aSym.
+	byName := known at: aClass otherwise: nil.
+	byName == nil ifTrue: [
+		byName := IdentityKeyValueDictionary new.
+		known at: aClass put: byName].
+	byName at: aSym put: aPlan
 
 ]
 
