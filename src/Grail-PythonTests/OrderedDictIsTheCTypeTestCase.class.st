@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 OrderedDictIsTheCTypeTestCase >> fixtureCheckCount [
 
-	^ 174
+	^ 180
 
 ]
 
@@ -30,5 +30,12 @@ OrderedDictIsTheCTypeTestCase >> fixtureModuleName [
 OrderedDictIsTheCTypeTestCase >> fixturePath [
 
 	^ 'tests/python/ordered_dict_is_the_c_type.py'
+
+]
+
+{ #category : 'Grail-Fixture' }
+OrderedDictIsTheCTypeTestCase >> fixtureResultsName [
+
+	^ #'r'
 
 ]

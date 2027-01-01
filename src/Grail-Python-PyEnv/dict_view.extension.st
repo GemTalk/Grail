@@ -72,7 +72,7 @@ dict_view >> __copy__ [
 	(and deepcopy, below) reject a view (test_dictviews test_copy)."
 
 	^ TypeError ___signal___:
-		'cannot copy ''' @env0:, self @env0:class @env0:name @env0:asString @env0:, ''' object'
+		'cannot pickle ''' @env0:, self @env0:class @env0:name @env0:asString @env0:, ''' object'
 
 ]
 
@@ -81,7 +81,7 @@ dict_view >> __deepcopy__: memo [
 	"See __copy__: a view is not deep-copyable either."
 
 	^ TypeError ___signal___:
-		'cannot copy ''' @env0:, self @env0:class @env0:name @env0:asString @env0:, ''' object'
+		'cannot pickle ''' @env0:, self @env0:class @env0:name @env0:asString @env0:, ''' object'
 
 ]
 

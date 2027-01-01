@@ -131,6 +131,11 @@ CHANGES = {
 for name, change in CHANGES.items():
     check('after %s' % name, stepping(change))
 for v in 'keys', 'values', 'items':
+    plain = getattr({'a': 1}, v)()
+    check('dict.%s: an attribute' % v, lambda: setattr(plain, 'x', 1))
+    check('dict.%s: copied' % v, lambda: copy.copy(plain))
+
+for v in 'keys', 'values', 'items':
     check('%s after a move' % v, stepping(CHANGES['a move to the end'], lambda d: iter(getattr(d, v)())))
     check('reversed %s after an assignment' % v, stepping(CHANGES['an assignment to a key'],
                                                           lambda d: reversed(getattr(d, v)())))
@@ -626,6 +631,18 @@ EXPECTED = {
         "(OrderedDict({'b': 1, 'a': 1}), Sub({'b': None, 'a': None}))",
     'the order of dict()':
         "({'b': 2, 'c': 3, 'a': 1}, [('b', 2), ('c', 3), ('a', 1)], {'b': 2, 'c': 3, 'a': 1})",
+    'dict.keys: an attribute':
+        "AttributeError: 'dict_keys' object has no attribute 'x' and no __dict__ for setting new attributes",
+    'dict.keys: copied':
+        "TypeError: cannot pickle 'dict_keys' object",
+    'dict.values: an attribute':
+        "AttributeError: 'dict_values' object has no attribute 'x' and no __dict__ for setting new attributes",
+    'dict.values: copied':
+        "TypeError: cannot pickle 'dict_values' object",
+    'dict.items: an attribute':
+        "AttributeError: 'dict_items' object has no attribute 'x' and no __dict__ for setting new attributes",
+    'dict.items: copied':
+        "TypeError: cannot pickle 'dict_items' object",
 }
 
 

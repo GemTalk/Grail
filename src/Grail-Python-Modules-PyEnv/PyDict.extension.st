@@ -11,8 +11,11 @@ PyDict >> ___odictIterator___: kind [
 
 { #category : 'Grail-OrderedDict' }
 PyDict >> ___odictMove___: key _: last [
-	"OrderedDict.move_to_end: KeyError for a key that is not there."
+	"OrderedDict.move_to_end: KeyError for a key that is not there.  CPython
+	hashes the key itself here, so an unhashable one is refused in hash()'s
+	words, not in a dict lookup's."
 
+	key __hash__.
 	(self @env0:___odictMove___: key last: last ___isTruthy___)
 		ifFalse: [^ KeyError ___signal___: key].
 	^ None
