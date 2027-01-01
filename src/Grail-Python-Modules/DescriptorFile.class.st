@@ -87,7 +87,7 @@ DescriptorFile >> initializeOn: aDescriptor [
 { #category : 'Grail-Testing' }
 DescriptorFile >> isOpen [
 
-	^ (os @env1:___openFds) includes: descriptor
+	^ os @env1:___maySessionUse___: descriptor
 
 ]
 

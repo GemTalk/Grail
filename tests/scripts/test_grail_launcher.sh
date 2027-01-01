@@ -935,6 +935,76 @@ null_case "in a string" 'print("ran")\r\nx = "caf\303\251\0"\r\n' 2 $'x = "caf\3
 null_case "in code, after a syntax error" 'x = = 1\ny = \0\n' 2 'y = '
 null_case "at the end" 'print("ran")\n\0' 2 ''
 
+# --- the standard descriptors are the program's own -------------------------
+
+# os refuses descriptors it did not open, because in most sessions they are the
+# gem's, and it refused a script's 0, 1 and 2 with them: os.write(1, b) raised
+# EBADF and sys.stdout.fileno() UnsupportedOperation.  What is flushed and what
+# goes to the descriptor come out in the order they were written.
+cat > "$TMP/standard.py" <<'EOF'
+import io, os, sys, tempfile
+sys.stderr.write(repr([sys.stdin.fileno(), sys.stdout.fileno(), sys.stderr.fileno(),
+                       sys.__stdout__.buffer.fileno(), sys.stdout.isatty(), os.isatty(1)]) + '\n')
+sys.stderr.write(repr(os.read(0, 5)) + '\n')
+print('one')
+sys.stdout.flush()
+os.write(1, b'two\n')
+print('three', flush=True)
+os.write(1, 'fo\u00fcr\n'.encode())
+with open(1, 'w', closefd=False) as f:
+    f.write('five\n')
+saved = os.dup(1)
+with tempfile.TemporaryFile() as t:
+    os.dup2(t.fileno(), 1)
+    os.write(1, b'to the file\n')
+    print('printed to the file', flush=True)
+    os.dup2(saved, 1)
+    t.seek(0)
+    data = t.read()
+os.close(saved)
+os.write(1, repr(data).encode() + b'\n')
+sys.stdout.buffer.write(b'six\n')
+sys.stdout.buffer.flush()
+os.write(2, b'an error\n')
+os.close(0)
+try:
+    os.read(0, 1)
+except OSError as e:
+    print(e)
+for fd in range(3, 60):
+    try:
+        os.fstat(fd)
+    except OSError:
+        break
+try:
+    os.write(fd, b'x')
+except OSError as e:
+    print(e)
+EOF
+# What python3 3.14 writes for it.
+cat > "$TMP/standard.out" <<'EOF'
+one
+two
+three
+foür
+five
+b'to the file\nprinted to the file\n'
+six
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+EOF
+cat > "$TMP/standard.err" <<'EOF'
+[0, 1, 2, 1, False, False]
+b'hello'
+an error
+EOF
+if printf 'hello there' | run "standard descriptors" 0 -- "$TMP/standard.py" \
+        && diff "$TMP/standard.out" "$OUT_FILE" && diff "$TMP/standard.err" "$ERR_FILE"; then
+    ok
+else
+    bad "standard descriptors" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
 # --- report ----------------------------------------------------------------
 
 echo "grail launcher: $pass passed, $fail failed"

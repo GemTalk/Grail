@@ -43,13 +43,13 @@ class's write, to the error channel.  ``warnings >> showwarning' makes the same
 recognition for sys.stderr, and writes to the error channel itself.  A user redirect (``sys.stdout = io.StringIO()')
 is not an instance of this class and is written through exactly as before.
 
-WHAT IT IS NOT.  isatty() answers false unconditionally.  The tty-ness of the
-console belongs to the SINK, and ___consoleWrite___: exists precisely because
-the sink cannot be asked anything -- a streaming embedder installs a
-ClientForwarder, whose every send (``class', ``respondsTo:', ``isNil'
-included) is forwarded to a client as an uncatchable GCI error.  fileno()
-raises io.UnsupportedOperation for the same reason: there is no descriptor this
-side that is known to be the console's.
+ITS DESCRIPTOR.  fileno() is 0, 1 or 2 and isatty() asks the system, where the
+console's box says that its sink is that descriptor (its third slot, which
+./grail fills in; os class >> ___isStandardDescriptor___:).  Elsewhere fileno()
+raises io.UnsupportedOperation and isatty() answers false.  The sink cannot be
+asked: a streaming embedder installs a ClientForwarder, whose every send
+(``class', ``respondsTo:', ``isNil' included) is forwarded to a client as an
+uncatchable GCI error.
 
 "
 Class {
