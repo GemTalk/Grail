@@ -234,7 +234,7 @@ DirectCallsTestCase >> testOnlyUnobservableArgumentsGetTheDirectSend [
 	shapeOf := [:body | | out |
 		out := (importlib smalltalkForSource: 'def f(c, p):
 ' , body) asString.
-		(out includesString: '___pyAttrLoad___: #''foo''')
+		(out includesString: '___pyMethodToCall___: #''foo''')
 			ifTrue: [#load]
 			ifFalse: [(out includesString: ' foo: (') ifTrue: [#direct] ifFalse: [out]]].
 	importlib ___directCallsForce___: true.

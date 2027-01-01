@@ -166,7 +166,7 @@ PyThreadLock >> __exit__: excType _: excValue _: tb [
 	"Refuses a lock released inside the with, as release() does."
 
 	self release.
-	^ false
+	^ None
 
 ]
 

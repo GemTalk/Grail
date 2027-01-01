@@ -603,7 +603,7 @@ ByteArray class >> __new__: source _: encoding [
 	valid bytes() source, so the two forms are unambiguous."
 	((source @env0:isKindOf: Behavior)
 		@env0:and: [(source == ByteArray) @env0:or: [source @env0:inheritsFrom: ByteArray]])
-			ifTrue: [^ source __new__: encoding].
+			ifTrue: [^ self ___construct___: source from: encoding].
 	^ self ___encodeSourceToSelf___: source _: encoding _: 'strict'
 
 ]

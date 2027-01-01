@@ -384,13 +384,14 @@ SysTestCase >> testExcInfo [
 
 { #category : 'Grail-Tests - Path Info' }
 SysTestCase >> testExecutable [
-	"Test sys.executable is set from GemStone"
+	"sys.executable names the checkout's ./grail, which a program can start
+	another Python with (#3985).  The launcher's tests do
+	(tests/scripts/test_grail_launcher.sh)."
 
-	| s result |
-	s := sys @env1:instance.
-	result := s @env1:executable.
-
-	self assert: (result isKindOf: String)
+	| path |
+	path := (sys @env1:instance) @env1:___pyAttrLoad___: #executable.
+	self assert: path equals: importlib grailDir , '/grail'.
+	self assert: (GsFile existsOnServer: path)
 
 ]
 
@@ -526,6 +527,26 @@ SysTestCase >> testIntern [
 	result := s @env1:intern: 'hello'.
 
 	self assert: result equals: 'hello'
+
+]
+
+{ #category : 'Grail-Tests - argv' }
+SysTestCase >> testInterpreterOptions [
+	"CPython's own options, which ./grail passes one by one after its ``--''
+	and its -D.  A script's arguments are not among them, and a session that
+	./grail did not start has none (#3985)."
+
+	| options argv |
+	options := [:args | (sys @env1:___interpreterOptions___: args) asArray].
+	argv := [:args | sys @env1:___argvFromCommandLine___: args].
+	self assert: (options value: #('topaz' '-lq' '--' '-I' '-S' 'app.py' '-E')) equals: #('-I' '-S').
+	self assert: (argv value: #('topaz' '-lq' '--' '-I' '-S' 'app.py' '-E')) equals: #('app.py' '-E').
+	self assert: (options value: #('topaz' '--' '-D' '-u' '-m' 'pkg.mod' '-B')) equals: #('-u').
+	self assert: (argv value: #('topaz' '--' '-D' '-u' '-m' 'pkg.mod' '-B')) equals: #('pkg.mod' '-B').
+	self assert: (argv value: #('topaz' '--' '-q')) equals: #('').
+	self assert: (options value: #('topaz' '-lq' '-I' 'x')) equals: #().
+	self assert: (options value: #()) equals: #().
+	self deny: (sys @env1:___hasInterpreterOption___: 'IEPsSBqu')
 
 ]
 

@@ -94,6 +94,15 @@ GrailMethodTable class >> new [
 
 ]
 
+{ #category : 'Grail-Weak-private' }
+GrailMethodTable >> _owned [
+	"The entries of the methods a class owns, which live as long as the class
+	 (ClassRecordEphemeron class >> _takeFrom:records:byClass:)."
+
+	^ owned
+
+]
+
 { #category : 'Grail-Weak-accessing' }
 GrailMethodTable >> at: aMethod ifAbsent: aBlock [
 

@@ -50,6 +50,23 @@ Object class >> ___binaryOpStringFor___: bSel [
 ]
 
 { #category : 'Grail-Instance Creation' }
+Object class >> ___builtinConstructor___: aSelector [
+	"The ``__new__'' or ``__new__:'' of the built-in type this class is made
+	on.  The nearest one may not be it: an enum class answers __new__ with
+	Enum's function and __new__: with its by-value lookup, and a class body's
+	``__new__ = f'' is an accessor."
+
+	| provider |
+	provider := self @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	[#(#'Grail-Enum Metaclass' #'Grail-Class Attrs') @env0:includesIdentical:
+		(provider @env0:categoryOfSelector: aSelector environmentId: 1)] @env0:whileTrue: [
+			provider := provider @env0:superclass
+				@env0:whichClassIncludesSelector: aSelector environmentId: 1].
+	^ provider @env0:compiledMethodAt: aSelector environmentId: 1
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 Object class >> ___checkStaticNewClass___: cls [
 	"The two refusals CPython's tp_new_wrapper makes of the class passed to
 	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
@@ -212,9 +229,27 @@ Object class >> ___clsFirstTypeFor___: cls [
 	the first constructor argument (#3845).
 
 	Asked by SuperBoundMethod >> value:value: of the class super() reached, and
-	by BoundMethod class >> ___forAttrRead___:selector: of the class read."
+	by BoundMethod class >> ___forAttrRead___:selector: of the class read.
 
-	^ nil
+	A type Grail's library writes in Python is one when its instances have
+	``___grailFillNew___'' (___grailFilledByNew___)."
+
+	^ self ___grailFilledByNew___
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___construct___: cls from: anObject [
+	"``X.__new__(cls, anObject)'' for a built-in type X: its constructor, making
+	an instance of cls.
+
+	An enum class answers ``__new__:'' with its by-value lookup.  So ``class
+	E(bytes, Enum)'', whose __new__ calls bytes.__new__(cls, x), was told that E
+	has no members (#3922): the constructor that lookup hides is run instead.
+	self can be E as well, when the call was super().__new__(cls, x)."
+
+	^ cls @env0:with: anObject
+		performMethod: (cls ___builtinConstructor___: #'__new__:')
 
 ]
 
@@ -615,9 +650,12 @@ Object class >> ___dropAnnotateFunctions___ [
 Object class >> ___emptyInstanceOf___: aSubclass [
 	"An empty instance of aSubclass, a Python subclass of this built-in value
 	type (___staticNewOf___:).  str and float answer their own: their
-	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver."
+	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver.
 
-	^ aSubclass __new__
+	Not ``aSubclass __new__'': an enum class answers that with the function, so
+	``list.__new__(E)'' was a method and not an empty E."
+
+	^ aSubclass @env0:performMethod: (aSubclass ___builtinConstructor___: #'__new__')
 
 ]
 
@@ -2160,6 +2198,18 @@ Object class >> ___grailFillClassDict___ [
 	(ns @env1:keys) @env0:do: [:k |
 		d @env1:__setitem__: k _: (ns @env1:__getitem__: k)].
 	^ self
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailFilledByNew___ [
+	"The class, the receiver or one above it, that is a C type in CPython and a
+	Python class here, and whose instances CPython's __new__ gives their state,
+	or nil.  Such a class defines ``___grailFillNew___(self)'', which does that:
+	collections.deque does (#3854).  A Python __new__ would do it too, but it
+	made deque() eight times slower."
+
+	^ self @env0:whichClassIncludesSelector: #'___grailFillNew___' environmentId: 1
 
 ]
 
@@ -6212,7 +6262,7 @@ Object class >> ___grailTpName___ [
 
 	| typeName moduleName |
 	typeName := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-	self ___grailIsPythonClass___ ifTrue: [^ typeName].
+	(self ___grailIsPythonClass___ and: [self ___grailFilledByNew___ ~~ self]) ifTrue: [^ typeName].
 	moduleName := (self ___pyAttrLoad___: #'__module__') @env0:asString.
 	^ moduleName @env0:= 'builtins'
 		ifTrue: [typeName]
@@ -7780,12 +7830,17 @@ Object class >> ___refuseUnsafeNewOf___: cls [
 	| type named |
 	type := cls.
 	[type ___grailIsPythonClass___] @env0:whileTrue: [type := type @env0:superclass].
-	(type == PythonInstance or: [type == object]) ifTrue: [^ self].
+	((type == PythonInstance or: [type == object])
+		and: [cls ___grailFilledByNew___ == nil]) ifTrue: [^ self].
 	"The first base CPython did not make with a class statement is the type; the
 	class whose tp_new is that type's own, not a Python __new__, is the one the
 	message says to use.  (An enum's __new__ is always Enum's.)"
 	type := cls.
 	[type ___grailIsPythonClass___] @env0:whileTrue: [
+		type ___grailFilledByNew___ == type ifTrue: [
+			TypeError ___signal___: 'object.__new__(' @env0:, cls ___grailTpName___
+				@env0:, ') is not safe, use '
+				@env0:, (named @env0:ifNil: [type]) ___grailTpName___ @env0:, '.__new__()'].
 		(named == nil and: [(type ___pythonClassDefines: #'__new__') not
 			and: [((importlib @env0:___visibleMroOf___: type) @env0:includesIdentical: Enum) not]])
 			ifTrue: [named := type].
@@ -8005,6 +8060,10 @@ Object class >> ___staticNewOf___: cls [
 	is built on Unicode32, not on str."
 
 	self ___checkStaticNewClass___: cls.
+	self ___grailFilledByNew___ == nil ifFalse: [ | filled |
+		filled := (cls @env0:new) ___grailWatchForDel___.
+		filled ___grailFillNew___.
+		^ filled].
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
 
 ]
@@ -8568,7 +8627,7 @@ Object >> ___allocateInstance___: positional kw: keywords [
 		#new with an UNCATCHABLE ShouldNotImplement/ImproperOperation --
 		resignal as CPython's catchable TypeError.  Watched for __del__ here,
 		where the instance is made (#2755)."
-		^ ([self @env0:new]
+		found := ([self @env0:new]
 			@env0:on: Error
 			do: [:ex |
 				(ex @env0:number == 2007 or: [ex @env0:number == 2014])
@@ -8576,7 +8635,11 @@ Object >> ___allocateInstance___: positional kw: keywords [
 						TypeError ___signal___: ('cannot create '''
 							@env0:, self @env0:name @env0:asString
 							@env0:, ''' instances')]
-					ifFalse: [ex @env0:pass]]) ___grailWatchForDel___].
+					ifFalse: [ex @env0:pass]]) ___grailWatchForDel___.
+		"An __init__ of its own may never call the type's (___grailFilledByNew___)."
+		((found ___respondsTo___: #'___grailFillNew___') and: [self ___grailFilledByNew___ ~~ self])
+			ifTrue: [found ___grailFillNew___].
+		^ found].
 	^ (UnboundMethod definingClass: self selector: #'__new__')
 		value: ({ self } @env0:, positional) value: keywords
 
@@ -14499,6 +14562,20 @@ Object >> ___grailIsPythonClass___ [
 	^ (self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		or: [(self @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1)
 		or: [self @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1]]
+
+]
+
+{ #category : 'Grail-Introspection' }
+Object >> ___grailIsPythonMadeInstance___ [
+	"Is the receiver an instance of a class that Python code made, by a class
+	statement or by type(), or of one below such a class?  CPython gives each of
+	them a __dict__ unless the class says __slots__, and gives a built-in type's
+	own instances none."
+
+	| cls |
+	cls := self @env0:class.
+	^ (cls @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) ~~ nil
+		or: [(cls @env0:whichClassIncludesSelector: #'___pyTypeBuiltClass___' environmentId: 1) ~~ nil]
 
 ]
 
@@ -22027,6 +22104,12 @@ Object >> ___pyAttrLoad___: aSym [
 	CPython: an instance of ``class memmap(ndarray)'' reads ndarray's ``shape''
 	and ``sum'' off its C body (ShimForeignSubclass)."
 	(self ___pyAttrForeignBaseLoad___: aSym) @env0:ifNotNil: [:assoc | ^ assoc @env0:value].
+	"``x.__dict__'' of an instance of a Python subclass of a built-in type that
+	has no __dict__ method here: date, zip, enumerate, property, super and the
+	rest (#3892).  At the miss, so no successful read pays for it."
+	(aSym == #'__dict__' and: [self ___grailIsPythonMadeInstance___
+		and: [(self @env0:isKindOf: Behavior) not]]) ifTrue: [
+			^ self ___grailInstanceDictView___].
 	"A class attribute stored on a stdlib class Grail writes in Smalltalk, read
 	through an instance (#3441) -- here, at the miss, for the reason the slot
 	descriptor below is."
@@ -22380,6 +22463,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		((object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
 			or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"Whatever the value, a call of the name may now mean something else."
+		PyKnownCall @env0:forget: aName.
 		"...and a PROPERTY over a method of a base, which they leave out."
 		self ___grailShadowRuntimeProperty___: aName value: aValue.
 		"A data descriptor is read ahead of what an instance holds under the name,
@@ -23160,6 +23245,29 @@ Object >> ___pyMetaclass___ [
 	is exactly what it did (ClassMetaclassIdentityTestCase, OperatorSemantics
 	testTypeOfClassIsType).  Both ends move together or neither does."
 	^ type
+
+]
+
+{ #category : 'Grail-Direct Calls' }
+Object >> ___pyMethodToCall___: aSym [
+	"My attribute aSym, about to be called (AttributeAst >> ___loadSelector___).
+	When my class is known to answer the name with a plain method, and I hold no
+	value of my own under it, a PyKnownCall, which costs a tenth of the full load
+	and the call of what it answers.  PyKnownCall's comment says what keeps the
+	plan true."
+
+	| table byName plan method |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifFalse: [
+		byName := table @env0:at: self @env0:class otherwise: nil.
+		byName == nil ifFalse: [
+			plan := byName @env0:at: aSym otherwise: nil.
+			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
+				^ PyKnownCall @env0:on: self plan: plan table: table]]].
+	method := self ___pyAttrLoad___: aSym.
+	method @env0:class == BoundMethod ifTrue: [
+		PyKnownCall @env0:noteLoad: method of: self name: aSym].
+	^ method
 
 ]
 
@@ -25314,7 +25422,7 @@ Object >> __dir__ [
 		__dir__ reports it verbatim, and stringifying turned the int 0 into '0' --
 		which then passes the ``isinstance(k, str)'' filter that CPython's own
 		suggestion machinery applies to a __dir__ result, and reads as a name."
-		[(self @env1:__dict__) @env1:keys @env0:do: [:k |
+		[(self @env1:___pyAttrLoad___: #'__dict__') @env1:keys @env0:do: [:k |
 			names @env0:add: ((k @env0:isKindOf: CharacterCollection)
 				ifTrue: [k @env0:asString]
 				ifFalse: [k])]]
