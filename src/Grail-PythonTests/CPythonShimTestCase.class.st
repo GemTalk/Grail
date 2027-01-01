@@ -4959,6 +4959,57 @@ repr((d.singletons(NotImplemented, ...), d.singletons(None, None), d.give_single
 
 ]
 
+{ #category : 'Grail-Tests - C API' }
+CPythonShimTestCase >> testNumbersConvertInC [
+	"Numbers between C and Python: PyNumber_Long and PyNumber_Float of a C
+	object that is a str or bytes (#4068), the tp_new of int, list, dict and
+	tuple, PyIndex_Check, ints wider than 64 bits (#2693), a callback that
+	leaves the floating-point flags alone (#2697), and a call of more than 16
+	arguments (#2698).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+C = d.capi
+class I(int): pass
+class F(float): pass
+class Ix:
+    def __index__(self): return 7
+class In:
+    def __int__(self): return 8
+    def __float__(self): return 8.5
+class Bad:
+    def __int__(self): raise KeyError(''mine'')
+def t(*a):
+    try: r = C(*a)
+    except Exception as e: return type(e).__name__ + '': '' + str(e)
+    return (type(r).__name__, r)
+def rows():
+    r = []
+    vals = [5, True, I(6), 2 ** 80, 1.9, F(2.5), ''12'', '' 3 '', ''x'', b''14'', bytearray(b''15''), d.GenericStr(''16''), d.GenericStr(''x''),
+            d.GenericBytes(b''17''), d.GenericStr(''1.5''), d.GenericStr(str(3 ** 60)), Ix(), In(), Bad(), None, [1], d.Generic()]
+    for v in vals:
+        r.append((t(''number_long'', v), t(''number_float'', v)))
+    for T, a in ((int, (''12'',)), (int, (''ff'', 16)), (int, ()), (int, (''x'',)), (bool, ([],)), (bool, (3,)), (list, (''ab'',)), (dict, ([(1, 2)],)), (tuple, ([1, 2],)), (tuple, ())):
+        r.append(t(''type_new'', T, a))
+    for v in vals + [1.5, int, d.GenericStr, Ix]:
+        r.append(t(''index_check'', v))
+    for v in (0, 5, -1, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1, 2 ** 64, -2 ** 63, I(6), I(2 ** 63), True, ''x'', 1.5, [1], None, Ix(), d.GenericStr(''16'')):
+        r.append((t(''as_ulong'', v), t(''long_as_double'', v), t(''as_ulonglong'', v), t(''as_ulonglong_mask'', v)))
+    for v in (2 ** 70, -2 ** 1000, 2 ** 1023, 10 ** 400, -10 ** 400, 2 ** 53 + 1, 2 ** 64 + 2 ** 11, 2 ** 64 + 2 ** 11 + 1):
+        r.append(t(''long_as_double'', v))
+    for v in (1.5, -1.5, 1e25, -2.0 ** 63, 2.0 ** 63, 2.0 ** 64, 1e308, float(''inf''), float(''nan''), F(3.5)):
+        r.append(t(''long_from_double'', v))
+    for f in (lambda: str(1.5), lambda: int(''12''), lambda: str(2 ** 70), lambda: float(''1.5''), lambda: int(2.0 ** 70), lambda: ''%.3f'' % 2.5, lambda: round(2.567, 1), lambda: [3, 1, 2].sort(), lambda: 7 // 2, lambda: 7.5 % 2):
+        r.append(t(''raises_invalid'', f))
+    for n in (3, 15, 16, 17, 40, 300):
+        r.append(t(''last_argument'', *range(n)))
+    return r
+ascii(rows())') equals: '[((''int'', 5), (''float'', 5.0)), ((''int'', 1), (''float'', 1.0)), ((''int'', 6), (''float'', 6.0)), ((''int'', 1208925819614629174706176), (''float'', 1.2089258196146292e+24)), ((''int'', 1), (''float'', 1.9)), ((''int'', 2), (''float'', 2.5)), ((''int'', 12), (''float'', 12.0)), ((''int'', 3), (''float'', 3.0)), ("ValueError: invalid literal for int() with base 10: ''x''", "ValueError: could not convert string to float: ''x''"), ((''int'', 14), (''float'', 14.0)), ((''int'', 15), (''float'', 15.0)), ((''int'', 16), (''float'', 16.0)), ("ValueError: invalid literal for int() with base 10: ''x''", "ValueError: could not convert string to float: ''x''"), ((''int'', 17), (''float'', 17.0)), ("ValueError: invalid literal for int() with base 10: ''1.5''", (''float'', 1.5)), ((''int'', 42391158275216203514294433201), (''float'', 4.23911582752162e+28)), ((''int'', 7), (''float'', 7.0)), ((''int'', 8), (''float'', 8.5)), ("KeyError: ''mine''", "TypeError: float() argument must be a string or a real number, not ''Bad''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''NoneType''", "TypeError: float() argument must be a string or a real number, not ''NoneType''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''list''", "TypeError: float() argument must be a string or a real number, not ''list''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''NoneType''", "TypeError: float() argument must be a string or a real number, not ''NoneType''"), (''int'', 12), (''int'', 255), (''int'', 0), "ValueError: invalid literal for int() with base 10: ''x''", (''bool'', False), (''bool'', True), (''list'', []), (''dict'', {}), (''tuple'', (1, 2)), (''tuple'', ()), (''bool'', True), (''bool'', True), (''bool'', True), (''bool'', True), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', True), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), ((''int'', 0), (''float'', 0.0), (''int'', 0), (''int'', 0)), ((''int'', 5), (''float'', 5.0), (''int'', 5), (''int'', 5)), ("OverflowError: can''t convert negative value to unsigned int", (''float'', -1.0), "OverflowError: can''t convert negative int to unsigned", (''int'', 18446744073709551615)), ((''int'', 9223372036854775807), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775807), (''int'', 9223372036854775807)), ((''int'', 9223372036854775808), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775808), (''int'', 9223372036854775808)), ((''int'', 18446744073709551615), (''float'', 1.8446744073709552e+19), (''int'', 18446744073709551615), (''int'', 18446744073709551615)), (''OverflowError: Python int too large to convert to C unsigned long'', (''float'', 1.8446744073709552e+19), ''OverflowError: int too big to convert'', (''int'', 0)), ("OverflowError: can''t convert negative value to unsigned int", (''float'', -9.223372036854776e+18), "OverflowError: can''t convert negative int to unsigned", (''int'', 9223372036854775808)), ((''int'', 6), (''float'', 6.0), (''int'', 6), (''int'', 6)), ((''int'', 9223372036854775808), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775808), (''int'', 9223372036854775808)), ((''int'', 1), (''float'', 1.0), (''int'', 1), (''int'', 1)), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''str'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''float'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''list'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''NoneType'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', (''int'', 7)), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''_grail_demo.GenericStr'' object cannot be interpreted as an integer"), (''float'', 1.1805916207174113e+21), (''float'', -1.0715086071862673e+301), (''float'', 8.98846567431158e+307), ''OverflowError: int too large to convert to float'', ''OverflowError: int too large to convert to float'', (''float'', 9007199254740992.0), (''float'', 1.8446744073709552e+19), (''float'', 1.8446744073709556e+19), (''int'', 1), (''int'', -1), (''int'', 10000000000000000905969664), (''int'', -9223372036854775808), (''int'', 9223372036854775808), (''int'', 18446744073709551616), (''int'', 100000000000000001097906362944045541740492309677311846336810682903157585404911491537163328978494688899061249669721172515611590283743140088328307009198146046031271664502933027185697489699588559043338384466165001178426897626212945177628091195786707458122783970171784415105291802893207873272974885715430223118336), ''OverflowError: cannot convert float infinity to integer'', ''ValueError: cannot convert float NaN to integer'', (''int'', 3), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''tuple'', (4, 2)), (''tuple'', (16, 14)), (''tuple'', (17, 15)), (''tuple'', (18, 16)), (''tuple'', (41, 39)), (''tuple'', (301, 299))]'
+
+]
+
 { #category : 'Grail-Tests - Generic Calling' }
 CPythonShimTestCase >> testObjectCallNoArgs [
 	"PyObject_CallNoArgs calls a zero-arg callable."
