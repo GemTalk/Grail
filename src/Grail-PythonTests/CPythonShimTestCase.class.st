@@ -3768,7 +3768,8 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
 			'dict_values_inline' 'dot_product' 'error_as' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
 			'inherits_init' 'instance_in_c' 'interp_matches' 'is_cell' 'iter_check' 'keep' 'kept' 'kw_conv'
-			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'match_kw' 'metaclass_in_c'
+			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'managed_dict_stale' 'match_kw'
+			'metaclass_in_c'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
 			'sum_inline' 'type_names' 'unicode_compare').
 
