@@ -36,6 +36,13 @@ run
 | modName out clean emit harnessMod mod res tests fails errs skips status |
 modName := (System gemEnvironmentVariable: 'GRAIL_TEST_MODULE') ifNil: ['<unset>'].
 out := GsFile stdout.
+"Descriptors 0, 1 and 2 are this run's own, as they are a script's under
+ ./grail (scripts/grail.tpz; os class >> ___isStandardDescriptor___:).  Without
+ this sys.__stdout__.fileno() raises, and test_shutil asks it at import.  Both
+ channels are the log, so both go through the GsFile that the GRAIL_ lines
+ use and stay in order with them."
+SessionTemps current at: #'GrailConsole' put: (Array with: out with: #'utf8' with: 1).
+SessionTemps current at: #'GrailConsoleErr' put: (Array with: out with: #'utf8' with: 2).
 
 "Strip the delimiter and control characters from a detail string so it
  cannot break the single-line GRAIL_RESULT format.  Also collapse any

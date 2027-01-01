@@ -279,7 +279,7 @@ TypeError class >> ___requireStr___: anObject argument: aName of: aFunctionName 
 
 	(anObject isKindOf: CharacterCollection) ifTrue: [^ anObject].
 	(anObject isKindOf: PyStrSurrogate) ifTrue: [^ anObject @env1:encode: 'utf-8'].
-	(anObject isKindOf: AbstractPyStr) ifTrue: [^ anObject dynamicInstVarAt: #value].
+	(anObject isKindOf: AbstractPyStr) ifTrue: [^ anObject value].
 	^ self @env1:___signal___: aFunctionName , '() argument ''' , aName , ''' must be str, not '
 		, (self ___badArgumentNameOf___: anObject)
 

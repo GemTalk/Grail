@@ -19,6 +19,8 @@ import email.message
 import enum
 import fractions
 import logging
+import queue
+import threading
 import types
 import typing
 import weakref
@@ -220,6 +222,15 @@ def _make_logger():
     return log
 
 
+def _make_queue():
+    """What an app that hands work between threads keeps: a queue.Queue holds a
+    lock and three Conditions on it, whose class became CPython's with #3868."""
+    q = queue.Queue(maxsize=5)
+    q.put('a')
+    q.put('b')
+    return q
+
+
 def _describe_logger(log):
     h = log.handlers[0]
     return [log.name, log.level, log.propagate, log.disabled,
@@ -359,6 +370,12 @@ def build():
         'weak_proxy': weakref.proxy(acct),
         'weak_method': weakref.WeakMethod(acct.describe),
         'finalizer': weakref.finalize(acct, module_func, 1),
+        'queue': _make_queue(),
+        'event': threading.Event(),
+        'condition': threading.Condition(),
+        'semaphore': threading.Semaphore(2),
+        'lock': threading.Lock(),
+        'rlock': threading.RLock(),
     }
 
 
@@ -417,6 +434,8 @@ def expected_types():
         'weak_keys': weakref.WeakKeyDictionary, 'weak_proxy': weakref.ProxyType,
         'finalizer': weakref.finalize,
         'table': Table, 'stack': Stack, 'int_stack': IntStack,
+        'queue': queue.Queue, 'event': threading.Event,
+        'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
 
 
@@ -514,4 +533,6 @@ def describe(stored):
         'keyed_set': len(s['keyed_set']),
         'logger': _describe_logger(s['logger']),
         'weak_containers': _weak_containers(s),
+        'queue': [list(s['queue'].queue), s['queue'].qsize(), s['queue'].full()],
+        'event': s['event'].is_set(),
     }

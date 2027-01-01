@@ -119,7 +119,7 @@ Flag >> ___flagOperandOrNil___: other [
 		^ other @env0:dynamicInstVarAt: #value].
 	(other isKindOf: AbstractPyInt) ifTrue: [
 		| v |
-		v := other @env0:dynamicInstVarAt: #value.
+		v := other @env0:value.
 		v @env0:isNil ifFalse: [^ v]].
 	(other isKindOf: Integer) ifTrue: [^ other].
 	"A bool is an int too, as isinstance(True, int) says: ``H.A | True'' is

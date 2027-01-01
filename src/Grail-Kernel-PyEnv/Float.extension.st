@@ -288,7 +288,7 @@ Float class >> ___new__: positional kw: kwargs [
 	"float itself holds its value in the object, with no slot to store in."
 	cls == Float ifTrue: [^ v].
 	inst := cls @env0:new.
-	inst @env0:dynamicInstVarAt: #value put: v.
+	inst @env0:dynamicInstVarAt: #'___builtinValue___' put: v.
 	^ inst
 
 ]
