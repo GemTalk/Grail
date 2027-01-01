@@ -92,15 +92,20 @@ MethodBinding >> ___pyAttrLoad___: aSym [
 	(___lacksDescriptorGet___): ``hasattr(int.__add__.__get__(1), '__get__')''
 	is False in CPython.  The Smalltalk descriptor paths that ask
 	___respondsTo___: #'__get__:_:' still find the method, which answers the
-	binding itself, the value they would hand back for a value without one."
+	binding itself, the value they would hand back for a value without one.
 
-	((aSym @env0:size @env0:= 7) @env0:and: [aSym @env0:asSymbol == #'__get__'])
-		ifTrue: [
-			self ___lacksDescriptorGet___ ifTrue: [
-				^ AttributeError @env0:___signalAttr___: #'__get__' on: self
-					message: '''' @env0:, self @env0:___nativeTypeName___
-						@env0:, ''' object has no attribute ''__get__''']].
-	^ super ___pyAttrLoad___: aSym
+	Nor ``__func__'': that is a method's.  And what such a binding does not have
+	is its own type's miss, not the wrapped descriptor's (#2617)."
+
+	| kind |
+
+	kind := self @env0:___nativeTypeName___.
+	kind == nil ifTrue: [^ super ___pyAttrLoad___: aSym].
+	(#('__get__' '__func__') @env0:includes: aSym @env0:asString) ifFalse: [
+		^ [super ___pyAttrLoad___: aSym]
+			@env0:on: AttributeError do: [:ex |
+				ex @env0:return: (self ___signalMissing___: aSym of: kind)]].
+	^ self ___signalMissing___: aSym of: kind
 
 ]
 
@@ -110,6 +115,31 @@ MethodBinding >> ___pyCallValue___: positional kw: kwargs [
 	descriptor-bound dispatch."
 
 	^ self value: positional value: kwargs
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+MethodBinding >> ___refuseStore___: name [
+	| sym kind |
+	sym := name @env0:asSymbol.
+	sym == #'__class__' ifTrue: [
+		^ TypeError ___signal___:
+			'__class__ assignment only supported for mutable types or ModuleType subclasses'].
+	kind := self @env0:___nativeTypeName___.
+	kind == nil ifFalse: [^ BoundMethod @env0:___refuseAttribute___: name of: kind].
+	((BoundMethod @env0:___methodDescriptorNames___) @env0:includes: sym) ifTrue: [
+		^ BoundMethod @env0:___signalUnwritable___: name].
+	^ AttributeError ___signal___:
+		('''method'' object has no attribute ''' @env0:, name @env0:asString
+			@env0:, ''' and no __dict__ for setting new attributes')
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+MethodBinding >> ___signalMissing___: aSym of: aTypeName [
+	^ AttributeError @env0:___signalAttr___: aSym @env0:asSymbol on: self
+		message: '''' @env0:, aTypeName @env0:, ''' object has no attribute '''
+			@env0:, aSym @env0:asString @env0:, ''''
 
 ]
 
@@ -157,6 +187,16 @@ MethodBinding >> __defaults__ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+MethodBinding >> __delattr__: name [
+	"Refused as a store is: see __setattr__:_:."
+
+	name @env0:asSymbol == #'__class__' ifTrue: [
+		^ TypeError ___signal___: 'can''t delete __class__ attribute'].
+	^ self ___refuseStore___: name
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 MethodBinding >> __dir__ [
 	"Object's listing, less ``__get__'' for a binding whose CPython type has
 	none (___lacksDescriptorGet___)."
@@ -200,7 +240,9 @@ MethodBinding >> __eq__: other [
 	(other isKindOf: BoundMethod) ifTrue: [
 		^ instance == (other @env0:receiver)
 			and: [MethodBinding ___callable: callable equals: other __func__]].
-	^ false
+	"super().m is a bound method too, and knows what it stands for."
+	(other isKindOf: SuperBoundMethod) ifTrue: [^ other __eq__: self].
+	^ NotImplemented
 
 ]
 
@@ -308,7 +350,9 @@ MethodBinding >> __name__ [
 
 { #category : 'Grail-Comparison' }
 MethodBinding >> __ne__: other [
-	^ (self __eq__: other) @env0:not
+	| same |
+	same := self __eq__: other.
+	^ same == NotImplemented ifTrue: [same] ifFalse: [same @env0:not]
 
 ]
 
@@ -391,6 +435,17 @@ MethodBinding >> __self__ [
 	plain partialmethod read off the CLASS is likewise handed back raw."
 
 	^ instance
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+MethodBinding >> __setattr__: name _: value [
+	"A bound method has no __dict__, so a store is an AttributeError, and so it
+	is for a builtin's: see BoundMethod >> __setattr__:_:, whose messages these
+	are.  ``C.m.__get__(c).x = 1'' was kept in the binding, which nobody reads
+	twice, and lost (#2617)."
+
+	^ self ___refuseStore___: name
 
 ]
 

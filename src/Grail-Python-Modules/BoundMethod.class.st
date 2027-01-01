@@ -460,6 +460,18 @@ BoundMethod class >> ___setAnnotations___: aValue of: aFunction [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+BoundMethod class >> ___signalUnwritable___: attrName [
+	"CPython's error for storing or deleting one of ___methodDescriptorNames___ on
+	a bound method: __doc__ is a getset descriptor, the other two read-only
+	members, and each kind words it in its own way."
+
+	^ AttributeError @env1:___signal___: (attrName asString = '__doc__'
+		ifTrue: ['attribute ''__doc__'' of ''method'' objects is not writable']
+		ifFalse: ['readonly attribute'])
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___instanceCallableTypeName___ [
 	"CPython's type for a method bound to an INSTANCE: ``method'' for a def
