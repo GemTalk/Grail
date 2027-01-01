@@ -3,7 +3,8 @@ Extension { #name : 'PyProcessSpawner' }
 { #category : 'Grail-Spawning' }
 PyProcessSpawner class >> ___attributes___: options into: buffer [
 	"Set the posix_spawnattr_t in buffer from options: setpgroup, resetids,
-	setsid, setsigmask and setsigdef, in that order.  A nil one was not given.
+	setsid, setsigmask, setsigdef and scheduler, in that order.  A nil one was
+	not given.
 
 	The mask and the defaults are set in any case.  A child starts with its
 	parent's mask and with the signals its parent ignores, and the gem blocks
@@ -27,6 +28,7 @@ PyProcessSpawner class >> ___attributes___: options into: buffer [
 		(self ___callouts___ @env0:at: #sigaddset) @env0:callWith: { defaults. n }].
 	self ___call___: #'posix_spawnattr_setsigdefault' with: { buffer. defaults }.
 	flags := flags @env0:bitOr: 12.
+	flags := flags @env0:bitOr: (self ___scheduler___: (options @env0:at: 6) into: buffer).
 	self ___call___: #'posix_spawnattr_setflags' with: { buffer. flags }
 
 ]
@@ -71,8 +73,14 @@ PyProcessSpawner class >> ___callouts___ [
 					d @env0:at: (each @env0:at: 1) @env0:asSymbol
 						put: (CCallout @env0:library: lib name: (each @env0:at: 1)
 							result: #'int32' args: (each @env0:at: 2))].
-			"glibc's since 2.34, and not Darwin's."
+			"glibc's, and not Darwin's: the last since 2.34."
 			os ___isDarwin ifFalse: [
+				#(
+					#('posix_spawnattr_setschedpolicy' #(#ptr #int32))
+					#('posix_spawnattr_setschedparam' #(#ptr #ptr))) @env0:do: [:each |
+						d @env0:at: (each @env0:at: 1) @env0:asSymbol
+							put: (CCallout @env0:library: lib name: (each @env0:at: 1)
+								result: #'int32' args: (each @env0:at: 2))].
 				[d @env0:at: #'posix_spawn_file_actions_addclosefrom_np' put: (CCallout
 					@env0:library: lib name: 'posix_spawn_file_actions_addclosefrom_np'
 					result: #'int32' args: #(#ptr #int32))]
@@ -216,6 +224,28 @@ PyProcessSpawner class >> ___pointers___: strings [
 ]
 
 { #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___scheduler___: scheduler into: buffer [
+	"Put scheduler, a tuple of a policy or None and an os.sched_param, into the
+	posix_spawnattr_t in buffer, and answer the flags that use it.  Darwin has
+	none, and CPython refuses the option there."
+
+	| policy param |
+	scheduler == None ifTrue: [^ 0].
+	os ___isDarwin ifTrue: [
+		^ NotImplementedError ___signal___: 'The scheduler option is not supported in this system.'].
+	scheduler @env0:size @env0:= 2 ifFalse: [
+		^ TypeError ___signal___: 'A scheduler tuple must have two elements'].
+	policy := scheduler @env0:at: 1.
+	param := (os instance) ___schedParam___: (scheduler @env0:at: 2).
+	policy == None ifFalse: [
+		self ___call___: #'posix_spawnattr_setschedpolicy'
+			with: { buffer. (os instance) ___asCInt: policy }].
+	self ___call___: #'posix_spawnattr_setschedparam' with: { buffer. param }.
+	^ policy == None ifTrue: [16] ifFalse: [48]
+
+]
+
+{ #category : 'Grail-Spawning' }
 PyProcessSpawner class >> ___signals___: anIterable [
 	"The sigset_t of some signal numbers.  128 bytes is glibc's, and Darwin's is
 	4.  A number the C library keeps for itself is left out with a warning."
@@ -294,9 +324,7 @@ PyProcessSpawner class >> ___spawn___: aName path: aPath argv: argv env: env act
 		attributes := CByteArray @env0:gcMalloc: 512.
 		self ___call___: #'posix_spawnattr_init' with: { attributes }.
 		made @env0:add: { #'posix_spawnattr_destroy'. attributes }.
-		self ___attributes___: options into: attributes.
-		scheduler == None ifFalse: [
-			NotImplementedError ___signal___: 'The scheduler option is not supported in this system.'].
+		self ___attributes___: options @env0:, { scheduler } into: attributes.
 		self ___keepFromChildren___.
 		pid := CByteArray @env0:gcMalloc: 4.
 		error := (self ___callouts___ @env0:at: aName @env0:asSymbol)
