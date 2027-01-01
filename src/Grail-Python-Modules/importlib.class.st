@@ -4559,9 +4559,17 @@ importlib class >> ___exceptionLayoutBase___: bases [
 	bestSize := -1.
 	tied := false.
 	classes do: [:b |
-		b instSize > bestSize
-			ifTrue: [best := b. bestSize := b instSize. tied := false]
-			ifFalse: [b instSize = bestSize ifTrue: [tied := true]]].
+		| size |
+		"The fields of these four take no named instVar here -- StopIteration's
+		value, SystemExit's code, AttributeError's name and obj, NameError's name
+		-- but they are layout in CPython, and only the superclass chain reaches
+		the methods that keep them (#3846)."
+		size := b instSize.
+		({ StopIteration. SystemExit. AttributeError. NameError }
+			anySatisfy: [:each | b == each or: [b inheritsFrom: each]]) ifTrue: [size := size + 1].
+		size > bestSize
+			ifTrue: [best := b. bestSize := size. tied := false]
+			ifFalse: [size = bestSize ifTrue: [tied := true]]].
 	tied ifTrue: [^ nil].
 	^ best
 
@@ -12579,6 +12587,30 @@ importlib class >> ___mergedArityForwarderSource___: aStem arity: nArgs [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___mergeKeyErrorStr___: aClass [
+	"Give aClass KeyError's __str__, the repr of a lone argument, when KeyError
+	is one of its bases but not on its superclass chain and no class the MRO puts
+	first has a __str__.
+
+	The merge copies only from classes made from Python source.  Every other
+	built-in exception that CPython gives a __str__ has fields too, and is the
+	superclass for that (___exceptionLayoutBase___:); KeyError has none, so
+	``class M(AttributeError, KeyError)'' is built on AttributeError (#3846)."
+
+	((aClass inheritsFrom: BaseException) and: [(aClass inheritsFrom: KeyError) not])
+		ifFalse: [^ self].
+	(self ___visibleMroOf___: aClass) do: [:each |
+		each == KeyError ifTrue: [
+			^ self ___copyMethod___: #'__str__' from: KeyError to: aClass
+				category: 'Grail-MI-Inherited'].
+		"ImportError has a __str__ in CPython and needs none here."
+		each == ImportError ifTrue: [^ self].
+		(each == Object or: [(each isKindOf: Behavior) not]) ifFalse: [
+			(each includesSelector: #'__str__' environmentId: 1) ifTrue: [^ self]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases [
 	"The raw-bases form, for callers that have not resolved them -- type() and
 	the enum functional API.  Resolves here and hands both lists on.  A class
@@ -12997,6 +13029,7 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
 						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
 					eWalker := eWalker superClass]]]].
+	self ___mergeKeyErrorStr___: aClass.
 	"A class-side def copied here over an ordinary one of the primary chain."
 	aClass @env1:___grailForwardMergedClassSide___: classSideNames.
 	"A def copied here hides the primary chain's of its name, as aClass's own do."
