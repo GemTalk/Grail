@@ -34,6 +34,6 @@ EnumDataTypeMembersTestCase >> fixturePath [
 { #category : 'Grail-Fixture' }
 EnumDataTypeMembersTestCase >> fixtureResultsName [
 
-	^ 'r'
+	^ #r
 
 ]

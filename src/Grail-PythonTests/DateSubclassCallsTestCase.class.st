@@ -33,6 +33,6 @@ DateSubclassCallsTestCase >> fixturePath [
 { #category : 'Grail-Fixture' }
 DateSubclassCallsTestCase >> fixtureResultsName [
 
-	^ 'r'
+	^ #r
 
 ]
