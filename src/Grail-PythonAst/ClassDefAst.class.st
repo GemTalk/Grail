@@ -2056,9 +2056,12 @@ ClassDefAst >> ___docString___ [
 	FunctionDefAst>>___docString___ (which returns the string value; here the
 	NODE is wanted so it rides the class-attribute value emit, escaping and
 	all).  Used to stamp ``__doc__'' so a class no longer inherits object's
-	docstring through Object>>__doc__."
+	docstring through Object>>__doc__.
+
+	nil at optimize level 2, which drops docstrings (#3877)."
 
 	| stmts first inner |
+	self ___grailOptimizeLevel___ >= 2 ifTrue: [^ nil].
 	body isNil ifTrue: [^ nil].
 	stmts := body body.
 	(stmts isNil or: [stmts isEmpty]) ifTrue: [^ nil].

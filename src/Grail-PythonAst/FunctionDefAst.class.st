@@ -880,9 +880,14 @@ FunctionDefAst >> ___docString___ [
 	non-Latin-1 text (a Unicode16/32 literal) is still recognised.
 
 	Cleaned as CPython 3.13's compiler cleans it (AbstractNode class >>
-	___cleanDoc___:)."
+	___cleanDoc___:).
+
+	nil at optimize level 2: ``python -OO'' drops docstrings, and compile(...,
+	optimize=2) is the same request one compile at a time.  A class's method
+	table reads this too, and kept them (#3877)."
 
 	| stmts first inner |
+	self ___grailOptimizeLevel___ >= 2 ifTrue: [^ nil].
 	body isNil ifTrue: [^ nil].
 	stmts := body body.
 	(stmts isNil or: [stmts isEmpty]) ifTrue: [^ nil].
@@ -2110,8 +2115,7 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 		ifTrue: [inner]
 		ifFalse: [aBuilder send: #shallowCopy to: inner with: { } env: 0].
 	specs := OrderedCollection new.
-	"No docstring at optimize level 2, as printSmalltalkOn: (plan P5.3)."
-	doc := self ___grailOptimizeLevel___ >= 2 ifFalse: [self ___docString___].
+	doc := self ___docString___.
 	"The name stamp is ONE keyword send with the optional annotate: and doc:
 	parts -- ``___pyNamed___:'' / ``:annotate:'' / ``:doc:'' / ``:annotate:doc:''
 	-- as printSmalltalkOn: emits it."
@@ -6290,14 +6294,9 @@ FunctionDefAst >> ___printFunctionValueOn___: aStream [
 	self hasAnnotations ifTrue: [
 		aStream nextPutAll: ' annotate: '.
 		self emitAnnotateBlockOn: aStream].
-	"NO DOCSTRING AT optimize >= 2.  ``python -OO'' strips them, and
-	compile(..., optimize=2) is the same request one compile at a time --
-	test_compile reads ``f.__doc__'' back at each level and expects None only
-	at 2."
-	(self ___docString___ notNil and: [self ___grailOptimizeLevel___ < 2])
-		ifTrue: [
-			aStream nextPutAll: ' doc: '.
-			self emitStringLiteral: self ___docString___ on: aStream].
+	self ___docString___ ifNotNil: [:doc |
+		aStream nextPutAll: ' doc: '.
+		self emitStringLiteral: doc on: aStream].
 		"Stamp func.__code__ (a PyCode) at def-time -- a CASCADE onto the same
 		block receiver as ___pyNamed___ (chaining another keyword send would
 		instead form one combined selector).  ___pyCode___: returns self, so the

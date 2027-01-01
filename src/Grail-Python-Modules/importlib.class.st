@@ -3503,19 +3503,29 @@ importlib class >> ___compilingFile___: pathString do: aBlock [
 	the module it names (expandStarImports:), whose errors its own
 	astForPath: has named already.  The previous filename is back before any
 	handler of the error runs, because a Python ``except'' body runs before
-	the ensure: does."
+	the ensure: does.
 
-	| previousFilename |
+	The module is compiled at the interpreter's optimize level, as CPython's
+	loader compiles it, whatever level compile() gave the code that imports
+	it: a module first imported by optimize=2 code had lost its docstrings
+	(#3877)."
+
+	| previousFilename previousLevel |
 	previousFilename := SessionTemps current at: #'GrailCompileFilename' ifAbsent: [nil].
+	previousLevel := SessionTemps current at: #'GrailOptimizeLevel' otherwise: -1.
 	SessionTemps current at: #'GrailCompileFilename' put: pathString.
+	SessionTemps current at: #'GrailOptimizeLevel' put: -1.
 	^ [aBlock
 		on: SyntaxError
 		do: [:ex |
 			self ___restoreCompileFilename___: previousFilename.
+			SessionTemps current at: #'GrailOptimizeLevel' put: previousLevel.
 			(self ___namesNoFile___: ex) ifFalse: [ex pass].
 			ex dynamicInstVarAt: #'filename' put: pathString.
 			ModuleAst ___resignalSyntaxError___: ex]]
-		ensure: [self ___restoreCompileFilename___: previousFilename]
+		ensure: [
+			self ___restoreCompileFilename___: previousFilename.
+			SessionTemps current at: #'GrailOptimizeLevel' put: previousLevel]
 
 ]
 
