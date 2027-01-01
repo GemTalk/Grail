@@ -964,6 +964,16 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (v == (unsigned long)-1 && PyErr_Occurred()) return NULL;
         return PyLong_FromUnsignedLong(v);
     }
+    if (IS("as_ulonglong")) {
+        unsigned long long v = PyLong_AsUnsignedLongLong(a);
+        if (v == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLongLong(v);
+    }
+    if (IS("as_ulonglong_mask")) {
+        unsigned long long v = PyLong_AsUnsignedLongLongMask(a);
+        if (v == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLongLong(v);
+    }
     if (IS("long_as_double")) {
         double v = PyLong_AsDouble(a);
         if (v == -1.0 && PyErr_Occurred()) return NULL;

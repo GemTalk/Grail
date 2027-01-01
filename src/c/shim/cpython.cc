@@ -6395,8 +6395,18 @@ extern "C" PyObject *PyLong_FromUnsignedLong(unsigned long v) {
 
 /* As numpy.random reads a uint64 key: 2**63 and up were refused (#2693). */
 extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj);
+extern "C" int _PyLong_Sign(PyObject *obj);      /* shim_cffi.cc */
 extern "C" unsigned long PyLong_AsUnsignedLong(PyObject *obj) {
-    return (unsigned long)PyLong_AsUnsignedLongLong(obj);
+    unsigned long v = (unsigned long)PyLong_AsUnsignedLongLong(obj);
+    if (v == (unsigned long)-1 && PyErr_Occurred() &&
+        PyErr_ExceptionMatches(PyExc_OverflowError)) {
+        /* The same refusals, in this function's own words. */
+        PyErr_Clear();
+        PyErr_SetString(PyExc_OverflowError, _PyLong_Sign(obj) < 0
+            ? "can't convert negative value to unsigned int"
+            : "Python int too large to convert to C unsigned long");
+    }
+    return v;
 }
 
 /* Whether the object's type has an nb_index, as CPython asks: a class with an
@@ -11833,16 +11843,26 @@ extern "C" PyObject *PyLong_FromUnsignedLongLong(unsigned long long v) {
     return addr_to_pyobj(r);
 }
 
+/* Each refuses what is no int before asking for its parts, as CPython's does:
+   the server took a str's apart without end. */
 extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj) {
     unsigned long long v;
     if (obj == NULL) return (unsigned long long)-1;
+    if (!PyLong_Check(obj)) {
+        PyErr_SetString(PyExc_TypeError, "an integer is required");
+        return (unsigned long long)-1;
+    }
     return u64_parts(obj, 0, &v) < 0 ? (unsigned long long)-1 : v;
 }
 
 extern "C" unsigned long long PyLong_AsUnsignedLongLongMask_impl(PyObject *obj) {
     unsigned long long v;
     if (obj == NULL) return (unsigned long long)-1;
-    return u64_parts(obj, 1, &v) < 0 ? (unsigned long long)-1 : v;
+    PyObject *i = PyNumber_Index(obj);      /* the int itself, or an __index__ */
+    if (i == NULL) return (unsigned long long)-1;
+    int rc = u64_parts(i, 1, &v);
+    Py_DECREF(i);
+    return rc < 0 ? (unsigned long long)-1 : v;
 }
 
 extern "C" unsigned long PyLong_AsUnsignedLongMask(PyObject *obj) {
