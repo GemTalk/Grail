@@ -21,6 +21,31 @@ _thread class >> ___contextProcess___ [
 ]
 
 { #category : 'Grail-Threading' }
+_thread class >> ___getNativeId___ [
+	"What get_native_id() answers.  Every Python thread of a session runs on the
+	gem's one operating-system thread, so the system's own identifier would be
+	the same for all of them: the main thread answers it (on Linux it is the
+	process's), and any other thread one made from it and the thread's number.
+
+	The number comes from a count and not from the process's oop, which a later
+	thread is given again once this one has ended and been collected (#3982).
+	It is added above 22 bits, the largest process id of any system Grail runs
+	on, so no process or thread of another session has the same id."
+
+	| p n id |
+	p := self ___contextProcess___.
+	p == nil ifTrue: [^ System gemProcessId].
+	id := p environmentAt: #'GrailPyNativeThreadId' ifAbsent: [nil].
+	id == nil ifFalse: [^ id].
+	n := (SessionTemps current at: #'GrailPyThreadCount' otherwise: 0) + 1.
+	SessionTemps current at: #'GrailPyThreadCount' put: n.
+	id := System gemProcessId + (n * 16r400000).
+	p environmentAt: #'GrailPyNativeThreadId' put: id.
+	^ id
+
+]
+
+{ #category : 'Grail-Threading' }
 _thread class >> ___liveThreads___ [
 	"The GsProcesses of the threads start_new_thread started that are still
 	running: each adds itself as it starts and removes itself as it ends

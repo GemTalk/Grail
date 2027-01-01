@@ -379,14 +379,9 @@ _thread >> get_ident [
 { #category : 'Grail-Built-in Functions' }
 _thread >> get_native_id [
 	"An integer that identifies the thread system-wide while it lives, as
-	CPython documents it.  Every Python thread of a session runs on the gem's
-	one operating-system thread, so the system's own identifier would be the
-	same for all of them: the main thread answers it (on Linux it is the
-	process's), and any other thread its get_ident()."
+	CPython documents it: see _thread class >> ___getNativeId___."
 
-	^ (_thread @env0:___contextProcess___) == nil
-		ifTrue: [System @env0:gemProcessId]
-		ifFalse: [self get_ident]
+	^ _thread @env0:___getNativeId___
 
 ]
 
