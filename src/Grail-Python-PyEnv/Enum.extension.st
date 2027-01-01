@@ -1272,19 +1272,12 @@ Enum class >> ___grailClassHasGnv: cls [
 	Str/ReprEnum class defines either, so a hit is always a user gnv.  Lets the
 	functional builder invoke the same gnv the class-syntax builder does."
 
-	| sm |
 	(self ___grailGnvValueHook: cls) @env0:notNil ifTrue: [^ true].
 	(cls @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:'
 			environmentId: 1) @env0:notNil ifTrue: [^ true].
 	(cls @env0:class @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:_:'
 			environmentId: 1) @env0:notNil ifTrue: [^ true].
-	"A FUNCTIONAL gnv (Enum('et', {'_generate_next_value_':fn}, ...)) has no
-	compiled selector; it lives in the session gnv-static store, inherited by
-	subclasses.  Honour it only when the stored callable is actually invocable
-	staticmethod-style (see ___grailStoredGnvInvocable:) -- a receiver-less
-	plain-def BoundMethod is not, so those enums keep their default numbering."
-	sm := self ___grailStoredGnvFor: cls.
-	^ sm @env0:notNil and: [self ___grailStoredGnvInvocable: sm]
+	^ false
 
 ]
 
@@ -2732,6 +2725,26 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFunctionalGnvFor: cls [
+	"The function of a functional gnv (Enum('et', {'_generate_next_value_':
+	fn}, ...)) that cls or an ancestor has, or nil.  It has no compiled
+	selector; it lives in the session gnv-static store.  nil too when a class of
+	the chain compiled a gnv, and when the stored callable cannot be invoked
+	staticmethod-style (see ___grailStoredGnvInvocable:): a receiver-less
+	plain-def BoundMethod cannot, and that enum keeps its default numbering."
+
+	| sm |
+	((cls @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:'
+			environmentId: 1) @env0:notNil
+		or: [(cls @env0:class @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:_:'
+			environmentId: 1) @env0:notNil]) ifTrue: [^ nil].
+	sm := self ___grailStoredGnvFor: cls.
+	(sm @env0:notNil and: [self ___grailStoredGnvInvocable: sm]) ifFalse: [^ nil].
+	^ self ___grailUnwrapStatic: sm
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailGlobalEnumMap [
 	"Per-SESSION map: enum class -> its SHORT module name, for classes decorated
 	``@enum.global_enum'' (or built via ``_convert_(..., as_global=True)'').  CPython
@@ -2856,7 +2869,7 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 	so one of the two selectors always resolves.  Mirrors the class-syntax
 	builder's invocation in ___grailBuildMembers:."
 
-	| gnvClass sm valueGnv |
+	| gnvClass valueGnv |
 	valueGnv := self ___grailGnvValueHook: cls.
 	valueGnv @env0:notNil ifTrue: [
 		^ valueGnv ___pyCallValue___: { nameStr. 1. count. lv } kw: nil].
@@ -2870,13 +2883,6 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 		environmentId: 1) @env0:notNil ifTrue: [
 		^ cls @env0:perform: #'_generate_next_value_:_:_:_:' env: 1
 			withArguments: { nameStr. 1. count. lv }].
-	"Functional gnv: invoke the stored staticmethod with the four positional
-	args (name, start=1, count, last_values) -- name is the FIRST arg, not a
-	receiver (PyStaticMethod>>value:value: does not bind).  ___grailClassHasGnv:
-	guarantees the stored callable is invocable before we get here."
-	sm := self ___grailStoredGnvFor: cls.
-	sm @env0:notNil ifTrue: [
-		^ sm value: { nameStr. 1. count. lv } value: nil].
 	^ nil
 
 ]
@@ -2885,13 +2891,17 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 Enum class >> ___grailGnvValueHook: cls [
 	"The function cls's body, or a user enum base's, bound to
 	``_generate_next_value_'' as a value -- a function or a staticmethod,
-	which CPython calls alike -- or nil (#3035).  A nearer def wins."
+	which CPython calls alike -- or nil (#3035).  A nearer def wins.
+
+	The functional API binds one as a value too, and keeps it in a store of its
+	own.  A class statement on such an enum did not look there, and numbered its
+	auto() members 1, 2, 3."
 
 	| hook fn |
 	hook := self ___grailValueHook: cls named: '_generate_next_value_'
 		unlessCompiled: #(#'_generate_next_value_:_:_:')
 		classSide: #(#'_generate_next_value_:_:_:_:').
-	hook @env0:isNil ifTrue: [^ nil].
+	hook @env0:isNil ifTrue: [^ self ___grailFunctionalGnvFor: cls].
 	fn := self ___grailUnwrapStatic: (hook @env0:at: 2).
 	"The staticmethod ___grailBuildMembers:names: stores in each enum's dict
 	for a COMPILED gnv -- a base's, which a subclass's dict holds too, as in
