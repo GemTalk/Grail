@@ -29,3 +29,10 @@ ValueOnBuiltinSubclassesTestCase >> fixturePath [
 	^ 'tests/python/value_on_builtin_subclasses.py'
 
 ]
+
+{ #category : 'Grail-Fixture' }
+ValueOnBuiltinSubclassesTestCase >> fixtureResultsName [
+
+	^ 'r'
+
+]
