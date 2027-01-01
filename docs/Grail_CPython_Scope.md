@@ -484,8 +484,8 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
-|  | `test_select` | select() — used by the networking modules. |
-|  | `test_selectors` | selectors — I/O multiplexing, under asyncio and socketserver. |
+| ❗ | `test_select` | select() — used by the networking modules. |
+| ❗ | `test_selectors` | selectors — I/O multiplexing, under asyncio and socketserver. |
 | ✅ | `test_smtplib` | smtplib — SMTP client (net stack). |
 | ✅ | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
 | ✅ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |

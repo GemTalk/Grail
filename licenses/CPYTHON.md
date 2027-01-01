@@ -140,6 +140,7 @@ Foundation License Version 2.
 | `src/python/stdlib/logging/__init__.py` | `Lib/logging/__init__.py` | From 3.14.8, with GRAIL edits that keep logging's configuration per session when the module is deployed (#3495; docs/Persistent_Modules_and_Classes.md D15, D12): `Filterer`, `Handler`, `PlaceHolder`, `Manager` and `Logger` declare `__session_local__`; `Logger._cache` is `__transient__` and its `__session_init__` makes it again; the handler registry (`_handlers`, `_handlerList`) is the module's `__transient__`, and the module's `__session_init__` makes it again; `shutdown()` reads `_handlerList` when it is called, rather than binding it as a default. Replaces Grail's own minimal `logging` |
 | `src/python/stdlib/logging/config.py` | `Lib/logging/config.py` | Verbatim from 3.14.8. Replaces Grail's stub |
 | `src/python/stdlib/test/test_logging.py`, `test/support/logging_helper.py` | `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/test/test_select.py`, `test/test_selectors.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/tempfile.py`, `src/python/stdlib/test/test_tempfile.py` | `Lib/tempfile.py`, `Lib/test/test_tempfile.py` | Verbatim from 3.14.8. The module replaces Grail's earlier small `tempfile`, which always used `/tmp` (#3596) |
 
 Per PSF License clause 3, these are modified copies: the `support`

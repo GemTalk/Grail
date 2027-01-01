@@ -358,6 +358,84 @@ class Call(tuple):
 c = Call(('', (), {}))
 r["mock's _Call"] = c.index(132, 'hello'), c.count(), c.count(1), len(c), c[0]
 
+
+# --- the two hooks are found on the type, not asked for (#3932) -------------
+
+def hook_over_a_base_s_def():
+    class Base:
+        def __getattribute__(self, name):
+            return object.__getattribute__(self, name)
+
+        def m(self, x):
+            return ('base m', x)
+
+    class A(Base):
+        pass
+
+    a = A()
+    a.x = 1
+    A.__getattribute__ = lambda self, name: 'one ' + name
+    A.__getattribute__ = lambda self, name: 'two ' + name
+    during = a.x
+    del A.__getattribute__
+    return during, a.x, a.m(2), a.__getattribute__('x')
+
+
+def hook_over_the_class_s_own_def():
+    class A:
+        def __getattribute__(self, name):
+            return 'def ' + name
+
+    a = A()
+    before = a.x
+    A.__getattribute__ = lambda self, name: 'assigned ' + name
+    during = a.x
+    del A.__getattribute__
+    return before, during, attempt(lambda: a.x)
+
+
+def getattr_over_a_base_s_def():
+    class Base:
+        def __getattribute__(self, name):
+            raise AttributeError(name)
+
+        def __getattr__(self, name):
+            return 'base ' + name
+
+    class A(Base):
+        pass
+
+    a = A()
+    before = a.x
+    A.__getattr__ = lambda self, name: 'assigned ' + name
+    during = a.x
+    del A.__getattr__
+    return before, during, a.x
+
+
+def getattr_is_not_asked_for():
+    seen = []
+
+    class Base:
+        def __getattribute__(self, name):
+            seen.append(name)
+            return object.__getattribute__(self, name)
+
+        def __getattr__(self, name):
+            return 'base ' + name
+
+    class A(Base):
+        pass
+
+    A.__getattr__ = lambda self, name: 'assigned ' + name
+    return A().x, seen
+
+
+r["a hook deleted from over a base's def"] = attempt(hook_over_a_base_s_def)
+r["a hook assigned over the class's own def"] = attempt(hook_over_the_class_s_own_def)
+r["__getattr__ assigned over a base's def"] = attempt(getattr_over_a_base_s_def)
+r['__getattr__ is not asked for'] = attempt(getattr_is_not_asked_for)
+
 EXPECTED = {
     'own, one argument':
         ('hook', 'm', (1,), {}),
@@ -427,6 +505,14 @@ EXPECTED = {
         ([0, 1, 2, 3, 8], 4, 1, ['append', 'sort', 'extend', 'remove', 'index', 'count']),
     "mock's _Call":
         (('index', (132, 'hello')), ('count', ()), ('count', (1,)), 3, ''),
+    "a hook deleted from over a base's def":
+        ('two x', 1, ('base m', 2), 1),
+    "a hook assigned over the class's own def":
+        ('def x', 'assigned x', "AttributeError: 'A' object has no attribute 'x'"),
+    "__getattr__ assigned over a base's def":
+        ('base x', 'assigned x', 'base x'),
+    '__getattr__ is not asked for':
+        ('assigned x', ['x']),
 }
 
 

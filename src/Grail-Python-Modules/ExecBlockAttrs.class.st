@@ -74,6 +74,21 @@ ExecBlockAttrs class >> ___builtinsFor___: aBlock [
 ]
 
 { #category : 'Grail-Access' }
+ExecBlockAttrs class >> ___capturesARunScope___: aValue [
+	"Does aValue, a compiled __annotate__, refer to the locals of a scope that can
+	run again?  A module's body, its initialize, runs once."
+
+	| method |
+	(aValue isKindOf: ExecBlock) ifFalse: [^ false].
+	aValue staticLink == nil ifTrue: [^ false].
+	method := aValue method homeMethod.
+	^ (method selector == #'initialize'
+		and: [method inClass ~~ nil
+		and: [method inClass inheritsFrom: (Python at: #'module')]]) not
+
+]
+
+{ #category : 'Grail-Access' }
 ExecBlockAttrs class >> ___checkCodeWrite___: aBlock value: aValue [
 	"``f.__code__ = g.__code__'' is refused when the two describe DIFFERENT
 	NUMBERS OF FREE VARIABLES -- CPython raises
@@ -243,9 +258,9 @@ ExecBlockAttrs class >> ___closureBaseDepthFrom___: aBlock cells: cells [
 	Usually zero, and it was assumed zero -- wrongly.  A def WITH DEFAULTS is
 	emitted inside an extra block that holds the evaluated defaults,
 
-	    f := ([ | ___default_a___ |
-	             ___default_a___ := 1.
-	             [:pos :kw | ... ] ] value)
+	    f := ([:___defs___ | | ___default_a___ |
+	             ___default_a___ := ___defs___ at: 1.
+	             [:pos :kw | ... ] ] value: { 1 })
 	           shallowCopy ... ___pyClosure___: { PyCell reader: [x] }
 
 	-- and the ___pyClosure___: cascade is OUTSIDE that wrapper.  So the
@@ -1261,17 +1276,16 @@ ExecBlockAttrs class >> annotateSlotAt: aBlock attr: aName put: aValue [
 	f(x: t)'') a fresh block arrives per execution and storing it per DEF SITE
 	would report the first execution's captures for every function built there.
 
-	The two are told apart by comparing against what the def site already
-	holds -- no VM introspection required, and exact:
+	The two are told apart by whether the block captures anything:
 
-	  * nothing stored yet -> store at the def site.  Costs one entry per def
-	    and is correct for the first execution either way, since that entry IS
-	    that execution's own block.
+	  * nothing stored yet, and it captures nothing -> store at the def site.
+	    Costs one entry per def.
 	  * the same object arrives again -> a clean block, shared by construction.
 	    Nothing to do, and nothing per-object ever accumulates.
-	  * a DIFFERENT object arrives -> the block captures, so this execution
-	    needs its own.  Write per-object, where it shadows the def-site entry
-	    on read.
+	  * it captures -> this execution needs its own.  Write per-object.  The
+	    first execution's too: at the def site it kept that execution's scope
+	    for the session, and a class being built there with it (#3936).  Except
+	    in a module's body, which runs once.
 
 	So the unbounded per-object growth is confined to defs whose annotations
 	actually close over enclosing state, which genuinely cannot share.  Writing
@@ -1280,8 +1294,9 @@ ExecBlockAttrs class >> annotateSlotAt: aBlock attr: aName put: aValue [
 
 	| existing |
 	existing := self staticSlotAt: aBlock attr: aName.
-	existing == nil ifTrue: [^ self staticSlotAt: aBlock attr: aName put: aValue].
 	existing == aValue ifTrue: [^ aValue].
+	(existing == nil and: [(self ___capturesARunScope___: aValue) not])
+		ifTrue: [^ self staticSlotAt: aBlock attr: aName put: aValue].
 	^ self slotAt: aBlock attr: aName put: aValue
 
 ]

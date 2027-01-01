@@ -182,7 +182,7 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 
 	    ([:___gxsrcD___ |
 	      (PythonGenerator @env1:withBlock: [:___gen___ |
-	        [ <generators over ___gxsrcD___, innermost: ___gen___ @env1:___yield___: (elt).> ] value
+	        [ <generators over ___gxsrcD___, innermost: (___gen___ @env1:___handOver___: (elt)) @env1:___suspend___.> ] value
 	        ] @env0:on: Exception do: [ <traceback frame> ].
 	        None
 	      ] name: '<genexpr>' qualname: '<f>.<locals>.<genexpr>' code: [<PyCode>])
@@ -221,9 +221,12 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 						v := elt ___emitIRValueOn___: aBuilder.
 						aBuilder atNode: elt.
 						aBuilder add: (aBuilder
-							send: (self ___isAsyncGenexp___
-								ifTrue: [#'___asyncYield___:'] ifFalse: [#'___yield___:'])
-							to: (aBuilder var: gLeaf) with: { v } env: 1)]
+							send: #'___suspend___'
+							to: (aBuilder
+								send: (self ___isAsyncGenexp___
+									ifTrue: [#'___asyncHandOver___:'] ifFalse: [#'___handOver___:'])
+								to: (aBuilder var: gLeaf) with: { v } env: 1)
+							with: { } env: 1)]
 					outerSource: [
 						"A SYNC first clause's iterator is checked as the loop takes
 						it (PyGeneratorBase >> ___genexpSource___:); an async one
@@ -344,7 +347,7 @@ GeneratorExpAst >> ___irEligibleValueLocals___: localNames [
 	"The SYNCHRONOUS form of printSmalltalkOn: (cut 59): ListCompAst's clause
 	rules, the element judged in the comprehension's scope.  An ASYNC generator
 	expression (PEP 530's wider rule, ___isAsyncGenexp___) stays on text: its
-	wrapper is PythonAsyncGenerator over ___asyncYield___: with the outermost
+	wrapper is PythonAsyncGenerator over ___asyncHandOver___: with the outermost
 	iterable aiter'd at construction, a fourth shape not emitted yet."
 
 	(ComprehensionAst ___irRefusal___: generators) notNil ifTrue: [^ false].
@@ -759,9 +762,9 @@ GeneratorExpAst >> printSmalltalkOn: aStream [
 				from: 1
 				on: aStream
 				innerBody: [
-					aStream nextPutAll: '___gen___ @env1:___asyncYield___: ('.
+					aStream nextPutAll: '(___gen___ @env1:___asyncHandOver___: ('.
 					elt printSmalltalkOn: aStream.
-					aStream nextPutAll: ').'; lf.
+					aStream nextPutAll: ')) @env1:___suspend___.'; lf.
 				]
 				outerSource: ((generators at: 1) is_async = 1
 				ifTrue: [gxTemp]
@@ -811,9 +814,9 @@ GeneratorExpAst >> printSmalltalkOn: aStream [
 			from: 1
 			on: aStream
 			innerBody: [
-				aStream nextPutAll: '___gen___ @env1:___yield___: ('.
+				aStream nextPutAll: '(___gen___ @env1:___handOver___: ('.
 				elt printSmalltalkOn: aStream.
-				aStream nextPutAll: ').'; lf.
+				aStream nextPutAll: ')) @env1:___suspend___.'; lf.
 			]
 			outerSource: (self ___checkedSourceFor___: gxTemp)]
 		ensure: [CallAst ___restoreScopeDepth___: savedScopeDepth].
