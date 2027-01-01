@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ErrorInEqualsValueTestCase >> fixtureCheckCount [
 
-	^ 402
+	^ 488
 
 ]
 
