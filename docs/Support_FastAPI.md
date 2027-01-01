@@ -18,8 +18,8 @@ The headline, up front, because it decides whether the rest is worth reading:
   first is now mostly gone: Grail has a working asyncio loop, including
   socket I/O, because GemStone's ProcessScheduler already supplied every
   primitive a loop is built from, and since #3926 it is CPython's own selector
-  event loop, with transports, protocols, streams and TLS. What remains there
-  is signal handlers, pipes, subprocesses and Unix sockets, plus anyio (§3).
+  event loop, with transports, protocols, streams, TLS, signal handlers, pipes
+  and subprocesses. What remains there is Unix sockets, plus anyio (§3).
 * **Every route to FastAPI needs the async work.** Starlette is ASGI in both
   the 0.27 and 1.6 lines, so there is no synchronous path to sidestep it.
   The pydantic question is a genuine fork; the async question is not.
