@@ -331,6 +331,42 @@ def bases_changed():
 check('bases_changed', bases_changed, ('X', ('X', 1), 'Y', ('Y', 2)))
 
 
+def new_base_has(body):
+    """What o.m() answers once o's class has a base with this in place of a def."""
+    class X:
+        def m(self):
+            return 'X'
+
+    class Y:
+        pass
+    body(Y)
+
+    class P(X):
+        pass
+
+    class Q(P):
+        pass
+    o = Q()
+    for _ in range(3):
+        o.m()
+    P.__bases__ = (Y,)
+    return o.m()
+
+
+check('new_base_has_a_function', lambda: new_base_has(
+    lambda c: setattr(c, 'm', lambda self: 'stored')), 'stored')
+check('new_base_has_a_staticmethod', lambda: new_base_has(
+    lambda c: setattr(c, 'm', staticmethod(lambda: 'static'))), 'static')
+check('new_base_has_a_classmethod', lambda: new_base_has(
+    lambda c: setattr(c, 'm', classmethod(lambda cls: cls.__name__))), 'Q')
+check('new_base_has_a_property', lambda: new_base_has(
+    lambda c: setattr(c, 'm', property(lambda self: lambda: 'property'))), 'property')
+check('new_base_has_a_value', lambda: new_base_has(
+    lambda c: setattr(c, 'm', 5)), ('TypeError', "'int' object is not callable"))
+check('new_base_has_nothing', lambda: new_base_has(
+    lambda c: None), ('AttributeError', "'Q' object has no attribute 'm'"))
+
+
 def two_bases():
     """A def that comes from the second base."""
     class X:
@@ -918,6 +954,33 @@ def in_threads():
 
 
 check('in_threads', in_threads, [True] * 3)
+
+
+class Runs:
+    """Whose methods call the method that makes classes and lets them go."""
+    def outer(self, n):
+        return self.inner() if n == 0 else Runs.again(self, n - 1)
+
+    def again(self, n):
+        return self.outer(n)
+
+    def inner(self):
+        Base, Sub = make()
+        o = Sub()
+        for _ in range(3):
+            o.m(), o.d()
+        refs = weakref.ref(o), weakref.ref(Sub), weakref.ref(Base)
+        del o, Base, Sub
+        gc.collect()
+        return [r() for r in refs]
+
+
+def freed_under_a_running_call():
+    r = Runs()
+    return [r.outer(n) for n in (0, 1, 2)]
+
+
+check('freed_under_a_running_call', freed_under_a_running_call, [[None] * 3] * 3)
 
 
 def mismatches():
