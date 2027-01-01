@@ -193,6 +193,16 @@ def method_attribute_missing():
     return C
 
 
+def method_with_a_function_in_it():
+    class C:
+        def m(self):
+            def inner(a: int = 1):
+                return a
+            return inner.__name__, inner.__code__, inner()
+    C().m()
+    return C
+
+
 def descriptors_cleared():
     class C:
         pass
@@ -212,7 +222,8 @@ MAKERS = [plain, by_type, method_ran, with_super, multiple_inheritance,
           mixin_from_the_library, with_slots, with_attributes, list_subclass,
           int_subclass, exception, enumeration, abstract, dataclass,
           with_metaclass, self_reference, method_attributes_read,
-          method_attribute_missing, descriptors_cleared,
+          method_attribute_missing, method_with_a_function_in_it,
+          descriptors_cleared,
           replaced_by_a_slots_dataclass]
 
 
@@ -253,17 +264,31 @@ def a_slots_dataclass_replaces_the_class():
             x: int
         return C
 
-    def make_with_a_method():
+    def make_frozen():
         @dataclasses.dataclass(frozen=True, slots=True)
         class C(P):
             x: int
-
-            def m(self) -> int:
-                return self.x
         return C
-    made = make(), make_with_a_method()
+    made = make(), make_frozen()
     gc.collect()
-    return [c in made for c in P.__subclasses__()], made[1](4).m()
+    return [c in made for c in P.__subclasses__()], made[1](4).x
+
+
+def function_outlives_its_class():
+    def make():
+        class C:
+            def m(self):
+                def inner(a: int = 1, *, b=2):
+                    'doc'
+                    return a + b
+                return inner
+        return C().m()
+    f = make()
+    code = f.__code__
+    gc.collect()
+    gc.collect()
+    return (f.__name__, f.__qualname__, f.__doc__, f.__defaults__, f.__kwdefaults__,
+            f.__annotations__, f.__code__ is code, f(), f(5, b=6))
 
 
 def survivor_keeps_its_methods_records():
@@ -453,6 +478,9 @@ CHECKS += [
      ['K0', 'K1', 'K3', 'K4', 'K6', 'K7']),
     ('a slots dataclass replaces the class', a_slots_dataclass_replaces_the_class,
      ([True, True], 4)),
+    ('a function outlives its class', function_outlives_its_class,
+     ('inner', 'function_outlives_its_class.<locals>.make.<locals>.C.m.<locals>.inner',
+      'doc', (1,), {'b': 2}, {'a': int}, True, 3, 11)),
     ('a survivor keeps its methods\' records', survivor_keeps_its_methods_records,
      (True, True, 'doc', 1)),
     ('survivor is whole', survivor_is_whole,

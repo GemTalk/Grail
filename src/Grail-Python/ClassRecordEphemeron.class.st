@@ -32,7 +32,9 @@ cleared before the full collection (_fullCollection).
 NOT FREED: a class type() makes while a module is first imported, which the
 canonical registry enters in the repository so that the module can be stored; a
 namedtuple class, whose methods' finished builders are soft references, cleared
-only when memory runs short; and, in a session that never calls gc.collect(),
+only when memory runs short; a class whose method another class was given
+(``type('D', (), {'m': C.m})'', or a dataclass(slots=True) with a method), since
+the method is compiled in the first; and, in a session that never calls gc.collect(),
 every class.
 "
 Class {
@@ -96,6 +98,9 @@ ClassRecordEphemeron class >> _detachInto: records buckets: buckets [
 	self _registryNames do: [:name |
 		(temps at: name otherwise: nil) ifNotNil: [:reg |
 			self _takeFrom: reg records: records byClass: byClass]].
+	self _functionTableNames do: [:name |
+		(temps at: name otherwise: nil) ifNotNil: [:table |
+			self _takeFrom: table _owned records: records byClass: byClass]].
 	self _takeBuildersInto: records byClass: byClass.
 	"module name -> {base. subclass} pairs."
 	(temps at: #'GrailSubclassOrigins' otherwise: nil) ifNotNil: [:reg |
@@ -123,6 +128,22 @@ ClassRecordEphemeron class >> _fullCollection [
 ]
 
 { #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _functionTableNames [
+	"The GrailMethodTables of the functions a class's methods define, its
+	__annotate__ among them: what a def stamps on its function, and the code
+	object.  Keyed by the method of the function's block, which holds the class
+	the def is in.
+
+	Not caches: a live function needs its entry, and under native code the VM
+	does not see that the function holds its method (GrailMethodTable), so it
+	can report the class dead all the same.  _putBackLiveFunctionsOf: keeps
+	those."
+
+	^ #( #'GrailBlockMethodCodes' #'___ExecBlockStaticSlotsTable___' )
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _isSessionClass: anObject [
 	"Is anObject a class (or metaclass) this session made and has not
 	committed?"
@@ -142,6 +163,33 @@ ClassRecordEphemeron class >> _ownerOf: anObject [
 		ifTrue: [anObject inClass]
 		ifFalse: [anObject].
 	^ (self _isSessionClass: owner) ifTrue: [owner] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _putBackLiveFunctionsOf: records [
+	"records are those of classes that died.  Put back the entries of their
+	functions that are still in memory (_functionTableNames), found by looking
+	through the session's memory for blocks: under a millisecond, and only when
+	such a class had one."
+
+	| temps tables taken blockClasses live |
+	temps := SessionTemps current.
+	tables := IdentitySet new.
+	self _functionTableNames do: [:name |
+		(temps at: name otherwise: nil) ifNotNil: [:table | tables add: table _owned]].
+	taken := OrderedCollection new.
+	records do: [:each | taken addAll: (each _entriesIn: tables)].
+	taken isEmpty ifTrue: [^ self].
+	blockClasses := #( #ExecBlock #ExecBlock0 #ExecBlock1 #ExecBlock2 #ExecBlock3
+		#ExecBlock4 #ExecBlock5 #ExecBlockN )
+			collect: [:name | Globals at: name otherwise: nil].
+	live := IdentitySet new.
+	(SystemRepository listInstancesInMemory:
+		(blockClasses reject: [:each | each == nil])) do: [:blocks |
+			blocks do: [:each | live add: each method]].
+	taken do: [:entry | (live includes: (entry at: 2)) ifTrue: [
+		(entry at: 1) at: (entry at: 2) put: (entry at: 3)]]
 
 ]
 
@@ -181,13 +229,7 @@ ClassRecordEphemeron class >> _registryNames [
 	or with classes in its values, or a set of classes; or the same of a class's
 	compiled methods, each of which holds its class (_ownerOf:).  Not the C
 	shim's (#GrailShimWrapperMap and the rest), which stand for pointers C still
-	holds.
-
-	Nor the tables of a def inside a method (ExecBlockAttrs, and BaseException's
-	#GrailBlockMethodCodes), so a class with such a method, once it has run, is
-	still kept.  Their entries are not caches: a function that is still alive
-	needs its own, and under native code the VM does not see that the function
-	holds its method, and so the class (GrailMethodTable)."
+	holds.  The tables of a def inside a method are _functionTableNames'."
 
 	^ #( #'GrailAbcAnswers' #'GrailAbcMetaclassGate'
 		#'GrailBoundMethodCache' #'GrailClassBuilding'
@@ -226,6 +268,8 @@ ClassRecordEphemeron class >> _sweep [
 	revive := FinalizerEphemeron _queuedCount > 0]
 		ensure: [
 			records do: [:each | (revive or: [each _isLive]) ifTrue: [each _putBack]].
+			revive ifFalse: [
+				self _putBackLiveFunctionsOf: (records reject: [:each | each _isLive])].
 			self _refill: buckets all: revive.
 			records do: [:each | each _release].
 			temps removeKey: #'GrailClassSweep' ifAbsent: [nil]].
@@ -324,6 +368,13 @@ ClassRecordEphemeron >> _addEntry: anArray [
 	"{set. element}, {ordered collection. element} or {dictionary. key. value}."
 
 	entries add: anArray
+
+]
+
+{ #category : 'Grail-Weak-testing' }
+ClassRecordEphemeron >> _entriesIn: dictionaries [
+
+	^ entries select: [:each | each size = 3 and: [dictionaries includes: (each at: 1)]]
 
 ]
 

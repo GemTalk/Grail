@@ -14,7 +14,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassesAreCollectedTestCase >> fixtureCheckCount [
 
-	^ 35
+	^ 37
 
 ]
 
