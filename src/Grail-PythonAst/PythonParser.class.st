@@ -8183,16 +8183,25 @@ PythonParser >> ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok rea
 	That is the token at anIndex, or one past it that invalid_legacy_expression
 	has read: after every name in the arguments so far it tries the rest as the
 	operand of a ``print'', and ``+ 1, c'' after the ``b'' of ``*b + 1, c'' is
-	one.  An error in there is the one raised: ``f(**k, *b + 1, c d)'' is the
-	missing comma."
+	one.  Where that does not parse, the token it failed at was read too: the
+	``)'' of ``f(**k, *b + 1, c +)'', the comma of ``f(**k, *b not, c)''
+	(#3949).  An error in there is the one raised: ``f(**k, *b + 1, c d)'' is
+	the missing comma."
 
-	| last |
+	| last furthest |
 	last := anIndex.
-	(tokens indexOf: openTok) + 1 to: anIndex - 2 do: [:k | | next end |
+	furthest := furthestRead.
+	(tokens indexOf: openTok) + 1 to: anIndex - 1 do: [:k | | next end |
 		next := tokens at: k + 1.
-		((tokens at: k) isName and: [#('+' '-' '*' '[') anySatisfy: [:op | next isOp: op]]) ifTrue: [
-			end := self ___endOfLegacyArgumentFrom___: k + 1.
-			end isNil ifFalse: [last := last max: (tokens indexOf: end) + 1]]].
+		((tokens at: k) isName and: [(next isKeyword: 'not')
+			or: [#('+' '-' '*' '[') anySatisfy: [:op | next isOp: op]]]) ifTrue: [
+				furthestRead := 0.
+				end := self ___lookAheadAt___: k + 1 do: [
+					self ___noteReads___.
+					self ___endOfLegacyArgumentFrom___: k + 1].
+				last := last max: furthestRead.
+				end isNil ifFalse: [last := last max: (tokens indexOf: end) + 1]]].
+	furthestRead := furthest max: (last min: tokens size).
 	^ PythonParser ___signal___: SyntaxError
 		message: 'iterable argument unpacking follows keyword argument unpacking'
 		located: (PythonParser ___locationIn___: source
