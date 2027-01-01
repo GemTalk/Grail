@@ -3297,31 +3297,35 @@ CPythonShim >> PyFloat_AsDouble: anObject [
 	(SmallInteger, SmallDouble, Float, bool): nb_float, then nb_index.
 
 	Answers a Float -- or, for a failure, a Symbol naming the CPython error
-	(#overflow: an int too large for a double; #type: no __float__ / __index__,
-	or one that raised), which the C side turns into the Python exception.  It
-	must NOT signal: this runs inside a C user action, and an exception
-	unwinding across that frame is an uncontinuable error.  pydantic_core asks
-	for a float from every member of a union it tries, a dict included, and
-	expects the TypeError."
+	(#overflow: an int too large for a double; #type: no __float__ / __index__),
+	which the C side turns into the Python exception.  It must NOT signal: this
+	runs inside a C user action, and an exception unwinding across that frame is
+	an uncontinuable error.  pydantic_core asks for a float from every member of
+	a union it tries, a dict included, and expects the TypeError.
+
+	An exception __float__ or __index__ raises is the caller's, as in CPython
+	(___guardCallback:); it was reported as the TypeError."
 
 	| f hook |
-	^ [(anObject isKindOf: Integer)
-		ifTrue: [
-			f := anObject asFloat.
-			f abs = PlusInfinity ifTrue: [#overflow] ifFalse: [f]]
-		ifFalse: [
-			(anObject isKindOf: Number)
-				ifTrue: [anObject asFloat]
-				ifFalse: [
-					hook := [anObject @env1:___pyAttrLoad___: #'__float__']
-						on: AbstractException do: [:ex | ex return: nil].
-					hook isNil ifTrue: [
-						hook := [anObject @env1:___pyAttrLoad___: #'__index__']
-							on: AbstractException do: [:ex | ex return: nil]].
-					hook isNil
-						ifTrue: [#type]
-						ifFalse: [(hook @env1:value: #() value: nil) asFloat]]]]
-		on: AbstractException do: [:ex | ex return: #type]
+	f := anObject.
+	(anObject isKindOf: Number) ifFalse: [
+		hook := [anObject @env1:___pyAttrLoad___: #'__float__']
+			on: AbstractException do: [:ex | ex return: nil].
+		hook notNil
+			ifTrue: [
+				f := self ___guardCallback: [
+					float @env1:___coerceFloatResult___: (hook @env1:value: #() value: nil)
+						from: (float @env1:___pyTypeNameFor___: anObject) , '.__float__']]
+			ifFalse: [
+				hook := [anObject @env1:___pyAttrLoad___: #'__index__']
+					on: AbstractException do: [:ex | ex return: nil].
+				hook isNil ifTrue: [^ #type].
+				f := self ___guardCallback: [hook @env1:value: #() value: nil]].
+		f isNil ifTrue: [^ nil]].
+	^ [(f isKindOf: BinaryFloat) ifTrue: [f] ifFalse: [
+		f := f asFloat.
+		f abs = PlusInfinity ifTrue: [#overflow] ifFalse: [f]]]
+			on: AbstractException do: [:ex | ex return: #type]
 
 ]
 
@@ -3430,7 +3434,7 @@ CPythonShim >> PyIter_Next: anIterator [
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyList_Append: aList item: anItem [
-	aList addLast: anItem.
+	aList @env1:___add___: anItem.
 
 ]
 
@@ -3462,7 +3466,7 @@ CPythonShim >> PyList_GetSlice: aList from: lo to: hi [
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyList_Insert: aList at: zeroBasedIndex item: anItem [
-	aList add: anItem beforeIndex: zeroBasedIndex + 1.
+	aList @env1:___insertAll___: { anItem } at: zeroBasedIndex + 1.
 
 ]
 

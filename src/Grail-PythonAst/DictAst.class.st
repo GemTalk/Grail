@@ -52,7 +52,9 @@ DictAst >> ___emitIRValueOn___: aBuilder [
 	"``{}'' -> ``(PyDict perform: #new env: 0)''; ``{k: v, **m, ...}'' ->
 	``([:___d | ___d __setitem__: (k) _: (v). ... ___d] value: (PyDict new))''
 	-- printSmalltalkOn:'s accumulator-block shape (pairs stored left to right,
-	later keys overwriting earlier ones)."
+	later keys overwriting earlier ones).  A key that is not hashable, or a
+	``**'' that is not a mapping, is the whole display's error, so each send is
+	placed there."
 
 	| accBlk fresh |
 	aBuilder atNode: self.
@@ -68,11 +70,13 @@ DictAst >> ___emitIRValueOn___: aBuilder [
 			exactly as CPython's left-to-right evaluation does."
 			(keys at: i) isNil ifTrue: [
 				v := (values at: i) ___emitIRValueOn___: aBuilder.
+				aBuilder atNode: self.
 				aBuilder add: (aBuilder
 					send: #'___pyUpdateFromMapping___:' to: (aBuilder var: dLeaf) with: { v })]
 			ifFalse: [
 				k := (keys at: i) ___emitIRValueOn___: aBuilder.
 				v := (values at: i) ___emitIRValueOn___: aBuilder.
+				aBuilder atNode: self.
 				aBuilder add: (aBuilder
 					send: #'__setitem__:_:' to: (aBuilder var: dLeaf) with: { k. v })]].
 		aBuilder add: (aBuilder var: dLeaf)].

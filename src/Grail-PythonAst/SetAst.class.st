@@ -42,9 +42,11 @@ SetAst >> ___defaultSourceString___ [
 { #category : 'Grail-IR Codegen' }
 SetAst >> ___emitIRValueOn___: aBuilder [
 	"``{a, *b}'' -> ``([:___s | ___s @env0:add: (a). ___s ___pyUpdate___: (b). ___s]
-	@env0:value: (set perform: #new env: 0))'' -- printSmalltalkOn:'s shape."
+	@env0:value: (set perform: #new env: 0))'' -- printSmalltalkOn:'s shape.
+	An element that is not hashable, or a star that is not iterable, is the
+	whole display's error, so each send is placed there."
 
-	| accBlk fresh |
+	| accBlk fresh v |
 	aBuilder atNode: self.
 	fresh := aBuilder
 		send: #new to: (aBuilder globalNamed: #set) with: { } env: 0.
@@ -54,15 +56,16 @@ SetAst >> ___emitIRValueOn___: aBuilder [
 			and, for a star, ``___s ___pyUpdate___: (e)'' -- every item of the
 			iterable, in position."
 			(each isKindOf: StarredAst)
-				ifTrue: [aBuilder add: (aBuilder
-					send: #'___pyUpdate___:'
-					to: (aBuilder var: sLeaf)
-					with: { each value ___emitIRValueOn___: aBuilder })]
-				ifFalse: [aBuilder add: (aBuilder
-					send: #add:
-					to: (aBuilder var: sLeaf)
-					with: { each ___emitIRValueOn___: aBuilder }
-					env: 0)]].
+				ifTrue: [
+					v := each value ___emitIRValueOn___: aBuilder.
+					aBuilder atNode: self.
+					aBuilder add: (aBuilder
+						send: #'___pyUpdate___:' to: (aBuilder var: sLeaf) with: { v })]
+				ifFalse: [
+					v := each ___emitIRValueOn___: aBuilder.
+					aBuilder atNode: self.
+					aBuilder add: (aBuilder
+						send: #add: to: (aBuilder var: sLeaf) with: { v } env: 0)]].
 		aBuilder add: (aBuilder var: sLeaf)].
 	^ aBuilder send: #value: to: accBlk with: { fresh } env: 0
 

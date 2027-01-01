@@ -48,6 +48,18 @@ TryAst >> ___addScopeAnnotationsTo___: aCollection [
 ]
 
 { #category : 'Grail-codegen helpers' }
+TryAst >> ___catchTargetIsAModuleDef___: aName [
+	"Whether the module being compiled has a top-level def called aName.  Code for
+	exec() stores in the mapping it was given, which has no methods."
+
+	| names |
+	(self ___storesInDoitNames___ or: [self ___storesInDoitGlobals___]) ifTrue: [^ false].
+	names := CallAst moduleFunctionNames.
+	^ names notNil and: [names includes: aName asSymbol]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 	"PEP 3110's implicit ``del NAME'' at the end of an ``except E as NAME'' or
 	``except* E as NAME'' handler, for whichever of the three homes the
@@ -74,6 +86,9 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 	``del e'' of a global does (DeleteAst's removeDynamicInstVar:).  It was
 	left bound, so ``'e' in globals()'' after the handler answered True where
 	CPython answers False.
+	When NAME is also a top-level def of the module, its method would answer the
+	emptied name, so the def came back: ___unbindDeletedDef___: marks it, as the
+	explicit ``del'' does.
 
 	A CLASS-BODY target is a class attribute, and CPython's cleanup (``NAME =
 	None; del NAME'' on the class namespace) removes it from the class:
@@ -88,7 +103,13 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 			nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:removeDynamicInstVar: #''';
 			nextPutAll: (NameAst ___bindingKeyFor___: aName);
-			nextPutAll: '''. '].
+			nextPutAll: '''. '.
+		(self ___catchTargetIsAModuleDef___: aName) ifTrue: [
+			aStream
+				nextPutAll: self ___moduleStoreReceiverExpr___;
+				nextPutAll: ' @env0:___unbindDeletedDef___: #''';
+				nextPutAll: (NameAst ___bindingKeyFor___: aName);
+				nextPutAll: '''. ']].
 	(self ___catchTargetUnbindsAClassBodyName___: aName asSymbol) ifTrue: [
 		aStream
 			nextPutAll: CallAst classBodyRuntimeClass;
@@ -119,7 +140,12 @@ TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 		aBuilder add: (aBuilder
 			send: #removeDynamicInstVar:
 			to: (self ___emitIRModuleReceiverOn___: aBuilder)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0)].
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0).
+		(self ___catchTargetIsAModuleDef___: aName) ifTrue: [
+			aBuilder add: (aBuilder
+				send: #'___unbindDeletedDef___:'
+				to: (self ___emitIRModuleReceiverOn___: aBuilder)
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0)]].
 	(self ___catchTargetUnbindsAClassBodyName___: aName asSymbol) ifTrue: [
 		aBuilder add: (aBuilder
 			send: #'___classBodyExceptTargetDelete___:'

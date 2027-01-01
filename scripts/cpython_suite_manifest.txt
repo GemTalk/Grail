@@ -1941,6 +1941,22 @@ test.test_tempfile
 test.test_glob
 test.test_shutil
 
+# --- test_file, test_posix, test_tarfile (added 2027-01-01) ---
+#
+# CPython 3.14.8's, vendored verbatim, with test_tarfile's archives.
+# test_posix starts short programs, and ./grail a few times, so test.support
+# lets this module's requires_subprocess() tests run (_MAY_START_PROGRAMS).
+# About 306 of test_tarfile's skips are bz2, lzma and zstd, modules that are
+# out of scope.
+# Measured in CI (Linux x86_64):
+#
+#   test_file      36t 0F 0E   2 skip,  44 s
+#   test_posix    180t 0F 0E  49 skip, 286 s
+#   test_tarfile  760t 0F 0E 330 skip, 372 s
+test.test_file
+test.test_posix
+test.test_tarfile
+
 # --- test_select and test_selectors (added 2026-12-31) ---
 #
 # CPython 3.14.8's, vendored verbatim, over CPython's own selectors.py and a
