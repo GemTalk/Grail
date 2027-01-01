@@ -603,7 +603,7 @@ ByteArray class >> __new__: source _: encoding [
 	valid bytes() source, so the two forms are unambiguous."
 	((source @env0:isKindOf: Behavior)
 		@env0:and: [(source == ByteArray) @env0:or: [source @env0:inheritsFrom: ByteArray]])
-			ifTrue: [^ source __new__: encoding].
+			ifTrue: [^ self ___construct___: source from: encoding].
 	^ self ___encodeSourceToSelf___: source _: encoding _: 'strict'
 
 ]
@@ -1984,11 +1984,22 @@ ByteArray >> ___hexWithSep___: sep bytesPerSep: nArg [
 	"Lowercase hex with a validated one-ASCII-character separator inserted
 	between groups of ``nArg'' bytes: positive counts groups from the right,
 	negative from the left, and 0 or |nArg| >= size yields no separator (the
-	modulo test never fires for a divisor larger than the gap)."
-	| size n sepCode ws |
+	modulo test never fires for a divisor larger than the gap).
+
+	A bytearray counts as exported while the separator's __len__ runs, as in
+	CPython, which holds its buffer there: a resize is a BufferError (#3822).
+	nArg's __index__ runs first, before the buffer is taken, so that one may
+	resize."
+	| size n sepCode ws release |
+	n := nArg ___asIndex___.
+	(n @env0:between: -2147483648 and: 2147483647) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C int'].
+	(self isKindOf: bytearray)
+		ifTrue: [
+			release := self ___beginBufferExport___.
+			sepCode := [self ___hexSepCode___: sep] @env0:ensure: [release @env0:value]]
+		ifFalse: [sepCode := self ___hexSepCode___: sep].
 	size := self @env0:size.
-	sepCode := self ___hexSepCode___: sep.
-	n := nArg.
 	ws := AppendStream @env0:on: String @env0:new.
 	1 @env0:to: size do: [:i |
 		| idx0 needSep byte hexStr |

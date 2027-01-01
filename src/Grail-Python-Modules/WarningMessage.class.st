@@ -53,9 +53,10 @@ WarningMessage class >> ___pythonValueAttrs___ [
 	"The seven unary methods below are Python VALUE attributes, not bound
 	methods.  Without this, ``w[0].message'' answers a BoundMethod and the
 	next step -- ``.args[0]'', ``.category.__name__'' -- fails on it, which
-	is exactly how the first cut of this class read."
+	is exactly how the first cut of this class read.  __dict__ is one too."
 
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #message;
 		add: #category;
 		add: #filename;

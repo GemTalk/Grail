@@ -50,12 +50,20 @@ name: CI
 # ~160s), and the one confirmed occurrence was here, not locally.  06:47 UTC
 # leaves a clear half hour ahead of the 07:17 conformance nightly so the two do
 # not contend for runners.
+#
+# The other three scheduled runs a day are the TEXT ARM's (GRAIL_IR_CODEGEN=0),
+# which no PR and no merge group runs; see the matrix.  A red one is a
+# NOTIFICATION about main, like a red conformance run, and blocks no merge.
 on:
   pull_request:
   merge_group:
   workflow_dispatch:
   schedule:
-    - cron: '47 6 * * *'   # 06:47 UTC daily, ahead of the 07:17 conformance run
+    # Both arms once a day, ahead of the 07:17 conformance run; the text arm
+    # alone every six hours after it.  Two entries because text-needed and the
+    # matrix match the first one's text.
+    - cron: '47 6 * * *'
+    - cron: '47 0,12,18 * * *'
 
 concurrency:
   # Per-ref: a new commit on the same PR cancels the older in-flight run.  Merge
@@ -117,6 +125,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cancel_stale_merge_group.sh --others
+
+  # A scheduled text run has nothing to measure if no PR has merged since an
+  # earlier scheduled run finished: every scheduled run includes the text arm.
+  # As in cpython-conformance.yml, a finished run is a green or a red one, a
+  # re-run someone asked for is never skipped, and if the question cannot be
+  # answered the run goes ahead.  The 06:47 run is never skipped: its point is
+  # to sample the same tests again.  On every other event this job is skipped
+  # and answers nothing, which reads as needed.
+  text-needed:
+    if: github.event_name == 'schedule' && github.event.schedule != '47 6 * * *'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      needed: ${{ steps.needed.outputs.needed }}
+    steps:
+      - name: Is there anything new to measure?
+        id: needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          needed=true
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            done_before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&head_sha=$GITHUB_SHA&per_page=50" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | length') || done_before=0
+            if [ "${done_before:-0}" -gt 0 ]; then
+              needed=false
+              echo "Skipped: nothing has merged since a scheduled run tested $GITHUB_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
 
   # Self-tests for the shell tooling CI itself depends on -- no container, no
   # stone, ~seconds.  The conformance gate decides whether a scoreboard delta is
@@ -226,8 +266,8 @@ jobs:
 
   test-main:
     name: test-main ${{ matrix.arm }} (${{ matrix.name }}, ${{ matrix.shards }})
-    needs: [queue-current]
-    if: ${{ !cancelled() && needs.queue-current.result != 'failure' }}
+    needs: [queue-current, text-needed]
+    if: ${{ !cancelled() && needs.queue-current.result != 'failure' && needs.text-needed.outputs.needed != 'false' }}
     runs-on: ubuntu-22.04
     # These take 37 minutes at the median and 48 at the 99th percentile (1,696
     # passing jobs, 2026-12-30 and 31), and a slow runner takes about 1.7 times
@@ -280,37 +320,30 @@ jobs:
         # Refresh the timings from a green run's logs with
         # scripts/refresh_shard_timings.py.
         #
-        # TWO ARMS, BOTH GATED.  Since #1087 the IR codegen path is the
+        # TWO ARMS, ONE GATED.  Since #1087 the IR codegen path is the
         # DEFAULT, so the `ir` arm leaves GRAIL_IR_CODEGEN empty -- which reads
         # as ON, deliberately (importlib>>___irCodegenFlagFor___:) -- and the
-        # `text` arm sets it to 0.  The text path is not dead code: it is what
-        # IR falls back to for any shape it declines, and the oracle every IR
-        # emit is checked against, so a PR that breaks it must be caught
-        # before it merges, not months later when someone asks for =0.
+        # `text` arm sets it to 0.  Being a leg of THIS job is what gates the
+        # ir arm: ci-complete needs test-main, and the queue requires
+        # ci-complete.
         #
-        # Being legs of THIS job is what gates them: ci-complete already needs
-        # test-main, so no ruleset change was needed.  Before this, the IR arm
-        # ran in a separate workflow (ir-flag-on.yml, #1148) that nothing
-        # required -- it ran in the merge queue, and the queue did not wait
-        # for it.
-        #
-        # THE TEXT ARM IS SKIPPED ON pull_request, and still gated where it
-        # counts: merge_group (plus schedule and workflow_dispatch) runs both
-        # arms, and the queue requires ci-complete, so nothing lands without a
-        # green text arm.  A PR push runs the ir arm alone -- half the runners
-        # per push.  What that gives up is EARLY notice: a text-only break now
-        # surfaces as a queue ejection rather than a red PR.  Measured over
-        # Sep 23 - Nov 6 2026, text-only codegen breaks were rare (one
-        # confirmed: fix/random-cpython, "a BoundMethod does not understand
-        # #___instance___"), and that one came from vendoring random.py, not
-        # from a codegen edit -- so do not narrow this further with a paths:
-        # filter on Grail-PythonAst; it would have missed it.
+        # THE TEXT ARM RUNS ON main, EVERY SIX HOURS, and on no PR or merge
+        # group.  What the text arm alone tests is a whole session on the text
+        # path, which nobody gets without asking for it.  The text that IR
+        # still leaves for the shapes it declines runs on the ir arm too, and
+        # that arm is strict: it fails if an IR build error falls back to text.
+        # In the queue the text arm was the larger half of the cost.  Over 41
+        # hours (2026-12-30 to 2027-01-01) it took 462 of CI's 1,594
+        # runner-hours, and of the 60 groups that failed from 2026-12-20, 18
+        # failed on it alone, each restarting the groups behind it.  What this
+        # gives up is that a text-only break reaches main, and is found up to
+        # six hours of merges later.
         #
         # A job-level `if:` cannot see `matrix`, and an `include` entry naming
         # an arm the dimension lacks is ADDED as a new job rather than dropped,
         # so the arm list itself is computed from the event and the flag value
         # is derived from the arm (GRAIL_IR_CODEGEN in the steps below).
-        arm: ${{ github.event_name == 'pull_request' && fromJSON('["ir"]') || fromJSON('["ir", "text"]') }}
+        arm: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('["ir"]') || (github.event_name == 'schedule' && github.event.schedule != '47 6 * * *') && fromJSON('["text"]') || fromJSON('["ir", "text"]') }}
         name: [a, b, c, d]
         include:
           - { name: a, shards: "0 1" }
@@ -507,12 +540,17 @@ jobs:
   ci-complete:
     name: ci-complete
     if: always()
-    needs: [test-main, scripts]
+    needs: [test-main, scripts, text-needed]
     runs-on: ubuntu-22.04
     steps:
       - name: Verify all CI jobs succeeded
         run: |
-          if [ "${{ needs.test-main.result }}" != "success" ] \
+          tests="${{ needs.test-main.result }}"
+          # Only a scheduled text run with nothing new to test answers false.
+          if [ "${{ needs.text-needed.outputs.needed }}" = false ] && [ "$tests" = skipped ]; then
+            tests=success
+          fi
+          if [ "$tests" != "success" ] \
             || [ "${{ needs.scripts.result }}" != "success" ]; then
             echo "test-main=${{ needs.test-main.result }} scripts=${{ needs.scripts.result }}"
             exit 1

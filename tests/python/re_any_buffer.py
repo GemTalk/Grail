@@ -14,8 +14,7 @@ def t(f):
     try:
         return f()
     except Exception as e:
-        # Grail names a Python class in a C message with its module.
-        return '%s: %s' % (type(e).__name__, str(e).replace(__name__ + '.', ''))
+        return '%s: %s' % (type(e).__name__, e)
 
 
 class Exporter:

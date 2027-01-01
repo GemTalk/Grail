@@ -882,7 +882,7 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	definer answers the definer to whichClassIncludesSelector:."
 	(target @env0:includesSelector: shadowSel environmentId: 1)
 		ifFalse: [^ self].
-	BoundMethod @env1:___grailPinSelector___: aSelector in: target.
+	BoundMethod @env1:___grailPinDispatched___: aSelector in: target.
 	"A VARARGS def ``_m: pos kw: kw'' ends in the forward ``^ self m: a b'' to its
 	fixed-arity twin.  In the shadow that forward must reach the twin's SHADOW,
 	not the dispatcher now answering to ``m:'' -- otherwise a decorator that

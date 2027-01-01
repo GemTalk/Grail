@@ -26,6 +26,7 @@ import queue
 import threading
 import types
 import typing
+import weakref
 
 # werkzeug.routing builds dataclasses with field(default_factory=...) at import
 # (matcher.State): its rebuild, by an install's redeploy, failed with
@@ -285,6 +286,29 @@ class IntStack(Stack[int]):
         return self.top() * 2
 
 
+class Shelf[V]:
+    """PEP 695: the parser puts this statement inside a function it writes, and
+    every rebuild used to make a new class for that reason (#2509)."""
+    def __init__(self, *items):
+        self.items = list(items)
+
+    def first(self):
+        return self.items[0]
+
+
+@dataclasses.dataclass
+class Label[V](Account):
+    text: str = ''
+
+    def shout(self):
+        return self.text.upper()
+
+
+class IntShelf(Shelf[int]):
+    def double(self):
+        return self.first() * 2
+
+
 def make_scaler(k):
     def scale(x):
         return x * k
@@ -371,6 +395,9 @@ def build():
         'table': Table(a=1, b=2),
         'stack': Stack('x', 'y'),
         'int_stack': IntStack(3, 4),
+        'shelf': Shelf('x', 'y'),
+        'label': Label('hi'),
+        'int_shelf': IntShelf(3, 4),
         'built': _make_built('b1'),
         'func': module_func,
         'closure': make_scaler(3),
@@ -378,6 +405,14 @@ def build():
         'keyed_dict': keyed,
         'keyed_set': set(k for k, _ in key_values()),
         'logger': _make_logger(),
+        # Stored as Flask, zoneinfo and unittest store them.  What they refer to
+        # reads as dead after the commit; the objects must go on working.
+        'weak_set': weakref.WeakSet([acct]),
+        'weak_values': weakref.WeakValueDictionary({'k': acct}),
+        'weak_keys': weakref.WeakKeyDictionary({acct: 'v'}),
+        'weak_proxy': weakref.proxy(acct),
+        'weak_method': weakref.WeakMethod(acct.describe),
+        'finalizer': weakref.finalize(acct, module_func, 1),
         'queue': _make_queue(),
         'event': threading.Event(),
         'condition': threading.Condition(),
@@ -439,11 +474,31 @@ def expected_types():
         'shape': Shape, 'weight': Weight,
         'pair': Pair, 'span': Span, 'typed_pair_obj': TypedPair, 'built': Built,
         'logger': logging.Logger,
+        'weak_set': weakref.WeakSet, 'weak_values': weakref.WeakValueDictionary,
+        'weak_keys': weakref.WeakKeyDictionary, 'weak_proxy': weakref.ProxyType,
+        'finalizer': weakref.finalize,
         'table': Table, 'stack': Stack, 'int_stack': IntStack,
+        'shelf': Shelf, 'label': Label, 'int_shelf': IntShelf,
         'queue': queue.Queue, 'event': threading.Event,
         'async_lock': asyncio.Lock,
         'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
+
+
+def _weak_containers(stored):
+    """What the stored weak containers do with an object of this session."""
+    key = Tagged('weak')
+    members, values, keys = (stored['weak_set'], stored['weak_values'],
+                             stored['weak_keys'])
+    members.add(key)
+    values['new'] = key
+    keys[key] = 'new'
+    found = [key in members, [m.value for m in members if m is key],
+             values['new'] is key, 'new' in values, 'absent' in values,
+             keys[key], key in keys]
+    members.discard(key)
+    del values['new'], keys[key]
+    return found + [key in members, 'new' in values, key in keys]
 
 
 def describe(stored):
@@ -514,6 +569,11 @@ def describe(stored):
         'stack': [s['stack'].items, s['stack'].top()],
         'int_stack': [s['int_stack'].items, s['int_stack'].double(),
                       isinstance(s['int_stack'], Stack)],
+        'shelf': [s['shelf'].items, s['shelf'].first()],
+        'label': [s['label'].text, s['label'].shout(), repr(s['label']),
+                  s['label'] == Label('hi'), isinstance(s['label'], Account)],
+        'int_shelf': [s['int_shelf'].items, s['int_shelf'].double(),
+                      isinstance(s['int_shelf'], Shelf)],
         'built': s['built'].kind(),
         'func': s['func'](5),
         'closure': s['closure'](5),
@@ -524,6 +584,7 @@ def describe(stored):
         'keyed_dict': sorted(s['keyed_dict'].values()),
         'keyed_set': len(s['keyed_set']),
         'logger': _describe_logger(s['logger']),
+        'weak_containers': _weak_containers(s),
         'queue': [list(s['queue'].queue), s['queue'].qsize(), s['queue'].full()],
         'event': s['event'].is_set(),
     }

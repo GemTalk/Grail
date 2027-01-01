@@ -16,9 +16,11 @@ functools_singledispatchmethod class >> ___pythonValueAttrs___ [
 	and the names it refuses, as an object with no name does.
 	``__isabstractmethod__'' is a @property in CPython, so it too must READ as a
 	value -- abc consults it with getattr and a callable would test truthy no
-	matter what it wrapped."
+	matter what it wrapped.  __dict__ is the instance's namespace, which vars()
+	reads."
 
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #'__name__';
 		add: #'__doc__';
 		add: #'__qualname__';

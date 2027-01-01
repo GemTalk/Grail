@@ -446,7 +446,7 @@ OrderedCollection >> __doc__ [
 	subclass answers its own class's docstring or None.  This answered a
 	hand-written copy of list's text, even for a subclass's instance."
 
-	^ self __class__ __doc__
+	^ self ___docstringOfClass___: self __class__
 
 ]
 

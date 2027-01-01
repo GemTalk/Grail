@@ -207,8 +207,7 @@ tuple >> __dict__ [
 	have no instance dict, as in CPython.  test_pickle's round trips compare
 	subclass instances' __dict__."
 
-	(self @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-		environmentId: 1) @env0:isNil ifTrue: [
+	self ___grailIsPythonMadeInstance___ ifFalse: [
 		^ AttributeError ___signal___:
 			'''tuple'' object has no attribute ''__dict__'''].
 	^ self ___grailInstanceDictView___
@@ -217,14 +216,10 @@ tuple >> __dict__ [
 
 { #category : 'Grail-Other' }
 tuple >> __doc__ [
-	"Return the docstring for tuple."
+	"An instance's docstring is its type's (Object >> __doc__).  This answered
+	a copy of tuple's text, for a subclass's instance too."
 
-	^ 'Built-in immutable sequence.
-
-If no argument is given, the constructor returns an empty tuple.
-If iterable is specified the tuple is initialized from iterable''s items.
-
-If the argument is a tuple, the return value is the same object.'
+	^ self ___docstringOfClass___: self __class__
 
 ]
 

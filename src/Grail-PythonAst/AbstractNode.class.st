@@ -2398,6 +2398,34 @@ AbstractNode >> ___enclosingFunctionLocalBeyondClass___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+AbstractNode >> ___enclosingModuleName___ [
+	"The dotted Python name of the module this node, a class definition above all,
+	textually lives in, read from the enclosing ModuleAst (loadModuleFromPath: stamps
+	``moduleAst name:'' before codegen).  '__main__' when there is no named
+	module (plain eval) — CPython's default for exec'd code.  Used to emit
+	``Cls.__module__'' as a compile-time NAME STRING (CPython semantics:
+	__module__ IS a string).  Storing the module INSTANCE (the old emit)
+	made every committed class drag its defining session's module instance
+	— and that instance's entire globals graph — into any commit that
+	reached the class: exactly the ephemeron/commit-conflict shape the
+	session-state refactor removed, resurfacing through class reachability.
+
+	A DOIT's ``__module__'' does not come from here: its ModuleAst carries the
+	parser's default '__main__', so the stamp reads ``__name__'' at run time
+	instead (___readsModuleNameAtRunTime___, GemTalk/Grail#1170).  The
+	canonical-class registry keys still do."
+
+	| node |
+	node := self.
+	[node notNil] whileTrue: [
+		(node isKindOf: ModuleAst) ifTrue: [
+			^ node name ifNil: ['__main__'] ifNotNil: [:n | n asString]].
+		node := node parent].
+	^ '__main__'
+
+]
+
 { #category : 'Grail-code generation' }
 AbstractNode >> ___enclosingScopeKinds___ [
 	"The kinds of the scopes this node's code runs inside, innermost first, as
@@ -3781,6 +3809,23 @@ AbstractNode >> ___isInAClassMethod___ [
 				ifTrue: [^ true].
 		node := node parent].
 	^ false
+
+]
+
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___isInModuleScope___ [
+	"Does this node run in a module's own scope: in no def, lambda or class, and
+	in source compiled as a module, which exec's is not?"
+
+	| node |
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ false].
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: FunctionDefAst)
+			or: [(node isKindOf: LambdaAst)
+			or: [node isKindOf: ClassDefAst]]) ifTrue: [^ false].
+		node := node parent].
+	^ true
 
 ]
 

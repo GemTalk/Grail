@@ -1174,11 +1174,28 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	ensure: is still what covers the other exits -- normal completion and the
 	control-flow signals (PythonReturn / PythonBreak / PythonContinue), none of
 	which are BaseException -- with ``ranFinally'' keeping the two paths from
-	both firing."
+	both firing.
 
-	| ranFinally propExc result payload |
+	What the finally raises on one of those other exits is raised again here,
+	with the try off the stack: see ___runCleanup___:raised:."
+
+	| box result |
+	box := { nil }.
+	result := self ___ensureFinally___: protectedBlock finally: finallyBlock raised: box.
+	^ (box at: 1) == nil
+		ifTrue: [result]
+		ifFalse: [self ___signalFromTry___: (box at: 1)]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock raised: box [
+	"___ensureFinally___:finally:, but for an exception that leaves the try,
+	which is put in box for that method to signal once this one is done for."
+
+	| ranFinally done |
 	ranFinally := false.
-	propExc := nil.
+	done := false.
 	"``. nil'': the ensure: holds the protected block's value while the
 	finally runs, and that value is the try body's last statement -- one
 	Python has already discarded.  Held, an unawaited coroutine stays
@@ -1186,7 +1203,8 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	it and its RuntimeWarning never came.  No caller reads the answer: a
 	try statement has no value, and a return or a break leaves through the
 	handler below, not through result."
-	result := [ [protectedBlock value. nil]
+	^ [ | result |
+		result := [protectedBlock value. nil]
 			on: self ___catchAll___
 			do: [:ex |
 				self ___atItsTry___: ex.
@@ -1207,7 +1225,7 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 					ifFalse: [
 						self ___saveFramesUnwoundTo___: [ranFinally] in: nil by: ex.
 						self ___runFinally___: finallyBlock during: ex].
-				propExc := ex.
+				box at: 1 put: ex.
 				"RETURN from the handler rather than ``pass'', then re-signal
 				below.  Both keep the exception propagating, but an exception
 				that was passed retains a handler frame, and the VM refuses to
@@ -1219,26 +1237,20 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 				a generator whose ``finally'' yields suspends mid-propagation,
 				and test_close_and_throw_yield asserts the exception coming
 				back out of the resuming next() ``is'' the one thrown."
-				ex return: nil] ]
-		ensure: [
-			ranFinally ifFalse: [finallyBlock value]].
-	propExc isNil ifTrue: [^ result].
-	"Returning from the handler is not always enough to make the exception
-	signallable again: one a ``with'' statement PASSED further in keeps a stale
-	handler frame (see ___resignalable___:).  A Python exception then goes on
-	in a CARRIER, as PyGeneratorBase >> ___raiseThrown___: sends it, so the
-	object Python holds is the one that arrives: a COPY here lost identity for
-	``with cm: return f()'' inside any try/finally -- contextvars'
-	Context.run, so every sync FastAPI endpoint -- and the exception an
-	``except'' then logged ``is'' not the one raised.  Anything else keeps the
-	copy, whose named instance variables a Smalltalk handler may read --
-	including a PythonReturn, which is a BaseException too, and whose carrier
-	would arrive without the value being returned."
-	payload := self ___payloadOf___: propExc.
-	((payload @env0:isKindOf: BaseException)
-		@env0:and: [(self ___isControlFlowSignal___: propExc) @env0:not])
-			ifTrue: [^ self ___signalOnward___: payload].
-	^ (self ___resignalable___: propExc) @env0:signal
+				ex return: nil].
+		done := true.
+		result]
+			ensure: [
+				ranFinally ifFalse: [
+					done
+						ifTrue: [finallyBlock value]
+						ifFalse: [
+							"A ``return'', ``break'' or ``continue'' is leaving.  Do not note
+							it in ranFinally: nothing reads that again here, and a durable
+							workflow that parked in the try runs this method twice over one
+							set of variables, and would skip its finally on the resume."
+							(self ___runCleanup___: finallyBlock raised: box)
+								ifTrue: [^ nil]]]]
 
 ]
 
@@ -2976,6 +2988,40 @@ BaseException class >> ___isRetryBlock___: anObject [
 
 	^ (anObject isKindOf: ExecBlock) and: [
 		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:')]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___leaveWith___: aBlock exit: exitBlock [
+	"Evaluate aBlock, a with statement's body and handlers, and then exitBlock,
+	which calls the manager's __exit__ unless a handler has, however aBlock is
+	left.  Only IR-built code sends this: its ``return'' is a non-local one."
+
+	| box result |
+	box := { nil }.
+	result := self ___leaveWith___: aBlock exit: exitBlock raised: box.
+	^ (box at: 1) == nil
+		ifTrue: [result]
+		ifFalse: [self ___signalFromTry___: (box at: 1)]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___leaveWith___: aBlock exit: exitBlock raised: box [
+	"___leaveWith___:exit:, but for an exception that __exit__ raised, which is
+	put in box for that method to signal once this one is done for."
+
+	| done |
+	done := false.
+	^ [ | result |
+		result := aBlock value.
+		done := true.
+		result]
+			ensure: [
+				done
+					ifTrue: [exitBlock value]
+					ifFalse: [
+						(self ___runCleanup___: exitBlock raised: box) ifTrue: [^ nil]]]
 
 ]
 
@@ -5965,6 +6011,34 @@ BaseException class >> ___restoreThreadState___: anArray [
 
 ]
 
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___runCleanup___: aBlock raised: box [
+	"Run aBlock, a finally or a manager's __exit__, which a ``return'' (or a
+	``break'' or ``continue'') is passing on its way out of the try.  Answer
+	whether it raised, with the exception in box.
+
+	In IR-built code a return is a non-local one, and the VM runs an ensure:
+	block on top of the stack that it is about to cut.  So the handlers inside
+	the try, which Python has left, are still there to be found.  The try's own
+	ran the finally a second time, its except clause took the finally's
+	exception, and a handler that returned into an ensure: whose block the VM was
+	running ended the session (primitive 1004, #3995).
+
+	So the exception goes no further than here.  The caller returns from its own
+	method, which cuts all of that, and signals the exception from there.  That
+	gives up the return, as Python does: the exception takes its place."
+
+	[aBlock value]
+		on: self ___catchAll___
+		do: [:ex |
+			(self ___isControlFlowSignal___: ex)
+				ifFalse: [self ___saveFramesUnwoundTo___: [box] in: nil by: ex].
+			box at: 1 put: ex.
+			ex return: nil].
+	^ (box at: 1) ~~ nil
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___runFinally___: finallyBlock during: anException [
 	"Run a ``finally'' body while anException is the session's current
@@ -6170,6 +6244,30 @@ BaseException class >> ___signalFromHandler___: payload [
 
 	self ___enterHandler___.
 	^ [self ___signalCarrying___: payload] ensure: [self ___exitHandler___]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___signalFromTry___: anException [
+	"Signal anException again, from a try the stack has just been cut back to."
+
+	| payload |
+	"Returning from the handler is not always enough to make the exception
+	signallable again: one a ``with'' statement PASSED further in keeps a stale
+	handler frame (see ___resignalable___:).  A Python exception then goes on
+	in a CARRIER, as PyGeneratorBase >> ___raiseThrown___: sends it, so the
+	object Python holds is the one that arrives: a COPY here lost identity for
+	``with cm: return f()'' inside any try/finally -- contextvars'
+	Context.run, so every sync FastAPI endpoint -- and the exception an
+	``except'' then logged ``is'' not the one raised.  Anything else keeps the
+	copy, whose named instance variables a Smalltalk handler may read --
+	including a PythonReturn, which is a BaseException too, and whose carrier
+	would arrive without the value being returned."
+	payload := self ___payloadOf___: anException.
+	((payload @env0:isKindOf: BaseException)
+		@env0:and: [(self ___isControlFlowSignal___: anException) @env0:not])
+			ifTrue: [^ self ___signalOnward___: payload].
+	^ (self ___resignalable___: anException) @env0:signal
 
 ]
 
