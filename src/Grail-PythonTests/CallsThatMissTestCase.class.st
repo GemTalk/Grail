@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 CallsThatMissTestCase >> fixtureCheckCount [
 
-	^ 21
+	^ 28
 
 ]
 
