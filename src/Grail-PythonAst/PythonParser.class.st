@@ -2470,9 +2470,10 @@ PythonParser >> ___exprName___: aNode [
 	(aNode isKindOf: DictCompAst) ifTrue: [^ 'dict comprehension'].
 	(aNode isKindOf: DictAst) ifTrue: [^ 'dict literal'].
 	(aNode isKindOf: SetAst) ifTrue: [^ 'set display'].
+	((aNode isKindOf: TemplateStrAst) or: [aNode isKindOf: TemplateStrTreeAst])
+		ifTrue: [^ 't-string expression'].
 	((aNode isKindOf: JoinedStrAst) or: [aNode isKindOf: FormattedValueAst])
 		ifTrue: [^ 'f-string expression'].
-	(aNode isKindOf: TemplateStrAst) ifTrue: [^ 't-string expression'].
 	(aNode isKindOf: ConstantAst) ifTrue: [
 		aNode value == nil ifTrue: [^ 'None'].
 		aNode value == true ifTrue: [^ 'True'].
@@ -4010,7 +4011,10 @@ PythonParser >> ___mangle___: aName [
 	    codegen;
 	  * call-site keywords -- ``self.f(__a=1)'' passes __a even inside C;
 	  * attribute names -- AttributeAst mangles those itself;
-	  * anything outside a class body, and every dunder.
+	  * anything outside a class body, and every dunder;
+	  * every name of a parse for a tree (___parsingForAst___): ast.parse
+	    answers names as written, and CPython mangles them only as it
+	    compiles (#3467).
 
 	The rule itself is AbstractNode class >> ___mangle___:forClass:, shared
 	with codegen so the two cannot disagree.  It is idempotent, so codegen's
@@ -4021,7 +4025,7 @@ PythonParser >> ___mangle___: aName [
 	stack := self ___mangleClassStack___.
 	stack isEmpty ifTrue: [^ aName].
 	m := AbstractNode ___mangle___: aName forClass: stack last.
-	m == aName ifTrue: [^ aName].
+	(m == aName or: [self ___parsingForAst___]) ifTrue: [^ aName].
 	^ m asSymbol
 
 ]
@@ -11922,7 +11926,7 @@ PythonParser >> parseFStringLiteral [
 				innerParser ___variableStack___ do: [:innerScope |
 					innerScope do: [:varName | self declareVariable: varName]].
 				"Apply conversion / format spec."
-				tok isTString
+				(tok isTString and: [self ___parsingForAst___ not])
 					ifTrue: [
 						"PEP 750: the field stays UNCONVERTED -- the value, its source
 						 text, the conversion and the spec go into an Interpolation.
@@ -11936,6 +11940,8 @@ PythonParser >> parseFStringLiteral [
 						converted := self ___parsingForAst___
 							ifTrue: [self ___formattedValueOf: exprAst conversion: conversion formatSpec: formatSpec at: tok]
 							ifFalse: [self ___wrapFStringExpr: exprAst conversion: conversion formatSpec: formatSpec at: tok].
+						tok isTString ifTrue: [
+							converted := InterpolationAst from: converted source: exprText asString].
 						(astSpans notNil and: [srcOpen notNil and: [srcClose notNil]]) ifTrue: [
 							self ___locateFStringField___: converted from: srcOpen to: srcClose
 								spec: (specColon ifNotNil: [:colon | srcOpen + 1 + (colon - exprStart)])
@@ -11977,9 +11983,13 @@ PythonParser >> parseFStringLiteral [
 		closeSegment value: (contentSpan ifNotNil: [:span | span at: 2])].
 	].
 	].
-	sawT ifTrue: [^ self ___templateFromParts___: parts from: startTok].
-	(sawF and: [self ___parsingForAst___]) ifTrue: [
-		^ self ___joinedStrFromParts___: parts from: startTok spans: astSpans].
+	(sawT and: [self ___parsingForAst___ not])
+		ifTrue: [^ self ___templateFromParts___: parts from: startTok].
+	"After its fields, as in ___templateFromParts___:from:."
+	sawT ifTrue: [self ___requireVersion___: 14 for: 't-strings are' at: self lastToken].
+	((sawF or: [sawT]) and: [self ___parsingForAst___]) ifTrue: [ | joined |
+		joined := self ___joinedStrFromParts___: parts from: startTok spans: astSpans.
+		^ sawT ifTrue: [TemplateStrTreeAst from: joined] ifFalse: [joined]].
 	"Empty f-string → empty literal."
 	parts isEmpty ifTrue: [
 		result := ConstantAst new

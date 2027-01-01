@@ -98,10 +98,9 @@ LambdaAst >> ___bodyHasAFullSpan___ [
 { #category : 'Grail-code generation' }
 LambdaAst >> ___coCellvars___ [
 	"``co_cellvars'' for this lambda, in the order a def's are reported
-	(FunctionDefAst >> ___coCellvarsFrom___:, which this delegates to so the
-	two cannot drift)."
+	(CompileOrderLocals >> cellsAmong:in:)."
 
-	^ (FunctionDefAst new args: args; yourself) ___coCellvarsFrom___: cellNames
+	^ self ___coVarnamesAndCells___ last
 
 ]
 
@@ -158,7 +157,18 @@ LambdaAst >> ___coVarnames___ [
 	comprehension it inlines, the only binding forms an expression has -- in
 	compile order (CompileOrderLocals, #1698)."
 
-	^ self ___coParameterNames___ , (CompileOrderLocals localsOfLambda: self)
+	^ self ___coVarnamesAndCells___ first
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> ___coVarnamesAndCells___ [
+	"co_varnames and co_cellvars, from one walk of the body."
+
+	| walk names |
+	walk := CompileOrderLocals new.
+	names := self ___coParameterNames___ , (walk localsOfLambda: self).
+	^ { names. walk cellsAmong: cellNames in: names }
 
 ]
 
