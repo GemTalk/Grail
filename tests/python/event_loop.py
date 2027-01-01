@@ -172,8 +172,12 @@ def _timers_fire_in_deadline_order_not_scheduling_order():
     async def main():
         loop = asyncio.get_running_loop()
         seen = []
-        loop.call_later(0.03, seen.append, 'late')
-        loop.call_later(0.01, seen.append, 'early')
+        # Both deadlines from ONE reading of the clock.  Two call_later()s take
+        # one each, and a busy machine that pauses 20 ms between them makes
+        # 'late' due first.
+        now = loop.time()
+        loop.call_at(now + 0.03, seen.append, 'late')
+        loop.call_at(now + 0.01, seen.append, 'early')
         await asyncio.sleep(0.05)
         return seen
     return asyncio.run(main())
