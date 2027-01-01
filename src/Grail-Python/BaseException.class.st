@@ -9011,6 +9011,15 @@ BaseException >> ___releaseCapturedStack___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___replaceTraceback___: aTraceback [
+	"Make aTraceback, part of the chain Grail built for me, my traceback.  Not
+	with_traceback:, which marks a chain as one the user attached."
+
+	tracebackObj := aTraceback
+
+]
+
 { #category : 'Grail-Embedding' }
 BaseException >> ___safeStrForTraceback___ [
 	"str(self), or CPython's ``<exception str() failed>'' when that raises or
