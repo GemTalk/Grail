@@ -109,48 +109,54 @@ del Mid.e
 r['and deleted again'] = (Mid.e(), Mid().e(), Low.e(), Two.e())
 
 
-# #2655: a store over the def, then a delete.
-class V:
-    @staticmethod
-    def m():
-        return 's'
+# #2655: a store over the def, then a delete.  In functions: a store on a class
+# of an imported module's own is the session's, and deleting it deliberately
+# uncovers the def (docs/Persistent_Modules_and_Classes.md, D3).
+def stored_then_deleted():
+    class V:
+        @staticmethod
+        def m():
+            return 's'
 
-    @classmethod
-    def c(cls):
-        return 'c'
+        @classmethod
+        def c(cls):
+            return 'c'
 
-    def d(self):
-        return 'd'
+        def d(self):
+            return 'd'
 
-
-V.m = 1
-del V.m
-V.c = 1
-del V.c
-V.d = 1
-del V.d
-r['stored, then deleted'] = (hasattr(V, 'm'), hasattr(V, 'c'), hasattr(V, 'd'), says(lambda: V().m()))
-
-
-class H:
-    @staticmethod
-    def s():
-        return 1
-
-    @classmethod
-    def k(cls):
-        return cls.__name__
+    V.m = 1
+    del V.m
+    V.c = 1
+    del V.c
+    V.d = 1
+    del V.d
+    r['stored, then deleted'] = (hasattr(V, 'm'), hasattr(V, 'c'), hasattr(V, 'd'), says(lambda: V().m()))
 
 
-s = H.s
-with mock.patch.object(H, 's', lambda: 5), mock.patch.object(H, 'k', lambda *a: a):
-    r['patched'] = (H.s(), H.k(), s())
-r['unpatched'] = (H.s(), H.k(), H().s(), H().k(), H.s is s)
-saved = H.__dict__['s']
-del H.s
-r['deleted'] = says(lambda: H.s())
-H.s = saved
-r['put back'] = (H.s(), H().s(), H.s is s)
+def patched():
+    class H:
+        @staticmethod
+        def s():
+            return 1
+
+        @classmethod
+        def k(cls):
+            return cls.__name__
+
+    s = H.s
+    with mock.patch.object(H, 's', lambda: 5), mock.patch.object(H, 'k', lambda *a: a):
+        r['patched'] = (H.s(), H.k(), s())
+    r['unpatched'] = (H.s(), H.k(), H().s(), H().k(), H.s is s)
+    saved = H.__dict__['s']
+    del H.s
+    r['deleted'] = says(lambda: H.s())
+    H.s = saved
+    r['put back'] = (H.s(), H().s(), H.s is s)
+
+
+stored_then_deleted()
+patched()
 
 
 class WithMeta(type):
