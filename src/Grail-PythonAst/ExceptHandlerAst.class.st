@@ -25,6 +25,15 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-code generation' }
+ExceptHandlerAst >> ___addModuleSlotNamesTo___: aSet [
+	"``except E as name'' binds name."
+
+	name == nil ifFalse: [aSet add: name asSymbol].
+	super ___addModuleSlotNamesTo___: aSet
+
+]
+
 { #category : 'Grail-Annotations' }
 ExceptHandlerAst >> ___addScopeAnnotationsTo___: aCollection [
 

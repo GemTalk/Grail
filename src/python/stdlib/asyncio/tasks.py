@@ -1,78 +1,144 @@
-"""Task, sleep, and the helpers that wrap coroutines.
+"""Support for tasks, coroutines and the scheduler."""
 
-A Task is a Future that drives a coroutine.  ``_step`` is the whole of it: send
-into the coroutine, look at what came back, and decide what to do next.
+__all__ = (
+    'Task', 'create_task',
+    'FIRST_COMPLETED', 'FIRST_EXCEPTION', 'ALL_COMPLETED',
+    'wait', 'wait_for', 'as_completed', 'sleep',
+    'gather', 'shield', 'ensure_future', 'run_coroutine_threadsafe',
+    'current_task', 'all_tasks',
+    'create_eager_task_factory', 'eager_task_factory',
+    '_register_task', '_unregister_task', '_enter_task', '_leave_task',
+)
 
-    StopIteration   the coroutine returned      -> set_result
-    a Future        it awaited something         -> resume when that completes
-    None            it yielded control (sleep 0) -> reschedule immediately
-    an exception     it raised                   -> set_exception
+import concurrent.futures
+import contextvars
+import functools
+import inspect
+import itertools
+import math
+import types
+import weakref
+from types import GenericAlias
 
-Every one of those depends on a suspension inside the coroutine reaching this
-send(), through however many nested awaits -- which is what
-PythonGenerator >> ___grailAwait___: made possible.
-"""
+from . import base_tasks
+from . import coroutines
+from . import events
+from . import exceptions
+from . import futures
+from . import queues
+from . import timeouts
 
-import contextvars as _contextvars
-import inspect as _inspect
-import types as _types
+# Helper to generate new task names
+# This uses itertools.count() instead of a "+= 1" operation because the latter
+# is not thread safe. See bpo-11866 for a longer explanation.
+_task_name_counter = itertools.count(1).__next__
 
-from asyncio import events as _events
-from asyncio import exceptions as _exceptions
-from asyncio import futures as _futures
-
-# CPython keeps this in a WeakSet so a finished task can be collected.  A plain
-# set here, cleared as tasks finish: Grail's weakref exists but a weak-keyed
-# collection is the one thing this GemStone does not offer (see
-# ExecBlockAttrs), and an unbounded strong set in a gem that serves requests for
-# hours is exactly the leak worth avoiding.  Discarding on completion gets the
-# same bound without needing weakness.
-_all_tasks = set()
-_current_tasks = {}
+# GRAIL: these say what this process is running, so a deployed asyncio keeps
+# them per session and never commits them (D12).  __session_init__, below the
+# task registry, makes them again in each new session.
+__transient__ = ['_task_name_counter', '_scheduled_tasks', '_eager_tasks',
+                 '_current_tasks']
 
 
-class Task(_futures.Future):
-    """A coroutine being driven by the loop."""
+def current_task(loop=None):
+    """Return a currently executed task."""
+    if loop is None:
+        loop = events.get_running_loop()
+    return _current_tasks.get(loop)
 
-    # The CancelledError instance the coroutine actually raised, kept so that
-    # awaiting a cancelled task re-raises THAT object.  Class attribute, so it
-    # reads safely on a task that was never cancelled.
-    _cancelled_exc = None
 
-    def __init__(self, coro, loop=None, name=None, context=None,
+def all_tasks(loop=None):
+    """Return a set of all tasks for the loop."""
+    if loop is None:
+        loop = events.get_running_loop()
+    # capturing the set of eager tasks first, so if an eager task "graduates"
+    # to a regular task in another thread, we don't risk missing it.
+    eager_tasks = list(_eager_tasks)
+
+    return {t for t in itertools.chain(_scheduled_tasks, eager_tasks)
+            if futures._get_loop(t) is loop and not t.done()}
+
+
+class Task(futures._PyFuture):  # Inherit Python Task implementation
+                                # from a Python Future implementation.
+
+    """A coroutine wrapped in a Future."""
+
+    # An important invariant maintained while a Task not done:
+    # _fut_waiter is either None or a Future.  The Future
+    # can be either done() or not done().
+    # The task can be in any of 3 states:
+    #
+    # - 1: _fut_waiter is not None and not _fut_waiter.done():
+    #      __step() is *not* scheduled and the Task is waiting for _fut_waiter.
+    # - 2: (_fut_waiter is None or _fut_waiter.done()) and __step() is scheduled:
+    #       the Task is waiting for __step() to be executed.
+    # - 3:  _fut_waiter is None and __step() is *not* scheduled:
+    #       the Task is currently executing (in __step()).
+    #
+    # * In state 1, one of the callbacks of __fut_waiter must be __wakeup().
+    # * The transition from 1 to 2 happens when _fut_waiter becomes done(),
+    #   as it schedules __wakeup() to be called (which calls __step() so
+    #   we way that __step() is scheduled).
+    # * It transitions from 2 to 3 when __step() is executed, and it clears
+    #   _fut_waiter to None.
+
+    # If False, don't log a message if the task is destroyed while its
+    # status is still pending
+    _log_destroy_pending = True
+
+    def __init__(self, coro, *, loop=None, name=None, context=None,
                  eager_start=False):
-        if loop is None:
-            loop = _events.get_event_loop()
         super().__init__(loop=loop)
-        self._coro = coro
-        # Every step runs inside this context, so writes the coroutine makes
-        # with ContextVar.set land here rather than in whatever context is
-        # current when the loop happens to reach the step.  A task given no
-        # context gets a COPY of its creator's: it starts from what the creator
-        # could see, and its own writes do not travel back.
-        if context is None:
-            context = _contextvars.copy_context()
-        self._context = context
-        self._name = name or 'Task-%d' % (id(self),)
-        self._fut_waiter = None
-        self._must_cancel = False
-        # A COUNT, not a flag.  See cancelling()/uncancel() below for why
-        # TaskGroup cannot work without the counting version.
-        self._num_cancels_requested = 0
-        _all_tasks.add(self)
-        # EAGER START runs the coroutine synchronously, here, up to its first
-        # suspension -- instead of scheduling the first step and returning to
-        # the loop.  ``is_running`` is upstream's guard and it is load-bearing:
-        # outside a running loop there is nothing to be eager relative to, and
-        # stepping a coroutine that immediately awaits would have no loop to
-        # register the wait with.
-        if eager_start and self._loop.is_running():
-            self._eager_start()
+        if self._source_traceback:
+            del self._source_traceback[-1]
+        if not coroutines.iscoroutine(coro):
+            # raise after Future.__init__(), attrs are required for __del__
+            # prevent logging for pending task in __del__
+            self._log_destroy_pending = False
+            raise TypeError(f"a coroutine was expected, got {coro!r}")
+
+        if name is None:
+            self._name = f'Task-{_task_name_counter()}'
         else:
-            self._loop.call_soon(self._step)
+            self._name = str(name)
+
+        self._num_cancels_requested = 0
+        self._must_cancel = False
+        self._fut_waiter = None
+        self._coro = coro
+        if context is None:
+            self._context = contextvars.copy_context()
+        else:
+            self._context = context
+
+        if eager_start and self._loop.is_running():
+            self.__eager_start()
+        else:
+            self._loop.call_soon(self.__step, context=self._context)
+            _py_register_task(self)
+
+    def __del__(self):
+        if self._state == futures._PENDING and self._log_destroy_pending:
+            context = {
+                'task': self,
+                'message': 'Task was destroyed but it is pending!',
+            }
+            if self._source_traceback:
+                context['source_traceback'] = self._source_traceback
+            self._loop.call_exception_handler(context)
+        super().__del__()
+
+    __class_getitem__ = classmethod(GenericAlias)
 
     def __repr__(self):
-        return '<Task %s %s>' % (self._name, self._state)
+        return base_tasks._task_repr(self)
+
+    def get_coro(self):
+        return self._coro
+
+    def get_context(self):
+        return self._context
 
     def get_name(self):
         return self._name
@@ -80,96 +146,103 @@ class Task(_futures.Future):
     def set_name(self, value):
         self._name = str(value)
 
-    def get_coro(self):
-        return self._coro
+    def set_result(self, result):
+        raise RuntimeError('Task does not support set_result operation')
+
+    def set_exception(self, exception):
+        raise RuntimeError('Task does not support set_exception operation')
 
     def get_stack(self, *, limit=None):
-        """The suspended coroutine's frame chain -- one lightweight frame
-        here (Grail's PyFrame carrier has no f_back chain to walk), an empty
-        list for a finished task, which is the half CPython's own tests
-        lean on.  test_async_gen_aclose_compatible_with_get_stack only
-        requires the call to exist and not raise."""
-        if self.done():
-            return []
-        frame = getattr(self._coro, 'cr_frame', None)
-        if frame is None:
-            return []
-        return [frame]
+        """Return the list of stack frames for this task's coroutine.
 
-    def get_context(self):
-        return self._context
+        If the coroutine is not done, this returns the stack where it is
+        suspended.  If the coroutine has completed successfully or was
+        cancelled, this returns an empty list.  If the coroutine was
+        terminated by an exception, this returns the list of traceback
+        frames.
 
-    # --- cancellation -----------------------------------------------------
+        The frames are always ordered from oldest to newest.
+
+        The optional limit gives the maximum number of frames to
+        return; by default all available frames are returned.  Its
+        meaning differs depending on whether a stack or a traceback is
+        returned: the newest frames of a stack are returned, but the
+        oldest frames of a traceback are returned.  (This matches the
+        behavior of the traceback module.)
+
+        For reasons beyond our control, only one stack frame is
+        returned for a suspended coroutine.
+        """
+        return base_tasks._task_get_stack(self, limit)
+
+    def print_stack(self, *, limit=None, file=None):
+        """Print the stack or traceback for this task's coroutine.
+
+        This produces output similar to that of the traceback module,
+        for the frames retrieved by get_stack().  The limit argument
+        is passed to get_stack().  The file argument is an I/O stream
+        to which the output is written; by default output is written
+        to sys.stderr.
+        """
+        return base_tasks._task_print_stack(self, limit, file)
 
     def cancel(self, msg=None):
-        """Request cancellation.
+        """Request that this task cancel itself.
 
-        NOT the same as Future.cancel: a task is running code, so it cannot
-        simply be marked cancelled -- CancelledError has to be raised INSIDE
-        the coroutine, at whatever it is parked on, so its ``finally`` blocks
-        run where they were written.  If it is parked on another future we
-        cancel that; otherwise we set a flag and throw at the next step.
+        This arranges for a CancelledError to be thrown into the
+        wrapped coroutine on the next cycle through the event loop.
+        The coroutine then has a chance to clean up or even deny
+        the request using try/except/finally.
+
+        Unlike Future.cancel, this does not guarantee that the
+        task will be cancelled: the exception might be caught and
+        acted upon, delaying cancellation of the task or preventing
+        cancellation completely.  The task may also return a value or
+        raise a different exception.
+
+        Immediately after this method is called, Task.cancelled() will
+        not return True (unless the task was already cancelled).  A
+        task will be marked as cancelled when the wrapped coroutine
+        terminates with a CancelledError exception (even if cancel()
+        was not called).
+
+        This also increases the task's count of cancellation requests.
         """
+        self._log_traceback = False
         if self.done():
             return False
         self._num_cancels_requested += 1
-        # Kept for the _must_cancel path below, where there is no future to
-        # carry it: without this, ``cancel(msg="foo")`` on a task that is not
-        # parked on a future lost the message and the coroutine saw a bare
-        # CancelledError.
-        self._cancel_message = msg
+        # These two lines are controversial.  See discussion starting at
+        # https://github.com/python/cpython/pull/31394#issuecomment-1053545331
+        # Also remember that this is duplicated in _asynciomodule.c.
+        # if self._num_cancels_requested > 1:
+        #     return False
         if self._fut_waiter is not None:
             if self._fut_waiter.cancel(msg=msg):
+                # Leave self._fut_waiter; it may be a Task that
+                # catches and ignores the cancellation so we may have
+                # to cancel it again later.
                 return True
+        # It must be the case that self.__step is already scheduled.
         self._must_cancel = True
+        self._cancel_message = msg
         return True
 
-    def _make_cancelled_error(self):
-        """The exception awaiting this task should see.
-
-        A task differs from a plain future here: the CancelledError that ended
-        it is a real object the coroutine already raised, and callers are
-        entitled to that object rather than a fresh one.  Falls back to
-        Future's message-carrying construction when the task was cancelled
-        without ever running (no coroutine, so no instance to keep)."""
-        if self._cancelled_exc is not None:
-            return self._cancelled_exc
-        return super()._make_cancelled_error()
-
     def cancelling(self):
-        """How many times cancel() has been called and not yet uncancelled.
+        """Return the count of the task's cancellation requests.
 
-        A COUNT, and the counting is load-bearing rather than pedantic: it is
-        how a nested construct tells "I cancelled the parent myself, to unwind
-        it" apart from "somebody outside cancelled the parent".  TaskGroup is
-        built on exactly that distinction --
-
-            if self._parent_task.cancelling():
-                self._parent_task.uncancel()
-                self._parent_task.cancel()
-
-        keeps an outside cancellation counted while the group re-raises, and
-
-            if self._parent_task.uncancel() == 0:
-                propagate_cancellation_error = None
-
-        is what stops a group that cancelled its OWN parent from leaking a
-        CancelledError to the caller.
-
-        This used to answer ``1 if self._cancel_requested else 0``, a flag.  The
-        flag is indistinguishable from the count for one cancel and wrong for
-        every case with two, which is the whole of what these tests exercise.
+        This count is incremented when .cancel() is called
+        and may be decremented using .uncancel().
         """
         return self._num_cancels_requested
 
     def uncancel(self):
-        """Undo one cancel() request, answering how many remain.
+        """Decrement the task's count of cancellation requests.
 
-        Answering the REMAINING count (upstream does) rather than always 0
-        (Grail did): a caller uses it to decide whether anyone else still wants
-        this task cancelled.  Clearing _must_cancel only when the count reaches
-        zero is the other half -- otherwise uncancelling one of two requests
-        would let the task run on with nobody having withdrawn anything.
+        This should be called by the party that called `cancel()` on the task
+        beforehand.
+
+        Returns the remaining number of cancellation requests.
         """
         if self._num_cancels_requested > 0:
             self._num_cancels_requested -= 1
@@ -177,108 +250,810 @@ class Task(_futures.Future):
                 self._must_cancel = False
         return self._num_cancels_requested
 
-    # --- the driver -------------------------------------------------------
-
-    def _eager_start(self):
-        """Drive the first step inline, restoring whoever was running before.
-
-        The subtlety is the current-task slot.  Eager start happens INSIDE
-        another task's step -- that is the whole point, a task created by
-        running code -- so ``_current_tasks[loop]`` already names the creator.
-        ``_step`` sets the slot to itself and, in its ``finally``, DELETES it;
-        that is correct for a step the loop drove, where nothing was running
-        underneath, and wrong here, because it would leave the creator with no
-        current task for the rest of its own step.  ``current_task()`` would
-        answer None inside a perfectly ordinary coroutine.
-
-        So save and restore around it rather than letting the delete stand.
-        Upstream does the same thing with a swap and asserts the swap-back
-        returned self; the assertion is what tells you the nesting held.
-        """
-        prev = _current_tasks.get(self._loop)
+    def __eager_start(self):
+        prev_task = _py_swap_current_task(self._loop, self)
         try:
-            self._step()
+            _py_register_eager_task(self)
+            try:
+                self._context.run(self.__step_run_and_handle_result, None)
+            finally:
+                _py_unregister_eager_task(self)
         finally:
-            if prev is None:
-                _current_tasks.pop(self._loop, None)
-            else:
-                _current_tasks[self._loop] = prev
+            try:
+                curtask = _py_swap_current_task(self._loop, prev_task)
+                assert curtask is self
+            finally:
+                if self.done():
+                    self._coro = None
+                    self = None  # Needed to break cycles when an exception occurs.
+                else:
+                    _py_register_task(self)
 
-    def _step(self, exc=None):
-        """Enter the task's context, then take one step inside it.
-
-        Split in two rather than wrapping at every call site: _step is reached
-        from call_soon, from _wakeup, and from _eager_start, and a context
-        applied at only some of those would make a variable's visibility depend
-        on HOW the step was reached.
-        """
-        self._context.run(self._step_in_context, exc)
-
-    def _step_in_context(self, exc=None):
+    def __step(self, exc=None):
         if self.done():
-            return
+            raise exceptions.InvalidStateError(
+                f'__step(): already done: {self!r}, {exc!r}')
         if self._must_cancel:
-            if not isinstance(exc, _exceptions.CancelledError):
+            if not isinstance(exc, exceptions.CancelledError):
                 exc = self._make_cancelled_error()
             self._must_cancel = False
-        coro = self._coro
         self._fut_waiter = None
-        _current_tasks[self._loop] = self
+
+        _py_enter_task(self._loop, self)
+        try:
+            self.__step_run_and_handle_result(exc)
+        finally:
+            _py_leave_task(self._loop, self)
+            self = None  # Needed to break cycles when an exception occurs.
+
+    def __step_run_and_handle_result(self, exc):
+        coro = self._coro
         try:
             if exc is None:
+                # We use the `send` method directly, because coroutines
+                # don't have `__iter__` and `__next__` methods.
                 result = coro.send(None)
             else:
                 result = coro.throw(exc)
-        except StopIteration as e:
+        except StopIteration as exc:
             if self._must_cancel:
+                # Task is cancelled right before coro stops.
                 self._must_cancel = False
                 super().cancel(msg=self._cancel_message)
             else:
-                super().set_result(e.value)
-            _all_tasks.discard(self)
-        except _exceptions.CancelledError as exc:
-            # Keep the INSTANCE, not just its message.  ``super().cancel()`` is
-            # Future.cancel(msg=None), which would reset _cancel_message and
-            # lose what ``cancel(msg=...)`` recorded -- and awaiting the task
-            # would raise a bare CancelledError.  CPython stores the exception
-            # itself here for a second reason too: the caller is entitled to the
-            # SAME object the coroutine raised (upstream's
-            # test_cancelled_error_wakeup asserts identity, not just args).
+                super().set_result(exc.value)
+        except exceptions.CancelledError as exc:
+            # Save the original exception so we can chain it later.
             self._cancelled_exc = exc
-            super().cancel()
-            _all_tasks.discard(self)
-        except BaseException as e:
-            super().set_exception(e)
-            _all_tasks.discard(self)
+            super().cancel()  # I.e., Future.cancel(self).
+        except (KeyboardInterrupt, SystemExit) as exc:
+            super().set_exception(exc)
+            raise
+        except BaseException as exc:
+            super().set_exception(exc)
         else:
-            if _futures.isfuture(result):
-                # Parked on a future: resume when it completes.
-                result.add_done_callback(self._wakeup)
-                self._fut_waiter = result
-                if self._must_cancel:
-                    if result.cancel():
-                        self._must_cancel = False
-            elif result is None:
-                # A bare yield -- ``await sleep(0)``, i.e. "let others run".
-                self._loop.call_soon(self._step)
-            else:
-                self._loop.call_soon(
-                    self._step,
-                    RuntimeError('Task got bad yield: %r' % (result,)))
-        finally:
-            if _current_tasks.get(self._loop) is self:
-                del _current_tasks[self._loop]
+            blocking = getattr(result, '_asyncio_future_blocking', None)
+            if blocking is not None:
+                # Yielded Future must come from Future.__iter__().
+                if futures._get_loop(result) is not self._loop:
+                    new_exc = RuntimeError(
+                        f'Task {self!r} got Future '
+                        f'{result!r} attached to a different loop')
+                    self._loop.call_soon(
+                        self.__step, new_exc, context=self._context)
+                elif blocking:
+                    if result is self:
+                        new_exc = RuntimeError(
+                            f'Task cannot await on itself: {self!r}')
+                        self._loop.call_soon(
+                            self.__step, new_exc, context=self._context)
+                    else:
+                        futures.future_add_to_awaited_by(result, self)
+                        result._asyncio_future_blocking = False
+                        result.add_done_callback(
+                            self.__wakeup, context=self._context)
+                        self._fut_waiter = result
+                        if self._must_cancel:
+                            if self._fut_waiter.cancel(
+                                    msg=self._cancel_message):
+                                self._must_cancel = False
+                else:
+                    new_exc = RuntimeError(
+                        f'yield was used instead of yield from '
+                        f'in task {self!r} with {result!r}')
+                    self._loop.call_soon(
+                        self.__step, new_exc, context=self._context)
 
-    def _wakeup(self, future):
+            elif result is None:
+                # Bare yield relinquishes control for one event loop iteration.
+                self._loop.call_soon(self.__step, context=self._context)
+            elif inspect.isgenerator(result):
+                # Yielding a generator is just wrong.
+                new_exc = RuntimeError(
+                    f'yield was used instead of yield from for '
+                    f'generator in task {self!r} with {result!r}')
+                self._loop.call_soon(
+                    self.__step, new_exc, context=self._context)
+            else:
+                # Yielding something else is an error.
+                new_exc = RuntimeError(f'Task got bad yield: {result!r}')
+                self._loop.call_soon(
+                    self.__step, new_exc, context=self._context)
+        finally:
+            self = None  # Needed to break cycles when an exception occurs.
+
+    def __wakeup(self, future):
+        futures.future_discard_from_awaited_by(future, self)
         try:
             future.result()
         except BaseException as exc:
-            self._step(exc)
+            # This may also be a cancellation.
+            self.__step(exc)
         else:
-            self._step()
+            # Don't pass the value of `future.result()` explicitly,
+            # as `Future.__iter__` and `Future.__await__` don't need it.
+            # If we call `__step(value, None)` instead of `__step()`,
+            # Python eval loop would use `.send(value)` method call,
+            # instead of `__next__()`, which is slower for futures
+            # that return non-generator iterators from their `__iter__`.
+            self.__step()
+        self = None  # Needed to break cycles when an exception occurs.
 
 
-# --- the public helpers ---------------------------------------------------
+_PyTask = Task
+
+
+try:
+    import _asyncio
+except ImportError:
+    pass
+else:
+    # _CTask is needed for tests.
+    Task = _CTask = _asyncio.Task
+
+
+def create_task(coro, **kwargs):
+    """Schedule the execution of a coroutine object in a spawn task.
+
+    Return a Task object.
+    """
+    loop = events.get_running_loop()
+    return loop.create_task(coro, **kwargs)
+
+
+# wait() and as_completed() similar to those in PEP 3148.
+
+FIRST_COMPLETED = concurrent.futures.FIRST_COMPLETED
+FIRST_EXCEPTION = concurrent.futures.FIRST_EXCEPTION
+ALL_COMPLETED = concurrent.futures.ALL_COMPLETED
+
+
+async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
+    """Wait for the Futures or Tasks given by fs to complete.
+
+    The fs iterable must not be empty.
+
+    Returns two sets of Future: (done, pending).
+
+    Usage:
+
+        done, pending = await asyncio.wait(fs)
+
+    Note: This does not raise TimeoutError! Futures that aren't done
+    when the timeout occurs are returned in the second set.
+    """
+    if futures.isfuture(fs) or coroutines.iscoroutine(fs):
+        raise TypeError(f"expect a list of futures, not {type(fs).__name__}")
+    if not fs:
+        raise ValueError('Set of Tasks/Futures is empty.')
+    if return_when not in (FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED):
+        raise ValueError(f'Invalid return_when value: {return_when}')
+
+    fs = set(fs)
+
+    if any(coroutines.iscoroutine(f) for f in fs):
+        raise TypeError("Passing coroutines is forbidden, use tasks explicitly.")
+
+    loop = events.get_running_loop()
+    return await _wait(fs, timeout, return_when, loop)
+
+
+def _release_waiter(waiter, *args):
+    if not waiter.done():
+        waiter.set_result(None)
+
+
+async def wait_for(fut, timeout):
+    """Wait for the single Future or coroutine to complete, with timeout.
+
+    Returns result of the Future or coroutine.  When a timeout occurs,
+    it cancels fut and raises TimeoutError.  To prevent fut from being
+    cancelled, wrap it in shield().
+
+    If the wait is cancelled, fut is also cancelled.
+
+    If fut suppresses the cancellation and returns a value instead,
+    that value is returned.
+
+    This function is a coroutine.
+    """
+    # The special case for timeout <= 0 is for the following case:
+    #
+    # async def test_waitfor():
+    #     func_started = False
+    #
+    #     async def func():
+    #         nonlocal func_started
+    #         func_started = True
+    #
+    #     try:
+    #         await asyncio.wait_for(func(), 0)
+    #     except asyncio.TimeoutError:
+    #         assert not func_started
+    #     else:
+    #         assert False
+    #
+    # asyncio.run(test_waitfor())
+
+
+    if timeout is not None and timeout <= 0:
+        fut = ensure_future(fut)
+
+        if fut.done():
+            return fut.result()
+
+        await _cancel_and_wait(fut)
+        try:
+            return fut.result()
+        except exceptions.CancelledError as exc:
+            raise TimeoutError from exc
+
+    async with timeouts.timeout(timeout):
+        return await fut
+
+async def _wait(fs, timeout, return_when, loop):
+    """Internal helper for wait().
+
+    The fs argument must be a collection of Futures.
+    """
+    assert fs, 'Set of Futures is empty.'
+    waiter = loop.create_future()
+    timeout_handle = None
+    if timeout is not None:
+        timeout_handle = loop.call_later(timeout, _release_waiter, waiter)
+    counter = len(fs)
+    cur_task = current_task()
+
+    def _on_completion(f):
+        nonlocal counter
+        counter -= 1
+        if (counter <= 0 or
+            return_when == FIRST_COMPLETED or
+            return_when == FIRST_EXCEPTION and (not f.cancelled() and
+                                                f.exception() is not None)):
+            if timeout_handle is not None:
+                timeout_handle.cancel()
+            if not waiter.done():
+                waiter.set_result(None)
+        futures.future_discard_from_awaited_by(f, cur_task)
+
+    for f in fs:
+        f.add_done_callback(_on_completion)
+        futures.future_add_to_awaited_by(f, cur_task)
+
+    try:
+        await waiter
+    finally:
+        if timeout_handle is not None:
+            timeout_handle.cancel()
+        for f in fs:
+            f.remove_done_callback(_on_completion)
+            futures.future_discard_from_awaited_by(f, cur_task)
+
+    done, pending = set(), set()
+    for f in fs:
+        if f.done():
+            done.add(f)
+        else:
+            pending.add(f)
+    return done, pending
+
+
+async def _cancel_and_wait(fut):
+    """Cancel the *fut* future or task and wait until it completes."""
+
+    loop = events.get_running_loop()
+    waiter = loop.create_future()
+    cb = functools.partial(_release_waiter, waiter)
+    fut.add_done_callback(cb)
+
+    # gh-157058: awaiting the waiter leaves no edge on fut, add it here
+    cur_task = current_task()
+    futures.future_add_to_awaited_by(fut, cur_task)
+
+    try:
+        fut.cancel()
+        # We cannot wait on *fut* directly to make
+        # sure _cancel_and_wait itself is reliably cancellable.
+        await waiter
+    finally:
+        fut.remove_done_callback(cb)
+        futures.future_discard_from_awaited_by(fut, cur_task)
+
+
+class _AsCompletedIterator:
+    """Iterator of awaitables representing tasks of asyncio.as_completed.
+
+    As an asynchronous iterator, iteration yields futures as they finish. As a
+    plain iterator, new coroutines are yielded that will return or raise the
+    result of the next underlying future to complete.
+    """
+    def __init__(self, aws, timeout):
+        self._done = queues.Queue()
+        self._timeout_handle = None
+
+        loop = events.get_event_loop()
+        self._cur_task = current_task()
+        todo = {ensure_future(aw, loop=loop) for aw in set(aws)}
+        for f in todo:
+            f.add_done_callback(self._handle_completion)
+            futures.future_add_to_awaited_by(f, self._cur_task)
+        if todo and timeout is not None:
+            self._timeout_handle = (
+                loop.call_later(timeout, self._handle_timeout)
+            )
+        self._todo = todo
+        self._todo_left = len(todo)
+
+    def __aiter__(self):
+        return self
+
+    def __iter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._todo_left:
+            raise StopAsyncIteration
+        assert self._todo_left > 0
+        self._todo_left -= 1
+        return await self._wait_for_one()
+
+    def __next__(self):
+        if not self._todo_left:
+            raise StopIteration
+        assert self._todo_left > 0
+        self._todo_left -= 1
+        return self._wait_for_one(resolve=True)
+
+    def _handle_timeout(self):
+        for f in self._todo:
+            f.remove_done_callback(self._handle_completion)
+            futures.future_discard_from_awaited_by(f, self._cur_task)
+            self._done.put_nowait(None)  # Sentinel for _wait_for_one().
+        self._todo.clear()  # Can't do todo.remove(f) in the loop.
+
+    def _handle_completion(self, f):
+        if not self._todo:
+            return  # _handle_timeout() was here first.
+        self._todo.remove(f)
+        futures.future_discard_from_awaited_by(f, self._cur_task)
+        self._done.put_nowait(f)
+        if not self._todo and self._timeout_handle is not None:
+            self._timeout_handle.cancel()
+
+    async def _wait_for_one(self, resolve=False):
+        # Wait for the next future to be done and return it unless resolve is
+        # set, in which case return either the result of the future or raise
+        # an exception.
+        f = await self._done.get()
+        if f is None:
+            # Dummy value from _handle_timeout().
+            raise exceptions.TimeoutError
+        return f.result() if resolve else f
+
+
+def as_completed(fs, *, timeout=None):
+    """Create an iterator of awaitables or their results in completion order.
+
+    Run the supplied awaitables concurrently. The returned object can be
+    iterated to obtain the results of the awaitables as they finish.
+
+    The object returned can be iterated as an asynchronous iterator or
+    a plain iterator.  When asynchronous iteration is used, the
+    originally-supplied awaitables are yielded if they are tasks or
+    futures.  This makes it easy to correlate previously-scheduled tasks
+    with their results:
+
+        ipv4_connect = create_task(open_connection("127.0.0.1", 80))
+        ipv6_connect = create_task(open_connection("::1", 80))
+        tasks = [ipv4_connect, ipv6_connect]
+
+        async for earliest_connect in as_completed(tasks):
+            # earliest_connect is done. The result can be obtained by
+            # awaiting it or calling earliest_connect.result()
+            reader, writer = await earliest_connect
+
+            if earliest_connect is ipv6_connect:
+                print("IPv6 connection established.")
+            else:
+                print("IPv4 connection established.")
+
+    During asynchronous iteration, implicitly-created tasks will be
+    yielded for supplied awaitables that aren't tasks or futures.
+
+    When used as a plain iterator, each iteration yields a new coroutine
+    that returns the result or raises the exception of the next completed
+    awaitable.  This pattern is compatible with Python versions older than
+    3.13:
+
+        ipv4_connect = create_task(open_connection("127.0.0.1", 80))
+        ipv6_connect = create_task(open_connection("::1", 80))
+        tasks = [ipv4_connect, ipv6_connect]
+
+        for next_connect in as_completed(tasks):
+            # next_connect is not one of the original task objects. It must
+            # be awaited to obtain the result value or raise the exception
+            # of the awaitable that finishes next.
+            reader, writer = await next_connect
+
+    A TimeoutError is raised if the timeout occurs before all awaitables
+    are done.  This is raised by the async for loop during asynchronous
+    iteration or by the coroutines yielded during plain iteration.
+    """
+    if inspect.isawaitable(fs):
+        raise TypeError(
+            f"expects an iterable of awaitables, not {type(fs).__name__}"
+        )
+
+    return _AsCompletedIterator(fs, timeout)
+
+
+@types.coroutine
+def __sleep0():
+    """Skip one event loop run cycle.
+
+    This is a private helper for 'asyncio.sleep()', used
+    when the 'delay' is set to 0.  It uses a bare 'yield'
+    expression (which Task.__step knows how to handle)
+    instead of creating a Future object.
+    """
+    yield
+
+
+async def sleep(delay, result=None):
+    """Coroutine that completes after a given time (in seconds)."""
+    if delay <= 0:
+        await __sleep0()
+        return result
+
+    if math.isnan(delay):
+        raise ValueError("Invalid delay: NaN (not a number)")
+
+    loop = events.get_running_loop()
+    future = loop.create_future()
+    h = loop.call_later(delay,
+                        futures._set_result_unless_cancelled,
+                        future, result)
+    try:
+        return await future
+    finally:
+        h.cancel()
+
+
+def ensure_future(coro_or_future, *, loop=None):
+    """Wrap a coroutine or an awaitable in a future.
+
+    If the argument is a Future, it is returned directly.
+    """
+    if futures.isfuture(coro_or_future):
+        if loop is not None and loop is not futures._get_loop(coro_or_future):
+            raise ValueError('The future belongs to a different loop than '
+                            'the one specified as the loop argument')
+        return coro_or_future
+    should_close = True
+    if not coroutines.iscoroutine(coro_or_future):
+        if inspect.isawaitable(coro_or_future):
+            async def _wrap_awaitable(awaitable):
+                return await awaitable
+
+            coro_or_future = _wrap_awaitable(coro_or_future)
+            should_close = False
+        else:
+            raise TypeError('An asyncio.Future, a coroutine or an awaitable '
+                            'is required')
+
+    if loop is None:
+        loop = events.get_event_loop()
+    try:
+        return loop.create_task(coro_or_future)
+    except RuntimeError:
+        if should_close:
+            coro_or_future.close()
+        raise
+
+
+class _GatheringFuture(futures.Future):
+    """Helper for gather().
+
+    This overrides cancel() to cancel all the children and act more
+    like Task.cancel(), which doesn't immediately mark itself as
+    cancelled.
+    """
+
+    def __init__(self, children, *, loop):
+        assert loop is not None
+        super().__init__(loop=loop)
+        self._children = children
+        self._cancel_requested = False
+
+    def cancel(self, msg=None):
+        if self.done():
+            return False
+        ret = False
+        for child in self._children:
+            if child.cancel(msg=msg):
+                ret = True
+        if ret:
+            # If any child tasks were actually cancelled, we should
+            # propagate the cancellation request regardless of
+            # *return_exceptions* argument.  See issue 32684.
+            self._cancel_requested = True
+        return ret
+
+
+def _discard_awaited_by(children, waiter, outer):
+    for fut in children:
+        futures.future_discard_from_awaited_by(fut, waiter)
+
+
+def gather(*coros_or_futures, return_exceptions=False):
+    """Return a future aggregating results from the given coroutines/futures.
+
+    Coroutines will be wrapped in a future and scheduled in the event
+    loop. They will not necessarily be scheduled in the same order as
+    passed in.
+
+    All futures must share the same event loop.  If all the tasks are
+    done successfully, the returned future's result is the list of
+    results (in the order of the original sequence, not necessarily
+    the order of results arrival).  If *return_exceptions* is True,
+    exceptions in the tasks are treated the same as successful
+    results, and gathered in the result list; otherwise, the first
+    raised exception will be immediately propagated to the returned
+    future.
+
+    Cancellation: if the outer Future is cancelled, all children (that
+    have not completed yet) are also cancelled.  If any child is
+    cancelled, this is treated as if it raised CancelledError --
+    the outer Future is *not* cancelled in this case.  (This is to
+    prevent the cancellation of one child to cause other children to
+    be cancelled.)
+
+    If *return_exceptions* is False, cancelling gather() after it
+    has been marked done won't cancel any submitted awaitables.
+    For instance, gather can be marked done after propagating an
+    exception to the caller, therefore, calling ``gather.cancel()``
+    after catching an exception (raised by one of the awaitables) from
+    gather won't cancel any other awaitables.
+    """
+    if not coros_or_futures:
+        loop = events.get_event_loop()
+        outer = loop.create_future()
+        outer.set_result([])
+        return outer
+
+    loop = events._get_running_loop()
+    if loop is not None:
+        cur_task = current_task(loop)
+    else:
+        cur_task = None
+
+    def _done_callback(fut, cur_task=cur_task):
+        nonlocal nfinished
+        nfinished += 1
+
+        if cur_task is not None:
+            futures.future_discard_from_awaited_by(fut, cur_task)
+
+        if outer is None or outer.done():
+            if not fut.cancelled():
+                # Mark exception retrieved.
+                fut.exception()
+            return
+
+        if not return_exceptions:
+            if fut.cancelled():
+                # Check if 'fut' is cancelled first, as
+                # 'fut.exception()' will *raise* a CancelledError
+                # instead of returning it.
+                exc = fut._make_cancelled_error()
+                outer.set_exception(exc)
+                return
+            else:
+                exc = fut.exception()
+                if exc is not None:
+                    outer.set_exception(exc)
+                    return
+
+        if nfinished == nfuts:
+            # All futures are done; create a list of results
+            # and set it to the 'outer' future.
+            results = []
+
+            for fut in children:
+                if fut.cancelled():
+                    # Check if 'fut' is cancelled first, as 'fut.exception()'
+                    # will *raise* a CancelledError instead of returning it.
+                    # Also, since we're adding the exception return value
+                    # to 'results' instead of raising it, don't bother
+                    # setting __context__.  This also lets us preserve
+                    # calling '_make_cancelled_error()' at most once.
+                    res = exceptions.CancelledError(
+                        '' if fut._cancel_message is None else
+                        fut._cancel_message)
+                else:
+                    res = fut.exception()
+                    if res is None:
+                        res = fut.result()
+                results.append(res)
+
+            if outer._cancel_requested:
+                # If gather is being cancelled we must propagate the
+                # cancellation regardless of *return_exceptions* argument.
+                # See issue 32684.
+                exc = fut._make_cancelled_error()
+                outer.set_exception(exc)
+            else:
+                outer.set_result(results)
+
+    arg_to_fut = {}
+    children = []
+    nfuts = 0
+    nfinished = 0
+    done_futs = []
+    outer = None  # bpo-46672
+    for arg in coros_or_futures:
+        if arg not in arg_to_fut:
+            fut = ensure_future(arg, loop=loop)
+            if loop is None:
+                loop = futures._get_loop(fut)
+            if fut is not arg:
+                # 'arg' was not a Future, therefore, 'fut' is a new
+                # Future created specifically for 'arg'.  Since the caller
+                # can't control it, disable the "destroy pending task"
+                # warning.
+                fut._log_destroy_pending = False
+            nfuts += 1
+            arg_to_fut[arg] = fut
+            if fut.done():
+                done_futs.append(fut)
+            else:
+                if cur_task is not None:
+                    futures.future_add_to_awaited_by(fut, cur_task)
+                fut.add_done_callback(_done_callback)
+
+        else:
+            # There's a duplicate Future object in coros_or_futures.
+            fut = arg_to_fut[arg]
+
+        children.append(fut)
+
+    outer = _GatheringFuture(children, loop=loop)
+    if cur_task is not None:
+        # gh-157213: a child outliving gather() must lose the awaited-by edge
+        outer.add_done_callback(
+            functools.partial(_discard_awaited_by, children, cur_task))
+    # Run done callbacks after GatheringFuture created so any post-processing
+    # can be performed at this point
+    # optimization: in the special case that *all* futures finished eagerly,
+    # this will effectively complete the gather eagerly, with the last
+    # callback setting the result (or exception) on outer before returning it
+    for fut in done_futs:
+        _done_callback(fut)
+    return outer
+
+
+def _log_on_exception(fut):
+    if fut.cancelled():
+        return
+
+    exc = fut.exception()
+    if exc is None:
+        return
+
+    context = {
+        'message':
+        f'{exc.__class__.__name__} exception in shielded future',
+        'exception': exc,
+        'future': fut,
+    }
+    if fut._source_traceback:
+        context['source_traceback'] = fut._source_traceback
+    fut._loop.call_exception_handler(context)
+
+
+def shield(arg):
+    """Wait for a future, shielding it from cancellation.
+
+    The statement
+
+        task = asyncio.create_task(something())
+        res = await shield(task)
+
+    is exactly equivalent to the statement
+
+        res = await something()
+
+    *except* that if the coroutine containing it is cancelled, the
+    task running in something() is not cancelled.  From the POV of
+    something(), the cancellation did not happen.  But its caller is
+    still cancelled, so the yield-from expression still raises
+    CancelledError.  Note: If something() is cancelled by other means
+    this will still cancel shield().
+
+    If you want to completely ignore cancellation (not recommended)
+    you can combine shield() with a try/except clause, as follows:
+
+        task = asyncio.create_task(something())
+        try:
+            res = await shield(task)
+        except CancelledError:
+            res = None
+
+    Save a reference to tasks passed to this function, to avoid
+    a task disappearing mid-execution. The event loop only keeps
+    weak references to tasks. A task that isn't referenced elsewhere
+    may get garbage collected at any time, even before it's done.
+    """
+    inner = ensure_future(arg)
+    if inner.done():
+        # Shortcut.
+        return inner
+    loop = futures._get_loop(inner)
+    outer = loop.create_future()
+
+    if loop is not None and (cur_task := current_task(loop)) is not None:
+        futures.future_add_to_awaited_by(inner, cur_task)
+    else:
+        cur_task = None
+
+    def _clear_awaited_by_callback(inner):
+        futures.future_discard_from_awaited_by(inner, cur_task)
+
+    def _inner_done_callback(inner):
+        if outer.cancelled():
+            return
+
+        if inner.cancelled():
+            outer.cancel()
+        else:
+            exc = inner.exception()
+            if exc is not None:
+                outer.set_exception(exc)
+            else:
+                outer.set_result(inner.result())
+
+    def _outer_done_callback(outer):
+        if not inner.done():
+            inner.remove_done_callback(_inner_done_callback)
+            # Keep only one callback to log on cancel
+            inner.remove_done_callback(_log_on_exception)
+            inner.add_done_callback(_log_on_exception)
+            if cur_task is not None:
+                inner.remove_done_callback(_clear_awaited_by_callback)
+                futures.future_discard_from_awaited_by(inner, cur_task)
+
+    if cur_task is not None:
+        inner.add_done_callback(_clear_awaited_by_callback)
+
+
+    inner.add_done_callback(_inner_done_callback)
+    outer.add_done_callback(_outer_done_callback)
+    return outer
+
+
+def run_coroutine_threadsafe(coro, loop):
+    """Submit a coroutine object to a given event loop.
+
+    Return a concurrent.futures.Future to access the result.
+    """
+    if not coroutines.iscoroutine(coro):
+        raise TypeError('A coroutine object is required')
+    future = concurrent.futures.Future()
+
+    def callback():
+        try:
+            futures._chain_future(ensure_future(coro, loop=loop), future)
+        except (SystemExit, KeyboardInterrupt):
+            raise
+        except BaseException as exc:
+            if future.set_running_or_notify_cancel():
+                future.set_exception(exc)
+            raise
+
+    loop.call_soon_threadsafe(callback)
+    return future
+
 
 def create_eager_task_factory(custom_task_constructor):
     """Create a function suitable for use as a task factory on an event-loop.
@@ -310,309 +1085,99 @@ def create_eager_task_factory(custom_task_constructor):
 eager_task_factory = create_eager_task_factory(Task)
 
 
-def current_task(loop=None):
-    if loop is None:
-        loop = _events._get_running_loop()
-    return _current_tasks.get(loop)
+# Collectively these two sets hold references to the complete set of active
+# tasks. Eagerly executed tasks use a faster regular set as an optimization
+# but may graduate to a WeakSet if the task blocks on IO.
+_scheduled_tasks = weakref.WeakSet()
+_eager_tasks = set()
+
+# Dictionary containing tasks that are currently active in
+# all running event loops.  {EventLoop: Task}
+_current_tasks = {}
 
 
-def all_tasks(loop=None):
-    """The set of tasks that have not finished.
-
-    CPython filters by loop and by ``not done()``; both matter here because
-    _all_tasks is a plain set and a task that finished between the caller's two
-    statements would otherwise show up.
-    """
-    if loop is None:
-        loop = _events._get_running_loop()
-    return {t for t in list(_all_tasks) if t._loop is loop and not t.done()}
-
-
-def ensure_future(coro_or_future, loop=None):
-    """Wrap whatever was passed so it can be waited on.
-
-    A future passes through; a coroutine becomes a Task; any other
-    awaitable is adapted through a wrapper coroutine first (a Task drives
-    send/throw, which only a coroutine speaks); everything else is the
-    TypeError shield's probe pinned."""
-    if _futures.isfuture(coro_or_future):
-        return coro_or_future
-    if not _inspect.iscoroutine(coro_or_future):
-        if _inspect.isawaitable(coro_or_future):
-            async def _wrap_awaitable(awaitable):
-                return await awaitable
-            coro_or_future = _wrap_awaitable(coro_or_future)
-        else:
-            raise TypeError('An asyncio.Future, a coroutine or an '
-                            'awaitable is required')
-    if loop is None:
-        loop = _events.get_event_loop()
-    return Task(coro_or_future, loop=loop)
-
-
-def create_task(coro, name=None, context=None):
-    """Schedule a coroutine on the RUNNING loop.  Requires one, by design:
-    creating a task with no loop running is the mistake this reports.
-
-    Delegates to ``loop.create_task`` rather than constructing a Task, which
-    is what upstream does and is not a stylistic point: the loop is where the
-    task FACTORY lives, so building a Task here would ignore any factory the
-    application installed -- including the eager one -- for every caller who
-    reached for the module-level spelling.
-    """
-    loop = _events.get_running_loop()
-    return loop.create_task(coro, name=name, context=context)
-
-
-@_types.coroutine
-def __sleep0():
-    """``await sleep(0)`` -- yield control without a timer.
-
-    A bare ``yield`` from a generator, which Task._step reads as "reschedule me
-    immediately".  CPython spells it exactly this way, and @types.coroutine is
-    what makes a generator awaitable there; in Grail a generator is already
-    awaitable, so the decorator is an identity (types.coroutine) and this reads
-    the same either way.
-    """
-    yield
-
-
-async def sleep(delay, result=None):
-    """Suspend for ``delay`` seconds.
-
-    The zero case is not an optimisation -- it is a different operation.
-    ``sleep(0)`` means "let everything else run once" and must not go near the
-    timer heap, or a cooperative loop that yields with sleep(0) would take a
-    real clock reading per turn.
-    """
-    if delay <= 0:
-        await __sleep0()
-        return result
-    loop = _events.get_running_loop()
-    future = loop.create_future()
-    timer = loop.call_later(
-        delay, _futures._set_result_unless_cancelled, future, result)
+def __session_init__():
+    # GRAIL: a new session has no tasks yet.  The session that ran the body
+    # keeps the ones it made.
+    global _task_name_counter, _scheduled_tasks, _eager_tasks, _current_tasks
     try:
-        return await future
-    finally:
-        timer.cancel()
+        _task_name_counter, _scheduled_tasks, _eager_tasks, _current_tasks
+    except NameError:
+        _task_name_counter = itertools.count(1).__next__
+        _scheduled_tasks = weakref.WeakSet()
+        _eager_tasks = set()
+        _current_tasks = {}
 
 
-async def gather(*coros_or_futures, return_exceptions=False):
-    """Wait for all of them, answering results in the order passed.
-
-    Order is by ARGUMENT, not completion -- callers index the result against
-    their inputs, so completion order would be a quiet correctness bug.
-    """
-    if not coros_or_futures:
-        return []
-    loop = _events.get_event_loop()
-    children = [ensure_future(c, loop=loop) for c in coros_or_futures]
-    results = []
-    for child in children:
-        if return_exceptions:
-            try:
-                results.append(await child)
-            except BaseException as exc:
-                results.append(exc)
-        else:
-            results.append(await child)
-    return results
+def _register_task(task):
+    """Register an asyncio Task scheduled to run on an event loop."""
+    _scheduled_tasks.add(task)
 
 
-async def _cancel_and_wait(fut):
-    """Cancel fut and wait until it actually completes.
-
-    The wait is the point: the caller is about to raise, and the future's
-    coroutine gets its CancelledError delivered at its own await -- finallys
-    and except clauses included -- BEFORE the caller's exception propagates.
-    A future may decline to die (a coroutine that swallows CancelledError,
-    like test_waitfor's SlowTask), so completion, not cancellation, is what
-    is awaited."""
-    loop = _events.get_running_loop()
-    waiter = loop.create_future()
-
-    def _on_done(f):
-        _futures._set_result_unless_cancelled(waiter, None)
-
-    fut.add_done_callback(_on_done)
-    try:
-        fut.cancel()
-        await waiter
-    finally:
-        fut.remove_done_callback(_on_done)
+def _register_eager_task(task):
+    """Register an asyncio Task about to be eagerly executed."""
+    _eager_tasks.add(task)
 
 
-async def wait_for(fut, timeout):
-    """Await fut; TimeoutError if timeout elapses first.
-
-    CPython 3.12 rebuilt this on the timeout() context manager and the
-    shape is behavioural, not cosmetic, so it is mirrored exactly:
-
-    * timeout <= 0 is an EAGER path: a done future still answers its
-      result, anything else is cancelled-and-awaited without ever being
-      scheduled -- the test corpus pins that a zero-timeout coroutine's
-      body does not START;
-    * the normal path awaits fut DIRECTLY (no ensure_future), so an
-      outside cancel rides the _fut_waiter chain into whatever fut is
-      parked on and a coroutine that swallows it completes normally --
-      the waiting task ends done(), NOT cancelled(), which the probed
-      3.14 contract requires;
-    * on expiry the timeout manager cancels the enclosing task and its
-      __aexit__ converts the arriving CancelledError to TimeoutError,
-      with uncancel() bookkeeping deciding whose cancellation it was.
-
-    The import is deferred: timeouts imports tasks for current_task, and
-    a module-level import here would make the cycle eager."""
-    if timeout is not None and timeout <= 0:
-        fut = ensure_future(fut)
-        if fut.done():
-            return fut.result()
-        await _cancel_and_wait(fut)
-        try:
-            return fut.result()
-        except _exceptions.CancelledError as exc:
-            raise _exceptions.TimeoutError() from exc
-
-    from asyncio import timeouts as _timeouts
-    async with _timeouts.timeout(timeout):
-        return await fut
+def _enter_task(loop, task):
+    current_task = _current_tasks.get(loop)
+    if current_task is not None:
+        raise RuntimeError(f"Cannot enter into task {task!r} while another "
+                           f"task {current_task!r} is being executed.")
+    _current_tasks[loop] = task
 
 
-def shield(arg):
-    """Protect an awaitable from cancellation of the CALLER.
-
-    SYNCHRONOUS, deliberately: it answers a fresh outer future wired to the
-    inner task by callbacks, so the caller can hold the outer, await it under
-    a timeout, and cancel only the outer -- the inner keeps running.  (The
-    old Grail version was ``async def`` returning ``await ensure_future``,
-    which protects nothing: cancelling the wrapper rode straight into the
-    inner task, and the ``shielded_task.cancelled()`` the tests poke did not
-    even exist on a coroutine.)
-
-    The callback contract, CPython's: inner completion forwards result /
-    exception / cancellation to the outer unless the outer was already
-    cancelled -- in which case the inner's exception (if any) is READ so it
-    never reports as unretrieved.  An already-done inner is answered as
-    itself: nothing to shield, and wait_for(shield(f), 0) on a done future
-    must return its result rather than a wrapper.
-    """
-    inner = ensure_future(arg)
-    if inner.done():
-        return inner
-    outer = inner.get_loop().create_future()
-
-    def _inner_done_callback(f):
-        if outer.cancelled():
-            if not f.cancelled():
-                f.exception()
-            return
-        if f.cancelled():
-            outer.cancel()
-        else:
-            exc = f.exception()
-            if exc is not None:
-                outer.set_exception(exc)
-            else:
-                outer.set_result(f.result())
-
-    def _outer_done_callback(f):
-        if not inner.done():
-            inner.remove_done_callback(_inner_done_callback)
-
-    inner.add_done_callback(_inner_done_callback)
-    outer.add_done_callback(_outer_done_callback)
-    return outer
+def _leave_task(loop, task):
+    current_task = _current_tasks.get(loop)
+    if current_task is not task:
+        raise RuntimeError(f"Leaving task {task!r} does not match "
+                           f"the current task {current_task!r}.")
+    del _current_tasks[loop]
 
 
-# The concurrent.futures constants, by value: CPython re-exports them from
-# there, and callers compare with == against these exact strings.
-FIRST_COMPLETED = 'FIRST_COMPLETED'
-FIRST_EXCEPTION = 'FIRST_EXCEPTION'
-ALL_COMPLETED = 'ALL_COMPLETED'
+def _swap_current_task(loop, task):
+    prev_task = _current_tasks.get(loop)
+    if task is None:
+        del _current_tasks[loop]
+    else:
+        _current_tasks[loop] = task
+    return prev_task
 
 
-async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
-    """Wait for the futures in fs; answer the (done, pending) sets.
-
-    Validation order and wording are CPython's, probed on 3.14: a single
-    future or coroutine (a common slip for wait([fut])) is a TypeError
-    naming its type; an empty iterable is a ValueError; return_when is
-    checked BEFORE the no-coroutines rule; and coroutines are refused
-    outright (3.11 removed the auto-wrapping) since wait() gives no way
-    back to the task that would have wrapped them.
-    """
-    if _futures.isfuture(fs) or _inspect.iscoroutine(fs):
-        raise TypeError(f"expect a list of futures, not {type(fs).__name__}")
-    if not fs:
-        raise ValueError('Set of Tasks/Futures is empty.')
-    if return_when not in (FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED):
-        raise ValueError(f'Invalid return_when value: {return_when}')
-    fs = set(fs)
-    if any(_inspect.iscoroutine(f) for f in fs):
-        raise TypeError('Passing coroutines is forbidden, use tasks explicitly.')
-    loop = _events.get_running_loop()
-
-    waiter = loop.create_future()
-    timeout_handle = None
-    if timeout is not None:
-        timeout_handle = loop.call_later(
-            timeout, _futures._set_result_unless_cancelled, waiter, None)
-    counter = len(fs)
-
-    def _on_completion(f):
-        nonlocal counter
-        counter -= 1
-        if (counter <= 0
-                or return_when == FIRST_COMPLETED
-                or (return_when == FIRST_EXCEPTION
-                    and not f.cancelled()
-                    and f.exception() is not None)):
-            if timeout_handle is not None:
-                timeout_handle.cancel()
-            if not waiter.done():
-                waiter.set_result(None)
-
-    for f in fs:
-        f.add_done_callback(_on_completion)
-    try:
-        await waiter
-    finally:
-        if timeout_handle is not None:
-            timeout_handle.cancel()
-        for f in fs:
-            f.remove_done_callback(_on_completion)
-
-    done, pending = set(), set()
-    for f in fs:
-        if f.done():
-            done.add(f)
-        else:
-            pending.add(f)
-    return done, pending
+def _unregister_task(task):
+    """Unregister a completed, scheduled Task."""
+    _scheduled_tasks.discard(task)
 
 
-def run_coroutine_threadsafe(coro, loop):
-    """Submit a coroutine object to a given event loop.
+def _unregister_eager_task(task):
+    """Unregister a task which finished its first eager step."""
+    _eager_tasks.discard(task)
 
-    Return a concurrent.futures.Future to access the result.  CPython's: the
-    caller is another (green) thread, so the coroutine is scheduled with
-    call_soon_threadsafe, which wakes the loop if it is waiting.
-    """
-    import concurrent.futures
-    if not _inspect.iscoroutine(coro):
-        raise TypeError('A coroutine object is required')
-    future = concurrent.futures.Future()
 
-    def callback():
-        try:
-            _futures._chain_future(ensure_future(coro, loop=loop), future)
-        except (SystemExit, KeyboardInterrupt):
-            raise
-        except BaseException as exc:
-            if future.set_running_or_notify_cancel():
-                future.set_exception(exc)
-            raise
+_py_current_task = current_task
+_py_register_task = _register_task
+_py_register_eager_task = _register_eager_task
+_py_unregister_task = _unregister_task
+_py_unregister_eager_task = _unregister_eager_task
+_py_enter_task = _enter_task
+_py_leave_task = _leave_task
+_py_swap_current_task = _swap_current_task
+_py_all_tasks = all_tasks
 
-    loop.call_soon_threadsafe(callback)
-    return future
+try:
+    from _asyncio import (_register_task, _register_eager_task,
+                          _unregister_task, _unregister_eager_task,
+                          _enter_task, _leave_task, _swap_current_task,
+                          current_task, all_tasks)
+except ImportError:
+    pass
+else:
+    _c_current_task = current_task
+    _c_register_task = _register_task
+    _c_register_eager_task = _register_eager_task
+    _c_unregister_task = _unregister_task
+    _c_unregister_eager_task = _unregister_eager_task
+    _c_enter_task = _enter_task
+    _c_leave_task = _leave_task
+    _c_swap_current_task = _swap_current_task
+    _c_all_tasks = all_tasks

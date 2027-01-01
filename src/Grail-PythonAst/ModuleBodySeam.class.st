@@ -1192,7 +1192,12 @@ ModuleBodySeam >> installDispatcher [
 		moduleAst ___emitUnboundDefMarksOn___: src.
 		b add: (b send: #'___markDefsUnbound___:' to: b selfNode
 			with: { b obj: (marks collect: [:each | each asSymbol]) immediateInvariant }
-			env: 0)].
+			env: 0).
+		marks := moduleAst ___reboundDefNames___.
+		marks isEmpty ifFalse: [
+			b add: (b send: #'___divertReboundDefs___:' to: b selfNode
+				with: { b obj: (marks collect: [:each | each asSymbol]) immediateInvariant }
+				env: 0)]].
 	helpers do: [:h |
 		src nextPutAll: '	self '; nextPutAll: (h at: 1); nextPut: $.; nextPutAll: lf.
 		b add: (b send: (h at: 1) asSymbol to: b selfNode with: #())].

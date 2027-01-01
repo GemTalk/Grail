@@ -12,8 +12,8 @@ WHY THIS EXISTS, given that the goal is FastAPI.
 
 FastAPI is normally served by uvicorn, and uvicorn asks the loop for
 ``create_server(protocol_factory, ...)`` -- the transports-and-protocols half of
-asyncio, which Grail does not have yet.  So the obvious reading of "run an ASGI
-app" is blocked on a large increment.
+asyncio, which Grail did not have when this was written (it has since #3926).
+So the obvious reading of "run an ASGI app" was blocked on a large increment.
 
 But ASGI itself does not need transports.  The interface an ASGI app presents is
 just three objects::
@@ -27,9 +27,9 @@ calls, not a precondition for them.
 
 So this module serves ASGI apps TODAY, on the loop as it stands, and it is
 deliberately written against the socket coroutines rather than against
-transports.  When transports do land, this stays useful as the thing that proved
-the I/O layer works end to end under a real protocol -- which is a stronger
-statement than any of the socket fixtures make individually, because a request
+transports.  Now that transports are here, this stays useful as the thing that
+proved the I/O layer works end to end under a real protocol -- which is a
+stronger statement than any of the socket fixtures make, because a request
 that comes back with the right bytes has exercised accept, readiness, partial
 reads, partial writes, timers and task scheduling all at once.
 
