@@ -117,7 +117,7 @@ AbstractPyStr >> ___strValue___ [
 	reads as the empty string; a non-string value is stringified."
 
 	| v |
-	v := self dynamicInstVarAt: #value.
+	v := self value.
 	v == nil ifTrue: [^ Unicode7 new].
 	(v isKindOf: CharacterCollection) ifTrue: [^ v].
 	(v isKindOf: AbstractPyStr) ifTrue: [^ v ___strValue___].
@@ -188,8 +188,9 @@ AbstractPyStr >> hash [
 { #category : 'Grail-Accessors' }
 AbstractPyStr >> value [
 	"The wrapped string (a Unicode7).  Enum members store their value
-	here via the member builder; str subclasses via ___new__."
+	here via the member builder; str subclasses via ___new__.  See
+	AbstractPyInt >> value."
 
-	^ self dynamicInstVarAt: #value
+	^ (self dynamicInstVarAt: #'___builtinValue___') ifNil: [self dynamicInstVarAt: #value]
 
 ]
