@@ -1944,3 +1944,5 @@ test.test_file
 test.test_posix
 test.test_os
 test.test_tarfile
+test.test_pwd
+test.test_grp
