@@ -5278,7 +5278,7 @@ PythonParser >> ___parseStatementHead___ [
 	2'').  So once one has parsed (headWalrus), a plain ``invalid syntax''
 	after it is moved back to it, and so is a head that parses whole; an
 	error of its own that a later item raises stands (``x := 1, (a, b) :=
-	2'').  What is nested inside an item is parsed as before
+	2''), and so does one of what follows the last (``x := 1 {b: }'', #3706).  What is nested inside an item is parsed as before
 	(___walrusModeInside___:)."
 
 	| saved expr |
@@ -5289,7 +5289,9 @@ PythonParser >> ___parseStatementHead___ [
 				(headWalrus notNil and: [(self ___messageOf___: ex) = 'invalid syntax'])
 					ifFalse: [ex pass].
 				ex return: nil].
-		headWalrus isNil ifFalse: [self ___syntaxError___: 'invalid syntax' at: headWalrus].
+		headWalrus isNil ifFalse: [
+			self ___signalRuleErrorBefore___: self peek.
+			self ___syntaxError___: 'invalid syntax' at: headWalrus].
 		expr]
 			ensure: [headWalrus := saved]
 
@@ -6502,7 +6504,7 @@ PythonParser >> ___refuseWalrusTarget___: anExpr at: aWalrusTok [
 	walrus, and the error is CPython's generic one at the ``:='', where its
 	first pass stopped (#3255).  CPython parses the value before it raises, so
 	the value's own errors come first: inside brackets, ``(a.b := 1 2)'' is
-	the missing comma."
+	the missing comma, and ``a.b := 1 {b: }'' the dictionary's."
 
 	| start failedAt |
 	walrusRefusalReads == false ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok].
@@ -6517,7 +6519,7 @@ PythonParser >> ___refuseWalrusTarget___: anExpr at: aWalrusTok [
 			failedAt := position.
 			ex return: nil].
 	failedAt isNil
-		ifTrue: [self ___signalMissingCommaBefore___: self peek]
+		ifTrue: [self ___signalRuleErrorBefore___: self peek]
 		ifFalse: [
 			(self ___endOfLongestRunFrom___: start before: failedAt
 				parsing: [self ___withWalrus___: false do: [self parseExpression]]) isNil
@@ -6594,8 +6596,9 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 	target from start does not end where a target must: an expression read
 	after the ``as''.  An error of that expression's own is the error.  So
 	is ``cannot assign to'' it, when it ends where a target must --
-	``with a as lambda: 1:'' -- and a comma missing after it, inside
-	brackets: ``with (a as b c)''.  Its generic errors are not, as CPython
+	``with a as lambda: 1:'' -- and an error of what follows it: a comma
+	missing inside brackets, ``with (a as b c)'', or a dictionary's own,
+	``with a as (a) {b: }:''.  Its generic errors are not, as CPython
 	places those where its first pass stopped.  Answer self when none
 	applies.
 
@@ -6616,7 +6619,9 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
 				ex return: nil]].
 	expr isNil ifTrue: [^ self].
-	self ___atWithTargetEnd___ ifFalse: [^ self ___signalMissingCommaBefore___: self peek].
+	self ___atWithTargetEnd___ ifFalse: [
+		(expr isKindOf: StarredAst) ifTrue: [^ self].
+		^ self ___signalRuleErrorBefore___: self peek].
 	illegal := self ___invalidTarget___: expr kind: #star.
 	illegal isNil ifTrue: [^ self].
 	^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: illegal) node: illegal
