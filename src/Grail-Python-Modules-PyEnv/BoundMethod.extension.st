@@ -276,6 +276,7 @@ BoundMethod class >> ___grailPinSelector___: aSelector in: aClass [
 	pinned, at the cost of one nil test."
 
 	| holder gen pins byClass |
+	PyKnownCall @env0:forgetAll.
 	holder := self ___grailSessionPinHolder___.
 	gen := (holder @env0:at: #'___grailSessionPinGeneration___') @env0:+ 1.
 	holder @env0:at: #'___grailSessionPinGeneration___' put: gen.
