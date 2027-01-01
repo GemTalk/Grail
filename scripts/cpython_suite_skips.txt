@@ -625,14 +625,39 @@ test.test_class|TestInlineValues.test_both_flags_for_regular_class|reads type.__
 test.test_class|TestInlineValues.test_managed_dict_only_for_varsized_subclass|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
 # test_httpservers: a response the test drops still holds the connection open.
 test.test_httpservers|RequestHandlerLoggingTestCase.test_get|discards self.con.getresponse() and relies on refcount finalization to close its socket file; the HTTP/1.1 keep-alive handler then waits in readline for a next request that never comes, and tearDown's server.shutdown() waits for that handler -- the session hangs (Grail's GC is not refcounted)
-# test_ordered_dict: refcount finalization and cycle collection, as test_dict's
-# and test_set's twins above.  CPython's own test runs these on both of its
-# OrderedDicts; Grail has one, the pure-Python class, under both names.
+# test_ordered_dict runs all its classes on one OrderedDict: the module finds it
+# in _collections and, as the "pure-Python" one, in collections.
+# refcount finalization and cycle collection, as test_dict's and test_set's
+# twins above:
+test.test_ordered_dict|CPythonBuiltinDictTests.test_highly_nested_subclass|refcount finalization order, as the next four (the same test run on dict)
 test.test_ordered_dict|PurePythonOrderedDictTests.test_highly_nested_subclass|all 100 nested OrderedDicts' __del__ run at support.gc_collect() since #2755, but in the collector's order; the test asserts refcount order, outermost first
-test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_highly_nested_subclass|refcount finalization order, as above
-test.test_ordered_dict|CPythonBuiltinDictTests.test_highly_nested_subclass|refcount finalization order, as above (the same test run on dict)
+test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_highly_nested_subclass|all 100 nested OrderedDicts' __del__ run at support.gc_collect() since #2755, but in the collector's order; the test asserts refcount order, outermost first
+test.test_ordered_dict|CPythonOrderedDictTests.test_highly_nested_subclass|all 100 nested OrderedDicts' __del__ run at support.gc_collect() since #2755, but in the collector's order; the test asserts refcount order, outermost first
+test.test_ordered_dict|CPythonOrderedDictSubclassTests.test_highly_nested_subclass|all 100 nested OrderedDicts' __del__ run at support.gc_collect() since #2755, but in the collector's order; the test asserts refcount order, outermost first
 test.test_ordered_dict|PurePythonOrderedDictTests.test_reference_loop|refcycle collection: expects gc.collect() to free a class held in a cycle through its own OrderedDict and clear the weakref to it -- Grail has no cycle collector (test_dict's test_container_iterator is skipped for the same reason)
-test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_reference_loop|refcycle collection, as above
+test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_reference_loop|refcycle collection: expects gc.collect() to free a class held in a cycle through its own OrderedDict and clear the weakref to it -- Grail has no cycle collector (test_dict's test_container_iterator is skipped for the same reason)
+test.test_ordered_dict|CPythonOrderedDictTests.test_reference_loop|refcycle collection: expects gc.collect() to free a class held in a cycle through its own OrderedDict and clear the weakref to it -- Grail has no cycle collector (test_dict's test_container_iterator is skipped for the same reason)
+test.test_ordered_dict|CPythonOrderedDictSubclassTests.test_reference_loop|refcycle collection: expects gc.collect() to free a class held in a cycle through its own OrderedDict and clear the weakref to it -- Grail has no cycle collector (test_dict's test_container_iterator is skipped for the same reason)
+# An OrderedDict has one order, its dict's own.  CPython keeps a second list of
+# the keys, and these call dict's method past OrderedDict's to leave that list
+# naming a key that is gone, so that repr() raises KeyError.  Here the key is
+# gone and repr() is right.
+test.test_ordered_dict|PurePythonOrderedDictTests.test_dict_delitem|asserts that dict.__delitem__(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|PurePythonOrderedDictTests.test_dict_pop|asserts that dict.pop(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|PurePythonOrderedDictTests.test_dict_popitem|asserts that dict.popitem(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_dict_delitem|asserts that dict.__delitem__(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_dict_pop|asserts that dict.pop(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_dict_popitem|asserts that dict.popitem(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|CPythonOrderedDictTests.test_dict_delitem|asserts that dict.__delitem__(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|CPythonOrderedDictTests.test_dict_pop|asserts that dict.pop(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|CPythonOrderedDictTests.test_dict_popitem|asserts that dict.popitem(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|CPythonOrderedDictSubclassTests.test_dict_delitem|asserts that dict.__delitem__(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|CPythonOrderedDictSubclassTests.test_dict_pop|asserts that dict.pop(od) leaves the OrderedDict broken; there is no second list to break
+test.test_ordered_dict|CPythonOrderedDictSubclassTests.test_dict_popitem|asserts that dict.popitem(od) leaves the OrderedDict broken; there is no second list to break
+# The pure-Python class's own failure, an AttributeError from its linked list.
+# This is the C type, whose RuntimeError CPythonOrderedDict*Tests check.
+test.test_ordered_dict|PurePythonOrderedDictTests.test_issue119004_attribute_error|expects the pure-Python linked list's AttributeError; the C type raises RuntimeError
+test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_issue119004_attribute_error|expects the pure-Python linked list's AttributeError; the C type raises RuntimeError
 # test_inspect: three tests read CPython's C pickle accelerator, _pickle,
 # which Grail does not have (its pickle is the pure-Python one).  The other
 # tests that read _pickle are @cpython_only.

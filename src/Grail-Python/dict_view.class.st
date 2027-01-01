@@ -8,6 +8,15 @@ Class {
 }
 
 { #category : 'Grail-Python Attribute Hook' }
+dict_view class >> ___grailInstancesHaveNoDict___ [
+	"See Object class >> ___grailInstancesHaveNoDict___.  No view type can be
+	subclassed, so each of them answers true."
+
+	^ true
+
+]
+
+{ #category : 'Grail-Python Attribute Hook' }
 dict_view class >> ___pythonValueAttrs___ [
 	"``view.mapping'' is a VALUE attribute (the read-only mappingproxy over
 	the backing dict), not a callable -- without this ___pyAttrLoad___ wraps
