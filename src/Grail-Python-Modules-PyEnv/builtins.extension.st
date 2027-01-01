@@ -12280,6 +12280,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	A namespace that supplies __qualname__ has already been copied above, so
 	it wins -- CPython's rule."
 	il @env0:___ensureClassAttrHolder___: newClass.
+	newClass ___grailOwnModuleAccessor___.
 	newClass ___classHolderAttrStore___: #'___name___' put: className.
 	(ownAttrNames @env0:includes: #'__qualname__') ifFalse: [
 		newClass ___classHolderAttrStore___: #'___qualname___' put: className].

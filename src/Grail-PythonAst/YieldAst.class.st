@@ -40,8 +40,8 @@ YieldAst >> ___annotationScopeRefusalName___ [
 
 { #category : 'Grail-IR Codegen' }
 YieldAst >> ___emitIRValueOn___: aBuilder [
-	"``(___gen___ @env1:___yield___: v)'' -- the text's send, to the wrapper
-	block's argument.  Its value is what send() passed in (None for a plain
+	"``((___gen___ @env1:___handOver___: v) @env1:___suspend___)'' -- the text's
+	sends, to the wrapper block's argument.  Its value is what send() passed in (None for a plain
 	next()).  Outside a wrapped body there is no ___gen___: the text falls to
 	a compile error there, the IR build raises and the seam falls back."
 
@@ -53,15 +53,19 @@ YieldAst >> ___emitIRValueOn___: aBuilder [
 		ifTrue: [aBuilder globalNamed: #None]
 		ifFalse: [value ___emitIRValueOn___: aBuilder].
 	aBuilder atNode: self.
-	^ aBuilder send: self ___irYieldSelector___ to: (aBuilder var: gen) with: { v } env: 1
+	^ aBuilder
+		send: #'___suspend___'
+		to: (aBuilder send: self ___irYieldSelector___ to: (aBuilder var: gen) with: { v } env: 1)
+		with: { } env: 1
 
 ]
 
 { #category : 'Grail-other' }
 YieldAst >> ___emitSmalltalkOn___: aStream [
-	"``yield expr`` — emits a call to the surrounding generator
-	proxy's ___yield___: that hands ``expr`` to the consumer and
-	suspends the producer until the next ``__next__`` resumes us.
+	"``yield expr`` — emits two sends to the surrounding generator
+	proxy: ___handOver___: gives it ``expr`` for the consumer, and
+	___suspend___ suspends the producer until the next ``__next__``
+	resumes us.  Two, so the suspended body does not keep ``expr``.
 
 	The ``___gen___`` name is the parameter bound by the wrapper
 	block FunctionDefAst emits for generator functions (see
@@ -77,9 +81,9 @@ YieldAst >> ___emitSmalltalkOn___: aStream [
 	"An ASYNC generator's yield must be TAGGED.  Its body suspends for two
 	unrelated reasons -- ``yield'' (which ends the current __anext__) and
 	``await'' (which must travel past __anext__ out to the event loop) -- and
-	both arrive at the consumer through ___yield___:, so the value is otherwise
+	both arrive at the consumer through ___suspend___, so the value is otherwise
 	ambiguous and a suspension would be reported as an iteration item.
-	___asyncYield___: wraps it; see PyAsyncYield and PythonAsyncGenerator.
+	___asyncHandOver___: wraps it; see PyAsyncYield and PythonAsyncGenerator.
 
 	Gated on the ENCLOSING function rather than on the presence of ``await''
 	anywhere, because the two questions are independent: a body with no await at
@@ -93,13 +97,13 @@ YieldAst >> ___emitSmalltalkOn___: aStream [
 	selector := (fn notNil
 		and: [(fn respondsTo: #'isAsync')
 			and: [fn isAsync and: [fn isGenerator]]])
-		ifTrue: ['___asyncYield___: ']
-		ifFalse: ['___yield___: '].
-	aStream nextPutAll: '(___gen___ @env1:' , selector.
+		ifTrue: ['___asyncHandOver___: ']
+		ifFalse: ['___handOver___: '].
+	aStream nextPutAll: '((___gen___ @env1:' , selector.
 	value isNil
 		ifTrue: [aStream nextPutAll: 'None']
 		ifFalse: [value printSmalltalkWithParenthesisOn: aStream].
-	aStream nextPut: $)
+	aStream nextPutAll: ') @env1:___suspend___)'
 
 ]
 
@@ -122,9 +126,9 @@ YieldAst >> ___irReadLocalNamesInto___: aSet locals: localSet [
 
 { #category : 'Grail-IR Codegen' }
 YieldAst >> ___irYieldSelector___ [
-	"printSmalltalkOn:'s selector choice: ___asyncYield___: inside an ASYNC
+	"printSmalltalkOn:'s selector choice: ___asyncHandOver___: inside an ASYNC
 	generator (the yield must be distinguishable from an await travelling
-	through the same suspension), ___yield___: otherwise.  Gated on the
+	through the same suspension), ___handOver___: otherwise.  Gated on the
 	enclosing function exactly as the text is."
 
 	| fn |
@@ -132,8 +136,8 @@ YieldAst >> ___irYieldSelector___ [
 	^ (fn notNil
 		and: [(fn respondsTo: #'isAsync')
 			and: [fn isAsync and: [fn isGenerator]]])
-		ifTrue: [#'___asyncYield___:']
-		ifFalse: [#'___yield___:']
+		ifTrue: [#'___asyncHandOver___:']
+		ifFalse: [#'___handOver___:']
 
 ]
 
