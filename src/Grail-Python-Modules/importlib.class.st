@@ -5765,6 +5765,7 @@ importlib class >> ___grailDropCanonicalClass___: aKey [
 			'have, run gemdb.admin.garbage_collect() -- this counts what the repository ' ,
 			'HOLDS, and an unlinked object stays there until it is collected'].
 	self ___grailForgetCanonicalClass___: cls key: aKey.
+	self ___grailForgetSelfSendOverridesOf___: {cls}.
 	^ Array with: 1 with: 0
 
 ]
@@ -5823,6 +5824,9 @@ importlib class >> ___grailDropUninhabitedVanishedClasses___ [
 	keys do: [:k |
 		(reg at: k asString otherwise: nil) ifNotNil: [:cls |
 			self ___grailForgetCanonicalClass___: cls key: k]].
+	"Together, once all have left: one may be another's base.  From vanishing,
+	as the release above may have taken them out of the registry already."
+	self ___grailForgetSelfSendOverridesOf___: vanishing keys.
 	^ keys asArray
 
 ]
@@ -5904,7 +5908,42 @@ importlib class >> ___grailForgetModule___: aModuleName [
 	names do: [:n |
 		self ___forgetCanonicalModule___: n.
 		(self @env1:modules) removeKey: n asSymbol ifAbsent: []].
+	self ___grailForgetSelfSendOverridesOf___: classes.
 	^ Array with: names size with: classes size
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailForgetSelfSendOverridesOf___: classes [
+	"The classes have left the schema, by gemdb.schema.drop_class,
+	gemdb.modules.forget or an install's drop of a vanished class, each of which
+	had established that nothing is stored against them.  Take them out of the
+	committed self-send override record too, or every later session still
+	installs their dispatchers, and the record keeps them alive (#2454).
+
+	NOT one that a class still in the schema inherits from.  The dispatchers sit
+	on the recorded class, and a subclass of it in another module keeps working
+	after the drop and reaches them by inheritance, so that entry stays.  Every
+	namespace is asked, as an app's class may subclass a shared one."
+
+	| record pending kept |
+	record := UserGlobals at: #'GrailCommittedSelfSendOverrides' otherwise: nil.
+	pending := SessionTemps current at: #'GrailPendingSelfSendOverrides' otherwise: nil.
+	(record isNil and: [pending isNil]) ifTrue: [^ self].
+	kept := IdentitySet new.
+	(OrderedCollection with: UserGlobals)
+		addAll: (self ___grailApps___ ifNil: [#()] ifNotNil: [:apps | apps values]);
+		do: [:ns |
+			(ns at: #'GrailCanonicalClasses' otherwise: nil) ifNotNil: [:reg |
+				reg do: [:v | (v isKindOf: Behavior) ifTrue: [ | c |
+					c := v.
+					[c isNil or: [kept includes: c]] whileFalse: [
+						kept add: c.
+						c := c superclass]]]]].
+	classes do: [:cls |
+		(kept includes: cls) ifFalse: [
+			record isNil ifFalse: [record removeKey: cls ifAbsent: []].
+			pending isNil ifFalse: [pending removeKey: cls ifAbsent: []]]]
 
 ]
 
