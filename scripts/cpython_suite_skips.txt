@@ -658,3 +658,6 @@ test.test_socket|TestLinuxAbstractNamespace.testNameOverflow|needs an AF_UNIX so
 test.test_socket|TestLinuxAbstractNamespace.testStrName|needs an AF_UNIX socket, which waits for a GemStone kernel change (#3363)
 # test_import: a test that edits the constants of a code object.
 test.test_import|PycRewritingTests.test_foreign_code|reads a compiled module's marshalled code object from its .pyc, puts another function's code object among its constants with code.replace(co_consts=...), and writes it back.  Grail keeps no bytecode and compiles a module to GemStone methods, so there is no constants table to edit
+# test_concurrent_futures: a test that waits for a collection that only
+# reference counting makes at once.  It ends the session: every thread waits.
+test.test_concurrent_futures.test_shutdown|ThreadPoolShutdownTest.test_del_shutdown|deletes the executor's last name and joins its threads, which end only once the executor is gone, with no gc.collect() -- refcount finalization; on Grail the join waits for ever and the scheduler deadlocks.  Its siblings test_thread_names_assigned and test_thread_names_default collect first, and are scored

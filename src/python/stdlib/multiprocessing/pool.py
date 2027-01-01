@@ -27,20 +27,6 @@ import multiprocessing
 __all__ = ['ThreadPool', 'Pool', 'AsyncResult', 'ApplyResult', 'MapResult']
 
 
-class _MainProcess:
-    """Just enough of a Process object for current_process()."""
-    name = 'MainProcess'
-    daemon = False
-
-    @property
-    def pid(self):
-        import os
-        return os.getpid()
-
-    def is_alive(self):
-        return True
-
-
 class AsyncResult:
     """A result that is always already available.
 
