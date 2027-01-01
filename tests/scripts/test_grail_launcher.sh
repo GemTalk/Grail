@@ -589,6 +589,66 @@ run "-c carries the exit status" 4 -- -c 'import sys; sys.exit(4)' && ok
 
 run "-c with no argument exits 2" 2 -- -c && ok
 
+# CPython's own options, before the script, -m or -c (#3985).  What each prints
+# is python3 3.14.10's, but for sys.path's entries.
+cat > "$TMP/flags.py" <<'EOF'
+import os, sys
+f = sys.flags
+print(f.isolated, f.ignore_environment, f.no_user_site, f.no_site, f.safe_path,
+      f.dont_write_bytecode, f.quiet, sys.argv[1:], '/laned' in sys.path,
+      bool(sys.path) and sys.path[0] in (os.getcwd(), os.path.dirname(os.path.abspath(__file__))),
+      os.environ.get('PYTHONPATH'))
+EOF
+mkdir -p "$TMP/laned"
+LANED=$(cd "$TMP/laned" && pwd -P)
+sed -i.bak "s|/laned|$LANED|" "$TMP/flags.py"
+options_case() { # NAME WANT grail-args...
+    local name="$1" want="$2"; shift 2
+    PYTHONPATH="$LANED" run "options $name" 0 -- "$@" || return
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "options $name" "want: $want" "got:  $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+    fi
+}
+options_case "none" "0 0 0 0 False 0 0 ['-I'] True True $LANED" "$TMP/flags.py" -I
+options_case "-I" "1 1 1 0 True 0 0 ['a'] False False $LANED" -I "$TMP/flags.py" a
+options_case "-E -s" "0 1 1 0 False 0 0 [] False True $LANED" -E -s "$TMP/flags.py"
+options_case "-PSB" "0 0 0 1 True 1 0 [] True False $LANED" -PSB "$TMP/flags.py"
+options_case "-uq" "0 0 0 0 False 0 1 [] True True $LANED" -uq "$TMP/flags.py"
+options_case "-Ic" "['-c', 'x', '-E'] True" \
+    -Ic 'import sys; print(sys.argv, sys.flags.safe_path)' x -E
+options_case "-sctext" "2" -s '-cprint(1 + 1)'
+if run "options -Im" 0 -- -Im calendar 2024 2; then
+    if [ "$(head -1 "$OUT_FILE")" = "   February 2024" ]; then ok; else
+        bad "options -Im" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
+options_refused() { # NAME FIRST-LINE grail-args...
+    local name="$1" want="$2"; shift 2
+    run "refused $name" 2 -- "$@" || return
+    if [ "$(head -1 "$ERR_FILE")" = "$want" ]; then ok; else
+        bad "refused $name" "want: $want" "got:  $(head -1 "$ERR_FILE")"
+    fi
+}
+options_refused "an unknown option" "Unknown option: -Z" -Z
+options_refused "-I -m alone" "Argument expected for the -m option" -I -m
+options_refused "an option Grail lacks" "grail: the option -O is not supported" -O "$TMP/flags.py"
+
+# sys.executable starts another one, which gets nothing of the launcher's own:
+# a program -c started saw '-c' as its argv[0], and the caller's directory in
+# its PYTHONPATH.
+printf 'import os, sys\nprint(sys.argv[1:], sys.argv[0] == __file__, os.environ.get("PYTHONPATH"))\n' > "$TMP/argv0.py"
+if PYTHONPATH="$LANED" run "sys.executable starts a Python" 0 -- -c "import subprocess, sys
+def out(*args):
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True).stdout
+print(out('$TMP/argv0.py', 'a') + out('-I', '-S', '-c', 'print(6 * 7)'), end='')"; then
+    want="['a'] True $LANED
+42"
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "sys.executable starts a Python" "want: $want" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
 if run "-V prints a version" 0 -- -V; then
     if grep -q '^Grail ' "$OUT_FILE"; then ok; else
         bad "-V output" "want a line starting 'Grail ', got: $(cat "$OUT_FILE")"
@@ -885,6 +945,59 @@ if [ "$rc" = 4 ] && [ "$(tail -1 "$OUT_FILE")" = bye ]; then ok; else
     bad "atexit: the prompt" "exit $rc, want 4" \
         "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
 fi
+
+# --- a program waits for its threads before it ends (#3851) -----------------
+
+# Each expectation is python3 3.14.8's.  The atexit callbacks run after the
+# threads; a daemon is not waited for.
+THREADS='import atexit, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+def t(text="thread done", s=.3):
+    time.sleep(s); print(text)
+atexit.register(print, "atexit")'
+atexit_case "a thread" 0 $'end\nthread done\natexit' '' -- -c "$THREADS
+threading.Thread(target=t).start()
+threading.Thread(target=t, args=('daemon', 30), daemon=True).start()
+print('end')"
+atexit_case "a thread, sys.exit(3)" 3 $'thread done\natexit' '' -- -c "$THREADS
+threading.Thread(target=t).start()
+sys.exit(3)"
+atexit_case "a thread, an uncaught exception" 1 $'thread done\natexit' '^ValueError: boom$' -- -c "$THREADS
+threading.Thread(target=t).start()
+raise ValueError('boom')"
+atexit_case "a thread, os._exit(3)" 3 'end' '' -- -c "$THREADS
+import os
+threading.Thread(target=t).start()
+print('end'); sys.stdout.flush()
+os._exit(3)"
+atexit_case "a thread's thread" 0 $'end\nouter\ninner\natexit' '' -- -c "$THREADS
+def outer():
+    time.sleep(.1); threading.Thread(target=t, args=('inner',)).start(); print('outer')
+threading.Thread(target=outer).start()
+print('end')"
+# The executor's queue is emptied, whether or not the executor is still there.
+atexit_case "an executor" 0 $'end\n0\n1\n2\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+for i in range(3): ex.submit(t, i, .1)
+print('end')"
+atexit_case "an executor deleted" 0 $'end\n0\n1\n2\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+for i in range(3): ex.submit(t, i, .1)
+del ex
+print('end')"
+atexit_case "work given to an executor after the end" 0 $'end\ncannot schedule new futures after interpreter shutdown\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+def late():
+    time.sleep(.2)
+    try: ex.submit(print, 'late')
+    except RuntimeError as e: print(e)
+ex.submit(late)
+print('end')"
+# What fails there is reported, and the atexit callbacks run.
+atexit_case "a failing threading callback" 0 $'end\natexit' '^Exception ignored on threading shutdown:$' -- -c "$THREADS
+def boom(): raise ValueError('boom')
+threading._register_atexit(boom)
+print('end')"
 
 # --- a module in the program's own directory that may shadow another (#3582) --
 

@@ -182,6 +182,19 @@ grail >> _export_while_reachable: aView [
 
 ]
 
+{ #category : 'Grail-Buffer Protocol' }
+grail >> _export_while_reachable: aView _: anExporter [
+	"grail._export_while_reachable(view, exporter) -- the same for a view that
+	exporter's __buffer__ answers over its own storage: the view's ``obj'' is
+	then exporter, as an array's is in CPython, and not the bytearray in which
+	Grail keeps the array's items."
+
+	(aView isKindOf: memoryview) ifTrue: [
+		aView @env0:dynamicInstVarAt: #'obj' put: anExporter].
+	^ self _export_while_reachable: aView
+
+]
+
 { #category : 'Grail-Import Support' }
 grail >> _forget_session_import: aName [
 	"grail._forget_session_import(name) -- forget that this session imported

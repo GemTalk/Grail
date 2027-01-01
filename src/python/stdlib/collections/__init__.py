@@ -591,6 +591,14 @@ class deque:
     # redundant AND harmful -- it makes hash(deque) (the CLASS) return None,
     # which breaks pickle's ``type(obj) in _ITER_TYPES`` lookup.
 
+    def ___grailFillNew___(self):
+        """The state CPython's deque.__new__ gives an instance.  Grail calls
+        this from __new__ (Object class >> ___grailFilledByNew___), and not for
+        ``deque(...)'' itself, whose __init__ below sets the same."""
+        self._items = []
+        self._maxlen = None
+        self._state = 0
+
     def __init__(self, iterable=None, maxlen=None):
         if maxlen is not None:
             maxlen = maxlen.__index__() if hasattr(maxlen, '__index__') else maxlen

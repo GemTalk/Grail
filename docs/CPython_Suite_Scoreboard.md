@@ -29,7 +29,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 |--------|--------|------:|-----:|----:|-----:|--------|
 | test.test_textwrap | OK | 68 | 0 | 0 | 0 |  |
 | test.test_math | OK | 89 | 0 | 0 | 5 |  |
-| test.test_int | OK | 52 | 0 | 0 | 17 |  |
+| test.test_int | OK | 52 | 0 | 0 | 19 |  |
 | test.test_float | OK | 54 | 0 | 0 | 3 |  |
 | test.test_heapq | OK | 68 | 0 | 0 | 34 |  |
 | test.test_bisect | OK | 46 | 0 | 0 | 0 |  |
@@ -37,15 +37,15 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_fractions | OK | 50 | 0 | 0 | 0 |  |
 | test.test_decimal | OK | 435 | 0 | 0 | 200 |  |
 | test.test_datetime | OK | 1106 | 0 | 0 | 59 |  |
-| test.test_re | OK | 166 | 0 | 0 | 28 |  |
+| test.test_re | OK | 166 | 0 | 0 | 16 |  |
 | test.test_functools | OK | 325 | 0 | 0 | 125 |  |
 | test.test_list | OK | 68 | 0 | 0 | 3 |  |
 | test.test_tuple | OK | 38 | 0 | 0 | 5 |  |
 | test.test_dict | OK | 122 | 0 | 0 | 15 |  |
 | test.test_set | OK | 630 | 0 | 0 | 5 |  |
-| test.test_bytes | OK | 321 | 0 | 0 | 23 |  |
-| test.test_collections | OK | 101 | 0 | 0 | 40 |  |
-| test.test_itertools | OK | 136 | 0 | 0 | 30 |  |
+| test.test_bytes | OK | 321 | 0 | 0 | 17 |  |
+| test.test_collections | OK | 116 | 0 | 0 | 4 |  |
+| test.test_itertools | OK | 137 | 0 | 0 | 23 |  |
 | test.test_enum | OK | 1077 | 0 | 0 | 6 |  |
 | test.test_unary | OK | 6 | 0 | 0 | 0 |  |
 | test.test_int_literal | OK | 6 | 0 | 0 | 0 |  |
@@ -59,7 +59,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_slice | OK | 11 | 0 | 0 | 0 |  |
 | test.test_bool | OK | 31 | 0 | 0 | 0 |  |
 | test.test_iter | OK | 57 | 0 | 0 | 3 |  |
-| test.test_traceback | OK | 370 | 0 | 0 | 270 |  |
+| test.test_traceback | OK | 370 | 0 | 0 | 222 |  |
 | test.test_compare | OK | 16 | 0 | 0 | 0 |  |
 | test.test_iterlen | OK | 22 | 0 | 0 | 0 |  |
 | test.test_keywordonlyarg | OK | 11 | 0 | 0 | 0 |  |
@@ -116,7 +116,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_warnings | OK | 197 | 0 | 0 | 35 |  |
 | test.test___all__ | OK | 1 | 0 | 0 | 0 |  |
 | test.test_codecencodings_kr | OK | 57 | 0 | 0 | 0 |  |
-| test.test_codecmaps_tw | SKIP | 6 | 0 | 0 | 6 |  |
+| test.test_codecmaps_tw | OK | 6 | 0 | 0 | 0 |  |
 | test.test_htmlparser | OK | 68 | 0 | 0 | 2 |  |
 | test.test_ipaddress | OK | 211 | 0 | 0 | 0 |  |
 | test.test_netrc | OK | 24 | 0 | 0 | 1 |  |
@@ -177,11 +177,11 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_signal | OK | 57 | 0 | 0 | 41 |  |
 | test.test_posixpath | OK | 94 | 0 | 0 | 8 |  |
 | test.test_genericpath | OK | 25 | 0 | 0 | 0 |  |
-| test.test_sys | OK | 103 | 0 | 0 | 69 |  |
+| test.test_sys | OK | 103 | 0 | 0 | 68 |  |
 | test.test_descrtut | OK | 8 | 0 | 0 | 0 |  |
 | test.test_fileio | OK | 100 | 0 | 0 | 3 |  |
 | test.test_defaultdict | OK | 13 | 0 | 0 | 0 |  |
-| test.test_exceptions | OK | 111 | 0 | 0 | 37 |  |
+| test.test_exceptions | OK | 111 | 0 | 0 | 36 |  |
 | test.test_descr | OK | 162 | 0 | 0 | 12 |  |
 | test.test_cmd | OK | 7 | 0 | 0 | 3 |  |
 | test.test_sched | OK | 11 | 0 | 0 | 0 |  |
@@ -244,7 +244,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_stat | OK | 22 | 0 | 0 | 14 |  |
 | test.test_codeccallbacks | OK | 43 | 0 | 0 | 0 |  |
 | test.test_syntax | OK | 48 | 0 | 0 | 8 |  |
-| test.test_source_encoding | OK | 94 | 0 | 0 | 44 |  |
+| test.test_source_encoding | OK | 94 | 0 | 0 | 2 |  |
 | test.test_type_comments | OK | 18 | 0 | 0 | 1 |  |
 | test.test_eof | OK | 6 | 0 | 0 | 2 |  |
 | test.test_strtod | OK | 9 | 0 | 0 | 1 |  |
@@ -258,7 +258,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_csv | OK | 134 | 0 | 0 | 6 |  |
 | test.test_ucn | OK | 18 | 0 | 0 | 2 |  |
 | test.test_univnewlines | OK | 34 | 0 | 0 | 0 |  |
-| test.test_atexit | SKIP | 8 | 0 | 0 | 8 |  |
+| test.test_atexit | OK | 8 | 0 | 0 | 5 |  |
 | test.test_unicodedata | OK | 61 | 0 | 0 | 8 |  |
 | test.test_http_cookies | OK | 33 | 0 | 0 | 1 |  |
 | test.test_httplib | OK | 147 | 0 | 0 | 1 |  |
@@ -272,12 +272,12 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_codecencodings_tw | OK | 19 | 0 | 0 | 0 |  |
 | test.test_pkg | OK | 8 | 0 | 0 | 0 |  |
 | test.test_zipimport_support | OK | 4 | 0 | 0 | 2 |  |
-| test.test_zipimport | OK | 91 | 0 | 0 | 10 |  |
+| test.test_zipimport | OK | 91 | 0 | 0 | 8 |  |
 | test.test_mimetypes | OK | 44 | 0 | 0 | 12 |  |
 | test.test_imaplib | OK | 234 | 0 | 0 | 2 |  |
 | test.test_smtplib | OK | 85 | 0 | 0 | 1 |  |
 | test.test_ftplib | OK | 96 | 0 | 0 | 49 |  |
-| test.test_socket | ERROR | 749 | 0 | 6 | 457 |  |
+| test.test_socket | OK | 749 | 0 | 0 | 451 |  |
 | test.test_hashlib | OK | 82 | 0 | 0 | 14 |  |
 | test.test_hmac | OK | 145 | 0 | 0 | 31 |  |
 | test.test_doctest | OK | 73 | 0 | 0 | 5 |  |
@@ -299,10 +299,10 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_urllib2net | OK | 16 | 0 | 0 | 7 |  |
 | test.test_urllibnet | OK | 12 | 0 | 0 | 2 |  |
 | test.test_smtpnet | OK | 8 | 0 | 0 | 1 |  |
-| test.test_codecmaps_cn | SKIP | 9 | 0 | 0 | 9 |  |
-| test.test_codecmaps_hk | SKIP | 3 | 0 | 0 | 3 |  |
-| test.test_codecmaps_jp | SKIP | 15 | 0 | 0 | 15 |  |
-| test.test_codecmaps_kr | SKIP | 9 | 0 | 0 | 9 |  |
+| test.test_codecmaps_cn | OK | 9 | 0 | 0 | 0 |  |
+| test.test_codecmaps_hk | OK | 3 | 0 | 0 | 0 |  |
+| test.test_codecmaps_jp | OK | 15 | 0 | 0 | 0 |  |
+| test.test_codecmaps_kr | OK | 9 | 0 | 0 | 0 |  |
 | test.test_httpservers | OK | 93 | 0 | 0 | 17 |  |
 | test.test_wsgiref | OK | 45 | 0 | 0 | 1 |  |
 | test.test_urllib2 | OK | 84 | 0 | 0 | 3 |  |
@@ -332,7 +332,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_unittest.testmock.testcallable | OK | 11 | 0 | 0 | 0 |  |
 | test.test_unittest.testmock.testhelpers | OK | 84 | 0 | 0 | 0 |  |
 | test.test_unittest.testmock.testmagicmethods | OK | 37 | 0 | 0 | 0 |  |
-| test.test_unittest.testmock.testmock | ERROR | 147 | 0 | 2 | 0 |  |
+| test.test_unittest.testmock.testmock | OK | 147 | 0 | 0 | 0 |  |
 | test.test_unittest.testmock.testpatch | OK | 118 | 0 | 0 | 0 |  |
 | test.test_unittest.testmock.testsealable | OK | 19 | 0 | 0 | 0 |  |
 | test.test_unittest.testmock.testsentinel | OK | 6 | 0 | 0 | 0 |  |
@@ -342,6 +342,6 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_queue | OK | 164 | 0 | 0 | 86 |  |
 | test.test_pkgutil | OK | 21 | 0 | 0 | 0 |  |
 | test.test_json | OK | 225 | 0 | 0 | 38 |  |
-| test.test_import | ERROR | 119 | 0 | 1 | 64 |  |
+| test.test_import | OK | 119 | 0 | 0 | 65 |  |
 | test.test_logging | OK | 276 | 0 | 0 | 25 |  |
-| test.test_tempfile | ERROR | 118 | 0 | 1 | 13 |  |
+| test.test_tempfile | OK | 118 | 0 | 0 | 14 |  |

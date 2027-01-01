@@ -5440,6 +5440,33 @@ importlib class >> ___grailAppGlobals___ [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailApplyRemovalsOf___: objects in: aBag [
+	"Make aBag, an RcIdentityBag this session has removed objects from, let go
+	of them.  It keeps an addition and a removal bag for each session id, and a
+	removal of what another session added is only noted in the second, so aBag
+	still refers to the object.
+
+	cleanupBag applies the notes, but not for a session id now logged in, nor
+	for the additions with no session.  Ids are used again, so on a busy stone
+	the id that added a class is often logged in.  The install then found the
+	class reachable, and refused the module that no longer defines it
+	(importlib._bootstrap_external's _Posix, after #3916).
+
+	So every pair of bags with a note of one of objects is applied here.  That
+	writes another session's bags: a commit of that session which adds to them
+	conflicts with this one, and the loser says so."
+
+	| components |
+	components := aBag instVarAt: (RcIdentityBag allInstVarNames indexOf: #'components').
+	components == nil ifTrue: [^ self].
+	1 to: components size - 1 by: 2 do: [:i | | removed |
+		removed := components at: i + 1.
+		(removed ~~ nil and: [objects anySatisfy: [:each | removed includes: each]])
+			ifTrue: [aBag _processRemovalBagFor: i]]
+
+]
+
 { #category : 'Grail-App Namespaces' }
 importlib class >> ___grailAppNamed___: aName create: aBoolean [
 	"The namespace of app aName, or nil.  With aBoolean, an app that does not
@@ -5953,7 +5980,8 @@ importlib class >> ___grailForgetVanishedClasses___: classes [
 	classes.  Answers blocks that put them back.
 
 	The class set is an RcIdentityBag, which only logs that this session removed
-	what another one added, and holds it until cleanupBag."
+	what another one added, and holds it until that is applied
+	(___grailApplyRemovalsOf___:in:)."
 
 	| restores sets |
 	restores := OrderedCollection new.
@@ -5966,7 +5994,8 @@ importlib class >> ___grailForgetVanishedClasses___: classes [
 			self ___canonicalClassRegistry___ at: key put: cls.
 			holding do: [:each | each add: cls]].
 		self ___grailForgetCanonicalClass___: cls key: key].
-	sets do: [:each | (each isKindOf: RcIdentityBag) ifTrue: [each cleanupBag]].
+	sets do: [:each | (each isKindOf: RcIdentityBag) ifTrue: [
+		self ___grailApplyRemovalsOf___: classes keys in: each]].
 	^ restores
 
 ]
@@ -11713,6 +11742,7 @@ importlib class >> ___isPossiblyShadowing___: aPath [
 
 	| home dir i |
 	aPath isNil ifTrue: [^ false].
+	(sys @env1:___hasInterpreterOption___: 'IP') ifTrue: [^ false].
 	home := (System gemEnvironmentVariable: 'GRAIL_ARGV0') = '-c'
 		ifTrue: [[(os @env1:instance) @env1:getcwd]
 			on: AbstractException do: [:ex | ex return: nil]]
@@ -17270,14 +17300,10 @@ importlib class >> ___selectStorageBase___: rawBases [
 			ifTrue: [^ self ___widenStrBase___: b]
 	].
 	"A DATETIME base is the solid base too -- see ___isDatetimeValueClass___:
-	-- except in an enum, which must stay on Enum's chain: ``class
-	Period(timedelta, Enum)'' builds its members through
-	___grailValueMixinFor:, and rooting it at PyTimedelta took it off that
-	chain (test_enum's 52 date-mixin tests).  Not part of
+	-- in an enum as well, whose members are dates then (#3912).  Not part of
 	___hasBuiltinStorage___:, which 3-arg type() asks as well."
-	(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [
-		bases do: [:b |
-			(self ___isDatetimeValueClass___: b) ifTrue: [^ b]]].
+	bases do: [:b |
+		(self ___isDatetimeValueClass___: b) ifTrue: [^ b]].
 	"A base carrying SLOTS carries storage too -- CPython's ``solid base'',
 	the one whose instance layout the new class must extend -- so it wins
 	over chain depth.  Slots are positions in the Smalltalk class's indexed
@@ -18649,6 +18675,33 @@ importlib class >> ___visibleMroOf___: aClass [
 	answer.  See ___visibleMro___:of:."
 
 	^ self ___visibleMro___: (self ___mroOf___: aClass) of: aClass
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___waitForThreadsAtExit___ [
+	"Wait for the program's threads that are not daemons, as CPython does when
+	a program ends and before the atexit callbacks (Python/pylifecycle.c,
+	wait_for_thread_shutdown): threading._shutdown(), if the program has
+	imported threading.  That first runs what was given to
+	threading._register_atexit(), which is how a ThreadPoolExecutor's queue is
+	emptied (#3851).  An exception there is reported, and the end goes on.
+
+	For scripts/grail.tpz, as ___runExitFunctions___ is."
+
+	| threading |
+	threading := self @env1:modules at: #'threading' otherwise: nil.
+	(threading == nil or: [threading == None]) ifTrue: [^ self].
+	[(threading @env1:___pyAttrLoad___: #'_shutdown') @env1:___pyCallValue___: #() kw: nil]
+		on: Error, BaseException
+		do: [:ex |
+			((ex isKindOf: ExitClientError) or: [ex isKindOf: AlmostOutOfStackError])
+				ifTrue: [ex pass].
+			(sys @env1:instance)
+				@env1:___callUnraisableHook___: ex
+				object: nil
+				errMsg: 'Exception ignored on threading shutdown'.
+			ex return: nil]
+
 ]
 
 { #category : 'Grail-Module Loading' }

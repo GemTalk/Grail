@@ -300,23 +300,23 @@ PyTime class >> fromisoformat: s [
 	input (test_fromisoformat_time_examples, test_fromisoformat_fails,
 	test_fromisoformat_timespecs)."
 
-	| str |
+	| str parsed |
 	(s @env0:isKindOf: CharacterCollection) ifFalse: [
 		^ TypeError ___signal___: 'fromisoformat: argument must be str'].
 	str := s @env0:asString.
 	(str @env0:isEmpty @env0:not @env0:and: [(str @env0:at: 1) @env0:= $T]) ifTrue: [
 		str := str @env0:copyFrom: 2 to: str @env0:size].
-	^ [| parsed |
-		parsed := PyTime ___parseIsoformatTime___: str.
-		"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
-		overridden __new__ runs (test_fromisoformat_subclass)."
-		self @env1:___allocateInstance___:
-			{ parsed @env0:at: 1. parsed @env0:at: 2. parsed @env0:at: 3.
-			  parsed @env0:at: 4. parsed @env0:at: 5 } kw: nil]
+	parsed := [PyTime ___parseIsoformatTime___: str]
 		@env0:on: ValueError
 		do: [:ex |
 			ValueError ___signal___:
-				'Invalid isoformat string: ''' @env0:, str @env0:, '''']
+				'Invalid isoformat string: ''' @env0:, str @env0:, ''''].
+	"A call of the class (not ___fromFields___:) so a subclass's overridden
+	__new__ runs (test_fromisoformat_subclass).  Outside the handler: an error
+	of its own is not about the string."
+	^ PyDate ___callClass___: self with:
+		{ parsed @env0:at: 1. parsed @env0:at: 2. parsed @env0:at: 3.
+		  parsed @env0:at: 4. parsed @env0:at: 5 } kw: nil
 
 ]
 
@@ -507,9 +507,6 @@ PyTime >> ___new__: positional kw: kwargs [
 	allocates through `self ___fromFields___:' so the subclass is kept.
 	See PyDate>>___new__:kw: for the Enum-mixin rationale."
 
-	(Enum ___grailBuildingSet @env0:includes: self) ifTrue: [
-		^ TypeError @env1:___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ PyTime ___buildTime___: positional kw: kwargs for: self
 
 ]
@@ -569,7 +566,7 @@ PyTime >> ___timeReplace___: positional kw: kwargs [
 	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
 	take no fold, and every replace() of theirs raised TypeError), the
 	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
 		kw: (fold @env0:= 0
 			ifTrue: [nil]

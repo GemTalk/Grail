@@ -26,6 +26,17 @@ EnumMixinReduceTestCase >> setUp [
 
 ]
 
+{ #category : 'Grail-Tests - Enum supplies __reduce_ex__' }
+EnumMixinReduceTestCase >> testEnumsReduceExReplacesTheMixins [
+	"EnumType puts Enum's __reduce_ex__ over one inherited from the data type, so
+	the member pickles by its value."
+
+	self assert: (self resultAt: 'ex_reduce_ex') asString
+		equals: '(<enum ''NEIEx''>, (NamedIntEx(''the-y'', 2),))'.
+	self assert: (self resultAt: 'ex_roundtrip').
+
+]
+
 { #category : 'Grail-Tests - Lookup and the functional API stay apart' }
 EnumMixinReduceTestCase >> testFunctionalApiStillRoutesThere [
 	"A string first argument followed by something that could BE names -- a
@@ -43,24 +54,13 @@ EnumMixinReduceTestCase >> testMemberRoundTripsByIdentity [
 
 ]
 
-{ #category : 'Grail-Tests - A mixin may override __reduce_ex__' }
-EnumMixinReduceTestCase >> testMixinReduceExWinsAndStillRoundTrips [
-	"Then the member pickles as its CONSTRUCTOR arguments and unpickling is the
-	multi-value call NEIEx('the-y', 2) -- which used to reach the functional API
-	and die on ``'int' object is not iterable''."
+{ #category : 'Grail-Tests - Lookup and the functional API stay apart' }
+EnumMixinReduceTestCase >> testMultiValueCallLooksTheTupleUp [
+	"CPython packs several arguments into a tuple and looks that up.  No member
+	of NEIEx is the tuple: its values are what NamedIntEx made of one."
 
-	self assert: (self resultAt: 'ex_reduce_ex') asString
-		equals: '(<enum ''NEIEx''>, (''the-y'', 2))'.
-	self assert: (self resultAt: 'ex_roundtrip').
-
-]
-
-{ #category : 'Grail-Tests - A mixin may override __reduce_ex__' }
-EnumMixinReduceTestCase >> testMultiValueCallWithAStringFirstArgument [
-	"The same call written directly.  A mixed-in enum's value is
-	member_type(*args), so the lookup must construct before it can match."
-
-	self assert: (self resultAt: 'ex_direct_call').
+	self assert: (self resultAt: 'ex_direct_call') asString
+		equals: '(''the-y'', 2) is not a valid NEIEx'.
 
 ]
 
@@ -83,8 +83,7 @@ EnumMixinReduceTestCase >> testPlainMixinInstanceStillUsesItsOwnReduce [
 
 { #category : 'Grail-Tests - Lookup and the functional API stay apart' }
 EnumMixinReduceTestCase >> testPlainMultiValueMemberUnchanged [
-	"Cardinal's value IS the tuple, so the packed lookup matches directly and
-	never reaches the constructor retry."
+	"Cardinal's value IS the tuple, so the packed lookup matches."
 
 	self assert: (self resultAt: 'cardinal').
 	self assert: (self resultAt: 'cardinal_tuple').
