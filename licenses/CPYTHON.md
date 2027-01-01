@@ -17,8 +17,9 @@ under the Python Software Foundation License Version 2.
 | `_sre/sre_lib.h` | `Modules/_sre/sre_lib.h` | SRE matching engine (unmodified) |
 | `_sre/sre_constants.h` | `Modules/_sre/sre_constants.h` | SRE opcode constants (unmodified) |
 | `_sre/sre_targets.h` | `Modules/_sre/sre_targets.h` | SRE computed goto targets (unmodified) |
+| `shim_getargs.cc` | `Python/getargs.c`, `Python/suggestions.c` | The `PyArg_Parse` family and the "Did you mean" of a keyword, from 3.14.8 |
 
-All files were taken from CPython 3.14 (tag `v3.14.0a4`) and modified
+Unless noted, files were taken from CPython 3.14 (tag `v3.14.0a4`) and modified
 to compile against Grail's `cpython.h` shim instead of `Python.h`.
 Modifications include: replacing internal `pycore_*` API calls with
 public API equivalents, replacing Argument Clinic generated wrappers
