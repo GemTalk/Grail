@@ -593,15 +593,15 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 			valueNew @env0:notNil ifTrue: [
 				valueNew := Enum ___grailUnwrapStatic: valueNew].
 			hasUserNew := true]].
-	"A list, set, frozenset, dict or complex builds its own members, items
-	included, with the __new__ and __init__ CPython would call (#3922)."
-	(Enum ___grailIsContainerType: (Enum ___grailMemberTypeFor: cls)) ifTrue: [
+	"A data type that makes its own members does so with the __new__ and __init__
+	CPython would call (see ___grailMakesOwnMembers:)."
+	(Enum ___grailMakesOwnMembers: (Enum ___grailMemberTypeFor: cls)) ifTrue: [
 		| dataType |
 		dataType := Enum ___grailMemberTypeFor: cls.
 		hasUserNew ifFalse: [
 			valueNew := dataType ___pyAttrLoad___: #'__new__'.
 			hasUserNew := true].
-		hasUserInit ifFalse: [
+		(hasUserInit not and: [Enum ___grailIsContainerType: dataType]) ifTrue: [
 			valueInit := dataType ___pyAttrLoad___: #'__init__'.
 			hasUserInit := true]].
 	tupleClass := Python @env0:at: #tuple otherwise: Array.
@@ -2657,7 +2657,7 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 					class-statement builder gives it (see ___grailNewMember:content:).
 					This builder only ever did the str case, so ``Enum('Octet', {...},
 					type=bytes)'' built every member as b''."
-					member := Enum ___grailNewMember: newCls content: effVal.
+					member := Enum ___grailNewMember: newCls from: rawValue content: effVal.
 					member @env0:dynamicInstVarAt: #value put: effVal.
 					member @env0:dynamicInstVarAt: #name put: nameStr.
 					"CPython's canonical sunder attributes, as the class-statement builder
@@ -3452,12 +3452,11 @@ Enum class >> ___grailIsBytesType: mt [
 
 { #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailIsContainerType: aClass [
-	"Is aClass list, set, frozenset, dict or complex, or derived from one?  A
-	member of such an enum is made by the type's own __new__ and __init__, which
-	know how it holds its items (#3922)."
+	"Is aClass list, set or dict, or derived from one?  Their __new__ makes an
+	empty one and their __init__ fills it."
 
 	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
-	#(#'list' #'set' #'frozenset' #'dict' #'complex') @env0:do: [:each | | type |
+	#(#'list' #'set' #'dict') @env0:do: [:each | | type |
 		type := Python @env0:at: each otherwise: nil.
 		(type ~~ nil and: [aClass == type or: [aClass @env0:inheritsFrom: type]])
 			ifTrue: [^ true]].
@@ -3483,7 +3482,7 @@ Enum class >> ___grailIsDataTypeBase: b [
 		or: [(b == Float) or: [(b @env0:inheritsFrom: Float)
 		or: [(b == CharacterCollection) or: [(b @env0:inheritsFrom: CharacterCollection)
 		or: [(self ___grailIsBytesType: b)
-		or: [(self ___grailIsContainerType: b)
+		or: [(self ___grailMakesOwnMembers: b)
 		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]]
 
 ]
@@ -3837,6 +3836,24 @@ Enum class >> ___grailLookupValue: cls value: aValue [
 		ifTrue: [^ self ___grailMissing: cls value: aValue].
 	^ ValueError ___signal___: (Enum ___grailValueRepr: aValue)
 		@env0:, ' is not a valid ' @env0:, cls @env0:name @env0:asString
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailMakesOwnMembers: aClass [
+	"Is aClass a data type whose __new__, and __init__ where it has one, make the
+	members of an enum built on it (#3922, #3912)?  A list, set, dict, frozenset
+	or complex, a date, time, datetime or timedelta: each knows how it holds its
+	items or fields.  An int, float, str, bytes or tuple member is made by
+	___grailNewMember:content: instead."
+
+	(Enum ___grailIsContainerType: aClass) ifTrue: [^ true].
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	#(#'frozenset' #'complex') @env0:do: [:each | | type |
+		type := Python @env0:at: each otherwise: nil.
+		(type ~~ nil and: [aClass == type or: [aClass @env0:inheritsFrom: type]])
+			ifTrue: [^ true]].
+	^ importlib @env0:___isDatetimeValueClass___: aClass
 
 ]
 
@@ -4284,6 +4301,26 @@ Enum class >> ___grailNewMember: cls content: effVal [
 	member := cls @env0:new: els @env0:size.
 	els @env0:size @env0:> 0 ifTrue: [
 		member @env0:replaceFrom: 1 to: els @env0:size with: els startingAt: 1].
+	^ member
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailNewMember: cls from: rawValue content: effVal [
+	"___grailNewMember:content: for the functional API, where no body can have a
+	__new__ or __init__: a data type that makes its own members is called with the
+	value's arguments."
+
+	| dataType args member |
+	dataType := Enum ___grailMemberTypeFor: cls.
+	(Enum ___grailMakesOwnMembers: dataType) ifFalse: [
+		^ Enum ___grailNewMember: cls content: effVal].
+	args := Enum ___grailSpreadArgs: rawValue for: dataType.
+	member := (dataType ___pyAttrLoad___: #'__new__')
+		___pyCallValue___: ({ cls } @env0:, args) kw: nil.
+	(Enum ___grailIsContainerType: dataType) ifTrue: [
+		(dataType ___pyAttrLoad___: #'__init__')
+			___pyCallValue___: ({ member } @env0:, args) kw: nil].
 	^ member
 
 ]
@@ -5236,7 +5273,7 @@ Enum class >> ___grailValueMixinFor: cls [
 			or: [(mt == Float)
 			or: [(Enum ___grailIsStringType: mt)
 			or: [(Enum ___grailIsBytesType: mt)
-			or: [Enum ___grailIsContainerType: mt]]]]) ifTrue: [^ mt]].
+			or: [Enum ___grailMakesOwnMembers: mt]]]]) ifTrue: [^ mt]].
 	"Only a data type WRITTEN IN PYTHON widens.  _find_data_type_ can also answer
 	one of Grail's own storage roots -- a plain ``class Book(StrEnum)'' resolves
 	to AbstractPyStr -- and those are not Python data types at all, they are how
