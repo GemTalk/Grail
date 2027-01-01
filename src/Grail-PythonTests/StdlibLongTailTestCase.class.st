@@ -26,8 +26,8 @@ which is self-running and therefore measured against real CPython by
 scripts/check_python_fixtures.sh.
 
 Three of them are deliberately LESS than CPython, and the tests say so rather
-than papering over it: atexit keeps the registry but never fires it by itself
-(a gem has no observable shutdown); http.client.IncompleteRead is a name and a
+than papering over it: atexit's callbacks run by themselves only when a
+./grail program ends, not in a session like this one; http.client.IncompleteRead is a name and a
 shape that Grail's HTTPResponse does not yet raise; and
 getproxies_environment cannot honour an EMPTY proxy variable, because GemStone
 has no representation for one -- setting a variable to the empty string is
@@ -117,7 +117,8 @@ atexit.unregister(_cb)
 { #category : 'Grail-Tests - atexit' }
 StdlibLongTailTestCase >> testAtexitRunsCallbacksMostRecentFirst [
 	"The registry is faithful -- registration order, LIFO firing, and the
-	handlers are consumed -- even though Grail never fires it on its own.
+	handlers are consumed.  A ./grail program's callbacks run when it ends
+	(tests/scripts/test_grail_launcher.sh); a test's session runs them only here.
 	certifi, tqdm and colorama each register a cleanup at import time and never
 	look at it again, so a registry that ACCEPTS the registration is the whole
 	of what they need; before this module existed, ``import certifi'' failed on
@@ -171,8 +172,8 @@ StdlibLongTailTestCase >> testGetproxiesEnvironmentAnEmptyProxyVariableUnsetsThe
 	that suppresses an uppercase ``HTTP_PROXY'', so that environment yields {}.
 	This was pinned as Grail's deliberate deviation: GemStone answers nil for an
 	empty environment variable, so the empty name read as absent and the
-	uppercase value survived.  os_Environ now keeps an empty value itself
-	(___envRawPut___:value:), and CPython's answer is Grail's."
+	uppercase value survived.  os.environ holds an empty value now, and
+	CPython's answer is Grail's."
 
 	self assertUrllibChecks: #( #'getproxies_an_empty_lowercase_value_unsets_the_uppercase_one' )
 
@@ -214,26 +215,20 @@ StdlibLongTailTestCase >> testGetproxiesEnvironmentSeesAnInheritedProxyVariable 
 	"The check the fixture cannot make on its own, because it needs a variable
 	set in the process BEFORE anything named it.
 
-	getproxies_environment SCANS os.environ, and Grail's os.environ can only
-	iterate names the session has already touched -- GemStone exposes no
-	primitive that reads the environment block back (see the os_Environ class
-	comment).  So a proxy variable inherited from the shell was perfectly
-	visible to ``environ['http_proxy']'' and INVISIBLE to the scan, which would
-	have made Grail silently ignore a proxy the environment had configured.
-	os_Environ >> ___seedKnownNames___ now probes the standard proxy names.
-
-	``zope_proxy'' is the negative control: it is set here exactly like
-	``ftp_proxy'' but is not in the probe list, so a run where BOTH are found
-	means the test is not measuring the seeding at all."
+	getproxies_environment SCANS os.environ, which could only iterate names the
+	session had already touched, so a proxy variable inherited from the shell was
+	perfectly visible to ``environ['http_proxy']'' and INVISIBLE to the scan.  It
+	lists the whole environment now (PyProcessEnvironment class >>
+	___readBlock___).  ``zope_proxy'' is a name no list of usual ones would hold."
 
 	| temps saved seen |
 	temps := SessionTemps current.
-	saved := temps at: #'___GrailOsEnvironKnown___' ifAbsent: [nil].
-	System gemEnvironmentVariable: 'ftp_proxy' put: 'http://seeded:1'.
-	System gemEnvironmentVariable: 'zope_proxy' put: 'http://unseeded:1'.
-	"Drop the names it knows so the seed scan runs again against the environment
-	 as it now stands."
-	temps removeKey: #'___GrailOsEnvironKnown___' ifAbsent: [].
+	saved := temps at: #'GrailPosixEnviron' ifAbsent: [nil].
+	System gemEnvironmentVariable: 'ftp_proxy' put: 'http://inherited:1'.
+	System gemEnvironmentVariable: 'zope_proxy' put: 'http://unusual:1'.
+	"Drop the session's copy, so the next read is of the environment as it now
+	 stands, as a new session's is."
+	temps removeKey: #'GrailPosixEnviron' ifAbsent: [].
 	seen := [ self eval: 'from urllib.request import getproxies_environment
 _p = getproxies_environment()
 (_p.get("ftp"), _p.get("zope"))' ]
@@ -241,10 +236,10 @@ _p = getproxies_environment()
 			System gemEnvironmentVariable: 'ftp_proxy' put: nil.
 			System gemEnvironmentVariable: 'zope_proxy' put: nil.
 			saved == nil
-				ifTrue: [ temps removeKey: #'___GrailOsEnvironKnown___' ifAbsent: [] ]
-				ifFalse: [ temps at: #'___GrailOsEnvironKnown___' put: saved ] ].
-	self assert: (seen @env1:__getitem__: 0) equals: 'http://seeded:1'.
-	self assert: (seen @env1:__getitem__: 1) == None
+				ifTrue: [ temps removeKey: #'GrailPosixEnviron' ifAbsent: [] ]
+				ifFalse: [ temps at: #'GrailPosixEnviron' put: saved ] ].
+	self assert: (seen @env1:__getitem__: 0) equals: 'http://inherited:1'.
+	self assert: (seen @env1:__getitem__: 1) equals: 'http://unusual:1'.
 
 ]
 

@@ -14,6 +14,14 @@ Super class >> ___argZeroDeleted___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Super class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ Super
+
+]
+
 { #category : 'Grail-Errors' }
 Super class >> ___emptyClassCell___ [
 	"Precondition 4: the cell is present but empty.
@@ -115,6 +123,14 @@ Super class >> ___isInstanceOrSubtype___: anObject of: aClass [
 	^ (anObject @env0:isKindOf: Behavior)
 		@env0:ifTrue: [anObject @env0:inheritsFrom: aClass]
 		@env0:ifFalse: [anObject @env0:isKindOf: aClass]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Super class >> ___newOf___: cls args: args kw: kwargs [
+	"A super bound to nothing yet: __init__ binds it."
+
+	^ cls @env0:new
 
 ]
 
@@ -387,6 +403,30 @@ Super >> ___bindHolderValue___: v named: aSym [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+Super >> ___init__: positional kw: kwargs [
+	"super.__init__(type[, obj]) as a subclass inherits it (super_init_impl,
+	Objects/typeobject.c)."
+
+	| n type |
+	(kwargs @env0:notNil and: [kwargs @env0:notEmpty]) ifTrue: [
+		^ TypeError ___signal___: 'super() takes no keyword arguments'].
+	n := positional @env0:size.
+	n @env0:= 0 ifTrue: [^ RuntimeError ___signal___: 'super(): no arguments'].
+	n @env0:> 2 ifTrue: [
+		^ TypeError ___signal___: 'super() takes at most 2 arguments ('
+			@env0:, n @env0:printString @env0:, ' given)'].
+	type := positional @env0:at: 1.
+	(type @env0:isKindOf: Behavior) ifFalse: [
+		^ TypeError ___signal___: 'super() argument 1 must be type, not '
+			@env0:, type ___pyTypeNameForError___ @env0:asString].
+	self @env0:_setCls: type
+		obj: (n @env0:= 1 ifTrue: [nil] ifFalse: [
+			Super ___superCheck___: (positional @env0:at: 2) against: type]).
+	^ None
+
+]
+
 { #category : 'Grail-Attribute' }
 Super >> ___pyAttrLoad___: aSym [
 	"super().<aSym> — return a BoundMethod-equivalent that, when
@@ -419,7 +459,7 @@ Super >> ___pyAttrLoad___: aSym [
 	``__self_class__'' is type(obj), EXCEPT when obj is itself a class, where
 	CPython answers the class: ``super(C, E)'' has __self__ E and
 	__self_class__ E, so the two coincide for the unbound-ish form."
-	(aSym @env0:asSymbol == #'__thisclass__') @env0:ifTrue: [^ cls].
+	(aSym @env0:asSymbol == #'__thisclass__') @env0:ifTrue: [^ cls == nil ifTrue: [None] ifFalse: [cls]].
 	(aSym @env0:asSymbol == #'__self__') @env0:ifTrue: [^ obj == nil ifTrue: [None] ifFalse: [obj]].
 	(aSym @env0:asSymbol == #'__self_class__') @env0:ifTrue: [
 		obj == nil ifTrue: [^ None].

@@ -1,5 +1,14 @@
 Extension { #name : 'KeyValueDictionary' }
 
+{ #category : 'Grail-Instance Creation' }
+KeyValueDictionary class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: dict (PyDict) inherits its constructor from here."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Private' }
 KeyValueDictionary class >> ___dictFromkeys___: iterable _: value [
 	"dict.fromkeys(iterable, value): a new mapping with keys from iterable,

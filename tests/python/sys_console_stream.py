@@ -71,8 +71,8 @@ def the_protocol_predicates_answer():
 
 def isatty_answers_a_bool():
     """The VALUE is not pinned: it depends on where the process's stdout is
-    pointing under CPython, and Grail answers False unconditionally because the
-    console sink is the one object it must never send anything to."""
+    pointing, and Grail answers False in a session that ./grail did not
+    start."""
     return isinstance(sys.__stdout__.isatty(), bool)
 
 
@@ -202,9 +202,10 @@ def the_buffer_protocol_predicates_answer():
 
 def fileno_is_unsupported():
     """A GRAIL LIMIT, expected to disagree with CPython (which answers 1).
-    There is no descriptor on this side that is known to be the console's: the
-    sink may be the Transcript, a GsFile, or a ClientForwarder whose descriptor
-    lives in the client process.  io.UnsupportedOperation is an OSError
+    In a script that ./grail runs it is 1 there too, and this check fails.  In
+    any other session, as in SUnit's, the sink may be the Transcript or a
+    ClientForwarder whose descriptor lives in the client process, and
+    descriptor 1 is the gem's own.  io.UnsupportedOperation is an OSError
     subclass, so ``except OSError'' around fileno() catches it."""
     try:
         sys.__stdout__.fileno()

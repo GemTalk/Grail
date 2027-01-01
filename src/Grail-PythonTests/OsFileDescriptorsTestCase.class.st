@@ -165,7 +165,9 @@ OsFileDescriptorsTestCase >> testGrailDivergesOnADescriptorItDidNotOpen [
 	Grail, so only a descriptor os.open handed out in this session is usable.
 	Every other number answers what CPython answers for a closed one.  write is
 	a probe because, were the guard missing, it would do no harm: descriptor 1
-	is the gem's own stdout.  fstat is NOT guarded -- it only reads, and a
+	is the gem's own stdout.  In a script that ./grail runs 0, 1 and 2 are the
+	program's, and usable (os class >> ___isStandardDescriptor___:,
+	tests/scripts/test_grail_launcher.sh).  fstat is NOT guarded -- it only reads, and a
 	Python file's own fileno() is a descriptor os.open never saw -- see
 	testFstatReadsAPythonFilesOwnDescriptor."
 

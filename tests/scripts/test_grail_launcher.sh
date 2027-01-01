@@ -811,6 +811,81 @@ for name in sys.argv[1:]:
 PY
 if ! run "drop the namespaces" 0 -- "$TMP/drop.py" "$NSF" "$NSG"; then :; fi
 
+# --- atexit callbacks run when the program ends ------------------------------
+
+# Each expectation is python3 3.14.8's.
+# atexit_case NAME EXIT STDOUT STDERR-GREP-PATTERN -- <grail args...>
+# An empty pattern means that nothing is written to stderr.
+atexit_case() {
+    local name="$1" want="$2" out="$3" pattern="$4"; shift 5
+    if run "atexit: $name" "$want" -- "$@"; then
+        if [ "$(cat "$OUT_FILE")" != "$out" ]; then
+            bad "atexit: $name" "want: [$out]" "got:  [$(cat "$OUT_FILE")]" \
+                "stderr: [$(cat "$ERR_FILE")]"
+        elif [ -z "$pattern" ] && [ -s "$ERR_FILE" ]; then
+            bad "atexit: $name writes nothing to stderr" "stderr: [$(cat "$ERR_FILE")]"
+        elif [ -n "$pattern" ] && ! grep -q "$pattern" "$ERR_FILE"; then
+            bad "atexit: $name" "want on stderr: $pattern" "stderr: [$(cat "$ERR_FILE")]"
+        else
+            ok
+        fi
+    fi
+}
+ATEXIT='import atexit, os, sys
+atexit.register(print, "one")
+atexit.register(print, "two")'
+printf '%s\nprint("end")\n' "$ATEXIT" > "$TMP/atexit_mod.py"
+atexit_case "a script" 0 $'end\ntwo\none' '' -- "$TMP/atexit_mod.py"
+atexit_case "-c" 0 $'end\ntwo\none' '' -- -c "$ATEXIT
+print('end')"
+atexit_case "sys.exit(3)" 3 $'two\none' '' -- -c "$ATEXIT
+sys.exit(3)"
+atexit_case "os._exit(3)" 3 '' '' -- -c "$ATEXIT
+sys.stdout.flush()
+os._exit(3)"
+# After the program's own traceback, and the status stays 1.
+atexit_case "an uncaught exception" 1 $'two\none' '^ValueError: boom$' -- -c "$ATEXIT
+raise ValueError('boom')"
+atexit_case "after the exception's report" 1 '' '^last$' -- -c "import atexit, sys
+atexit.register(sys.stderr.write, 'last\\n')
+raise ValueError('boom')"
+[ "$(tail -1 "$ERR_FILE")" = last ] && ok || \
+    bad "atexit: callbacks run after the traceback" "stderr: [$(cat "$ERR_FILE")]"
+# A failing callback, sys.exit() too, is reported; the rest run; the status
+# is the program's.
+atexit_case "a failing callback" 0 $'boom reported\ntwo\none' '' -- -c "$ATEXIT
+def boom(): raise ValueError('boom')
+atexit.register(boom)
+sys.unraisablehook = lambda u: print(u.exc_value, 'reported')"
+atexit_case "a callback that calls sys.exit" 0 $'9 reported\ntwo\none' '' -- -c "$ATEXIT
+atexit.register(sys.exit, 9)
+sys.unraisablehook = lambda u: print(u.exc_value, 'reported')"
+atexit_case "a callback that calls os._exit" 5 'two' '' -- -c "import atexit, os, sys
+atexit.register(print, 'one')
+atexit.register(os._exit, 5)
+atexit.register(sys.stdout.flush)
+atexit.register(print, 'two')"
+# logging registers its shutdown() in its body, which does not run here: the
+# module is deployed (#3853).
+atexit_case "a deployed module's callback" 0 'kept until shutdown' '' -- -c "import logging, logging.handlers, sys
+logging.getLogger().addHandler(logging.handlers.MemoryHandler(100, target=logging.StreamHandler(sys.stdout)))
+logging.warning('kept until shutdown')"
+# The module need not be there any more.
+atexit_case "without the module" 0 $'two\none' '' -- -c "$ATEXIT
+del sys.modules['atexit'], atexit"
+if ( cd "$TMP" && "$ROOT/grail" -m atexit_mod ) >"$OUT_FILE" 2>"$ERR_FILE" \
+        && [ "$(cat "$OUT_FILE")" = $'end\ntwo\none' ]; then ok; else
+    bad "atexit: -m" "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
+fi
+# At the prompt, when the session ends.
+printf 'import atexit\n_ = atexit.register(print, "\\nbye")\nraise SystemExit(4)\n' \
+    | ./grail >"$OUT_FILE" 2>"$ERR_FILE"
+rc=$?
+if [ "$rc" = 4 ] && [ "$(tail -1 "$OUT_FILE")" = bye ]; then ok; else
+    bad "atexit: the prompt" "exit $rc, want 4" \
+        "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
+fi
+
 # --- a module in the program's own directory that may shadow another (#3582) --
 
 # CPython names the file to rename.
@@ -864,6 +939,76 @@ null_case "in a comment" 'print("ran")\n# note\0 here\n' 2 '# note'
 null_case "in a string" 'print("ran")\r\nx = "caf\303\251\0"\r\n' 2 $'x = "caf\303\251'
 null_case "in code, after a syntax error" 'x = = 1\ny = \0\n' 2 'y = '
 null_case "at the end" 'print("ran")\n\0' 2 ''
+
+# --- the standard descriptors are the program's own -------------------------
+
+# os refuses descriptors it did not open, because in most sessions they are the
+# gem's, and it refused a script's 0, 1 and 2 with them: os.write(1, b) raised
+# EBADF and sys.stdout.fileno() UnsupportedOperation.  What is flushed and what
+# goes to the descriptor come out in the order they were written.
+cat > "$TMP/standard.py" <<'EOF'
+import io, os, sys, tempfile
+sys.stderr.write(repr([sys.stdin.fileno(), sys.stdout.fileno(), sys.stderr.fileno(),
+                       sys.__stdout__.buffer.fileno(), sys.stdout.isatty(), os.isatty(1)]) + '\n')
+sys.stderr.write(repr(os.read(0, 5)) + '\n')
+print('one')
+sys.stdout.flush()
+os.write(1, b'two\n')
+print('three', flush=True)
+os.write(1, 'fo\u00fcr\n'.encode())
+with open(1, 'w', closefd=False) as f:
+    f.write('five\n')
+saved = os.dup(1)
+with tempfile.TemporaryFile() as t:
+    os.dup2(t.fileno(), 1)
+    os.write(1, b'to the file\n')
+    print('printed to the file', flush=True)
+    os.dup2(saved, 1)
+    t.seek(0)
+    data = t.read()
+os.close(saved)
+os.write(1, repr(data).encode() + b'\n')
+sys.stdout.buffer.write(b'six\n')
+sys.stdout.buffer.flush()
+os.write(2, b'an error\n')
+os.close(0)
+try:
+    os.read(0, 1)
+except OSError as e:
+    print(e)
+for fd in range(3, 60):
+    try:
+        os.fstat(fd)
+    except OSError:
+        break
+try:
+    os.write(fd, b'x')
+except OSError as e:
+    print(e)
+EOF
+# What python3 3.14 writes for it.
+cat > "$TMP/standard.out" <<'EOF'
+one
+two
+three
+foür
+five
+b'to the file\nprinted to the file\n'
+six
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+EOF
+cat > "$TMP/standard.err" <<'EOF'
+[0, 1, 2, 1, False, False]
+b'hello'
+an error
+EOF
+if printf 'hello there' | run "standard descriptors" 0 -- "$TMP/standard.py" \
+        && diff "$TMP/standard.out" "$OUT_FILE" && diff "$TMP/standard.err" "$ERR_FILE"; then
+    ok
+else
+    bad "standard descriptors" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
 
 # --- report ----------------------------------------------------------------
 

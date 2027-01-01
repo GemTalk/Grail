@@ -126,12 +126,12 @@ EnvLongValueTestCase >> testSetenvTakesWhatThePrimitiveRefuses [
 				, ' is the limit, but ' , (limit + 1) printString , ' was accepted'].
 	tooLong := String new: (limit ifNil: [65536]) + 1.
 	1 to: tooLong size do: [:i | tooLong at: i put: $a].
-	os_Environ ___envRawPut___: name value: tooLong.
-	[self assert: (os_Environ ___envRawGet___: name) = tooLong
+	PyProcessEnvironment ___envRawPut___: name value: tooLong.
+	[self assert: (PyProcessEnvironment ___envRawGet___: name) = tooLong
 		description: 'setenv must take the value whole'.
 	 self assert: (self ___childSizeOf___: name) = tooLong size
 		description: 'a child process must see the value whole']
-		ensure: [os_Environ ___envRawRemove___: name]
+		ensure: [PyProcessEnvironment ___envRawRemove___: name]
 
 ]
 
@@ -145,31 +145,31 @@ EnvLongValueTestCase >> testValuesReachTheCEnvironmentAtAnyLength [
 
 	| name long |
 	name := 'GRAIL_ELV_PATHS_PROBE'.
-	[os_Environ ___envRawPut___: name value: 'short value'.
+	[PyProcessEnvironment ___envRawPut___: name value: 'short value'.
 	 self assert: (System gemEnvironmentVariable: name) = 'short value'
 		description: 'a short value must reach the real environment'.
 
 	 long := String new: 70000.
 	 1 to: long size do: [:i | long at: i put: $b].
-	 os_Environ ___envRawPut___: name value: long.
-	 self assert: (os_Environ ___envRawGet___: name) = long
+	 PyProcessEnvironment ___envRawPut___: name value: long.
+	 self assert: (PyProcessEnvironment ___envRawGet___: name) = long
 		description: 'the read path must answer the full value'.
 	 self assert: (self ___childSizeOf___: name) = long size
 		description: 'a child process must see the full value'.
 
-	 os_Environ ___envRawPut___: name value: 'short again'.
-	 self assert: (os_Environ ___envRawGet___: name) = 'short again'
+	 PyProcessEnvironment ___envRawPut___: name value: 'short again'.
+	 self assert: (PyProcessEnvironment ___envRawGet___: name) = 'short again'
 		description: 'a short write must supersede a long one'.
 
-	 os_Environ ___envRawPut___: name value: ''.
-	 self assert: (os_Environ ___envRawGet___: name) = ''
+	 PyProcessEnvironment ___envRawPut___: name value: ''.
+	 self assert: (PyProcessEnvironment ___envRawGet___: name) = ''
 		description: 'an empty value is set, not unset'.
 	 self assert: (self ___childSizeOf___: name) = 0
 		description: 'a child process must see the empty value'.
 
-	 os_Environ ___envRawRemove___: name.
-	 self assert: (os_Environ ___envRawGet___: name) isNil
+	 PyProcessEnvironment ___envRawRemove___: name.
+	 self assert: (PyProcessEnvironment ___envRawGet___: name) isNil
 		description: 'remove must unset the variable']
-		ensure: [os_Environ ___envRawRemove___: name]
+		ensure: [PyProcessEnvironment ___envRawRemove___: name]
 
 ]

@@ -1015,64 +1015,31 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	belongs to a DOIT: what its f_globals answers, and what its f_locals
 	answers at module level.
 
-	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED, when it was
-	handed one and has returned (#3449).  CPython's f_globals is that very
-	object: ``exec(src, g)'' then ``g['f']()'' has ``sys._getframe().f_globals
-	is g'', and the function's ``__globals__'' is g in both.  Answering the
-	view of the scope instead gave a dict with g's keys that was not g, and a
-	store through it reached the scope and never g.  A traceback frame
-	answered None (___noteDoitGlobalsOf___:).  So the mapping is answered as
-	``f.__globals__'' answers it, brought up to date with what the scope has
-	bound since it was seeded (builtins >> ___doitGlobalsCurrent___:).  A
-	module's ``__dict__'' handed to exec() is answered as itself.
-
-	WHILE AN EXEC INTO THE SCOPE RUNS, the view of the scope, which is what
-	globals() answers there (builtins >> ___execRunsIn___:): a store through
-	it has to reach the names the source binds, and a store into the dict
-	reaches them only at the next exec into it (#2622).
+	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED (#3449), and the
+	module-level locals are the locals mapping, when it was handed one of its own.
+	Both are up to date at any time (PyExecNamespace, PyDoitNames).  CPython's
+	f_globals is that very object: ``exec(src, g)'' then ``g['f']()'' has
+	``sys._getframe().f_globals is g'', and the function's ``__globals__'' is g in
+	both.
 
 	A doit no mapping was handed to -- the REPL, an embedder's
 	evaluateSource: -- has its scope as its globals, served by PyModuleDict
-	as it serves a module (see its ___isDoitScope___).
+	as it serves a module (see its ___isDoitScope___)."
 
-	``globals()'' inside the doit answers the same mapping (builtins >>
-	___doitGlobalsView___:), and so does a module-level f_locals, as
-	``locals()'' does there -- except for a three-argument exec, whose
-	locals() is the locals mapping and whose module-level f_locals is the
-	merged view of the scope, as before.
-
-	Decided when the frame is built, not on each read: a frame taken while
-	the exec ran keeps the view after it has returned."
-
-	| scope view given |
+	| scope names given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
 		@env0:on: AbstractException do: [:ex |
 			BaseException ___passStackOverflow___: ex.
 			ex @env0:return: nil].
 	scope @env0:isNil ifTrue: [^ self ___doitNamespacesForMethodOfClass___: aMethod].
-	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+	given := scope @env0:dynamicInstVarAt: #'___grailExecGlobals___'.
+	given @env0:== nil ifTrue: [
+		given := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		given @env0:== nil ifTrue: [^ nil]].
+	names := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitNamesFor___: aMethod]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	view @env0:isNil ifTrue: [^ nil].
-	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	given @env0:isNil ifTrue: [^ { view. view }].
-	"A dict the source ran in is a live view of its scope at any time, and so is
-	the ``__dict__'' of a module made by hand."
-	(((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
-		@env0:or: [(given @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
-			@env0:and: [given @env0:source @env0:isKindOf: (Python @env0:at: #'PyExecModule')]])
-		@env0:and: [(scope @env0:includesKey: #'___pyGlobalsView___') @env0:not])
-			ifTrue: [^ { given. given }].
-	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
-		@env0:and: [[((Python @env0:at: #builtins) @env0:___instance___)
-				@env1:___execRunsIn___: scope]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: false]])
-				ifTrue: [^ { view. view }].
-	given := [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___doitGlobalsCurrent___: given]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
-	^ { given.
-		(scope @env0:includesKey: #'___pyGlobalsView___') ifTrue: [view] ifFalse: [given] }
+	^ { given. names @env0:== nil ifTrue: [given] ifFalse: [names @env0:locals] }
 
 ]
 
@@ -1086,12 +1053,9 @@ BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
 	it was made (builtins >> ___doitGlobalsMapping___:), which is what
 	``C.m.__globals__'' answers.  Read from that class's own holder, with no
 	walk of its bases: the class that compiles the method is the one whose
-	globals it has, and every frame of every method asks this.
+	globals it has, and every frame of every method asks this."
 
-	While an exec into the mapping still runs, the view of its scope, as for
-	a function the exec defined."
-
-	| cls holder given link |
+	| cls holder given |
 	cls := aMethod @env0:inClass.
 	cls @env0:isNil ifTrue: [^ nil].
 	(cls @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1) ifFalse: [
@@ -1104,19 +1068,6 @@ BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
 	holder @env0:isNil ifTrue: [^ nil].
 	given := holder @env0:dynamicInstVarAt: #'___grailDoitGlobals___'.
 	given @env0:isNil ifTrue: [^ nil].
-	link := [given @env0:dynamicInstVarAt: #'___grailExecScope___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	((link @env0:isKindOf: Array)
-		@env0:and: [link @env0:size @env0:>= 2
-		@env0:and: [(link @env0:at: 1) @env0:== given
-		@env0:and: [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___execRunsIn___: (link @env0:at: 2)]]]) ifTrue: [
-				| view |
-				view := (Python @env0:at: #'PyModuleDict') @env0:on: (link @env0:at: 2).
-				^ { view. view }].
-	given := [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___doitGlobalsCurrent___: given]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
 	^ { given. given }
 
 ]
@@ -1483,6 +1434,18 @@ BaseException class >> ___forgetMethodCaches___ [
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___')
 		do: [:k | st removeKey: k otherwise: nil]
+
+]
+
+{ #category : 'Grail-Exception handling' }
+BaseException class >> ___forgetMiSecondaryBasesOf___: aClass [
+	"Take back every ___registerMiSecondaryBase___:for: of aClass: a rebuild
+	keeps the class and is about to give it its bases again.  Writes only where
+	aClass is recorded, as this is committed state."
+
+	MiSecondaryBases == nil ifTrue: [^ self].
+	MiSecondaryBases keysAndValuesDo: [:base :subs |
+		(subs includesIdentical: aClass) ifTrue: [subs remove: aClass]]
 
 ]
 
@@ -8591,9 +8554,13 @@ BaseException >> ___materialisePythonTraceback___: wasReraised [
 	| saved |
 	tracebackObj isNil ifTrue: [
 		^ self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: true].
-	"A chain the user attached with with_traceback() is not a partial unwind
-	record: leave it, as ___pushCatchingFrame___ would."
-	(wasReraised and: [self ___tbUserAttached___ not]) ifFalse: [^ false].
+	"A chain attached with with_traceback(), or the one ``raise e'' found on e,
+	is not a partial unwind record.  The frames of this raise go in front of it,
+	as ___pushCatchingFrameWork___:pos: puts them, which consumes the mark too."
+	self ___tbUserAttached___ ifTrue: [
+		self @env0:dynamicInstVarAt: #'___tbUserAttached___' put: false.
+		^ self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: true].
+	wasReraised ifFalse: [^ false].
 	saved := tracebackObj.
 	tracebackObj := nil.
 	(self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: false)
@@ -9044,6 +9011,15 @@ BaseException >> ___releaseCapturedStack___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___replaceTraceback___: aTraceback [
+	"Make aTraceback, part of the chain Grail built for me, my traceback.  Not
+	with_traceback:, which marks a chain as one the user attached."
+
+	tracebackObj := aTraceback
+
+]
+
 { #category : 'Grail-Embedding' }
 BaseException >> ___safeStrForTraceback___ [
 	"str(self), or CPython's ``<exception str() failed>'' when that raises or
@@ -9314,6 +9290,9 @@ BaseException >> ensurePythonTraceback [
 	    frame up to the top (case 3 there; measured: ``f@3'' alone became
 	    ``<module>@7 f@3'');
 	  * a traceback, no carrier -- leave it, so the call is idempotent.
+	Where the raise found a traceback already (``raise e'' of one caught before,
+	with_traceback()), its frames go in front of that in any state, once.
+	A carrier remembers that it was asked, so a second call changes nothing.
 
 	Never raises: a traceback is a diagnostic, and must not cost the caller a
 	second failure.  Guarded broadly but PASSING AlmostOutOfStackError, the Error
@@ -9326,7 +9305,12 @@ BaseException >> ensurePythonTraceback [
 
 	| payload |
 	payload := BaseException ___payloadOf___: self.
-	[payload ___materialisePythonTraceback___: payload ~~ self]
+	[payload == self
+		ifTrue: [payload ___materialisePythonTraceback___: false]
+		ifFalse: [
+			(self dynamicInstVarAt: #'___tbMaterialised___') == true ifFalse: [
+				self dynamicInstVarAt: #'___tbMaterialised___' put: true.
+				payload ___materialisePythonTraceback___: true]]]
 		on: Error, BaseException do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil].

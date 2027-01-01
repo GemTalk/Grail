@@ -19,6 +19,8 @@ import email.message
 import enum
 import fractions
 import logging
+import queue
+import threading
 import types
 import typing
 
@@ -219,6 +221,15 @@ def _make_logger():
     return log
 
 
+def _make_queue():
+    """What an app that hands work between threads keeps: a queue.Queue holds a
+    lock and three Conditions on it, whose class became CPython's with #3868."""
+    q = queue.Queue(maxsize=5)
+    q.put('a')
+    q.put('b')
+    return q
+
+
 def _describe_logger(log):
     h = log.handlers[0]
     return [log.name, log.level, log.propagate, log.disabled,
@@ -243,6 +254,30 @@ class TypedPair(typing.NamedTuple):
     typing's body; the class statement needs that attribute."""
     first: int
     second: str = 'b'
+
+
+T = typing.TypeVar('T')
+
+
+class Table(dict[str, int]):
+    """A base written with a subscript.  The class statement's base is then the
+    alias, not dict, and every rebuild used to make a new class for that reason
+    (#3858), leaving what was stored an instance of the old one."""
+    def total(self):
+        return sum(self.values())
+
+
+class Stack(typing.Generic[T]):
+    def __init__(self, *items):
+        self.items = list(items)
+
+    def top(self):
+        return self.items[-1]
+
+
+class IntStack(Stack[int]):
+    def double(self):
+        return self.top() * 2
 
 
 def make_scaler(k):
@@ -316,6 +351,9 @@ def build():
         'pair': Pair(1, 2),
         'span': Span(3, 8),
         'typed_pair_obj': TypedPair(5, 'x'),
+        'table': Table(a=1, b=2),
+        'stack': Stack('x', 'y'),
+        'int_stack': IntStack(3, 4),
         'built': _make_built('b1'),
         'func': module_func,
         'closure': make_scaler(3),
@@ -323,6 +361,12 @@ def build():
         'keyed_dict': keyed,
         'keyed_set': set(k for k, _ in key_values()),
         'logger': _make_logger(),
+        'queue': _make_queue(),
+        'event': threading.Event(),
+        'condition': threading.Condition(),
+        'semaphore': threading.Semaphore(2),
+        'lock': threading.Lock(),
+        'rlock': threading.RLock(),
     }
 
 
@@ -377,6 +421,9 @@ def expected_types():
         'shape': Shape, 'weight': Weight,
         'pair': Pair, 'span': Span, 'typed_pair_obj': TypedPair, 'built': Built,
         'logger': logging.Logger,
+        'table': Table, 'stack': Stack, 'int_stack': IntStack,
+        'queue': queue.Queue, 'event': threading.Event,
+        'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
 
 
@@ -443,6 +490,10 @@ def describe(stored):
                  s['pair'].index(2), s['pair'].count(1)],
         'span': [s['span'].lo, s['span'].hi, s['span'].width()],
         'typed_pair_obj': [s['typed_pair_obj'].first, s['typed_pair_obj'].second],
+        'table': [sorted(s['table'].items()), s['table'].total(), isinstance(s['table'], dict)],
+        'stack': [s['stack'].items, s['stack'].top()],
+        'int_stack': [s['int_stack'].items, s['int_stack'].double(),
+                      isinstance(s['int_stack'], Stack)],
         'built': s['built'].kind(),
         'func': s['func'](5),
         'closure': s['closure'](5),
@@ -453,4 +504,6 @@ def describe(stored):
         'keyed_dict': sorted(s['keyed_dict'].values()),
         'keyed_set': len(s['keyed_set']),
         'logger': _describe_logger(s['logger']),
+        'queue': [list(s['queue'].queue), s['queue'].qsize(), s['queue'].full()],
+        'event': s['event'].is_set(),
     }

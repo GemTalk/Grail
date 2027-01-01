@@ -4,6 +4,9 @@ once (KeyValueDictionary >> __getitem__:, PyDict >> at:put:).  They probed it
 twice, so an __eq__ with a side effect ran twice: test_ordered_dict's
 test_issue119004_attribute_error.
 
+A removal compares once as well (PyDict >> ___storedKey___:): del d[k] made six
+calls, and a set's remove() and discard() one for each element passed.
+
 The test loads tests/python/dict_key_compared_once.py and compares every
 check with CPython's answer."
 Class {
@@ -15,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DictKeyComparedOnceTestCase >> fixtureCheckCount [
 
-	^ 17
+	^ 31
 
 ]
 

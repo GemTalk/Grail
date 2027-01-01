@@ -73,11 +73,7 @@ def _state():
     # Session-local mutable state (the in_transaction flag), a dict in
     # SessionTemps.  A module-level flag would be a write to this
     # committed module's globals -- swept into the next commit and shared
-    # across sessions; SessionTemps state is neither.  Called through the
-    # primitive directly rather than _grail_session.SessionDict, whose
-    # function-level ``import gemstone`` re-binds that committed module's
-    # dict on every call and would dirty the session (see the import
-    # comment above).
+    # across sessions; SessionTemps state is neither.
     return _gemstone.sessionDict("gemdb")
 
 

@@ -373,6 +373,9 @@ BaseException class >> ___pyRaise___: excValue cause: aCause [
 	false for an exception that was merely stashed and raised after its handler
 	unwound -- which must still take the ordinary #signal path."
 
+	"Every other raise turns the capture on where it builds the exception.  This
+	one may signal an exception that exists already (issue #3901)."
+	self @env0:___ensureStackCapture___.
 	(excValue @env0:isKindOf: Behavior) ifTrue: [
 		((excValue == BaseException) or: [excValue @env0:inheritsFrom: BaseException])
 			ifFalse: [^ TypeError ___signal___: 'exceptions must derive from BaseException'].
@@ -1162,6 +1165,12 @@ BaseException >> ___captureFrameLocalsIfSuggestible___ [
 			sc := [((Python @env0:at: #builtins) instance) @env1:___grailDoitScope___]
 				@env0:on: AbstractException do: [:e | e @env0:return: nil].
 			sc @env0:notNil ifTrue: [
+				[sc @env0:keysDo: [:k | names @env0:add: k @env0:asString]]
+					@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+			"...and its own locals, if it was handed some."
+			sc := [((Python @env0:at: #builtins) instance) @env1:___grailExecLocals___]
+				@env0:on: AbstractException do: [:e | e @env0:return: nil].
+			(sc @env0:isKindOf: KeyValueDictionary) ifTrue: [
 				[sc @env0:keysDo: [:k | names @env0:add: k @env0:asString]]
 					@env0:on: AbstractException do: [:e | e @env0:return: nil]]].
 		"The receiver is reported even when the frame has no temporaries at all --

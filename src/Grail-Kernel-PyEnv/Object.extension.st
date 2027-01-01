@@ -49,6 +49,25 @@ Object class >> ___binaryOpStringFor___: bSel [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___checkStaticNewClass___: cls [
+	"The two refusals CPython's tp_new_wrapper makes of the class passed to
+	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
+	(Objects/typeobject.c)."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
+		n := self ___grailTpName___.
+		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
+		ifFalse: [ | n c |
+			n := self ___grailTpName___.
+			c := cls ___grailTpName___.
+			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
+				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___classBodyDefTakesName___: aName [
 	"The class body has reached a ``def aName'' whose name an earlier statement
@@ -179,6 +198,23 @@ Object class >> ___classBodyValueAt___: aSym [
 		do: [:ex |
 			BaseException @env0:___passStackOverflow___: ex.
 			ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___clsFirstTypeFor___: cls [
+	"The built-in type whose ``X.__new__(cls, *args, **kwargs)'' serves a call
+	that reached the receiver's __new__ with cls as its first argument, or nil
+	when the receiver's ``__new__:'' family copes with that itself.
+
+	A built-in type's class-side ``__new__:'' family is the CONSTRUCTOR that
+	``X(...)'' calls, so for the types that answer themselves here it read cls as
+	the first constructor argument (#3845).
+
+	Asked by SuperBoundMethod >> value:value: of the class super() reached, and
+	by BoundMethod class >> ___forAttrRead___:selector: of the class read."
+
+	^ nil
 
 ]
 
@@ -340,6 +376,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 		'posix.DirEntry'
 		'posix.times_result'
 		'posix.uname_result'
+		'posix.waitid_result'
 		'posix.waitid_result'
 		'pwd.struct_passwd'
 		'pyexpat.xmlparser'
@@ -4207,6 +4244,21 @@ Object class >> ___grailNewClassCell___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailNewIsObjects___ [
+	"Is the receiver, a built-in class, one whose __new__ is object's in CPython?
+	False for the types written in C with a tp_new of their own, which are told
+	by their module; a type CPython writes in Python (enum's, functools' most) is
+	built natively here and answers true."
+
+	(self == object or: [self == TextIOWrapper]) ifTrue: [^ true].
+	self == PyMersenneTwister ifTrue: [^ false].
+	(self ___clsFirstTypeFor___: self) == nil ifFalse: [^ false].
+	^ (#('builtins' 'datetime' 'itertools' 'types' 'weakref' '_struct') @env0:includes:
+		(self ___pyAttrLoad___: #'__module__') @env0:asString) not
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailNsBind___: aName [
 	"One class-body ``def'' or nested ``class'', seen by the namespace if there
@@ -6128,6 +6180,21 @@ Object class >> ___grailTakesNoArgumentsError___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailTpName___ [
+	"The name CPython's messages give the type: tp_name, which has the module for
+	a type written in C and not for a class made by a class statement."
+
+	| typeName moduleName |
+	typeName := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+	self ___grailIsPythonClass___ ifTrue: [^ typeName].
+	moduleName := (self ___pyAttrLoad___: #'__module__') @env0:asString.
+	^ moduleName @env0:= 'builtins'
+		ifTrue: [typeName]
+		ifFalse: [(moduleName @env0:, '.') @env0:, typeName]
+
+]
+
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailTransientAttrNames___ [
 	"The receiver class's __transient__ names, own and inherited, or #()."
@@ -6453,8 +6520,6 @@ Object class >> ___moduleAttrIdentityTable___ [
 
 		"os / string / time."
 		t @env0:at: #'os_PathLike' put: #('PathLike' 'os').
-		"The type of os.environ: CPython's os._Environ, a MutableMapping."
-		t @env0:at: #'os_Environ' put: #('_Environ' 'os').
 		"scandir's two types report ``posix'' as their module in CPython, not
 		``os'' -- they are implemented in the posix extension and only re-exported
 		by os, which os.DirEntry's own __module__ shows."
@@ -6468,6 +6533,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyTimesResult' put: #('times_result' 'posix').
 		t @env0:at: #'PyUnameResult' put: #('uname_result' 'posix').
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
+		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
@@ -6573,6 +6639,13 @@ Object class >> ___new__: positional kw: kwargs [
 	Ignores extra positional / keyword args (object.__new__ accepts
 	them silently when __init__ is overridden)."
 
+	self == object ifTrue: [
+		| cls |
+		positional @env0:isEmpty ifTrue: [
+			^ TypeError ___signal___: 'object.__new__(): not enough arguments'].
+		cls := positional @env0:at: 1.
+		self ___checkStaticNewClass___: cls.
+		self ___refuseUnsafeNewOf___: cls].
 	"...EXCEPT when the class is a built-in whose own class-side __new__
 	CONSTRUCTS from those arguments (str, bytes, bytearray, tuple, ...).
 	``T.__new__(cls, value)'' is how a hand-written subclass __new__ forwards
@@ -6621,6 +6694,28 @@ Object class >> ___new__: positional kw: kwargs [
 						@env0:, (positional @env0:at: 1) @env0:name @env0:asString
 						@env0:, ''' instances')]
 				ifFalse: [ex @env0:pass]]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newOf___: cls args: args kw: kwargs [
+	"An instance of cls from the arguments after it.  A mutable built-in
+	ignores them: its __init__ is what fills the object (#3672)."
+
+	^ self ___staticNewOf___: cls
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newWithClsFirst___: positional kw: kwargs [
+	"``X.__new__(cls, *args, **kwargs)'' for a type X that ___clsFirstTypeFor___:
+	answered."
+
+	| cls |
+	positional @env0:isEmpty ifTrue: [^ self ___staticNewWithoutClass___].
+	cls := positional @env0:at: 1.
+	self ___checkStaticNewClass___: cls.
+	^ self ___newOf___: cls args: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs
 
 ]
 
@@ -7645,6 +7740,35 @@ Object class >> ___pyTpName___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___refuseUnsafeNewOf___: cls [
+	"``object.__new__(cls)'' is refused when cls is, or descends from, a type
+	whose own __new__ builds the instance: object's makes one without the state
+	that type needs (tp_new_wrapper, Objects/typeobject.c; #3844).
+
+	Asked of a call written on object.  super() reaching object's __new__ goes by
+	the class being built, not here."
+
+	| type named |
+	type := cls.
+	[type ___grailIsPythonClass___] @env0:whileTrue: [type := type @env0:superclass].
+	(type == PythonInstance or: [type == object]) ifTrue: [^ self].
+	"The first base CPython did not make with a class statement is the type; the
+	class whose tp_new is that type's own, not a Python __new__, is the one the
+	message says to use.  (An enum's __new__ is always Enum's.)"
+	type := cls.
+	[type ___grailIsPythonClass___] @env0:whileTrue: [
+		(named == nil and: [(type ___pythonClassDefines: #'__new__') not
+			and: [((importlib @env0:___visibleMroOf___: type) @env0:includesIdentical: Enum) not]])
+			ifTrue: [named := type].
+		type := type __base__].
+	type ___grailNewIsObjects___ ifTrue: [^ self].
+	TypeError ___signal___: 'object.__new__(' @env0:, cls ___grailTpName___
+		@env0:, ') is not safe, use '
+		@env0:, (named @env0:ifNil: [type]) ___grailTpName___ @env0:, '.__new__()'
+
+]
+
 { #category : 'Grail-Annotations' }
 Object class >> ___removeOwnHolderEntry___: aSymbol [
 	"Remove aSymbol from this class's own attribute holder, answering whether it
@@ -7852,16 +7976,7 @@ Object class >> ___staticNewOf___: cls [
 	bytearray inherits from bytes here but not in Python, and a str subclass
 	is built on Unicode32, not on str."
 
-	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
-		n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
-			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
-	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
-		ifFalse: [ | n c |
-			n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-			c := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
-			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
-				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+	self ___checkStaticNewClass___: cls.
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
 
 ]
@@ -7870,7 +7985,7 @@ Object class >> ___staticNewOf___: cls [
 Object class >> ___staticNewWithoutClass___ [
 	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
 
-	^ TypeError ___signal___: (self ___pyAttrLoad___: #'__name__') @env0:asString
+	^ TypeError ___signal___: self ___grailTpName___
 		@env0:, '.__new__(): not enough arguments'
 
 ]
@@ -7997,6 +8112,7 @@ Object class >> __new__: cls [
 		^ TypeError ___signal___: self __name__ @env0:asString
 			@env0:, '.__new__(X): X is not a type object ('
 			@env0:, cls ___pyTypeNameForError___ @env0:asString @env0:, ')'].
+	self == object ifTrue: [self ___refuseUnsafeNewOf___: cls].
 	"Watched for __del__ here, where the instance is made (#2755)."
 	^ ([cls @env0:new]
 		@env0:on: Error
@@ -17050,7 +17166,7 @@ Object >> ___grailRunDel___ [
 				or: [ex @env0:isKindOf: AlmostOutOfStackError])
 					ifTrue: [ex @env0:pass].
 			(sys instance)
-				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				@env1:___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while calling deallocator '
 					@env0:, ([(builtins @env1:instance @env1:repr:
@@ -19676,6 +19792,36 @@ Object >> ___noteOffChainStore___: aName [
 	(st @env0:at: #'GrailOffChainValues' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Object >> ___noteStandIn___: standIn for: aClass [
+	"aClass is built, or kept, for a class statement whose sole base is this
+	object, and standIn is what ___standInForSoleBase___ answered.  Leave what
+	the header said and what it resolved to where the end of the statement looks
+	for them.  Answers aClass.
+
+	PEP 560 records what was WRITTEN in the class header, which is the only way
+	back to a base the substitution replaced or removed.
+
+	STASHED, not stored: the class exists but its ___dynInstVars___ holder does
+	not yet -- ClassDefAst declares it later -- so storing here is an uncatchable
+	``does not understand ___dynInstVars___''.  ___pyClassDefined___: installs it
+	at the end of the class statement (___grailInstallOrigBases___).
+
+	What the bases RESOLVED to is what __prepare__ is handed next, read back by
+	___grailPrepareBases___: so the hook is not asked twice."
+
+	(SessionTemps @env0:current
+		@env0:at: #'GrailPendingOrigBases'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: aClass put: (standIn @env0:at: 2).
+	(SessionTemps @env0:current
+		@env0:at: #'GrailPendingResolvedBases'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: aClass put: (standIn @env0:at: 3).
+	^ aClass
+
+]
+
 { #category : 'Grail-Arithmetic' }
 Object >> ___numericReflectedFirst___: other selector: refSelector [
 	"The answer of ``other''s REFLECTED method (__radd__ & co.) when CPython
@@ -21686,7 +21832,8 @@ Object >> ___pyAttrLoad___: aSym [
 				(((Python @env0:at: #Enum otherwise: nil) @env0:notNil)
 					and: [(Enum ___grailRecordFor: self @env0:class) @env0:notNil]) ifTrue: [
 					| mv |
-					mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil].
+					mv := self @env0:dynamicInstVarAt: #'___builtinValue___' ifAbsent: [nil].
+					mv == nil ifTrue: [mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil]].
 					"Delegate ONLY when the value's data type has aSym as a real compiled
 					method (int>>numerator, str>>title) -- a non-throwing check.  An
 					earlier try/``mv ___pyAttrLoad___`` version RAISED+caught an
@@ -23327,8 +23474,11 @@ Object >> ___raiseUnhashableType___ [
 { #category : 'Grail-Hashability' }
 Object >> ___raiseUnhashableUse___: ex context: ctx [
 	"Re-raise an ``unhashable type: 'X''' TypeError from __hash__ as CPython's
-	richer ``cannot use 'X' as <ctx> (unhashable type: 'X')''.  A __hash__ that
-	failed for any OTHER reason propagates unchanged."
+	richer ``cannot use 'X' as <ctx> (unhashable type: 'Y')''.  X is the key's
+	own type, qualified by its module (%T), and Y the type whose hash failed, which is another for a key that
+	hashes what it holds: ``cannot use 'tuple' as a set element (unhashable
+	type: 'list')''.  A __hash__ that failed for any OTHER reason propagates
+	unchanged."
 
 	| m idx tn |
 	m := ex @env0:messageText.
@@ -23336,7 +23486,7 @@ Object >> ___raiseUnhashableUse___: ex context: ctx [
 	idx := m @env0:indexOfSubCollection: 'unhashable type: '.
 	idx == 0 ifTrue: [^ ex @env0:pass].
 	tn := m @env0:copyFrom: (idx @env0:+ 17) to: (m @env0:size).
-	TypeError ___signal___: ('cannot use ' @env0:, tn @env0:, ' as ' @env0:, ctx
+	TypeError ___signal___: ('cannot use ''' @env0:, (bytes ___pyQualifiedTypeNameOf___: self) @env0:, ''' as ' @env0:, ctx
 		@env0:, ' (unhashable type: ' @env0:, tn @env0:, ')')
 
 ]
@@ -23879,6 +24029,30 @@ Object >> ___slotNameMangled___: aName in: aClass [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Object >> ___standInForSoleBase___ [
+	"What a class statement whose only base is this object, no class, is built
+	on (PEP 560): { the class to subclass. the bases as written. the bases they
+	resolve to }, or nil for an object that offers no __mro_entries__.  Runs the
+	hook, which a class statement must do once.
+
+	Only the first entry can become the Smalltalk superclass -- single
+	inheritance -- and an EMPTY answer means the base contributed nothing, so
+	the class is rooted at PythonInstance exactly as ``class D:'' would be."
+
+	| hook written entries |
+	self ___isMetaclassBase___ ifTrue: [^ nil].
+	hook := self ___grailMroEntriesHook___.
+	hook == nil ifTrue: [^ nil].
+	written := tuple @env0:withAll: (Array @env0:with: self).
+	entries := self ___grailMroEntriesFor___: written hook: hook.
+	entries @env0:isNil ifTrue: [entries := #()].
+	^ { (entries @env0:isEmpty ifTrue: [PythonInstance] ifFalse: [entries @env0:at: 1]).
+		written.
+		(tuple @env0:withAll: entries) }
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class X(base)`` where base is NOT a class (a BoundMethod --
@@ -23922,7 +24096,7 @@ Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: cla
 	from one, so M gets type's methods rather than EnumMeta's.  CPython's mro
 	here is (M, EnumType, type, object) and Grail's is (M, type, object) --
 	nearer than before, and still short one link."
-	| meth |
+	| standIn newCls |
 	self ___isMetaclassBase___ ifTrue: [
 		^ type @env1:___subclass___: aSymbol
 			instVarNames: ivarNames classInstVarNames: classIvarNames].
@@ -23930,50 +24104,14 @@ Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: cla
 	subclass INSTEAD of itself.  importlib ___resolveMroEntries___ does the
 	same substitution where a class has several bases; this is the SOLE-base
 	path, which reaches here because codegen sent ___subclass___ straight to
-	the object it was given.
-
-	Only the first entry can become the Smalltalk superclass -- single
-	inheritance -- and an EMPTY answer means the base contributed nothing, so
-	the class is rooted at PythonInstance exactly as ``class D:'' would be.
-	PyGenericAlias overrides this method for the same reason; this generalises
-	it to any object that implements the protocol."
-	meth := self ___grailMroEntriesHook___.
-	meth == nil ifFalse: [ | entries base newCls origTuple |
-		origTuple := tuple @env0:withAll: (Array @env0:with: self).
-		entries := self ___grailMroEntriesFor___: origTuple hook: meth.
-		base := (entries @env0:isNil or: [entries @env0:isEmpty])
-			ifTrue: [PythonInstance]
-			ifFalse: [entries @env0:at: 1].
-		newCls := base @env1:___subclass___: aSymbol
-			instVarNames: ivarNames classInstVarNames: classIvarNames.
-		"PEP 560 records what was WRITTEN in the class header, which is the
-		only way back to a base the substitution replaced or removed.  The
-		multi-base path in importlib ___registerBases___ has always done
-		this; the sole-base path did not, so ``class E(c)'' -- the shape the
-		protocol is most used in, since a generic alias is normally the only
-		base -- came out with no __orig_bases__ at all.
-
-		STASHED, not stored: the class exists but its ___dynInstVars___
-		holder does not yet -- ClassDefAst declares it AFTER this returns --
-		so storing here is an uncatchable ``does not understand
-		___dynInstVars___''.  ___pyClassDefined___: installs it at the end of
-		the class statement, by which time the holder is there."
-		(SessionTemps @env0:current
-			@env0:at: #'GrailPendingOrigBases'
-			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-				@env0:at: newCls put: origTuple.
-		"And what they RESOLVED to, which __prepare__ is handed next -- read back
-		by ___grailPrepareBases___: so the hook is not asked twice.  Dropped with
-		the orig bases, at the end of the class statement."
-		(SessionTemps @env0:current
-			@env0:at: #'GrailPendingResolvedBases'
-			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-				@env0:at: newCls
-				put: (tuple @env0:withAll: (entries @env0:isNil
-					ifTrue: [#()] ifFalse: [entries])).
-		^ newCls].
-	TypeError ___signal___: ('cannot subclass a non-class base ('
-		@env0:, self @env0:class @env0:name @env0:asString @env0:, ')')
+	the object it was given."
+	standIn := self ___standInForSoleBase___.
+	standIn == nil ifTrue: [
+		TypeError ___signal___: ('cannot subclass a non-class base ('
+			@env0:, self @env0:class @env0:name @env0:asString @env0:, ')')].
+	newCls := (standIn @env0:at: 1) @env1:___subclass___: aSymbol
+		instVarNames: ivarNames classInstVarNames: classIvarNames.
+	^ self ___noteStandIn___: standIn for: newCls
 
 ]
 
@@ -24843,6 +24981,9 @@ Object >> __contains__: item [
 				''' is not a container or iterable')].
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	it := self __iter__.
+	(it ___hasProtocolForCall___: '__next__') ifFalse: [
+		^ TypeError ___signal___: 'argument of type ''' @env0:,
+			self ___pyTypeNameForError___ @env0:, ''' is not a container or iterable'].
 	[true] @env0:whileTrue: [ | elem eq |
 		elem := [ it @env0:___nextOrDrained___ ] @env0:on: PythonLoopDrained do: [:ex | ^ false].
 		"CPython's ``item in self'' is PySequence_Contains: for each ELEMENT,

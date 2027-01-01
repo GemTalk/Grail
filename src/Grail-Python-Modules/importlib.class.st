@@ -137,7 +137,8 @@ importlib class >> ___adoptRecordedInstanceOf___: aModuleClass [
 		self ___restoreAllCanonicalMetaclasses___.
 		self ___restoreAllBodyClassAttrs___.
 		self ___restoreCanonicalFunctionSlots___.
-		inst ___replayDefaultsAssignments___].
+		inst ___replayDefaultsAssignments___.
+		self ___replayExitCallbacksOf___: aName].
 	self ___runSessionInit___: inst.
 	^ inst
 
@@ -867,7 +868,8 @@ importlib class >> ___bodyRecordKeys___ [
 
 	^ #(#'GrailCanonicalFunctionMeta' #'GrailCanonicalBodyClassAttrs'
 		#'GrailCanonicalBodyDeletedDefs' #'GrailCanonicalDirectMetaclasses'
-		#'GrailCanonicalFunctionSlots' #'GrailCanonicalFunctionHandles')
+		#'GrailCanonicalFunctionSlots' #'GrailCanonicalFunctionHandles'
+		#'GrailCanonicalExitCallbacks')
 
 ]
 
@@ -890,6 +892,29 @@ importlib class >> ___bodyRecordsIn___: ns key: aRegistryKey do: aBlock [
 			(entry at: 1) == ns ifTrue: [
 				((entry at: 2) at: aRegistryKey otherwise: nil)
 					ifNotNil: [:rec | aBlock value: modName value: rec]]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___buildAgain___: pathString name: moduleName file: aFile [
+	"Build the deployed module moduleName from its source for THIS SESSION, and
+	answer the new module.  The deployed one is left as it is, and nothing is
+	recorded: it is the build import_fresh_module gets
+	(___isSessionLocalModule___:), except that the new module stays in
+	sys.modules, as a module an import statement built does."
+
+	| fresh classes mod |
+	fresh := SessionTemps current at: #'GrailFreshImports' ifAbsentPut: [Set new].
+	fresh add: moduleName.
+	^ [mod := self ___loadModuleFromPath___: pathString name: moduleName file: aFile]
+		ensure: [
+			fresh remove: moduleName ifAbsent: [].
+			"Not left where generated code looks a module's class up by name,
+			ahead of PythonModules (grail >> _end_fresh_import:)."
+			mod == nil ifFalse: [
+				classes := self ___sessionModuleClasses___.
+				(classes keys select: [:k | (classes at: k) == mod class])
+					do: [:k | classes removeKey: k]]]
 
 ]
 
@@ -1124,6 +1149,9 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 				nextPutAll: '%'; lf; lf;
 				nextPutAll: 'set compile_env: 1'; lf; lf.
 		].
+
+		self ___compileOwnBuiltinNames___: (functionNames asArray , variables asArray)
+			on: moduleClass.
 
 		"Compile real methods for each top-level def.
 		Resume CompileWarning because function params may shadow module-
@@ -1744,6 +1772,7 @@ importlib class >> ___builtSubclassOf: aParent name: aSymbol pyName: aName modul
 		(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
 			[bag includes: existing] whileTrue: [bag remove: existing]].
 		existing @env1:___grailResetClassNamespace___.
+		self ___forgetBasesOf___: existing.
 		(SessionTemps current at: #'GrailRebuildingClasses' ifAbsentPut: [IdentitySet new])
 			add: existing.
 		"The subclass link, which ___subclass___ records for a new class and the
@@ -2304,6 +2333,7 @@ importlib class >> ___canonicalInstanceForModuleClass___: aModuleClass [
 				self ___restoreAllBodyClassAttrs___.
 				self ___restoreCanonicalFunctionSlots___.
 				inst ___replayDefaultsAssignments___.
+				self ___replayExitCallbacksOf___: aName.
 				self ___runSessionInit___: inst.
 				inst]]
 
@@ -2634,7 +2664,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	    reuses the identity like a dropped one
 	    (docs/Class_Attribute_Single_Home.md)."
 
-	| key reg existing minted supersedesLive root |
+	| key reg existing minted supersedesLive root parent standIn |
 	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aModuleName do: [self ___canonicalSubclassOf: aParent name: aName module: aModuleName instVarNames: ivNames classInstVarNames: civNames]].
 	"A session-local module's class (``__main__'') mints fresh every run, as
@@ -2660,7 +2690,17 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	Compared with the named parent, a float or int subclass -- and an enum
 	mixed with either -- was a base change on every rebuild, minted afresh,
 	and left its stored instances and members on the old class (#1863)."
-	root := self ___subclassRootOf___: aParent.
+	"...nor is it when the base is no class: ``class S(Generic[T])'' and ``class
+	T(dict[str, int])'' name an alias, whose __mro_entries__ says what to
+	subclass.  Compared with the alias, such a class was replaced on every
+	rebuild, an install's included, with its stored instances left on the old
+	one (#3858).  Asked here, once, for the reuse and the new class both."
+	parent := aParent.
+	standIn := (aParent isKindOf: Behavior)
+		ifTrue: [nil]
+		ifFalse: [aParent @env1:___standInForSoleBase___].
+	standIn == nil ifFalse: [parent := standIn at: 1].
+	root := self ___subclassRootOf___: parent.
 	"...and never a class something else in this session is rebuilding right
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
@@ -2690,6 +2730,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 				minted add: key.
 				"Reused structure, fresh namespace -- see the comment above."
 				existing @env1:___grailResetClassNamespace___.
+				self ___forgetBasesOf___: existing.
 				"Out of the canonical set until ___canonicalClassRegister___ puts it
 				back at the end of this class statement.  Membership is what makes a
 				class-attribute store session-local (D3), and a decorator runs
@@ -2713,6 +2754,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 				class would vanish from its base's __subclasses__() on the second
 				import.  Idempotent, like the registration itself."
 				self ___registerSubclass___: existing of: root.
+				standIn == nil ifFalse: [aParent @env1:___noteStandIn___: standIn for: existing].
 				^ existing].
 	"A DECLARED BASE CHANGE is refused (docs/Schema_Evolution_Design.md cut 4).
 	Re-minting strands every persisted instance on the old class, silently:
@@ -2740,11 +2782,11 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	therefore fires on an EDIT, in the session of the developer who made it."
 	(((existing isKindOf: Behavior) and: [(minted includes: key) not])
 		and: [existing superclass ~~ root
-		and: [(self ___canonicalClassKnown___: aParent)
-		and: [(self ___remintedThisSession___ includes: aParent) not
+		and: [(self ___canonicalClassKnown___: parent)
+		and: [(self ___remintedThisSession___ includes: parent) not
 		and: [(self ___baseChangeAllowed___: key) not
 		and: [(self ___isMetaclassBuilt___: existing) not
-		and: [(self ___isMetaclassBuilt___: aParent) not]]]]]]) ifTrue: [
+		and: [(self ___isMetaclassBuilt___: parent) not]]]]]]) ifTrue: [
 			"Recorded, so the session that owns a clean transaction -- an
 			install's redeploy -- can find which keys were refused, and rebuild
 			those no stored instance depends on (___grailUninhabitedClassKeys___:)."
@@ -2752,13 +2794,14 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 			^ ImportError @env1:___signal___:
 				'class ' , key , ' changed its bases (' ,
 				(existing superclass isNil ifTrue: ['nil'] ifFalse: [existing superclass name asString]) ,
-				' -> ' , (aParent isNil ifTrue: ['nil'] ifFalse: [aParent name asString]) ,
+				' -> ' , (parent isNil ifTrue: ['nil'] ifFalse: [parent name asString]) ,
 				'), and its instances are stored against the old class: run ' ,
 				'gemdb.schema.rebase(''' , key , ''') under a clean transaction, or restore the base'].
 	"A re-mint that supersedes a LIVE class is recorded, so the subclasses
 	whose class statements follow are not refused for inheriting the change."
 	supersedesLive := (existing isKindOf: Behavior) and: [(minted includes: key) not].
-	existing := aParent @env1:___subclass___: aName instVarNames: ivNames classInstVarNames: civNames.
+	existing := parent @env1:___subclass___: aName instVarNames: ivNames classInstVarNames: civNames.
+	standIn == nil ifFalse: [aParent @env1:___noteStandIn___: standIn for: existing].
 	supersedesLive ifTrue: [self ___remintedThisSession___ add: existing].
 	reg at: key put: existing.
 	minted add: key.
@@ -3387,6 +3430,24 @@ importlib class >> ___compilationSymbolList___ [
 	calls emitted by ClassDefAst codegen."
 
 	^ self ___grailCompileSymbolList___
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___compileOwnBuiltinNames___: someNames on: aModuleClass [
+	"Tell aModuleClass which of someNames, the globals its source binds, are
+	builtins' names (module class >> ___ownBuiltinNames___)."
+
+	| known src |
+	known := builtins ___builtinNamespaceNames___.
+	src := WriteStream on: String new.
+	src nextPutAll: '___ownBuiltinNames___'; lf; nextPutAll: '	^ #('.
+	someNames do: [:n |
+		(known includes: n asSymbol) ifTrue: [
+			src nextPutAll: ' #'''; nextPutAll: n asString; nextPut: $']].
+	src nextPutAll: ' )'.
+	self ___compileUnstamped___: src contents on: aModuleClass class
+		category: 'Grail-Shadowed Builtins'
 
 ]
 
@@ -4519,11 +4580,28 @@ importlib class >> ___exceptionLayoutBase___: bases [
 	bestSize := -1.
 	tied := false.
 	classes do: [:b |
-		b instSize > bestSize
-			ifTrue: [best := b. bestSize := b instSize. tied := false]
-			ifFalse: [b instSize = bestSize ifTrue: [tied := true]]].
+		| size |
+		"The fields of these four take no named instVar here -- StopIteration's
+		value, SystemExit's code, AttributeError's name and obj, NameError's name
+		-- but they are layout in CPython, and only the superclass chain reaches
+		the methods that keep them (#3846)."
+		size := b instSize.
+		({ StopIteration. SystemExit. AttributeError. NameError }
+			anySatisfy: [:each | b == each or: [b inheritsFrom: each]]) ifTrue: [size := size + 1].
+		size > bestSize
+			ifTrue: [best := b. bestSize := size. tied := false]
+			ifFalse: [size = bestSize ifTrue: [tied := true]]].
 	tied ifTrue: [^ nil].
 	^ best
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___exitCallbacksRegistered___ [
+	"The names of the modules whose exit callbacks this session has: registered
+	by the body, or in its place (___replayExitCallbacksOf___:)."
+
+	^ SessionTemps current at: #'GrailExitCallbacksRegistered' ifAbsentPut: [Set new]
 
 ]
 
@@ -4684,6 +4762,20 @@ importlib class >> ___foreignTypeAmong___: someBases [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___forgetBasesOf___: aClass [
+	"aClass is kept by a rebuild, whose class statement (or call of type()) is
+	about to say what its bases are.  Only a class with SEVERAL bases records
+	them, so nothing would take out what the previous build recorded: edited
+	from ``class C(A, B)'' to ``class C(A)'', C still answered B in __bases__
+	and __mro__, and ``except B:'' still caught it."
+
+	self ___miRegistry___ removeKey: aClass ifAbsent: [nil].
+	(Python at: #BaseException otherwise: nil) ifNotNil: [:be |
+		be ___forgetMiSecondaryBasesOf___: aClass]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___forgetBodyClassAttrsOf___: aModuleName [
 	"Drop aModuleName's committed record of its body's class-attribute stores
@@ -4755,6 +4847,8 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___forgetFunctionSlotsOf___: modName.
 	self ___forgetFunctionHandlesOf___: modName.
+	(self ___grailNamespace___ at: #'GrailCanonicalExitCallbacks' otherwise: nil)
+		ifNotNil: [:callbacks | callbacks removeKey: modName ifAbsent: []].
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
 	"Class registry is keyed ``<module>.<class>''.  Collect the classes as we go:
@@ -5697,16 +5791,16 @@ importlib class >> ___grailDropUninhabitedVanishedClasses___ [
 	either class.
 
 	An instance the refused rebuild's OWN module holds, through a global that
-	rebuild drops or re-binds, is no reason to refuse: the rebuild that follows
+	rebuild drops or re-binds, or through a class that vanishes too, is no reason to refuse: the rebuild that follows
 	releases it.  But the abort before this call put those globals back, so
 	the instance reads as reachable, and the install refused the module for
 	good (measured: zipimport's _bootstrap = _FrozenNames(...), after a branch
-	switch).  ___grailReleaseInstances___:heldBy: does what the rebuild would
+	switch).  ___grailReleaseInstances___:heldBy:vanishing: does what the rebuild would
 	have done to them, commits that, and scans again -- the one write this
 	makes outside the rebuild's commit, and only when the scan says it is the
-	module's globals that hold the instances."
+	module's globals, or a vanished class, that hold the instances."
 
-	| keys notes uninhabited reg live |
+	| keys notes uninhabited reg live vanishing |
 	keys := SessionTemps current at: #'GrailVanishedClasses' otherwise: #().
 	SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
 	notes := SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil.
@@ -5715,14 +5809,16 @@ importlib class >> ___grailDropUninhabitedVanishedClasses___ [
 	System needsCommit ifTrue: [^ #()].
 	reg := self ___canonicalClassRegistry___.
 	live := OrderedCollection new.
+	vanishing := IdentityKeyValueDictionary new.
 	keys do: [:k | | cls found |
 		cls := reg at: k asString otherwise: nil.
 		(cls isKindOf: Behavior) ifTrue: [
+			vanishing at: cls put: k asString.
 			found := self ___grailReachableInstancesOf___: (self ___grailClassTreeOf___: cls)
 				key: k asString.
 			found isNil ifTrue: [^ #()].
 			live addAll: found]].
-	uninhabited := live isEmpty or: [self ___grailReleaseInstances___: live heldBy: notes].
+	uninhabited := live isEmpty or: [self ___grailReleaseInstances___: live heldBy: notes vanishing: vanishing].
 	uninhabited ifFalse: [^ #()].
 	keys do: [:k |
 		(reg at: k asString otherwise: nil) ifNotNil: [:cls |
@@ -5809,6 +5905,30 @@ importlib class >> ___grailForgetModule___: aModuleName [
 		self ___forgetCanonicalModule___: n.
 		(self @env1:modules) removeKey: n asSymbol ifAbsent: []].
 	^ Array with: names size with: classes size
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailForgetVanishedClasses___: classes [
+	"___grailForgetCanonicalClass___:key: for each class and registry key of
+	classes.  Answers blocks that put them back.
+
+	The class set is an RcIdentityBag, which only logs that this session removed
+	what another one added, and holds it until cleanupBag."
+
+	| restores sets |
+	restores := OrderedCollection new.
+	sets := (Array with: (UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil)
+		with: (self ___grailNamespace___ at: #'GrailTransientClassAttrClasses' otherwise: nil))
+			reject: [:each | each isNil].
+	classes keysAndValuesDo: [:cls :key | | holding |
+		holding := sets select: [:each | each includes: cls].
+		restores add: [
+			self ___canonicalClassRegistry___ at: key put: cls.
+			holding do: [:each | each add: cls]].
+		self ___grailForgetCanonicalClass___: cls key: key].
+	sets do: [:each | (each isKindOf: RcIdentityBag) ifTrue: [each cleanupBag]].
+	^ restores
 
 ]
 
@@ -6194,7 +6314,7 @@ importlib class >> ___grailNoteRebuildOf___: aModuleName instance: aModule dropp
 	(___loadModuleFromPath___:name: removes the note then).  A note that
 	remains belongs to a refused rebuild: the install reads it, after its
 	abort, to release what only those globals hold
-	(___grailReleaseInstances___:heldBy:)."
+	(___grailReleaseInstances___:heldBy:vanishing:)."
 
 	| notes |
 	notes := SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil.
@@ -6649,11 +6769,12 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 ]
 
 { #category : 'Grail-Canonical Classes' }
-importlib class >> ___grailReleaseInstances___: live heldBy: notes [
+importlib class >> ___grailReleaseInstances___: live heldBy: notes vanishing: classes [
 	"Can the instances in live -- GsSingleRefPathResults of reachable instances
 	of classes a refused rebuild stopped defining -- be released by doing now
 	what that rebuild does to its module's globals?  If so, do it, commit it,
 	and answer true; otherwise leave the repository as it was and answer false.
+	classes maps each vanished class to its registry key.
 
 	notes (___grailNoteRebuildOf___:instance:dropped:bound:) has, per refused
 	module, the globals its rebuild dropped and the ones its body stored.  An
@@ -6667,61 +6788,78 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes [
 	The scan finds ONE path per object, and another may remain.  So the
 	globals go -- every one the rebuild dropped, and each re-bound one a path
 	named -- the change is committed, and the instances are scanned again.
-	If any is still reachable, the globals are put back and that is committed.
+	One still reachable is taken through the same steps, for as long as its new
+	path qualifies too: threading's main thread was held by threading._MainThread
+	and, once that was gone, by the dict threading._active.  If any path does
+	not qualify, the globals are put back and that is committed.
 	Either way the rebuild itself still runs afterwards, from the source.
 
-	An instance a vanished class holds itself (a class attribute) stays
-	reachable through the class registry here, and keeps the refusal:
-	forgetting the class is the caller's step, after this check."
+	An instance that a vanished class holds itself, as a class attribute, goes
+	when the class does.  So the vanished classes are forgotten with the globals
+	then, and put back with them.  Measured: importlib._bootstrap_external's
+	_Posix held the one _PosixEnviron, and an install refused the module when
+	both went."
 
-	| clear saved again names |
+	| saved left released forgotten |
 	(notes isNil or: [notes isEmpty]) ifTrue: [^ false].
-	clear := IdentityKeyValueDictionary new.
-	live do: [:res | | path i m note held |
-		path := Array withAll: res.
-		i := path size - 1.
-		[i >= 1 and: [((path at: i) isKindOf: module) not]] whileTrue: [i := i - 1].
-		i < 1 ifTrue: [^ false].
-		m := path at: i.
-		note := notes detect: [:each | (each at: 1) == m] ifNone: [nil].
-		note isNil ifTrue: [^ false].
-		"The module's next step is a global's value -- or, past 255 globals,
-		the spill holder that keeps the rest (module >> ___storeNewGlobal___:put:)."
-		held := self ___grailGlobalsOf___: m holding: (path at: i + 1).
-		(held isEmpty and: [i + 2 <= path size])
-			ifTrue: [held := self ___grailGlobalsOf___: m holding: (path at: i + 2)].
-		held isEmpty ifTrue: [^ false].
-		(held allSatisfy: [:n | ((note at: 2) includes: n) or: [(note at: 3) includes: n]])
-			ifFalse: [^ false].
-		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held].
 	saved := OrderedCollection new.
-	module ___withPersistentGlobalStores___: [
-		clear keysAndValuesDo: [:m :drop | | pairs |
-			pairs := m ___storedGlobalPairs___.
-			1 to: pairs size by: 2 do: [:j | | n |
-				n := (pairs at: j) asSymbol.
-				(drop includes: n) ifTrue: [
-					saved add: { m. n. pairs at: j + 1 }.
-					m dynamicInstVarAt: n put: _remoteNil]]]].
-	saved isEmpty ifTrue: [^ false].
-	System commitTransaction ifFalse: [
-		System abortTransaction.
-		^ false].
-	names := (saved collect: [:each |
-		(notes keys detect: [:k | ((notes at: k) at: 1) == (each at: 1)] ifNone: ['?']) , '.' , (each at: 2)]) asArray.
-	self ___grailScanReport___: 'released ' , names size printString
-		, ' global(s) the refused rebuild drops or re-binds ('
-		, (names inject: '' into: [:acc :n | acc isEmpty ifTrue: [n] ifFalse: [acc , ', ' , n]])
-		, '); scanning again'.
-	again := [self ___grailRefPathScan___: (live collect: [:r | r searchOop]) asArray]
-		on: Error do: [:e | e return: nil].
-	(again notNil and: [again allSatisfy: [:r | r isDead]]) ifTrue: [
+	forgotten := #().
+	left := live.
+	released := false.
+	[ | clear count byClass |
+	clear := self ___grailReplacedGlobalsHolding___: left notes: notes vanishing: classes.
+	count := saved size.
+	byClass := false.
+	clear isNil ifFalse: [
+		byClass := forgotten isEmpty and: [
+			left anySatisfy: [:res | (Array withAll: res) anySatisfy: [:each | classes includesKey: each]]].
+		module ___withPersistentGlobalStores___: [
+			clear keysAndValuesDo: [:m :drop | | pairs |
+				pairs := m ___storedGlobalPairs___.
+				1 to: pairs size by: 2 do: [:j | | n |
+					n := (pairs at: j) asSymbol.
+					((drop includes: n) and: [
+						(saved anySatisfy: [:each | (each at: 1) == m and: [(each at: 2) == n]]) not]) ifTrue: [
+							saved add: { m. n. pairs at: j + 1 }.
+							m dynamicInstVarAt: n put: _remoteNil]]]].
+		byClass ifTrue: [forgotten := self ___grailForgetVanishedClasses___: classes]].
+	"Nothing more to release, and something still holds an instance."
+	(saved size = count and: [byClass not])
+		ifTrue: [false]
+		ifFalse: [
+			System commitTransaction
+				ifFalse: [
+					System abortTransaction.
+					"The abort has put the classes back."
+					byClass ifTrue: [forgotten := #()].
+					false]
+				ifTrue: [ | names |
+					names := ((count + 1 to: saved size) collect: [:k | | each |
+						each := saved at: k.
+						(notes keys detect: [:key | ((notes at: key) at: 1) == (each at: 1)] ifNone: ['?'])
+							, '.' , (each at: 2)]) asArray.
+					self ___grailScanReport___: 'released ' , names size printString
+						, ' global(s) the refused rebuild drops or re-binds ('
+						, (names inject: '' into: [:acc :n | acc isEmpty ifTrue: [n] ifFalse: [acc , ', ' , n]])
+						, ')' , (byClass ifTrue: [', and the vanished classes'] ifFalse: ['']) , '; scanning again'.
+					left := [self ___grailRefPathScan___: (left collect: [:r | r searchOop]) asArray]
+						on: Error do: [:e | e return: nil].
+					left notNil and: [
+						left := left reject: [:r | r isDead].
+						released := left isEmpty.
+						released not]]]] whileTrue.
+	released ifTrue: [
 		self ___grailScanReport___: 'every instance is released'.
 		^ true].
+	(saved isEmpty and: [forgotten isEmpty]) ifTrue: [^ false].
 	module ___withPersistentGlobalStores___: [
 		saved do: [:each | (each at: 1) dynamicInstVarAt: (each at: 2) put: (each at: 3)]].
+	forgotten do: [:restore | restore value].
 	System commitTransaction ifFalse: [System abortTransaction].
-	self ___grailScanReport___: 'an instance is still reachable another way, so the globals are put back'.
+	self ___grailScanReport___: 'an instance is still reachable another way'
+		, ((left isNil or: [left isEmpty]) ifTrue: [''] ifFalse: [
+			', at ' , (self ___grailHolderPathOf___: left first)])
+		, ', so what was released is put back'.
 	^ false
 
 ]
@@ -6850,6 +6988,44 @@ importlib class >> ___grailRenameCanonicalClass___: aKey to: newName [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailReplacedGlobalsHolding___: live notes: notes vanishing: classes [
+	"The globals to release so that nothing holds the instances in live, by
+	module, or nil when the path to one of them does not qualify (see
+	___grailReleaseInstances___:heldBy:vanishing:, the only caller).  For an
+	instance that a vanished class holds, they are the globals the rebuild of
+	the class's module dropped."
+
+	| clear |
+	clear := IdentityKeyValueDictionary new.
+	live do: [:res | | path i m note held |
+		path := Array withAll: res.
+		held := path detect: [:each | classes includesKey: each] ifNone: [nil].
+		held isNil ifFalse: [ | key |
+			key := classes at: held.
+			note := notes at: (key copyFrom: 1 to: (key findLast: [:ch | ch == $.]) - 1) ifAbsent: [nil].
+			note isNil ifTrue: [^ nil].
+			clear at: (note at: 1) ifAbsent: [clear at: (note at: 1) put: (IdentitySet withAll: (note at: 2))]]
+		ifTrue: [
+		i := path size - 1.
+		[i >= 1 and: [((path at: i) isKindOf: module) not]] whileTrue: [i := i - 1].
+		i < 1 ifTrue: [^ nil].
+		m := path at: i.
+		note := notes detect: [:each | (each at: 1) == m] ifNone: [nil].
+		note isNil ifTrue: [^ nil].
+		"The module's next step is a global's value -- or, past 255 globals,
+		the spill holder that keeps the rest (module >> ___storeNewGlobal___:put:)."
+		held := self ___grailGlobalsOf___: m holding: (path at: i + 1).
+		(held isEmpty and: [i + 2 <= path size])
+			ifTrue: [held := self ___grailGlobalsOf___: m holding: (path at: i + 2)].
+		held isEmpty ifTrue: [^ nil].
+		(held allSatisfy: [:n | ((note at: 2) includes: n) or: [(note at: 3) includes: n]])
+			ifFalse: [^ nil].
+		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held]].
+	^ clear
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailRestoreCaptured___: captured module: modName mapping: explicitOrNil [
 	"Put each captured instance on the class that replaced its own and write
 	its values back BY NAME, at whatever position the new layout gives them.
@@ -6898,7 +7074,7 @@ importlib class >> ___grailRestoreCaptured___: captured module: modName mapping:
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailScanReport___: aString [
 	"Report a step of an instance check (___grailReachableInstancesOf___:key:,
-	___grailReleaseInstances___:heldBy:) to whoever asked for it -- an install's
+	___grailReleaseInstances___:heldBy:vanishing:) to whoever asked for it -- an install's
 	redeploy sets SessionTemps #GrailInstanceScanReport to a one-argument block
 	-- and to no one otherwise."
 
@@ -11173,6 +11349,21 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___isBuiltAgainWhenDeleted___: aModuleName [
+	"Does an import of this deployed module, after ``del sys.modules[name]'',
+	run its source again, where other modules' raises (D6 in
+	docs/Persistent_Modules_and_Classes.md)?
+
+	D6 is about state: an import that answered the deployed module would hand
+	back what the program just tried to discard.  atexit has none to discard.
+	CPython keeps its callbacks in the interpreter, and Grail in the session, so
+	a second instance shares them with the first (bpo-42639)."
+
+	^ aModuleName asString = 'atexit'
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___isBuiltinRooted___: b [
 	"Is b a built-in class, or a Python class that descends from one other than
 	object?  In CPython such a class has a C type's instance layout, so it is
@@ -11946,6 +12137,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			through and re-bind the same committed instance."
 			((stateMap at: moduleName asSymbol otherwise: nil) notNil
 				and: [(self @env1:lookupModule: moduleName) isNil]) ifTrue: [
+				(self ___isBuiltAgainWhenDeleted___: moduleName) ifTrue: [
+					^ self ___buildAgain___: pathString name: moduleName file: aFile].
 				"The advice has to be followable from where the caller is STANDING.
 				The message used to offer importlib.reload() and nothing else, and
 				the pattern that trips this guard is the one that throws away the
@@ -11980,6 +12173,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			self ___bindBodySubmodulesOf___: moduleName.
 			"What the body did to its own functions' defaults (#1717)."
 			committedInstance ___replayDefaultsAssignments___.
+			"...and what it gave to atexit.register() (#3853)."
+			self ___replayExitCallbacksOf___: moduleName.
 			"Session tier (par.10.4): the body did not run, so this is the
 			one chance to re-bind per-session resources."
 			self ___runSessionInit___: committedInstance.
@@ -12464,6 +12659,30 @@ importlib class >> ___mergedArityForwarderSource___: aStem arity: nArgs [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___mergeKeyErrorStr___: aClass [
+	"Give aClass KeyError's __str__, the repr of a lone argument, when KeyError
+	is one of its bases but not on its superclass chain and no class the MRO puts
+	first has a __str__.
+
+	The merge copies only from classes made from Python source.  Every other
+	built-in exception that CPython gives a __str__ has fields too, and is the
+	superclass for that (___exceptionLayoutBase___:); KeyError has none, so
+	``class M(AttributeError, KeyError)'' is built on AttributeError (#3846)."
+
+	((aClass inheritsFrom: BaseException) and: [(aClass inheritsFrom: KeyError) not])
+		ifFalse: [^ self].
+	(self ___visibleMroOf___: aClass) do: [:each |
+		each == KeyError ifTrue: [
+			^ self ___copyMethod___: #'__str__' from: KeyError to: aClass
+				category: 'Grail-MI-Inherited'].
+		"ImportError has a __str__ in CPython and needs none here."
+		each == ImportError ifTrue: [^ self].
+		(each == Object or: [(each isKindOf: Behavior) not]) ifFalse: [
+			(each includesSelector: #'__str__' environmentId: 1) ifTrue: [^ self]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases [
 	"The raw-bases form, for callers that have not resolved them -- type() and
 	the enum functional API.  Resolves here and hands both lists on.  A class
@@ -12882,6 +13101,7 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
 						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
 					eWalker := eWalker superClass]]]].
+	self ___mergeKeyErrorStr___: aClass.
 	"A class-side def copied here over an ordinary one of the primary chain."
 	aClass @env1:___grailForwardMergedClassSide___: classSideNames.
 	"A def copied here hides the primary chain's of its name, as aClass's own do."
@@ -14028,6 +14248,43 @@ importlib class >> ___noteEditOf___: aModule global: aSymbol value: aValue remov
 				and: [ existing isRemoval not and: [ self ___text: existing newText sameAs: text ] ])
 				ifTrue: [ ^ self ].
 			registry markEdited: globalName in: modName text: text ]
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___noteExitCallback___: anEntry [
+	"atexit.register() was called, and anEntry is what it stored: a tuple of the
+	function, its arguments and its keywords.  Called while a module's body runs,
+	it is one more thing the body does only once: a session that binds the
+	deployed module does not run it, so ``logging'' registered its shutdown() in
+	the session that built it and in no other (#3853).  Recorded with the module,
+	and registered again by ___replayExitCallbacksOf___:.
+
+	Not for ``__main__'', whose body every run executes, in an app too, nor for
+	a session-local module, which nothing binds and which has no set of records."
+
+	| moduleName recs |
+	moduleName := self ___initializingModuleName___.
+	(moduleName isNil or: [moduleName = '__main__']) ifTrue: [^ self].
+	recs := self ___pendingBodyRecordsOf___: moduleName.
+	recs isNil ifTrue: [^ self].
+	"Registered here by the body: not once more for a module that imports this one."
+	self ___exitCallbacksRegistered___ add: moduleName.
+	(recs at: #'GrailCanonicalExitCallbacks' ifAbsent: [
+		recs at: #'GrailCanonicalExitCallbacks' put: OrderedCollection new.
+		recs at: #'GrailCanonicalExitCallbacks']) add: anEntry
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___noteExitCallbackGone___: anEntry [
+	"atexit dropped anEntry (unregister(), or it ran).  One registered by a body
+	that is still running is not to be registered in later sessions either."
+
+	(SessionTemps current at: #'GrailPendingBodyRecords' otherwise: nil) ifNotNil: [:pend |
+		pend do: [:entry |
+			((entry at: 2) at: #'GrailCanonicalExitCallbacks' otherwise: nil)
+				ifNotNil: [:list | list removeAllSuchThat: [:each | each == anEntry]]]]
+
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -16127,6 +16384,40 @@ importlib class >> ___reparent___: aClass to: aRoot [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___replayExitCallbacksOf___: aModuleName [
+	"This session binds the deployed module aModuleName and does not run its
+	body: register what the body gave to atexit.register()
+	(___noteExitCallback___:), once in a session.
+
+	Those of the modules it imports first, as CPython's import would: the
+	session may use this module without ever binding them, and a callback has to
+	run whether or not anything else of its module is used.
+
+	Straight into atexit's session state, whose shape src/python/stdlib/atexit.py
+	gives, so that binding a module does not import atexit."
+
+	| seen deps record state callbacks |
+	seen := self ___exitCallbacksRegistered___.
+	(seen includes: aModuleName asString) ifTrue: [^ self].
+	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
+		^ self ___grailInNamespaceOf___: aModuleName do: [
+			self ___replayExitCallbacksOf___: aModuleName]].
+	seen add: aModuleName asString.
+	deps := self ___canonicalModuleDeps___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	deps isNil ifFalse: [
+		(deps at: 2) do: [:pair | self ___replayExitCallbacksOf___: (pair at: 1)]].
+	record := self ___bodyRecord___: #'GrailCanonicalExitCallbacks' of: aModuleName.
+	(record isNil or: [record isEmpty]) ifTrue: [^ self].
+	state := (Python at: #gemstone) @env1:instance @env1:sessionDict: 'atexit'.
+	callbacks := state @env1:get: 'callbacks'.
+	(callbacks == nil or: [callbacks == None]) ifTrue: [
+		callbacks := OrderedCollection new.
+		state @env1:__setitem__: 'callbacks' _: callbacks].
+	record do: [:each | callbacks addFirst: each]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___resetClassAttrOverlay___: aClass [
 	"Warm-reuse hygiene (docs/Persistent_Modules_and_Classes.md par.7).  Drop
 	any session-local class-attr overlay entries recorded for aClass on a
@@ -16699,6 +16990,34 @@ importlib class >> ___rootsOfSubclassesOf___: aClass [
 	aClass == Object ifTrue: [^ { aClass. PythonInstance }].
 	aClass == (Python at: #str) ifTrue: [^ { aClass. AbstractPyStr. Unicode32 }].
 	^ { aClass }
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___runExitFunctions___ [
+	"Run what the program gave to atexit.register(), the last one first, as
+	CPython's Py_FinalizeEx does when a program ends.  For whoever RAN a
+	program as ``__main__'': scripts/grail.tpz calls it once the program and
+	the report of its uncaught exception are done.  Not part of runPath:, which
+	a test or an embedder calls many times in one session.
+
+	Costs a dictionary lookup when nothing was registered.  The function comes
+	from atexit's session state and not from the module, because the program may
+	have dropped the module (``del sys.modules['atexit']'').  It reports a failing
+	callback itself, through sys.unraisablehook."
+
+	| state callbacks run |
+	state := SessionTemps current at: #'___GrailSessionDict___atexit' otherwise: nil.
+	state == nil ifTrue: [^ self].
+	callbacks := state @env1:get: 'callbacks'.
+	(callbacks == nil or: [callbacks == None or: [callbacks isEmpty]]) ifTrue: [^ self].
+	run := state @env1:get: 'run'.
+	"Nobody imported atexit: a deployed module's callbacks were registered when
+	the module was bound (___replayExitCallbacksOf___:)."
+	(run == nil or: [run == None]) ifTrue: [
+		run := (((Python at: #builtins) @env1:instance) @env1:___import__: { 'atexit' } kw: nil)
+			@env1:___pyAttrLoad___: #'_run_exitfuncs'].
+	run @env1:___pyCallValue___: #() kw: nil
 
 ]
 

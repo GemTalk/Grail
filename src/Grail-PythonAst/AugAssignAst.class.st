@@ -231,13 +231,17 @@ AugAssignAst >> ___emitIRDoitGlobalAugOn___: aBuilder [
 	pair := self ___irSelectorPair___.
 	key := NameAst ___bindingKeyFor___: target id.
 	aBuilder atNode: self.
-	readSend := aBuilder
-		send: (target ___readsDeclaredGlobalPastDoitLocals___
-			ifTrue: [#'___resolveDoitGlobalPastLocals___:scope:']
-			ifFalse: [#'___resolveDoitGlobal___:scope:'])
-		to: (aBuilder globalNamed: #NameError)
-		with: { aBuilder obj: key. aBuilder doitGlobalsVar }
-		env: 0.
+	readSend := target ___storesInDoitNames___
+		ifTrue: [
+			aBuilder
+				send: #'___moduleAttrLoad___:' to: aBuilder doitNamesVar
+				with: { aBuilder obj: key } env: 1]
+		ifFalse: [
+			aBuilder
+				send: #'___resolveDoitGlobal___:scope:'
+				to: (aBuilder globalNamed: #NameError)
+				with: { aBuilder obj: key. aBuilder doitGlobalsVar }
+				env: 0].
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
 	augSend := aBuilder
@@ -902,13 +906,19 @@ AugAssignAst >> printSmalltalkOn: aStream [
 				nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
 				nextPutAll: (NameAst ___bindingKeyFor___: target id);
-				nextPutAll: ''' put: (('; nextPutAll: self ___moduleStoreReceiverExpr___;
-				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: (NameAst ___bindingKeyFor___: target id);
-				nextPutAll: ''' ifAbsent: ['; nextPutAll: self ___moduleStoreReceiverExpr___;
+				nextPutAll: ''' put: (('; nextPutAll: self ___moduleStoreReceiverExpr___.
+			"What stands for the globals in an exec() asks its mapping once, as a plain
+			read does (___emitIRDoitGlobalAugOn___:)."
+			self ___storesInDoitGlobals___ ifFalse: [
+				aStream
+					nextPutAll: ' @env0:dynamicInstVarAt: #''';
+					nextPutAll: (NameAst ___bindingKeyFor___: target id);
+					nextPutAll: ''' ifAbsent: ['; nextPutAll: self ___moduleStoreReceiverExpr___].
+			aStream
 				nextPutAll: ' @env1:___moduleAttrLoad___: #''';
 				nextPutAll: (NameAst ___bindingKeyFor___: target id);
-				nextPutAll: ''']) @env1:___augmentedOp___: '.
+				nextPutAll: (self ___storesInDoitGlobals___ ifTrue: [''')'] ifFalse: ['''])']);
+				nextPutAll: ' @env1:___augmentedOp___: '.
 			value printSmalltalkWithParenthesisOn: aStream.
 			aStream nextPutAll: ' inplace: #'''; nextPutAll: iSel;
 				nextPutAll: ''' binary: #'''; nextPutAll: binSel; nextPutAll: ''').'.

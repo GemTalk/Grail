@@ -5,6 +5,7 @@
 
 __author__ = 'Brian Quinlan (brian@sweetapp.com)'
 
+from _grail_session import SessionDict
 from concurrent.futures import _base
 import itertools
 import queue
@@ -34,7 +35,15 @@ def _python_exit():
 # non-daemon threads. This is used instead of `atexit.register()` for
 # compatibility with subinterpreters, which no longer support daemon threads.
 # See bpo-39812 for context.
-threading._register_atexit(_python_exit)
+# GRAIL: called as a session starts its first worker, not here.  Once this
+# module is deployed its body does not run in later sessions, and the list of
+# exit callbacks is each session's own.
+_exit_registration = SessionDict("concurrent.futures.thread")
+
+def _register_python_exit():
+    if "done" not in _exit_registration:
+        threading._register_atexit(_python_exit)
+        _exit_registration["done"] = True
 
 # At fork, reinitialize the `_global_shutdown_lock` lock in the child process
 if hasattr(os, 'register_at_fork'):
@@ -234,6 +243,7 @@ class ThreadPoolExecutor(_base.Executor):
                                  args=(weakref.ref(self, weakref_cb),
                                        self._create_worker_context(),
                                        self._work_queue))
+            _register_python_exit()
             t.start()
             self._threads.add(t)
             _threads_queues[t] = self._work_queue

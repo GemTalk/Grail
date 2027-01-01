@@ -41,6 +41,16 @@ ByteArray class >> ___bytesOfBuffer___: anObject [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+ByteArray class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: bytearray inherits its constructor from here, and
+	bytes reads its arguments in __new__."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Constructors' }
 ByteArray class >> ___coerceByteValue___: obj [
 	"Coerce obj to an int in [0, 255] for use as a byte, honoring __index__
@@ -246,6 +256,10 @@ ByteArray class >> ___pyQualifiedTypeNameOf___: value [
 	shortName := bytes ___pyTypeNameOf___: value.
 	(#('NoneType' 'float' 'bool' 'int' 'bytearray' 'bytes' 'str')
 		@env0:includes: shortName) ifTrue: [^ shortName].
+	"A type CPython implements in C has its module in its own name:
+	``collections.deque'', ``weakref.ReferenceType''."
+	modName := value ___pyTypeNameForError___.
+	(modName @env0:includes: $.) ifTrue: [^ modName].
 	cls := [value @env1:__class__] @env0:on: Error do: [:ex | ex @env0:return: nil].
 	cls @env0:isNil ifTrue: [^ shortName].
 	qualName := [(cls @env1:__qualname__) @env0:asString]

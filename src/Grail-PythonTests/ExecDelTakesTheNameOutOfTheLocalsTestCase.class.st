@@ -1,11 +1,6 @@
 "A ``del'' in exec()'d source takes the name out of the locals mapping
-(#2367).  builtins >> _exec:kw: seeds the doit scope from the globals and then
-the locals, and the write-back (___reflectDoitScope___:seeded:into:...) deletes
-a name whose seeded slot the source emptied -- but only the globals' seeding
-was recorded, so a deleted locals name stayed in the mapping.  And a class
-body's namespace (ClassBodyLocals) was read live, never seeded, so a ``del''
-there raised NameError; it is seeded now, its writes and deletes going through
-its own __setitem__ and __delitem__, which bind and unbind the class attribute.
+(#2367): through the mapping's own __delitem__ (PyDoitNames), which for a class
+body's namespace (ClassBodyLocals) unbinds the class attribute.
 
 The tests load tests/python/exec_del_takes_the_name_out_of_the_locals.py and
 compare every check with CPython's answer on the IR arm and on the text arm."
