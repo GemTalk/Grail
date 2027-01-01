@@ -32,6 +32,35 @@ CPythonShimTestCase >> testA128BitIntRoundTripsTheAbi3Way [
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testABuiltinTypeCalledFromCReadsItsArgument [
+	"list(x) and dict(x) called from C answered an empty one: the call went
+	through the type's tp_new, which leaves the arguments to tp_init.  Values
+	are CPython's."
+
+	| shim call |
+	shim := CPythonShim current.
+	shim loadModule: '_shimtest'.
+	call := [:type :arg | (shim callModule: '_shimtest' method: 'test_call_one'
+		with: (self eval: type) with: (self eval: arg)) @env1:__repr__].
+	#(
+		#('list' '(1, 2)' '[1, 2]')
+		#('list' '{"a": 1}.keys()' '[''a'']')
+		#('list' 'iter("ab")' '[''a'', ''b'']')
+		#('dict' '[("a", 1)]' '{''a'': 1}')
+		#('tuple' '[1, 2]' '(1, 2)')
+		#('int' '"12"' '12')
+		#('bool' '[0]' 'True')
+		#('str' '5' '''5''')
+		#('bytes' '[65, 66]' 'b''AB''')
+		#('float' '"1.5"' '1.5')
+		#('set' '[1, 1]' '{1}')
+	) do: [:row | self
+		assert: (call value: (row at: 1) value: (row at: 2))
+		equals: (row at: 3)]
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testABytesTypeHasItsSecondBasesAttributes [
 	"The same for numpy.bytes_, which is (bytes, character); here GenericBytes

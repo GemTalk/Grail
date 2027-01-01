@@ -7334,14 +7334,17 @@ extern "C" int PyObject_SetItem(PyObject *obj, PyObject *key, PyObject *value) {
    tp_new of its own: it crosses into Grail as the Grail class of that name
    (foreign_proxy_oop), so a call is the class's.  call_foreign found no tp_new
    on PyLong_Type and answered "foreign object of type 'type' is not callable",
-   so a C call of builtins.int, bytes, str or memoryview failed.  bytes and str
-   have a tp_new now, for a wheel's subtype, and their own call still goes to
-   Grail.  float has a tp_new (float_tp_new) and keeps it; so do the exception types (exc_tp_new,
+   so a C call of builtins.int, bytes, str or memoryview failed.  The rest have
+   a tp_new now, for a wheel's subtype or for C that calls it, and their own
+   call still goes to Grail: list's and dict's tp_new makes an empty one and
+   leaves the arguments to a tp_init the shim has not got, so PySequence_List
+   answered [] for everything.  float has a tp_new (float_tp_new) and keeps it; so do the exception types (exc_tp_new,
    which a wheel's exception pyclass builds on). */
 static int is_grail_class_type(PyObject *callable) {
     PyTypeObject *t = (PyTypeObject *)callable;
     if (callable->ob_type != &PyType_Type) return 0;
-    if (t->tp_new != NULL && t->tp_new != bytes_tp_new && t->tp_new != unicode_tp_new)
+    if (t->tp_new != NULL && t->tp_new != bytes_tp_new && t->tp_new != unicode_tp_new
+            && t->tp_new != builtin_tp_new)
         return 0;
     PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyLong_Type,
         &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type, &PyDict_Type,
