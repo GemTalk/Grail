@@ -1,6 +1,16 @@
 Extension { #name : 'ShimForeignObject' }
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject class >> ___grailIsTableDunder___: aSym [
+	"Is aSym a special method that a C type keeps in its method table, having
+	no slot for it, so that a proxy compiles no method of that name?"
+
+	^ #( #'__round__' #'__trunc__' #'__floor__' #'__ceil__' #'__complex__' #'__bytes__'
+		#'__length_hint__' #'__sizeof__' #'__enter__' #'__exit__') @env0:includesIdentical: aSym
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___arrayDispatchParts [
 	"{ dispatcher. implementation } when the receiver is one of numpy's
 	public functions, else nil.  Asked of C once per proxy (proxies are
@@ -312,9 +322,8 @@ ShimForeignObject >> ___typeDunder___: baseSym [
 	method would do for it, so a type has none here."
 
 	| found |
-	(#( #'__round__' #'__trunc__' #'__floor__' #'__ceil__' #'__complex__' #'__bytes__'
-		#'__length_hint__' #'__sizeof__' #'__enter__' #'__exit__') @env0:includesIdentical: baseSym)
-			ifFalse: [^ super ___typeDunder___: baseSym].
+	(ShimForeignObject ___grailIsTableDunder___: baseSym)
+		ifFalse: [^ super ___typeDunder___: baseSym].
 	(self ___grailForeignTypeCheck___: self subclass: true) @env0:notNil ifTrue: [^ nil].
 	found := self ___foreignTypeAttr___: baseSym.
 	(found == nil or: [found == None]) ifTrue: [^ nil].

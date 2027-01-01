@@ -60,6 +60,26 @@ ShimForeignSubclass class >> ___grailMetaclassCall___: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass class >> ___grailOnlyForwards___: aSym from: aClass [
+	"Is aSym an operator that I compile, to forward it to the C base, and that
+	no Python class from aClass up to me defines?
+
+	Not a method object has as well: every class answers __eq__, __repr__ or
+	__init__, whatever its C base defines."
+
+	| family |
+	(aSym @env0:size @env0:> 4 and: [(aSym @env0:at: 1) == $_ and: [(aSym @env0:at: 2) == $_]])
+		ifFalse: [^ false].
+	family := importlib @env0:___pythonNameFamilyOf___: aSym @env0:asSymbol.
+	^ (family @env0:anySatisfy: [:sel |
+			ShimForeignSubclass @env0:includesSelector: sel environmentId: 1])
+		and: [(#( #'__eq__' #'__ne__' #'__lt__' #'__le__' #'__gt__' #'__ge__' #'__hash__'
+				#'__repr__' #'__str__' #'__init__') @env0:includesIdentical: aSym) not
+		and: [(self ___methodDefinedFrom___: aClass upTo: ShimForeignSubclass name: aSym) not]]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass class >> ___pyAttrLoad___: aSym [
 	"A class attribute the Python classes do not define is the foreign base's:
 	``memmap.sum'', and the ``__array_finalize__'' numpy reads off the TYPE and
@@ -76,9 +96,19 @@ ShimForeignSubclass class >> ___pyAttrLoad___: aSym [
 	found := true.
 	v := [super ___pyAttrLoad___: aSym]
 		@env0:on: AttributeError do: [:ex | found := false. ex @env0:return: nil].
-	found ifTrue: [^ v].
-	noFallback ifTrue: [^ super ___pyAttrLoad___: aSym].
-	^ self @env0:___grailForeignBaseProxy___ ___pyAttrLoad___: aSym
+	(found and: [((v @env0:isKindOf: UnboundMethod)
+			and: [self ___grailOnlyForwards___: aSym from: self]) not]) ifTrue: [^ v].
+	(noFallback and: [found not]) ifTrue: [^ super ___pyAttrLoad___: aSym].
+	"A forwarder of this class's is no attribute of the Python class's: the
+	base's own is, or none (#4055)."
+	v := noFallback
+		ifTrue: [nil]
+		ifFalse: [[self @env0:___grailForeignBaseProxy___ ___pyAttrLoad___: aSym]
+			@env0:on: AttributeError do: [:ex | ex @env0:return: nil]].
+	v == nil ifFalse: [^ v].
+	^ AttributeError ___signal___: ('type object ''' @env0:,
+		(self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''' has no attribute '''
+		@env0:, aSym @env0:asString @env0:, '''')
 
 ]
 
@@ -181,6 +211,24 @@ ShimForeignSubclass >> ___pyAttrForeignBaseLoad___: aSym [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___pyAttrLoad___: aSym [
+	"An operator I forward to the C base is an attribute only where the base
+	has it: hasattr(x, '__len__') was True for an instance of every Python
+	class over a C type, and its __getattr__ was not asked (#4055)."
+
+	| v |
+	v := super ___pyAttrLoad___: aSym.
+	((v @env0:isKindOf: BoundMethod)
+		and: [v @env0:receiver == self
+		and: [ShimForeignSubclass ___grailOnlyForwards___: aSym from: self @env0:class]])
+			ifFalse: [^ v].
+	(self ___pyAttrForeignBaseLoad___: aSym) @env0:ifNotNil: [:assoc | ^ assoc @env0:value].
+	(self ___pyAttrHasGetattr___) ifTrue: [^ self ___pyAttrCallGetattr___: aSym @env0:asString].
+	^ AttributeError @env0:___signalMissing___: aSym @env0:asString on: self
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> ___pyAttrStore___: aName put: aValue [
 	"A DATA descriptor of the C base -- ndarray's ``shape'' (numpy's matrix
 	sets ``self.shape'' in __array_finalize__), ``dtype'' -- is the base's to
@@ -206,15 +254,22 @@ ShimForeignSubclass >> ___pyAttrStore___: aName put: aValue [
 ShimForeignSubclass >> ___typeDunder___: baseSym [
 	"A special method the Python classes do not define is the C base's, read
 	off the body: ``class It(np.nditer)'' is a context manager too.  See
-	ShimForeignObject >> ___typeDunder___:, whose names these are."
+	ShimForeignObject >> ___typeDunder___:."
 
 	(super ___typeDunder___: baseSym) @env0:ifNotNil: [:found | ^ found].
-	(#( #'__round__' #'__trunc__' #'__floor__' #'__ceil__' #'__complex__' #'__bytes__'
-		#'__length_hint__' #'__sizeof__' #'__enter__' #'__exit__') @env0:includesIdentical: baseSym)
-			ifFalse: [^ nil].
+	(ShimForeignObject ___grailIsTableDunder___: baseSym) ifFalse: [^ nil].
 	(self ___methodDefinedFrom___: self @env0:class upTo: ShimForeignSubclass name: baseSym)
 		ifTrue: [^ nil].
 	^ self ___foreignBaseDunder___: baseSym
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___typeDunderMayHold___: baseSym [
+	"The C base may have it: see ___typeDunder___:."
+
+	^ (ShimForeignObject ___grailIsTableDunder___: baseSym)
+		or: [super ___typeDunderMayHold___: baseSym]
 
 ]
 
