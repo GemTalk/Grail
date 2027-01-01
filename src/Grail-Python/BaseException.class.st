@@ -6036,13 +6036,16 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anEx
 	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
 	reasons, except that where a finally's try is gets noted on a deep stack too
 	(___saveUnwound___:in:capture:).  Not for a committed exception, which this
-	would dirty."
+	would dirty.
+
+	The VM's own array will do, without ___captureOf___:.  Its methods are read
+	only on a stack of 512 frames at most, which ends before slot 2033."
 
 	| payload st |
 	(aBlock isNil and: [System stackDepth > 512]) ifTrue: [^ self].
 	payload := self ___payloadOf___: anException.
 	(payload isKindOf: BaseException) ifFalse: [^ self].
-	st := self ___captureOf___: payload.
+	st := payload _gsStack.
 	(st isNil or: [payload isCommitted]) ifTrue: [^ self].
 	[payload ___saveUnwound___: aBlock in: aGenerator capture: st]
 		on: Exception do: [:ex |
