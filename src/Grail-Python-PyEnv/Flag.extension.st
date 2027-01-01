@@ -50,11 +50,11 @@ Flag >> ___compositeName___ [
 	| nm v parts |
 	nm := self @env0:dynamicInstVarAt: #name.
 	(nm @env0:isNil or: [nm == None]) ifFalse: [^ nm].
-	v := self @env0:dynamicInstVarAt: #value.
+	v := self @env0:dynamicInstVarAt: #'_value_'.
 	parts := OrderedCollection @env0:new.
 	(Enum ___grailAllNamedMembers: self @env0:class) @env0:do: [:m |
 		| mv |
-		mv := m @env0:dynamicInstVarAt: #value.
+		mv := m @env0:dynamicInstVarAt: #'_value_'.
 		((mv isKindOf: Integer)
 			and: [mv @env0:~= 0
 			and: [(v @env0:bitAnd: mv) @env0:= mv]]) ifTrue: [
@@ -111,12 +111,12 @@ Flag >> ___flagOperandOrNil___: other [
 	| mt |
 	"Case 1: an instance of the receiver's own class."
 	(other @env0:isKindOf: self @env0:class) ifTrue: [
-		^ other @env0:dynamicInstVarAt: #value].
+		^ other @env0:dynamicInstVarAt: #'_value_'].
 	"Case 2: the data mixin, when there is one."
 	mt := Enum ___grailMemberTypeFor: self @env0:class.
 	(mt @env0:isNil or: [mt == object]) ifTrue: [^ nil].
 	((other isKindOf: Flag) or: [other @env0:class == self @env0:class]) ifTrue: [
-		^ other @env0:dynamicInstVarAt: #value].
+		^ other @env0:dynamicInstVarAt: #'_value_'].
 	(other isKindOf: AbstractPyInt) ifTrue: [
 		| v |
 		v := other @env0:dynamicInstVarAt: #value.
@@ -155,10 +155,10 @@ Flag >> ___grailNoneCombineStr: other [
 	leaked a raw Smalltalk ``nil doesNotUnderstand'' error."
 
 	| sv ov |
-	sv := self @env0:dynamicInstVarAt: #value.
+	sv := self @env0:dynamicInstVarAt: #'_value_'.
 	(sv @env0:isNil or: [sv == None]) ifTrue: [^ Enum ___grailMemberStr: self].
 	((other isKindOf: Flag) or: [other @env0:class == self @env0:class]) ifTrue: [
-		ov := other @env0:dynamicInstVarAt: #value.
+		ov := other @env0:dynamicInstVarAt: #'_value_'.
 		(ov @env0:isNil or: [ov == None]) ifTrue: [^ Enum ___grailMemberStr: other]].
 	^ nil
 
@@ -166,7 +166,7 @@ Flag >> ___grailNoneCombineStr: other [
 
 { #category : 'Grail-Flag Member' }
 Flag >> ___isTruthy___ [
-	^ (self @env0:dynamicInstVarAt: #value) @env0:~= 0
+	^ (self @env0:dynamicInstVarAt: #'_value_') @env0:~= 0
 
 ]
 
@@ -178,13 +178,13 @@ Flag >> __and__: other [
 	ov := self ___flagOperandOrNil___: other.
 	ov @env0:isNil ifTrue: [^ NotImplemented].
 	^ Enum ___grailLookupValue: self @env0:class
-		value: ((self @env0:dynamicInstVarAt: #value) ___pyBitAnd___: ov)
+		value: ((self @env0:dynamicInstVarAt: #'_value_') ___pyBitAnd___: ov)
 
 ]
 
 { #category : 'Grail-Flag Member' }
 Flag >> __bool__ [
-	^ (self @env0:dynamicInstVarAt: #value) @env0:~= 0
+	^ (self @env0:dynamicInstVarAt: #'_value_') @env0:~= 0
 
 ]
 
@@ -201,8 +201,8 @@ Flag >> __contains__: other [
 	| ov v |
 	(other @env0:isKindOf: self @env0:class) ifFalse: [
 		^ Enum ___grailSignalUnsupportedIn: other flag: self].
-	ov := other @env0:dynamicInstVarAt: #value.
-	v := self @env0:dynamicInstVarAt: #value.
+	ov := other @env0:dynamicInstVarAt: #'_value_'.
+	v := self @env0:dynamicInstVarAt: #'_value_'.
 	^ (v @env0:bitAnd: ov) @env0:= ov
 
 ]
@@ -213,7 +213,7 @@ Flag >> __invert__ [
 	(``E = None'') cannot be inverted."
 
 	| v |
-	v := self @env0:dynamicInstVarAt: #value.
+	v := self @env0:dynamicInstVarAt: #'_value_'.
 	(v @env0:isNil or: [v == None]) ifTrue: [
 		^ TypeError ___signal___: '''' @env0:, (Enum ___grailMemberStr: self) @env0:, ''' cannot be inverted'].
 	^ Enum ___grailFlagInverse: self
@@ -244,7 +244,7 @@ Flag >> __len__ [
 	found the unary metaclass method and reported ``__len__() takes a different
 	number of arguments (1 given)''."
 
-	^ (self @env0:dynamicInstVarAt: #value) bit_count
+	^ (self @env0:dynamicInstVarAt: #'_value_') bit_count
 
 ]
 
@@ -256,7 +256,7 @@ Flag >> __or__: other [
 	ov := self ___flagOperandOrNil___: other.
 	ov @env0:isNil ifTrue: [^ NotImplemented].
 	^ Enum ___grailLookupValue: self @env0:class
-		value: ((self @env0:dynamicInstVarAt: #value) @env0:bitOr: ov)
+		value: ((self @env0:dynamicInstVarAt: #'_value_') @env0:bitOr: ov)
 
 ]
 
@@ -267,7 +267,7 @@ Flag >> __repr__ [
 
 	| v nm0 |
 	(Enum ___grailIsGlobalEnum: self @env0:class) ifTrue: [^ Enum ___grailGlobalMemberRepr: self].
-	v := self @env0:dynamicInstVarAt: #value.
+	v := self @env0:dynamicInstVarAt: #'_value_'.
 	nm0 := self @env0:dynamicInstVarAt: #name.
 	(nm0 @env0:isNil or: [nm0 == None]) ifTrue: [
 		^ '<' @env0:, self @env0:class @env0:name @env0:asString
@@ -283,7 +283,7 @@ Flag >> __str__ [
 	"Perm.R|X; a value no member is part of is Perm(0) or Perm(8)."
 
 	| v nm0 |
-	v := self @env0:dynamicInstVarAt: #value.
+	v := self @env0:dynamicInstVarAt: #'_value_'.
 	nm0 := self @env0:dynamicInstVarAt: #name.
 	(nm0 @env0:isNil or: [nm0 == None]) ifTrue: [
 		^ self @env0:class @env0:name @env0:asString
@@ -300,6 +300,6 @@ Flag >> __xor__: other [
 	ov := self ___flagOperandOrNil___: other.
 	ov @env0:isNil ifTrue: [^ NotImplemented].
 	^ Enum ___grailLookupValue: self @env0:class
-		value: ((self @env0:dynamicInstVarAt: #value) ___pyBitXor___: ov)
+		value: ((self @env0:dynamicInstVarAt: #'_value_') ___pyBitXor___: ov)
 
 ]
