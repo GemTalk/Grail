@@ -26,10 +26,14 @@ the bound method this stands for, which raises its TypeError.  So is a call
 whose table is no longer the session's: evaluating the arguments changed what
 the name means, and Python calls what it loaded before them.
 
+A METHOD READ OFF A PYTHON CLASS, ``Base.m'', is in the table too, under the
+metaclass, which no plan above is made for: the UnboundMethod the full load
+answered, or false for a name that came to something else (#2809).
+
 WHAT KEEPS A PLAN TRUE.  It is made only from a full load that has just answered
 a plain bound method (noteLoad:of:name:).  A value of the instance's own is
 asked for at each load.  A store on any class under the name empties the table
-(forget:), and so do a store to __bases__ or __getattribute__, a pin
+(forget:), and so do a store to __bases__, __class__ or __getattribute__, a pin
 (BoundMethod class >> ___grailPinSelector___:in:, which every dispatcher and
 deletion makes) and gc.collect(), since the table holds its classes.  And the
 call checks that the VM still finds the selector where the plan says.
@@ -68,6 +72,27 @@ PyKnownCall class >> forgetAll [
 	table == nil ifTrue: [^ self].
 	System __sessionStateAt: 29 put: nil.
 	table at: 1 put: nil
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> markReadOf: aClass name: aSym [
+	"Note that aClass's attribute aSym is being read in full, and answer the
+	table noted in; or nil when aClass has as many names as it may.
+
+	The name does not go in #names: false is true of any name, and a class
+	attribute a program stores over and over would empty the table each time."
+
+	| table known byName |
+	table := self tableToFill.
+	known := table at: 1.
+	byName := known at: aClass class otherwise: nil.
+	byName == nil ifTrue: [
+		byName := IdentityKeyValueDictionary new.
+		known at: aClass class put: byName].
+	byName size > 500 ifTrue: [^ nil].
+	byName at: aSym put: false.
+	^ table
 
 ]
 
@@ -131,6 +156,43 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 		byName := IdentityKeyValueDictionary new.
 		known at: cls put: byName].
 	byName at: aSym put: plan
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
+	"The full read of aClass's attribute aSym, which began with aTable in place,
+	has answered the UnboundMethod aHandle.  Remember it when it is what the
+	class's own def, or a base's, reads as: not a function stored under the
+	name, nor one a descriptor or the metaclass answered, which the next read
+	has to ask again.
+
+	Nor anything of a class whose statement is still running: the metaclass reads
+	it, as ABCMeta does to find what is abstract, before the class has all that
+	its body gives it."
+
+	| owner meta |
+	(System __sessionStateAt: 29) == aTable ifFalse: [^ self].
+	(aClass @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
+	(aHandle selector == aSym
+		and: [aHandle definingClass == aClass
+			or: [aClass inheritsFrom: aHandle definingClass]]) ifFalse: [^ self].
+	((aClass @env1:___classChainRawLookup___: aSym) == nil
+		and: [(aClass @env1:___classAttrOverlayLookup___: aClass name: aSym) == nil])
+			ifFalse: [^ self].
+	owner := aClass class whichClassIncludesSelector: aSym environmentId: 1.
+	(owner ~~ nil and: [object @env1:___grailIsClassAttrAccessorCategory___:
+			(owner categoryOfSelector: aSym environmentId: 1)])
+		ifTrue: [^ self].
+	meta := aClass @env1:___grailMetaclass___.
+	(meta == nil
+		or: [(object @env1:___grailMetaclassDefinesGetattribute___: meta) not
+			and: [(aClass @env1:___grailMetaclassPropertyEntry___: aSym) == nil
+			and: [(meta @env1:___classChainRawLookup___: aSym) == nil
+			and: [(meta @env1:___grailMetaclassClassAttr___: aSym) == nil]]]])
+				ifFalse: [^ self].
+	((aTable at: 1) at: #names) add: aSym.
+	((aTable at: 1) at: aClass class) at: aSym put: aHandle
 
 ]
 
