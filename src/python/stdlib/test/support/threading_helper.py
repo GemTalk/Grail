@@ -4,8 +4,13 @@
 # truly parallel).  The decorators here are passthroughs (Grail drops
 # method decorators anyway); the helpers are best-effort.
 
+import _thread
+import contextlib
 import threading
+import time
 import unittest
+
+from test import support
 
 
 def _passthrough(func):
@@ -124,22 +129,39 @@ class _StartThreads:
         return False
 
 
-class wait_threads_exit:
-    """GRAIL: upstream is a context manager that, on exit, waits until
-    ``_thread._count()`` drops back to its value on entry, so that threads the
-    block started with ``_thread.start_new_thread`` have left their bootstrap.
-    Grail's ``_thread`` keeps no such count, so this waits for nothing.  Its
-    callers (test_socket's ThreadableTest) also wait on an Event the thread
-    sets as it finishes, which is what orders them here."""
+@contextlib.contextmanager
+def wait_threads_exit(timeout=None):
+    """
+    bpo-31234: Context manager to wait until all threads created in the with
+    statement exit.
 
-    def __init__(self, timeout=None):
-        self.timeout = timeout
+    Use _thread.count() to check if threads exited. Indirectly, wait until
+    threads exit the internal t_bootstrap() C function of the _thread module.
 
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *exc):
-        return False
+    threading_setup() and threading_cleanup() are designed to emit a warning
+    if a test leaves running threads in the background. This context manager
+    is designed to cleanup threads started by the _thread.start_new_thread()
+    which doesn't allow to wait for thread exit, whereas thread.Thread has a
+    join() method.
+    """
+    if timeout is None:
+        timeout = support.SHORT_TIMEOUT
+    old_count = _thread._count()
+    try:
+        yield
+    finally:
+        start_time = time.monotonic()
+        for _ in support.sleeping_retry(timeout, error=False):
+            support.gc_collect()
+            count = _thread._count()
+            if count <= old_count:
+                break
+        else:
+            dt = time.monotonic() - start_time
+            msg = (f"wait_threads() failed to cleanup {count - old_count} "
+                   f"threads after {dt:.1f} seconds "
+                   f"(count: {count}, old count: {old_count})")
+            raise AssertionError(msg)
 
 
 def join_thread(thread, timeout=None):

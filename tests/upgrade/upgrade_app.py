@@ -19,6 +19,8 @@ import email.message
 import enum
 import fractions
 import logging
+import queue
+import threading
 import types
 import typing
 
@@ -219,6 +221,15 @@ def _make_logger():
     return log
 
 
+def _make_queue():
+    """What an app that hands work between threads keeps: a queue.Queue holds a
+    lock and three Conditions on it, whose class became CPython's with #3868."""
+    q = queue.Queue(maxsize=5)
+    q.put('a')
+    q.put('b')
+    return q
+
+
 def _describe_logger(log):
     h = log.handlers[0]
     return [log.name, log.level, log.propagate, log.disabled,
@@ -350,6 +361,12 @@ def build():
         'keyed_dict': keyed,
         'keyed_set': set(k for k, _ in key_values()),
         'logger': _make_logger(),
+        'queue': _make_queue(),
+        'event': threading.Event(),
+        'condition': threading.Condition(),
+        'semaphore': threading.Semaphore(2),
+        'lock': threading.Lock(),
+        'rlock': threading.RLock(),
     }
 
 
@@ -405,6 +422,8 @@ def expected_types():
         'pair': Pair, 'span': Span, 'typed_pair_obj': TypedPair, 'built': Built,
         'logger': logging.Logger,
         'table': Table, 'stack': Stack, 'int_stack': IntStack,
+        'queue': queue.Queue, 'event': threading.Event,
+        'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
 
 
@@ -485,4 +504,6 @@ def describe(stored):
         'keyed_dict': sorted(s['keyed_dict'].values()),
         'keyed_set': len(s['keyed_set']),
         'logger': _describe_logger(s['logger']),
+        'queue': [list(s['queue'].queue), s['queue'].qsize(), s['queue'].full()],
+        'event': s['event'].is_set(),
     }
