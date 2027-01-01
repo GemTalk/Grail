@@ -5748,16 +5748,16 @@ importlib class >> ___grailDropUninhabitedVanishedClasses___ [
 	either class.
 
 	An instance the refused rebuild's OWN module holds, through a global that
-	rebuild drops or re-binds, is no reason to refuse: the rebuild that follows
+	rebuild drops or re-binds, or through a class that vanishes too, is no reason to refuse: the rebuild that follows
 	releases it.  But the abort before this call put those globals back, so
 	the instance reads as reachable, and the install refused the module for
 	good (measured: zipimport's _bootstrap = _FrozenNames(...), after a branch
-	switch).  ___grailReleaseInstances___:heldBy: does what the rebuild would
+	switch).  ___grailReleaseInstances___:heldBy:vanishing: does what the rebuild would
 	have done to them, commits that, and scans again -- the one write this
 	makes outside the rebuild's commit, and only when the scan says it is the
-	module's globals that hold the instances."
+	module's globals, or a vanished class, that hold the instances."
 
-	| keys notes uninhabited reg live |
+	| keys notes uninhabited reg live vanishing |
 	keys := SessionTemps current at: #'GrailVanishedClasses' otherwise: #().
 	SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
 	notes := SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil.
@@ -5766,14 +5766,16 @@ importlib class >> ___grailDropUninhabitedVanishedClasses___ [
 	System needsCommit ifTrue: [^ #()].
 	reg := self ___canonicalClassRegistry___.
 	live := OrderedCollection new.
+	vanishing := IdentityKeyValueDictionary new.
 	keys do: [:k | | cls found |
 		cls := reg at: k asString otherwise: nil.
 		(cls isKindOf: Behavior) ifTrue: [
+			vanishing at: cls put: k asString.
 			found := self ___grailReachableInstancesOf___: (self ___grailClassTreeOf___: cls)
 				key: k asString.
 			found isNil ifTrue: [^ #()].
 			live addAll: found]].
-	uninhabited := live isEmpty or: [self ___grailReleaseInstances___: live heldBy: notes].
+	uninhabited := live isEmpty or: [self ___grailReleaseInstances___: live heldBy: notes vanishing: vanishing].
 	uninhabited ifFalse: [^ #()].
 	keys do: [:k |
 		(reg at: k asString otherwise: nil) ifNotNil: [:cls |
@@ -5860,6 +5862,30 @@ importlib class >> ___grailForgetModule___: aModuleName [
 		self ___forgetCanonicalModule___: n.
 		(self @env1:modules) removeKey: n asSymbol ifAbsent: []].
 	^ Array with: names size with: classes size
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailForgetVanishedClasses___: classes [
+	"___grailForgetCanonicalClass___:key: for each class and registry key of
+	classes.  Answers blocks that put them back.
+
+	The class set is an RcIdentityBag, which only logs that this session removed
+	what another one added, and holds it until cleanupBag."
+
+	| restores sets |
+	restores := OrderedCollection new.
+	sets := (Array with: (UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil)
+		with: (self ___grailNamespace___ at: #'GrailTransientClassAttrClasses' otherwise: nil))
+			reject: [:each | each isNil].
+	classes keysAndValuesDo: [:cls :key | | holding |
+		holding := sets select: [:each | each includes: cls].
+		restores add: [
+			self ___canonicalClassRegistry___ at: key put: cls.
+			holding do: [:each | each add: cls]].
+		self ___grailForgetCanonicalClass___: cls key: key].
+	sets do: [:each | (each isKindOf: RcIdentityBag) ifTrue: [each cleanupBag]].
+	^ restores
 
 ]
 
@@ -6245,7 +6271,7 @@ importlib class >> ___grailNoteRebuildOf___: aModuleName instance: aModule dropp
 	(___loadModuleFromPath___:name: removes the note then).  A note that
 	remains belongs to a refused rebuild: the install reads it, after its
 	abort, to release what only those globals hold
-	(___grailReleaseInstances___:heldBy:)."
+	(___grailReleaseInstances___:heldBy:vanishing:)."
 
 	| notes |
 	notes := SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil.
@@ -6700,11 +6726,12 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 ]
 
 { #category : 'Grail-Canonical Classes' }
-importlib class >> ___grailReleaseInstances___: live heldBy: notes [
+importlib class >> ___grailReleaseInstances___: live heldBy: notes vanishing: classes [
 	"Can the instances in live -- GsSingleRefPathResults of reachable instances
 	of classes a refused rebuild stopped defining -- be released by doing now
 	what that rebuild does to its module's globals?  If so, do it, commit it,
 	and answer true; otherwise leave the repository as it was and answer false.
+	classes maps each vanished class to its registry key.
 
 	notes (___grailNoteRebuildOf___:instance:dropped:bound:) has, per refused
 	module, the globals its rebuild dropped and the ones its body stored.  An
@@ -6721,15 +6748,27 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes [
 	If any is still reachable, the globals are put back and that is committed.
 	Either way the rebuild itself still runs afterwards, from the source.
 
-	An instance a vanished class holds itself (a class attribute) stays
-	reachable through the class registry here, and keeps the refusal:
-	forgetting the class is the caller's step, after this check."
+	An instance that a vanished class holds itself, as a class attribute, goes
+	when the class does.  So the vanished classes are forgotten with the globals
+	then, and put back with them.  Measured: importlib._bootstrap_external's
+	_Posix held the one _PosixEnviron, and an install refused the module when
+	both went."
 
-	| clear saved again names |
+	| clear saved again names byClass forgotten |
 	(notes isNil or: [notes isEmpty]) ifTrue: [^ false].
 	clear := IdentityKeyValueDictionary new.
+	byClass := false.
+	forgotten := #().
 	live do: [:res | | path i m note held |
 		path := Array withAll: res.
+		held := path detect: [:each | classes includesKey: each] ifNone: [nil].
+		held isNil ifFalse: [ | key |
+			key := classes at: held.
+			note := notes at: (key copyFrom: 1 to: (key findLast: [:ch | ch == $.]) - 1) ifAbsent: [nil].
+			note isNil ifTrue: [^ false].
+			byClass := true.
+			clear at: (note at: 1) ifAbsent: [clear at: (note at: 1) put: (IdentitySet withAll: (note at: 2))]]
+		ifTrue: [
 		i := path size - 1.
 		[i >= 1 and: [((path at: i) isKindOf: module) not]] whileTrue: [i := i - 1].
 		i < 1 ifTrue: [^ false].
@@ -6744,7 +6783,7 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes [
 		held isEmpty ifTrue: [^ false].
 		(held allSatisfy: [:n | ((note at: 2) includes: n) or: [(note at: 3) includes: n]])
 			ifFalse: [^ false].
-		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held].
+		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held]].
 	saved := OrderedCollection new.
 	module ___withPersistentGlobalStores___: [
 		clear keysAndValuesDo: [:m :drop | | pairs |
@@ -6754,7 +6793,9 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes [
 				(drop includes: n) ifTrue: [
 					saved add: { m. n. pairs at: j + 1 }.
 					m dynamicInstVarAt: n put: _remoteNil]]]].
-	saved isEmpty ifTrue: [^ false].
+	byClass
+		ifTrue: [forgotten := self ___grailForgetVanishedClasses___: classes]
+		ifFalse: [saved isEmpty ifTrue: [^ false]].
 	System commitTransaction ifFalse: [
 		System abortTransaction.
 		^ false].
@@ -6763,7 +6804,7 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes [
 	self ___grailScanReport___: 'released ' , names size printString
 		, ' global(s) the refused rebuild drops or re-binds ('
 		, (names inject: '' into: [:acc :n | acc isEmpty ifTrue: [n] ifFalse: [acc , ', ' , n]])
-		, '); scanning again'.
+		, ')' , (byClass ifTrue: [', and the vanished classes'] ifFalse: ['']) , '; scanning again'.
 	again := [self ___grailRefPathScan___: (live collect: [:r | r searchOop]) asArray]
 		on: Error do: [:e | e return: nil].
 	(again notNil and: [again allSatisfy: [:r | r isDead]]) ifTrue: [
@@ -6771,8 +6812,12 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes [
 		^ true].
 	module ___withPersistentGlobalStores___: [
 		saved do: [:each | (each at: 1) dynamicInstVarAt: (each at: 2) put: (each at: 3)]].
+	forgotten do: [:restore | restore value].
 	System commitTransaction ifFalse: [System abortTransaction].
-	self ___grailScanReport___: 'an instance is still reachable another way, so the globals are put back'.
+	self ___grailScanReport___: 'an instance is still reachable another way'
+		, (again isNil ifTrue: [''] ifFalse: [
+			', at ' , (self ___grailHolderPathOf___: (again detect: [:r | r isDead not]))])
+		, ', so what was released is put back'.
 	^ false
 
 ]
@@ -6949,7 +6994,7 @@ importlib class >> ___grailRestoreCaptured___: captured module: modName mapping:
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailScanReport___: aString [
 	"Report a step of an instance check (___grailReachableInstancesOf___:key:,
-	___grailReleaseInstances___:heldBy:) to whoever asked for it -- an install's
+	___grailReleaseInstances___:heldBy:vanishing:) to whoever asked for it -- an install's
 	redeploy sets SessionTemps #GrailInstanceScanReport to a one-argument block
 	-- and to no one otherwise."
 
