@@ -6776,6 +6776,15 @@ Object class >> ___new__: positional kw: kwargs [
 		cls := positional @env0:at: 1.
 		self ___checkStaticNewClass___: cls.
 		self ___refuseUnsafeNewOf___: cls].
+	"A cls that is no class is refused by the type whose __new__ this is: a
+	built-in's own, or object's for a class written in Python (#3893)."
+	(positional @env0:isEmpty or: [((positional @env0:at: 1) @env0:isKindOf: Behavior) not]) ifTrue: [
+		| type |
+		type := (self @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil
+			ifTrue: [self] ifFalse: [object].
+		^ positional @env0:isEmpty
+			ifTrue: [type ___staticNewWithoutClass___]
+			ifFalse: [type ___checkStaticNewClass___: (positional @env0:at: 1)]].
 	"...EXCEPT when the class is a built-in whose own class-side __new__
 	CONSTRUCTS from those arguments (str, bytes, bytearray, tuple, ...).
 	``T.__new__(cls, value)'' is how a hand-written subclass __new__ forwards
@@ -6830,9 +6839,15 @@ Object class >> ___new__: positional kw: kwargs [
 { #category : 'Grail-Instance Creation' }
 Object class >> ___newOf___: cls args: args kw: kwargs [
 	"An instance of cls from the arguments after it.  A mutable built-in
-	ignores them: its __init__ is what fills the object (#3672)."
+	ignores them: its __init__ is what fills the object (#3672).  A type that
+	keeps the __new__ a subclass's call runs on its instance side
+	(___new__:kw:) runs that, with cls as the receiver."
 
-	^ self ___staticNewOf___: cls
+	| new |
+	new := self @env0:compiledMethodAt: #'___new__:kw:' environmentId: 1 otherwise: nil.
+	^ new == nil
+		ifTrue: [self ___staticNewOf___: cls]
+		ifFalse: [cls @env0:with: args with: kwargs performMethod: new]
 
 ]
 
@@ -6926,6 +6941,7 @@ Object class >> ___pyChangeMetaclassOf: aClass to: newClass [
 			''' object layout differs from ''' @env0:,
 			(old @env0:name @env0:asString) @env0:, ''''].
 	aClass @env1:___grailSetMetaclass___: newClass.
+	PyKnownCall @env0:forgetAll.
 	^ None
 
 ]
@@ -8117,6 +8133,25 @@ Object class >> ___staticNewOf___: cls [
 		filled ___grailFillNew___.
 		^ filled].
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls _: arg [
+	"``X.__new__(cls, arg)'' for a built-in value type X (BoundMethod >>
+	_setStaticNew).  Its __new__:_: judges whether cls is a subtype."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ self ___checkStaticNewClass___: cls].
+	^ self __new__: cls _: arg
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls _: arg1 _: arg2 [
+	"``X.__new__(cls, arg1, arg2)''; see ___staticNewOf___:_:."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ self ___checkStaticNewClass___: cls].
+	^ self __new__: cls _: arg1 _: arg2
 
 ]
 
@@ -11657,6 +11692,8 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	].
 	holder ___pyStoreDynamic___: aName @env0:asString @env0:asSymbol put: aValue.
 	self ___grailNoteMetaclassStore___: aValue.
+	"A class built again, in a class statement that ran before, has reads kept."
+	PyKnownCall @env0:forget: aName.
 	"GRAIL_DIRECT_CALLS: a CLASS-BODY store of a callable over a name the class
 	also compiles as a method -- a decorated def (FunctionDefAst stores the
 	wrapper here), a class-body ``m = other'' after ``def m'' -- must be what a
@@ -12864,6 +12901,7 @@ Object >> ___grailBeginClassBuild___ [
 		set := IdentitySet @env0:new.
 		st @env0:at: #'GrailClassBuilding' put: set].
 	set @env0:add: self.
+	self ___grailClassIsRebuilding___ ifTrue: [PyKnownCall @env0:forgetAll].
 	"The body's binding order starts here (___classBodyBindingOrder___)."
 	self ___classBodyOpenBindingRecord___.
 	"A class that defines __getattribute__ takes over attribute lookup for its
@@ -17359,6 +17397,10 @@ Object >> ___grailResetClassNamespace___ [
 				ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	self ___grailResetClassMethods___.
 	self ___grailEmptyClassHolder___.
+	"What was remembered of it may be gone from the new body, and a def found
+	further up by now may be hidden by one of the body's, which is compiled by
+	the time ___grailBeginClassBuild___ asks again."
+	PyKnownCall @env0:forgetAll.
 	^ self
 
 ]
@@ -18771,7 +18813,7 @@ Object >> ___isDescriptorCallable___: aValue [
 		binding it passed the iterator to the generator's __next__ (``takes a
 		different number of arguments''), so next() on every iterparse failed."
 		(rcvr isKindOf: module) ifFalse: [^ false].
-		^ (rcvr @env0:dynamicInstVarAt: #'__file__') ~~ nil].
+		^ (importlib @env0:___moduleCodeFilename___: rcvr) ~~ nil].
 	(aValue isKindOf: ExecBlock) ifTrue: [^ true].
 	"UnboundMethod -- what ``Cls.m'' answers, i.e. CPython's plain function
 	taking self first.  A decorator that returns its argument unchanged
@@ -23386,7 +23428,7 @@ Object >> ___pyMethodToCall___: aSym [
 	| table byName plan method |
 	table := System @env0:__sessionStateAt: 29.
 	table == nil ifFalse: [
-		byName := table @env0:at: self @env0:class otherwise: nil.
+		byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [

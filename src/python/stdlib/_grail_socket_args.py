@@ -40,7 +40,8 @@ socket gets only values it can use:
 * peeked_address() reads the struct sockaddr the C library's recvfrom()
   fills in when a datagram is peeked at (MSG_PEEK), or read.
 * datagram_address() is the struct sockaddr of a (host, port), for the C
-  library's sendto(), which sends the empty datagram GsSocket cannot.
+  library's sendto(), which sends the empty datagram GsSocket cannot, and
+  bind().
 """
 
 import _socket

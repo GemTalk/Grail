@@ -295,15 +295,14 @@ AttributeAst >> ___loadSelector___ [
 	(CallAst >> ___emitIRGeneralCallOn___:, ___emitSmalltalkOn___:), so nothing
 	else can get hold of the PyKnownCall.
 
-	A dunder keeps the full load, whose own branches answer many of them, and
-	so does a name starting ``___'', which is Grail's."
+	A name starting ``___'', which is Grail's, keeps the full load."
 
 	| name |
 	((parent isKindOf: CallAst)
 		and: [parent function == self
 		and: [importlib ___directCallsEnabled___]]) ifFalse: [^ #'___pyAttrLoad___:'].
 	name := self ___mangledAttr___ asString.
-	^ ((name at: 1 ifAbsent: [$_]) == $_ and: [(name at: 2 ifAbsent: [$_]) == $_])
+	^ ((1 to: 3) allSatisfy: [:i | (name at: i ifAbsent: [$_]) == $_])
 		ifTrue: [#'___pyAttrLoad___:']
 		ifFalse: [#'___pyMethodToCall___:']
 
