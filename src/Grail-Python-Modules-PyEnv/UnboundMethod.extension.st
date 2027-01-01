@@ -2193,11 +2193,18 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 	"___refusesForeignInstance___: for a receiver that is no Python instance: a
-	built-in slot wrapper refuses it unless isinstance(anObject, the type)."
+	built-in slot wrapper refuses it unless isinstance(anObject, the type).
+
+	So does a built-in type's method that is no slot wrapper: ``str.upper(b'x')''
+	is ``descriptor 'upper' for 'str' objects doesn't apply to a 'bytes'
+	object''.  It ran on the object instead, and ``float.hex('x')'' ended the
+	process on a MessageNotUnderstood."
 
 	| typ |
-	(self @env0:___isSlotWrapper___ and: [self @env0:___isBuiltinTypeMethod___])
-		ifFalse: [^ false].
+	(self @env0:___isBuiltinTypeMethod___) ifFalse: [^ false].
+	(self @env0:___isSlotWrapper___) ifFalse: [
+		^ self @env0:___isAboutItsClass___ not
+			and: [(self ___appliesTo___: anObject) not]].
 	typ := (builtins @env0:___instance___) @env1:___pyAttrLoad___:
 		self @env0:___descriptorTypeName___ @env0:asSymbol.
 	(typ @env0:isKindOf: Behavior) ifFalse: [^ false].
