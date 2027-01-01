@@ -54,7 +54,11 @@ BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
 	answer the same interned one (___internedAnnotateForClass___:name:), and a
 	module function's is its def's block -- and a redefinition makes a new one,
 	so it starts a new dict.  A function with nothing annotated has no annotate
-	object, and is keyed by the module or class it is read through and its name."
+	object, and is keyed by the module or class it is read through and its name.
+
+	The annotate object is not kept alive by its entry: held strongly, every one
+	whose annotations were read stayed for the session, with the class it was
+	compiled in."
 
 	| temps token owner table perOwner |
 	temps := SessionTemps current.
@@ -62,7 +66,7 @@ BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
 	(token isNil or: [token == None]) ifFalse: [
 		table := aBoolean
 			ifTrue: [temps at: #'GrailFunctionAnnotationsCache'
-				ifAbsentPut: [IdentityKeyValueDictionary new]]
+				ifAbsentPut: [GrailFunctionTable new]]
 			ifFalse: [temps at: #'GrailFunctionAnnotationsCache' otherwise: nil].
 		^ table isNil ifTrue: [nil] ifFalse: [{ table. token }]].
 	owner := aFunction @env1:___annotationsCacheOwner___.

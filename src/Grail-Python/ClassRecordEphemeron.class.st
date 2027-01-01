@@ -240,6 +240,7 @@ ClassRecordEphemeron class >> _registryNames [
 		#'GrailExposedBuiltinFor' #'GrailGetSetDescriptors'
 		#'GrailMetaclassCall' #'GrailMethodAnnotateCache'
 		#'GrailMethodAttrCache' #'GrailMethodCodeTables'
+		#'GrailMethodTypeParamsCache'
 		#'GrailMiRegistry' #'GrailModuleFunctionDefaults'
 		#'GrailMroOverrideRegistry' #'GrailMroPending' #'GrailMroReachers'
 		#'GrailOffChainClasses' #'GrailOffChainReachers'
