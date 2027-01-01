@@ -104,11 +104,11 @@ PyDate class >> ___fromDateState___: s [
 
 	| inst |
 	inst := self @env0:new.
-	inst @env0:dynamicInstVarAt: #_year
+	inst @env0:dynamicInstVarAt: #'___year___'
 		put: ((PyDate ___byteValueOf___: s at: 1) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 2).
-	inst @env0:dynamicInstVarAt: #_month put: (PyDate ___byteValueOf___: s at: 3).
-	inst @env0:dynamicInstVarAt: #_day put: (PyDate ___byteValueOf___: s at: 4).
+	inst @env0:dynamicInstVarAt: #'___month___' put: (PyDate ___byteValueOf___: s at: 3).
+	inst @env0:dynamicInstVarAt: #'___day___' put: (PyDate ___byteValueOf___: s at: 4).
 	^ inst
 
 ]
@@ -558,9 +558,9 @@ PyDate >> ___dateReplace___: positional kw: kwargs [
 
 	| f |
 	f := PyDate ___replaceFields___: {
-			self @env0:dynamicInstVarAt: #_year.
-			self @env0:dynamicInstVarAt: #_month.
-			self @env0:dynamicInstVarAt: #_day }
+			self @env0:___valueField___: #'___year___'.
+			self @env0:___valueField___: #'___month___'.
+			self @env0:___valueField___: #'___day___' }
 		names: #('year' 'month' 'day')
 		positional: positional kw: kwargs maxPositional: 3.
 	"type(self), not PyDate — replace() preserves the subclass AND, unlike
@@ -637,7 +637,7 @@ PyDate >> ___pyHiddenStateNames___ [
 	"The date's value, which CPython keeps in C fields: a subclass's
 	instance does not list them in its __dict__ (#3892)."
 
-	^ #( #_year #_month #_day )
+	^ self @env0:___valueFieldNames___: #( #'___year___' #'___month___' #'___day___' )
 
 ]
 
@@ -761,9 +761,9 @@ PyDate >> __reduce__ [
 	^ tuple @env0:withAll: {
 		(self @env0:class).
 		(tuple @env0:withAll: {
-			(self @env0:dynamicInstVarAt: #_year).
-			(self @env0:dynamicInstVarAt: #_month).
-			(self @env0:dynamicInstVarAt: #_day) }) }
+			(self @env0:___valueField___: #'___year___').
+			(self @env0:___valueField___: #'___month___').
+			(self @env0:___valueField___: #'___day___') }) }
 
 ]
 
@@ -780,9 +780,9 @@ PyDate >> __repr__ [
 		ifTrue: ['datetime.']
 		ifFalse: [''].
 	^ prefix @env0:, (self @env0:class __qualname__) @env0:, '(' @env0:,
-		(self @env0:dynamicInstVarAt: #_year) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_month) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_day) @env0:printString @env0:, ')'
+		(self @env0:___valueField___: #'___year___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___month___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___day___') @env0:printString @env0:, ')'
 
 ]
 
@@ -887,16 +887,16 @@ PyDate >> ctime [
 
 	| head dayStr |
 	head := time instance strftime: '%a %b' _: self timetuple.
-	dayStr := (self @env0:dynamicInstVarAt: #_day) @env0:printString.
+	dayStr := (self @env0:___valueField___: #'___day___') @env0:printString.
 	dayStr @env0:size @env0:< 2 ifTrue: [dayStr := ' ' @env0:, dayStr].
 	^ head @env0:, ' ' @env0:, dayStr @env0:, ' 00:00:00 ' @env0:,
-		(self @env0:___pad___: (self @env0:dynamicInstVarAt: #_year) width: 4)
+		(self @env0:___pad___: (self @env0:___valueField___: #'___year___') width: 4)
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDate >> day [
-	^ self @env0:dynamicInstVarAt: #_day
+	^ self @env0:___valueField___: #'___day___'
 
 ]
 
@@ -905,7 +905,7 @@ PyDate >> isocalendar [
 	"(ISO year, ISO week 1..53, ISO weekday 1..7)."
 
 	| today year week1monday week day |
-	year := self @env0:dynamicInstVarAt: #_year.
+	year := self @env0:___valueField___: #'___year___'.
 	week1monday := PyDate ___isoweek1monday___: year.
 	today := self toordinal.
 	week := (today @env0:- week1monday) @env0:// 7.
@@ -927,11 +927,11 @@ PyDate >> isocalendar [
 PyDate >> isoformat [
 	"'YYYY-MM-DD' zero-padded."
 
-	^ (self @env0:___pad___: (self @env0:dynamicInstVarAt: #_year) width: 4) @env0:,
+	^ (self @env0:___pad___: (self @env0:___valueField___: #'___year___') width: 4) @env0:,
 		'-' @env0:,
-		(self @env0:___pad___: (self @env0:dynamicInstVarAt: #_month) width: 2) @env0:,
+		(self @env0:___pad___: (self @env0:___valueField___: #'___month___') width: 2) @env0:,
 		'-' @env0:,
-		(self @env0:___pad___: (self @env0:dynamicInstVarAt: #_day) width: 2)
+		(self @env0:___pad___: (self @env0:___valueField___: #'___day___') width: 2)
 
 ]
 
@@ -945,7 +945,7 @@ PyDate >> isoweekday [
 
 { #category : 'Grail-Accessors' }
 PyDate >> month [
-	^ self @env0:dynamicInstVarAt: #_month
+	^ self @env0:___valueField___: #'___month___'
 
 ]
 
@@ -970,9 +970,9 @@ PyDate >> strftime: format [
 	pre := time @env0:___substituteMicroseconds___: pre _: 0.
 	pre := time
 		@env0:___normalizingCenturyOf___: pre
-		year: (self @env0:dynamicInstVarAt: #_year)
-		month: (self @env0:dynamicInstVarAt: #_month)
-		day: (self @env0:dynamicInstVarAt: #_day).
+		year: (self @env0:___valueField___: #'___year___')
+		month: (self @env0:___valueField___: #'___month___')
+		day: (self @env0:___valueField___: #'___day___').
 	^ time instance strftime: pre _: self timetuple
 
 ]
@@ -983,9 +983,9 @@ PyDate >> timetuple [
 	the time fields zero; tm_isdst = -1."
 
 	^ struct_time @env0:withAll: {
-		(self @env0:dynamicInstVarAt: #_year).
-		(self @env0:dynamicInstVarAt: #_month).
-		(self @env0:dynamicInstVarAt: #_day).
+		(self @env0:___valueField___: #'___year___').
+		(self @env0:___valueField___: #'___month___').
+		(self @env0:___valueField___: #'___day___').
 		0. 0. 0.
 		(self weekday).
 		((self @env0:___asDate___) @env0:dayOfYear).
@@ -1018,6 +1018,6 @@ PyDate >> weekday [
 
 { #category : 'Grail-Accessors' }
 PyDate >> year [
-	^ self @env0:dynamicInstVarAt: #_year
+	^ self @env0:___valueField___: #'___year___'
 
 ]

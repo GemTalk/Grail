@@ -7855,8 +7855,8 @@ importlib class >> ___inferredSlotsEnabledForSource___: aPathOrNil [
 	slots: the flag is on AND the file is not one of Grail's bundled Python
 	sources (grailDir/src/python/...).  Those are excluded for now because
 	the Smalltalk runtime reads a number of THEIR instance attributes
-	straight out of dynamic-instVar storage (``dynamicInstVarAt: #_year'' in
-	the datetime helpers, ``#_value_'' for Enum members, ``#_buffer'' in io,
+	straight out of dynamic-instVar storage (``___valueField___: #'___year___'''
+	in the datetime helpers, ``#_value_'' for Enum members, ``#_buffer'' in io,
 	``#func'' / ``#args'' on partial, ...); a slot would hide the value from
 	every such read.  Making those reads slot-aware (or dropping them) is the
 	stage-2 sweep; until then inference is a user-code feature.  nil (an

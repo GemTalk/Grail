@@ -91,14 +91,14 @@ PyDateTime >> _year: y _month: mo _day: d _hour: h _minute: mi _second: s _micro
 	(us @env0:< 0 or: [us @env0:> 999999]) ifTrue: [
 		^ ValueError @env1:___signal___:
 			'microsecond must be in 0..999999, not ' @env0:, us @env0:printString].
-	self dynamicInstVarAt: #_year put: (y).
-	self dynamicInstVarAt: #_month put: (mo).
-	self dynamicInstVarAt: #_day put: (d).
-	self dynamicInstVarAt: #_hour put: (h).
-	self dynamicInstVarAt: #_minute put: (mi).
-	self dynamicInstVarAt: #_second put: (s).
-	self dynamicInstVarAt: #_microsecond put: (us).
-	self dynamicInstVarAt: #_tzinfo put: (tz).
+	self dynamicInstVarAt: #'___year___' put: (y).
+	self dynamicInstVarAt: #'___month___' put: (mo).
+	self dynamicInstVarAt: #'___day___' put: (d).
+	self dynamicInstVarAt: #'___hour___' put: (h).
+	self dynamicInstVarAt: #'___minute___' put: (mi).
+	self dynamicInstVarAt: #'___second___' put: (s).
+	self dynamicInstVarAt: #'___microsecond___' put: (us).
+	self dynamicInstVarAt: #'___tzinfo___' put: (tz).
 	^ self
 
 ]
