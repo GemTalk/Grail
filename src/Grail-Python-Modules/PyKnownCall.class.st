@@ -50,6 +50,11 @@ is in the Array's second element (#3999): the BoundMethod -> an Array of the
 selectors its calls with 0 to 3 arguments came to, then the class each was found
 in.  A handle is one object for the session, and no store changes the function
 it means, so only a pin or a collection ends what is known of it.
+
+So is A METHOD OF A PYTHON CLASS called unbound, as in ``Base.__init__(self, a)''
+(#3999): the UnboundMethod -> an Array of the compiled methods its calls on an
+instance of the class came to, with 0 to 3 arguments after self and then with
+keywords, and last which of them takes its arguments packed.
 "
 Class {
 	#name : 'PyKnownCall',
@@ -320,6 +325,33 @@ PyKnownCall class >> rememberHandle: aBoundMethod count: nargs selector: aSelect
 		handles at: aBoundMethod put: found].
 	found at: nargs + 1 put: aSelector.
 	found at: nargs + 5 put: aClass
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> rememberUnbound: aHandle of: aClass on: anObject count: nargs keywords: hasKeywords method: aMethod packed: isPacked [
+	"The call of aHandle, an UnboundMethod of aClass, on anObject with nargs more
+	arguments has come to aMethod, found without regard to anObject but that it is
+	an instance of aClass.
+
+	Only for a class of plain Python instances.  A built-in's method may refuse
+	the object or take what it boxes, which is looked at on each call."
+
+	| table handles found |
+	(nargs > 3
+		or: [(anObject isKindOf: aClass) not
+		or: [aClass == PythonInstance or: [(aClass inheritsFrom: PythonInstance) not]]]) ifTrue: [^ self].
+	table := self tableToFill.
+	handles := table at: 2.
+	(handles == nil or: [handles size > 2000]) ifTrue: [
+		handles := IdentityKeyValueDictionary new.
+		table at: 2 put: handles].
+	found := handles at: aHandle otherwise: nil.
+	found == nil ifTrue: [
+		found := Array new: 6.
+		handles at: aHandle put: found].
+	found at: (hasKeywords ifTrue: [5] ifFalse: [nargs + 1]) put: aMethod.
+	isPacked ifTrue: [found at: 6 put: aMethod]
 
 ]
 

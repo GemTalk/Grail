@@ -3188,6 +3188,36 @@ UnboundMethod >> value: positional value: kwargs [
 		emitReceiverlessMethodTableOn:className:."
 		^ self ___callReceiverless___: #() kw: kwargs orSignal: nil
 	].
+	"A method of a Python class called before with this many arguments: the
+	method that call ran (PyKnownCall class >> rememberUnbound:...).  No temp of
+	its own, for this method's frame width (below)."
+	rest := System @env0:__sessionStateAt: 29.
+	(rest ~~ nil
+		and: [(rest := rest @env0:at: 2) ~~ nil
+		and: [(rest := rest @env0:at: self otherwise: nil) ~~ nil
+		and: [positional @env0:class == Array
+		and: [(nargs := positional @env0:size) @env0:<= 4
+		and: [(method := rest @env0:at:
+				((kwargs == nil or: [kwargs @env0:isEmpty]) ifTrue: [nargs] ifFalse: [5])) ~~ nil
+		and: [(positional @env0:at: 1) @env0:isKindOf: definingClass]]]]]]) ifTrue: [
+			method == (rest @env0:at: 6) ifTrue: [
+				^ (positional @env0:at: 1)
+					@env0:with: (positional @env0:copyFrom: 2 to: nargs)
+					with: kwargs
+					performMethod: method].
+			nargs @env0:= 1 ifTrue: [^ (positional @env0:at: 1) @env0:performMethod: method].
+			nargs @env0:= 2 ifTrue: [
+				^ (positional @env0:at: 1) @env0:with: (positional @env0:at: 2) performMethod: method].
+			nargs @env0:= 3 ifTrue: [
+				^ (positional @env0:at: 1)
+					@env0:with: (positional @env0:at: 2)
+					with: (positional @env0:at: 3)
+					performMethod: method].
+			^ (positional @env0:at: 1)
+				@env0:with: (positional @env0:at: 2)
+				with: (positional @env0:at: 3)
+				with: (positional @env0:at: 4)
+				performMethod: method].
 	"A receiver that answers this method itself and cannot run its compiled
 	form -- a lone-surrogate str under str's methods -- takes the bound call.
 	A send and no temp, for this method's frame width (below)."
@@ -3270,9 +3300,15 @@ UnboundMethod >> value: positional value: kwargs [
 		(obj @env0:isKindOf: method @env0:inClass) ifTrue: [
 			(method @env0:argsAndTemps @env0:first) == #'___pos___'
 				ifTrue: [^ self ___callKeywordForm___: method on: obj args: rest kw: kwargs].
+			(obj @env0:isKindOf: PythonInstance) ifTrue: [
+				PyKnownCall @env0:rememberUnbound: self of: definingClass on: obj count: nargs
+					keywords: kwOk not method: method packed: true].
 			^ obj @env0:with: rest with: kwargs performMethod: method].
 		^ self ___callPacked___: method onForeign: obj rest: rest kw: kwargs
 	].
+	(obj @env0:isKindOf: PythonInstance) ifTrue: [
+		PyKnownCall @env0:rememberUnbound: self of: definingClass on: obj count: nargs
+			keywords: kwOk not method: method packed: false].
 	nargs @env0:= 0 ifTrue: [^ obj @env0:performMethod: method].
 	nargs @env0:= 1 ifTrue: [
 		^ obj @env0:with: (rest @env0:at: 1) performMethod: method].

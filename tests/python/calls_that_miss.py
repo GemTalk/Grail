@@ -309,6 +309,92 @@ def freed():
 check('freed', freed, [True, True])
 
 
+def handles():
+    """A function read off a class, kept and called again and again."""
+    class A:
+        def __init__(self, x, y='y', *, z='z'): self.got = x, y, z
+        def m(self): return 'm'
+        def m1(self, a): return 'm1', a
+        def m3(self, a, b, c): return 'm3', a, b, c
+        def m4(self, a, b, c, d): return 'm4', a, b, c, d
+        def v(self, *a, **k): return 'v', a, k
+
+    class B(A):
+        def __init__(self, x):
+            A.__init__(self, x, z='B')
+        def m1(self, a): return 'B', A.m1(self, a)
+    o, r = B(1), []
+    fs = A.m, A.m1, A.m3, A.m4, A.v
+    for _ in range(3):
+        m, m1, m3, m4, v = fs
+        r.append((m(o), m1(o, 1), B.m1(o, 1), m3(o, 1, 2, 3), m4(o, 1, 2, 3, 4), v(o), v(o, 1),
+                  v(o, 1, k=2), v(o, k=2), v(o, 1, 2, 3, 4, 5), m1(o, a=3), m1(5, 1), m1(None, 1),
+                  m1(A, 1), B(2).got, A(1, 2, z=3).got, A(1).got))
+    return r
+
+
+check('handles', handles, [(
+    'm', ('m1', 1), ('B', ('m1', 1)), ('m3', 1, 2, 3), ('m4', 1, 2, 3, 4), ('v', (), {}), ('v', (1,), {}),
+    ('v', (1,), {'k': 2}), ('v', (), {'k': 2}), ('v', (1, 2, 3, 4, 5), {}), ('m1', 3), ('m1', 1), ('m1', 1),
+    ('m1', 1), (2, 'y', 'B'), (1, 2, 3), (1, 'y', 'z'))] * 3)
+
+
+def handle_after(change):
+    A, B = fresh()
+    f = A.m
+    def call(f, o): return f(o, 1)
+    r = [call(f, B()), call(f, B())]
+    change(A, B)
+    return r + [call(f, B()), call(f, A()), call(f, B()), on_class(A, B())]
+
+
+check('handle_after_a_store', lambda: handle_after(lambda A, B: setattr(A, 'm', NEW)),
+      [WAS] * 5 + [('new', 2)])
+check('handle_after_new_bases', lambda: handle_after(lambda A, B: setattr(B, '__bases__', (Other,))),
+      [WAS] * 6)
+check('handle_after_a_store_on_an_instance', lambda: handle_after(
+    lambda A, B: setattr(A(), 'm', NEW)), [WAS] * 6)
+check('handle_with_other_defaults', lambda: handle_after(
+    lambda A, B: setattr(A.m, '__defaults__', ('+',))), [WAS] * 2 + [('A.m', 1, '+')] * 4)
+
+
+def handle_errors():
+    class A:
+        def m1(self, a): return a
+    f, o, r = A.m1, A(), []
+    for _ in range(3):
+        for args in ((), (o,), (o, 1, 2), (o, 1, 2, 3, 4)):
+            try:
+                r.append(f(*args))
+            except TypeError as e:
+                r.append(str(e).replace('handle_errors.<locals>.', ''))
+        r.append(f(o, 1))
+    return r
+
+
+check('handle_errors', handle_errors, [
+    "A.m1() missing 2 required positional arguments: 'self' and 'a'",
+    "A.m1() missing 1 required positional argument: 'a'",
+    'A.m1() takes 2 positional arguments but 3 were given',
+    'A.m1() takes 2 positional arguments but 5 were given', 1] * 3)
+
+
+def the_class_again():
+    """A class statement that runs again makes another function."""
+    def make(n):
+        class A:
+            def m(self, a): return n, a
+        return A
+    r = []
+    for n in range(3):
+        A = make(n)
+        r += [on_class(A, A()), on_class(A, A())]
+    return r
+
+
+check('the_class_again', the_class_again, [(n, 1) for n in (0, 0, 1, 1, 2, 2)])
+
+
 def built_in_types():
     def app(K, o): return K.append(o, 1)
     def keys(o): return o.fromkeys((1,))
