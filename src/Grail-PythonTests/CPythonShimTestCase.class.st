@@ -6204,6 +6204,26 @@ repr(d.capi("immortal_statics"))') equals: '[True, True, True, True, True, True,
 
 ]
 
+{ #category : 'Grail-Tests - CPython Shim' }
+CPythonShimTestCase >> testTheUTF8OfWhatIsNoStrIsAnError [
+	"PyUnicode_AsUTF8 and PyUnicode_AsUTF8AndSize of an object that is not a str
+	are CPython's TypeError.  They answered an empty string, so numpy took
+	datetime_as_string(d, unit=5) for one with no unit."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def p(v):
+    try:
+        return d.capi(''as_utf8'', v)
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+class S(str): pass
+repr([p(v) for v in ('''', ''day'', ''caf\u00e9'', S(''sub''), 5, None, b''D'', [''D''], str, 1.5)])') equals: '[('''', 0), (''day'', 3), (''café'', 5), (''sub'', 3), ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'', ''TypeError: bad argument type for built-in operation'']'
+
+]
+
 { #category : 'Grail-Tests - NumPy Stage 3' }
 CPythonShimTestCase >> testThreadStateNamesTheMainInterpreter [
 	"PyThreadState_Get and PyInterpreterState_Main were stubs answering NULL; numpy's

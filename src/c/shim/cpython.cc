@@ -2364,6 +2364,13 @@ static const char *grail_utf8(PyObject *obj, Py_ssize_t *size) {
     OopType oop = foreign_str_value_oop(obj);
     if (oop == OOP_ILLEGAL) oop = pyobj_oop(obj);
     if (refuse_unusable_oop(oop, "PyUnicode_AsUTF8", obj)) return NULL;
+    /* CPython refuses what is not a str.  This answered "", so numpy read the
+       unit of datetime_as_string(d, unit=5) as an empty one. */
+    if (!PyUnicode_Check(obj)) {
+        PyErr_BadArgument();
+        if (size) *size = -1;
+        return NULL;
+    }
     return grail_wrapper_buffer("PyUnicode_UTF8Buffer:", oop, size, NULL);
 }
 
@@ -5385,7 +5392,8 @@ static int overrides_value_method(PyTypeObject *t, PyTypeObject *value_base) {
         PyObject *keys = c->tp_dict ? PyDict_Keys(c->tp_dict) : NULL;
         for (Py_ssize_t i = 0; keys != NULL && i < PyList_Size(keys); i++) {
             const char *k = PyUnicode_AsUTF8(PyList_GetItem(keys, i));
-            if (k != NULL && GRAIL_OVERRIDES(k)) { Py_DECREF(keys); return 1; }
+            if (k == NULL) PyErr_Clear();       /* a key that is no str names nothing */
+            else if (GRAIL_OVERRIDES(k)) { Py_DECREF(keys); return 1; }
         }
         Py_XDECREF(keys);
     }
@@ -5443,7 +5451,8 @@ static void foreign_type_own_names(PyTypeObject *t, PyObject *into) {
         PyObject *keys = PyDict_Keys(t->tp_dict);
         for (Py_ssize_t i = 0; keys != NULL && i < PyList_Size(keys); i++) {
             const char *k = PyUnicode_AsUTF8(PyList_GetItem(keys, i));
-            if (k != NULL) GRAIL_ADD_NAME(k);
+            if (k == NULL) { PyErr_Clear(); continue; }
+            GRAIL_ADD_NAME(k);
         }
         Py_XDECREF(keys);
     }
@@ -5511,7 +5520,7 @@ static PyObject *foreign_type_dict(PyTypeObject *t) {
     for (Py_ssize_t i = 0; i < PyList_Size(names); i++) {
         PyObject *n = PyList_GetItem(names, i);
         const char *k = PyUnicode_AsUTF8(n);
-        if (k == NULL) continue;
+        if (k == NULL) { PyErr_Clear(); continue; }
         PyObject *v = foreign_type_own_value(t, k);
         if (v == NULL) { PyErr_Clear(); continue; }
         PyDict_SetItem(d, n, v);

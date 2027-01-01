@@ -1214,6 +1214,14 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (!PyArg_ParseTuple(a, "(iO!s)U:parse_paren", &i, &PyTuple_Type, &t, &str, &u)) return NULL;
         return Py_BuildValue("(iOsO)", i, t, str, u);
     }
+    /* PyUnicode_AsUTF8AndSize: the text and its length, or the refusal of what
+       is not a str. */
+    if (IS("as_utf8")) {
+        Py_ssize_t n = 0;
+        const char *s = PyUnicode_AsUTF8AndSize(a, &n);
+        if (s == NULL || PyUnicode_AsUTF8(a) == NULL) return NULL;
+        return Py_BuildValue("(s#n)", s, n, n);
+    }
     if (IS("parse")) return parse_one(PyUnicode_AsUTF8(a), PyUnicode_AsUTF8(b), c);
     if (IS("unpack")) {
         PyObject *x = NULL, *y = NULL, *z = NULL;
