@@ -71,28 +71,30 @@ int Py_IsFinalizing(void) {
    for a builtin.  The three getters answer the parts CPython does: the text
    after the last dot (__name__, and __qualname__ for anything not nested),
    and the text before it (__module__, "builtins" when there is no dot).
-   A subtype mirror -- a Python class over a C type -- is a heap type, whose
-   tp_name is the bare __name__; CPython reads its qualname and module off
-   the class, and so do these. */
-int _grail_is_subtype_mirror(PyTypeObject *t);   /* cpython.cc */
+   A mirror -- the C type of a Grail class -- stands for a heap type, whose
+   tp_name is the bare __name__; CPython reads its name, qualname and module
+   off the class, and so do these. */
+int _grail_is_mirror(PyTypeObject *t);   /* cpython.cc */
 static const char *tp_name_of(PyTypeObject *t) {
     return (t && t->tp_name) ? t->tp_name : "?";
 }
 
 PyObject *PyType_GetName(PyTypeObject *t) {
+    if (_grail_is_mirror(t))
+        return PyObject_GetAttrString((PyObject *)t, "__name__");
     const char *n = tp_name_of(t);
     const char *dot = strrchr(n, '.');
     return PyUnicode_FromString(dot ? dot + 1 : n);
 }
 
 PyObject *PyType_GetQualName(PyTypeObject *t) {
-    if (t != NULL && _grail_is_subtype_mirror(t))
+    if (_grail_is_mirror(t))
         return PyObject_GetAttrString((PyObject *)t, "__qualname__");
     return PyType_GetName(t);
 }
 
 PyObject *PyType_GetModuleName(PyTypeObject *t) {
-    if (t != NULL && _grail_is_subtype_mirror(t))
+    if (_grail_is_mirror(t))
         return PyObject_GetAttrString((PyObject *)t, "__module__");
     const char *n = tp_name_of(t);
     const char *dot = strrchr(n, '.');

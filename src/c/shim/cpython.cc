@@ -231,9 +231,12 @@ static inline int is_subtype_mirror(PyTypeObject *t) {
     return t != NULL && (uint64_t)(uintptr_t)t->tp_subclasses == GRAIL_SUBTYPE_MAGIC
         && (uint64_t)(uintptr_t)t->tp_cache == GRAIL_MIRROR_MAGIC;
 }
-/* For shim_pyo3.cc's PyType_GetQualName / GetModuleName: a subtype
-   mirror's tp_name is the bare class name, as a CPython heap type's is. */
-extern "C" int _grail_is_subtype_mirror(PyTypeObject *t) { return is_subtype_mirror(t); }
+/* For shim_pyo3.cc's PyType_GetName / GetQualName / GetModuleName: a mirror's
+   tp_name is what CPython prints, which has no module for a class statement's
+   class.  Such a type's names are the Grail class's. */
+extern "C" int _grail_is_mirror(PyTypeObject *t) {
+    return t != NULL && (is_subtype_mirror(t) || is_type_mirror((PyObject *)t));
+}
 static inline int is_subtype_body(PyObject *obj) {
     if (is_grail_wrapper_magic(*(uint64_t *)((char *)obj + 24))) return 0;
     PyTypeObject *t = obj->ob_type;
