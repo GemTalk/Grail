@@ -3319,6 +3319,28 @@ PythonParser >> ___isBitwiseOrLevel___: aNode [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isBracketed___: anError in: aWrappedSource [
+	"Does anError, of the child parse of aWrappedSource, start inside a bracket
+	of the field's own -- one besides the parenthesis the field is parsed in?
+	Not where a string opens the field: CPython's error pass does not read
+	past it, so ``f'{''s'' + (x = 1)}''' is the stray ``+'' (#3690)."
+
+	| start depth fieldTokens |
+	start := PythonParser ___indexIn___: aWrappedSource
+		line: (anError dynamicInstVarAt: #'lineno')
+		offset: (anError dynamicInstVarAt: #'offset').
+	depth := 0.
+	fieldTokens := self ___fieldTokensIn___: aWrappedSource.
+	(fieldTokens isEmpty or: [fieldTokens first isAnyString]) ifTrue: [^ false].
+	fieldTokens do: [:each |
+		each position >= start ifTrue: [^ depth > 0].
+		(#('(' '[' '{') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth - 1]].
+	^ false
+
+]
+
 { #category : 'Grail-parsing - match' }
 PythonParser >> ___isCaptureTargetAt___: anIndex [
 	"Does CPython's pattern_capture_target, ``!""_"" NAME !('.' | '(' |
@@ -7491,8 +7513,11 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 	message = 'cannot use starred expression here' ifTrue: [
 		^ self ___resignal___: anError message: 'can''t use starred expression here'
 			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
-	(#('invalid syntax' 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?')
-		includes: message) ifTrue: [
+	"The hint about ``=='' is the wrapping's only outside brackets of the
+	field's own: ``f'{(a = 1)}''' has it in CPython too."
+	(message = 'invalid syntax'
+		or: [message = 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
+			and: [(self ___isBracketed___: anError in: aWrappedSource) not]]) ifTrue: [
 			^ self ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
 	^ self ___resignal___: anError message: message
 		in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart
