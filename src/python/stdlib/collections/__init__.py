@@ -238,8 +238,11 @@ class OrderedDict(dict):
             new = OrderedDict()
         else:
             new = self.__class__()
+        state = self.___odictState___()
         for key in OrderedDict.__iter__(self):
             new[key] = self[key]
+            if self.___odictState___() != state:
+                raise RuntimeError('OrderedDict mutated during iteration')
         return new
 
     @classmethod

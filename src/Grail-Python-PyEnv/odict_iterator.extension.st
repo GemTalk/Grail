@@ -3,7 +3,10 @@ Extension { #name : 'odict_iterator' }
 { #category : 'Grail-Iterator Protocol' }
 odict_iterator >> ___next___: anEndClass [
 	"The next key, value or item.  At the end, and after an error, drop the
-	dictionary: the iteration stays ended."
+	dictionary: the iteration stays ended.
+
+	A value is found by looking its key up, as CPython's odictiter_iternext
+	does, so a key whose __hash__ has changed is a KeyError."
 
 	| key position value |
 	(dict @env0:== nil @env0:or: [index @env0:== nil]) ifTrue: [
@@ -17,7 +20,10 @@ odict_iterator >> ___next___: anEndClass [
 	self @env0:___advanceFrom___: ((kind @env0:bitAnd: 1) @env0:== 1
 		ifTrue: [position @env0:- 1] ifFalse: [position @env0:+ 1]).
 	(kind @env0:bitAnd: 4) @env0:== 0 ifTrue: [^ key].
-	value := dict @env0:___valueOfStored___: key otherwise: nil.
+	value := dict @env0:___valueOfStored___: key otherwise: self.
+	value @env0:== self ifTrue: [
+		dict := nil.
+		^ KeyError ___signal___: key].
 	^ (kind @env0:bitAnd: 2) @env0:== 0
 		ifTrue: [value]
 		ifFalse: [tuple @env0:with: key with: value]

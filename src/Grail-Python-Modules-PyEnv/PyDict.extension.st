@@ -78,6 +78,14 @@ PyDict >> ___odictSameOrder___: other [
 ]
 
 { #category : 'Grail-OrderedDict' }
+PyDict >> ___odictState___ [
+	"A number that changes with every key added, removed or moved: od_state."
+
+	^ self @env0:___version___
+
+]
+
+{ #category : 'Grail-OrderedDict' }
 PyDict >> ___odictView___: kind [
 	"OrderedDict's keys() (2), values() (4) or items() (6)."
 
