@@ -266,6 +266,12 @@ jobs:
               waitstone gs64stone 60
               startnetldi -g gs64ldi
               cd "$GITHUB_WORKSPACE"
+              # A test may start ./grail with an empty environment, and then only
+              # .setenv says which product and stone to use.
+              for v in GEMSTONE GEMSTONE_NAME GRAIL_NETLDI GEMSTONE_GLOBAL_DIR; do
+                echo "export $v=\"${!v}\""
+              done > .setenv
+              echo "export PATH=\"\$GEMSTONE/bin:\$PATH\"" >> .setenv
               ./install_base.sh
               ./install.sh
               # A TARGETED run exists for one reason: several rows fail here and
@@ -282,8 +288,7 @@ jobs:
                 # generate the same module and DIFF the two, which is the one
                 # question a pass/fail line cannot answer.  Full-manifest runs
                 # leave it unset -- 185 modules of codegen is not an artifact.
-                export GRAIL_CODEGEN_TRACE_DIR="$GITHUB_WORKSPACE/out/codegen"
-                mkdir -p "$GRAIL_CODEGEN_TRACE_DIR"
+                : # trial: no trace, it would slow each child
               fi
               # Lower concurrency (2, not the default 4) + a generous per-module
               # cap so the heavy modules COMPLETE on slower CI cores instead of
