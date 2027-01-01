@@ -894,6 +894,29 @@ importlib class >> ___bodyRecordsIn___: ns key: aRegistryKey do: aBlock [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___buildAgain___: pathString name: moduleName file: aFile [
+	"Build the deployed module moduleName from its source for THIS SESSION, and
+	answer the new module.  The deployed one is left as it is, and nothing is
+	recorded: it is the build import_fresh_module gets
+	(___isSessionLocalModule___:), except that the new module stays in
+	sys.modules, as a module an import statement built does."
+
+	| fresh classes mod |
+	fresh := SessionTemps current at: #'GrailFreshImports' ifAbsentPut: [Set new].
+	fresh add: moduleName.
+	^ [mod := self ___loadModuleFromPath___: pathString name: moduleName file: aFile]
+		ensure: [
+			fresh remove: moduleName ifAbsent: [].
+			"Not left where generated code looks a module's class up by name,
+			ahead of PythonModules (grail >> _end_fresh_import:)."
+			mod == nil ifFalse: [
+				classes := self ___sessionModuleClasses___.
+				(classes keys select: [:k | (classes at: k) == mod class])
+					do: [:k | classes removeKey: k]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___buildModuleClass: moduleAst name: moduleName [
 	"Announce the module's source path to codegen for the duration of the
 	compile, then do the work.
@@ -1744,6 +1767,7 @@ importlib class >> ___builtSubclassOf: aParent name: aSymbol pyName: aName modul
 		(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
 			[bag includes: existing] whileTrue: [bag remove: existing]].
 		existing @env1:___grailResetClassNamespace___.
+		self ___forgetBasesOf___: existing.
 		(SessionTemps current at: #'GrailRebuildingClasses' ifAbsentPut: [IdentitySet new])
 			add: existing.
 		"The subclass link, which ___subclass___ records for a new class and the
@@ -2634,7 +2658,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	    reuses the identity like a dropped one
 	    (docs/Class_Attribute_Single_Home.md)."
 
-	| key reg existing minted supersedesLive root |
+	| key reg existing minted supersedesLive root parent standIn |
 	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aModuleName do: [self ___canonicalSubclassOf: aParent name: aName module: aModuleName instVarNames: ivNames classInstVarNames: civNames]].
 	"A session-local module's class (``__main__'') mints fresh every run, as
@@ -2660,7 +2684,17 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	Compared with the named parent, a float or int subclass -- and an enum
 	mixed with either -- was a base change on every rebuild, minted afresh,
 	and left its stored instances and members on the old class (#1863)."
-	root := self ___subclassRootOf___: aParent.
+	"...nor is it when the base is no class: ``class S(Generic[T])'' and ``class
+	T(dict[str, int])'' name an alias, whose __mro_entries__ says what to
+	subclass.  Compared with the alias, such a class was replaced on every
+	rebuild, an install's included, with its stored instances left on the old
+	one (#3858).  Asked here, once, for the reuse and the new class both."
+	parent := aParent.
+	standIn := (aParent isKindOf: Behavior)
+		ifTrue: [nil]
+		ifFalse: [aParent @env1:___standInForSoleBase___].
+	standIn == nil ifFalse: [parent := standIn at: 1].
+	root := self ___subclassRootOf___: parent.
 	"...and never a class something else in this session is rebuilding right
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
@@ -2690,6 +2724,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 				minted add: key.
 				"Reused structure, fresh namespace -- see the comment above."
 				existing @env1:___grailResetClassNamespace___.
+				self ___forgetBasesOf___: existing.
 				"Out of the canonical set until ___canonicalClassRegister___ puts it
 				back at the end of this class statement.  Membership is what makes a
 				class-attribute store session-local (D3), and a decorator runs
@@ -2713,6 +2748,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 				class would vanish from its base's __subclasses__() on the second
 				import.  Idempotent, like the registration itself."
 				self ___registerSubclass___: existing of: root.
+				standIn == nil ifFalse: [aParent @env1:___noteStandIn___: standIn for: existing].
 				^ existing].
 	"A DECLARED BASE CHANGE is refused (docs/Schema_Evolution_Design.md cut 4).
 	Re-minting strands every persisted instance on the old class, silently:
@@ -2740,11 +2776,11 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	therefore fires on an EDIT, in the session of the developer who made it."
 	(((existing isKindOf: Behavior) and: [(minted includes: key) not])
 		and: [existing superclass ~~ root
-		and: [(self ___canonicalClassKnown___: aParent)
-		and: [(self ___remintedThisSession___ includes: aParent) not
+		and: [(self ___canonicalClassKnown___: parent)
+		and: [(self ___remintedThisSession___ includes: parent) not
 		and: [(self ___baseChangeAllowed___: key) not
 		and: [(self ___isMetaclassBuilt___: existing) not
-		and: [(self ___isMetaclassBuilt___: aParent) not]]]]]]) ifTrue: [
+		and: [(self ___isMetaclassBuilt___: parent) not]]]]]]) ifTrue: [
 			"Recorded, so the session that owns a clean transaction -- an
 			install's redeploy -- can find which keys were refused, and rebuild
 			those no stored instance depends on (___grailUninhabitedClassKeys___:)."
@@ -2752,13 +2788,14 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 			^ ImportError @env1:___signal___:
 				'class ' , key , ' changed its bases (' ,
 				(existing superclass isNil ifTrue: ['nil'] ifFalse: [existing superclass name asString]) ,
-				' -> ' , (aParent isNil ifTrue: ['nil'] ifFalse: [aParent name asString]) ,
+				' -> ' , (parent isNil ifTrue: ['nil'] ifFalse: [parent name asString]) ,
 				'), and its instances are stored against the old class: run ' ,
 				'gemdb.schema.rebase(''' , key , ''') under a clean transaction, or restore the base'].
 	"A re-mint that supersedes a LIVE class is recorded, so the subclasses
 	whose class statements follow are not refused for inheriting the change."
 	supersedesLive := (existing isKindOf: Behavior) and: [(minted includes: key) not].
-	existing := aParent @env1:___subclass___: aName instVarNames: ivNames classInstVarNames: civNames.
+	existing := parent @env1:___subclass___: aName instVarNames: ivNames classInstVarNames: civNames.
+	standIn == nil ifFalse: [aParent @env1:___noteStandIn___: standIn for: existing].
 	supersedesLive ifTrue: [self ___remintedThisSession___ add: existing].
 	reg at: key put: existing.
 	minted add: key.
@@ -2784,10 +2821,14 @@ importlib class >> ___carriesSlots___: b [
 	| decl |
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	decl := [b @env1:___pyAttrLoad___: #'__slots__']
-		on: AbstractException do: [:ex | ex return: nil].
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: nil].
 	decl == nil ifTrue: [^ false].
 	^ [(decl @env1:__len__) > 0]
-		on: AbstractException do: [:ex | ex return: false]
+		on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex return: false]
 
 ]
 
@@ -4143,9 +4184,22 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	is.
 
 	The removals are the build's, not a program's edit: they go to the module
-	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:)."
+	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:).
 
-	| prev staticBound defs persistent transient stored candidates drop |
+	A global the drop takes out goes from BOTH of a module's homes: its dynamic
+	instVars, and its own dictionary entries, which module >>
+	___globalAt___:otherwise: reads when the first has nothing.  Until #3693 a
+	star import bound each name in both, so in a database built before then
+	``socket'' held ``AF_UNIX'' from ``from _socket import *'' twice over.  The
+	drop took out the instVar, the entry answered every read after it, in every
+	later session, and the body saw it too, which is how
+	``IntEnum._convert_'' made it a member again (#3192).  A name with only an
+	entry left -- its instVar removed some other way -- is dropped by the same
+	rule, when the record names it.  An entry no record names stays: the import
+	system writes that home too (a package's submodules, importlib's
+	``_ModuleSpec''), and it is not this build's to remove."
+
+	| prev staticBound defs persistent transient stored candidates entryOnly drop |
 	prev := self ___canonicalBodyNames___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
 	(prev isNil and: [(self ___grailSharedSource___: pathString) not]) ifTrue: [^ #()].
 	staticBound := self ___bodyBoundNamesOf___: moduleAst functions: #().
@@ -4162,6 +4216,15 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	1 to: stored size by: 2 do: [:i | candidates at: (stored at: i) asSymbol put: (stored at: i + 1)].
 	staleDefs do: [:each |
 		(candidates includesKey: (each at: 4)) ifFalse: [candidates at: (each at: 4) put: nil]].
+	"An entry the record names whose instVar is gone (#3192).  Never one no
+	record names, which the import system may have written."
+	entryOnly := IdentitySet new.
+	prev isNil ifFalse: [
+		aModule keysAndValuesDo: [:k :v | | n |
+			n := k asSymbol.
+			((prev includes: n) and: [(candidates includesKey: n) not]) ifTrue: [
+				entryOnly add: n.
+				candidates at: n put: v]]].
 	drop := IdentitySet new.
 	candidates keysAndValuesDo: [:n :v |
 		((self ___isLeftoverGlobalName___: n value: v in: aModuleName)
@@ -4177,7 +4240,9 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	as a NoneType marker, never as nil, which is the primitive's absent marker."
 	module ___withPersistentGlobalStores___: [
 		drop do: [:n |
-			(candidates at: n) == nil ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil]]].
+			((candidates at: n) == nil or: [entryOnly includes: n])
+				ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil].
+			aModule removeKey: n ifAbsent: []]].
 	staleDefs do: [:each | | side pmd |
 		(drop includes: (each at: 4)) ifTrue: [
 			side := each at: 1.
@@ -4653,6 +4718,20 @@ importlib class >> ___foreignTypeAmong___: someBases [
 		((each isKindOf: Behavior) and: [each inheritsFrom: ShimForeignSubclass])
 			ifTrue: [^ ShimForeignSubclass ___foreignBaseOf: each]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___forgetBasesOf___: aClass [
+	"aClass is kept by a rebuild, whose class statement (or call of type()) is
+	about to say what its bases are.  Only a class with SEVERAL bases records
+	them, so nothing would take out what the previous build recorded: edited
+	from ``class C(A, B)'' to ``class C(A)'', C still answered B in __bases__
+	and __mro__, and ``except B:'' still caught it."
+
+	self ___miRegistry___ removeKey: aClass ifAbsent: [nil].
+	(Python at: #BaseException otherwise: nil) ifNotNil: [:be |
+		be ___forgetMiSecondaryBasesOf___: aClass]
 
 ]
 
@@ -11145,6 +11224,21 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___isBuiltAgainWhenDeleted___: aModuleName [
+	"Does an import of this deployed module, after ``del sys.modules[name]'',
+	run its source again, where other modules' raises (D6 in
+	docs/Persistent_Modules_and_Classes.md)?
+
+	D6 is about state: an import that answered the deployed module would hand
+	back what the program just tried to discard.  atexit has none to discard.
+	CPython keeps its callbacks in the interpreter, and Grail in the session, so
+	a second instance shares them with the first (bpo-42639)."
+
+	^ aModuleName asString = 'atexit'
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___isBuiltinRooted___: b [
 	"Is b a built-in class, or a Python class that descends from one other than
 	object?  In CPython such a class has a C type's instance layout, so it is
@@ -11878,6 +11972,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			through and re-bind the same committed instance."
 			((stateMap at: moduleName asSymbol otherwise: nil) notNil
 				and: [(self @env1:lookupModule: moduleName) isNil]) ifTrue: [
+				(self ___isBuiltAgainWhenDeleted___: moduleName) ifTrue: [
+					^ self ___buildAgain___: pathString name: moduleName file: aFile].
 				"The advice has to be followable from where the caller is STANDING.
 				The message used to offer importlib.reload() and nothing else, and
 				the pattern that trips this guard is the one that throws away the
@@ -16618,6 +16714,28 @@ importlib class >> ___rootForBases___: bases of: aClass [
 					, ''' object layout differs from '''
 					, (old @env1:___grailPyNameForError___) asString , ''''].
 	^ root
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___runExitFunctions___ [
+	"Run what the program gave to atexit.register(), the last one first, as
+	CPython's Py_FinalizeEx does when a program ends.  For whoever RAN a
+	program as ``__main__'': scripts/grail.tpz calls it once the program and
+	the report of its uncaught exception are done.  Not part of runPath:, which
+	a test or an embedder calls many times in one session.
+
+	Costs a dictionary lookup when nothing was registered.  The function comes
+	from atexit's session state and not from the module, because the program may
+	have dropped the module (``del sys.modules['atexit']'').  It reports a failing
+	callback itself, through sys.unraisablehook."
+
+	| state run |
+	state := SessionTemps current at: #'___GrailSessionDict___atexit' otherwise: nil.
+	state == nil ifTrue: [^ self].
+	run := state @env1:get: 'run'.
+	(run == nil or: [run == None]) ifTrue: [^ self].
+	run @env1:___pyCallValue___: #() kw: nil
+
 ]
 
 { #category : 'Grail-Module Loading' }

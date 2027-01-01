@@ -117,7 +117,7 @@ reversed_iterator >> ___exhaust___ [
 	exhausted := true.
 	index := -1.
 	source := nil.
-	^ StopIteration @env0:signal
+	^ StopIteration @env0:___signalEnd___
 
 ]
 

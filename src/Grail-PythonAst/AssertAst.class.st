@@ -52,9 +52,15 @@ AssertAst >> ___emitIRStatementOn___: aBuilder [
 	  ... ifFalse: [AssertionError perform: #'___signal___:' env: 1
 	                  withArguments: {msg}].
 	The perform:env: indirections are text-syntax spellings of env-1
-	#___signalNew___:kw: and #___signal___: sends; the IR sends them directly."
+	#___signalNew___:kw: and #___signal___: sends; the IR sends them directly.
+
+	Nothing at all at optimize >= 1, as printSmalltalkOn: emits nothing: the
+	level is the one compile() or exec() installed, read at emit time.  Until
+	plan P5.3 no IR code was built at a level above 0 (modules never are, and
+	a doit compiled with one ran as text), so this was never asked."
 
 	| condV |
+	self ___grailOptimizeLevel___ >= 1 ifTrue: [^ self].
 	condV := aBuilder
 		send: #'___isTruthy___' to: (test ___emitIRValueOn___: aBuilder) with: { }.
 	"THE TEST, not the statement: CPython's span for a failed assert covers the

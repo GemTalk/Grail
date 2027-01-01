@@ -49,6 +49,25 @@ Object class >> ___binaryOpStringFor___: bSel [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___checkStaticNewClass___: cls [
+	"The two refusals CPython's tp_new_wrapper makes of the class passed to
+	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
+	(Objects/typeobject.c)."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
+		n := self ___grailTpName___.
+		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
+		ifFalse: [ | n c |
+			n := self ___grailTpName___.
+			c := cls ___grailTpName___.
+			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
+				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___classBodyDefTakesName___: aName [
 	"The class body has reached a ``def aName'' whose name an earlier statement
@@ -164,7 +183,9 @@ Object class >> ___classBodyValueAt___: aSym [
 		@env0:whichClassIncludesSelector: aSym environmentId: 1.
 	owner == nil ifTrue: [^ nil].
 	cat := [owner @env0:categoryOfSelector: aSym environmentId: 1]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	((cat @env0:= #'Grail-Class Methods')
 		or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
 			or: [(cat @env0:= #'Grail-Method Aliases')
@@ -174,7 +195,26 @@ Object class >> ___classBodyValueAt___: aSym [
 		or: [cat @env0:= #'Grail-Class Attrs']) ifFalse: [^ nil].
 	^ [self @env0:perform: aSym env: 1]
 		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: nil]
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___clsFirstTypeFor___: cls [
+	"The built-in type whose ``X.__new__(cls, *args, **kwargs)'' serves a call
+	that reached the receiver's __new__ with cls as its first argument, or nil
+	when the receiver's ``__new__:'' family copes with that itself.
+
+	A built-in type's class-side ``__new__:'' family is the CONSTRUCTOR that
+	``X(...)'' calls, so for the types that answer themselves here it read cls as
+	the first constructor argument (#3845).
+
+	Asked by SuperBoundMethod >> value:value: of the class super() reached, and
+	by BoundMethod class >> ___forAttrRead___:selector: of the class read."
+
+	^ nil
 
 ]
 
@@ -336,6 +376,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 		'posix.DirEntry'
 		'posix.times_result'
 		'posix.uname_result'
+		'posix.waitid_result'
 		'posix.waitid_result'
 		'pwd.struct_passwd'
 		'pyexpat.xmlparser'
@@ -2554,7 +2595,9 @@ Object class >> ___grailInitSubclassMroSupplierAfter___: aClassOrNil [
 	| mro sel started each v |
 	sel := #'___init_subclass__:kw:'.
 	mro := [self ___pyAttrLoad___: #'__mro__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	(mro @env0:isNil or: [mro @env0:== None
 		or: [(mro @env0:isKindOf: Collection) @env0:not]]) ifTrue: [^ nil].
 	started := aClassOrNil @env0:isNil.
@@ -6122,6 +6165,21 @@ Object class >> ___grailTakesNoArgumentsError___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailTpName___ [
+	"The name CPython's messages give the type: tp_name, which has the module for
+	a type written in C and not for a class made by a class statement."
+
+	| typeName moduleName |
+	typeName := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+	self ___grailIsPythonClass___ ifTrue: [^ typeName].
+	moduleName := (self ___pyAttrLoad___: #'__module__') @env0:asString.
+	^ moduleName @env0:= 'builtins'
+		ifTrue: [typeName]
+		ifFalse: [(moduleName @env0:, '.') @env0:, typeName]
+
+]
+
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailTransientAttrNames___ [
 	"The receiver class's __transient__ names, own and inherited, or #()."
@@ -6462,6 +6520,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyTimesResult' put: #('times_result' 'posix').
 		t @env0:at: #'PyUnameResult' put: #('uname_result' 'posix').
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
+		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
@@ -6615,6 +6674,28 @@ Object class >> ___new__: positional kw: kwargs [
 						@env0:, (positional @env0:at: 1) @env0:name @env0:asString
 						@env0:, ''' instances')]
 				ifFalse: [ex @env0:pass]]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newOf___: cls args: args kw: kwargs [
+	"An instance of cls from the arguments after it.  A mutable built-in
+	ignores them: its __init__ is what fills the object (#3672)."
+
+	^ self ___staticNewOf___: cls
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newWithClsFirst___: positional kw: kwargs [
+	"``X.__new__(cls, *args, **kwargs)'' for a type X that ___clsFirstTypeFor___:
+	answered."
+
+	| cls |
+	positional @env0:isEmpty ifTrue: [^ self ___staticNewWithoutClass___].
+	cls := positional @env0:at: 1.
+	self ___checkStaticNewClass___: cls.
+	^ self ___newOf___: cls args: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs
 
 ]
 
@@ -6901,6 +6982,13 @@ Object class >> ___pyClassDefined___: attrNames [
 	self ___grailInstallPropertyCallForwarders___.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	self @env0:___grailMarkDataDescriptors___.
+	"``o.m(x)'' is a send, which reads no attribute, so a class that defines
+	__getattribute__ in Python, or inherits one, needs its calls sent there as
+	its reads are (___grailBeginClassBuild___).  Here and not there: the class
+	records which of its methods are properties in between, and those are no
+	call to divert."
+	self @env0:___grailTakesOverAttributeReads___
+		ifTrue: [self ___grailTryDivertCallsToGetattribute___].
 	^ self ___invokeSetNameHooks___: attrNames
 
 ]
@@ -7839,16 +7927,7 @@ Object class >> ___staticNewOf___: cls [
 	bytearray inherits from bytes here but not in Python, and a str subclass
 	is built on Unicode32, not on str."
 
-	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
-		n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
-			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
-	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
-		ifFalse: [ | n c |
-			n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-			c := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
-			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
-				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+	self ___checkStaticNewClass___: cls.
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
 
 ]
@@ -7857,7 +7936,7 @@ Object class >> ___staticNewOf___: cls [
 Object class >> ___staticNewWithoutClass___ [
 	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
 
-	^ TypeError ___signal___: (self ___pyAttrLoad___: #'__name__') @env0:asString
+	^ TypeError ___signal___: self ___grailTpName___
 		@env0:, '.__new__(): not enough arguments'
 
 ]
@@ -10615,9 +10694,13 @@ Object >> ___classDict___ [
 	dynamicInstVarPairs answers a FLAT alternating array and raises on a
 	never-stored holder -- guard and iterate by 2."
 	(self ___respondsTo___: #___dynInstVars___) ifTrue: [
-		holder := [self @env0:perform: #___dynInstVars___ env: 1] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+		holder := [self @env0:perform: #___dynInstVars___ env: 1] @env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 		holder == nil ifFalse: [
-			pairs := [holder @env0:dynamicInstVarPairs] @env0:on: AbstractException do: [:e | e @env0:return: #()].
+			pairs := [holder @env0:dynamicInstVarPairs] @env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: #()].
 			1 @env0:to: pairs @env0:size @env0:- 1 by: 2 do: [:i |
 				| v nm |
 				v := pairs @env0:at: i @env0:+ 1.
@@ -10636,7 +10719,9 @@ Object >> ___classDict___ [
 						@env0:and: [((nm @env0:copyFrom: 1 to: 3) @env0:= '___')
 						@env0:and: [(bodyNames @env0:includes: nm) @env0:not]])
 					@env0:or: [[holder @env0:___isInherited___: (pairs @env0:at: i)]
-						@env0:on: AbstractException do: [:e | e @env0:return: false]]])
+						@env0:on: AbstractException do: [:e |
+							BaseException @env0:___passStackOverflow___: e.
+							e @env0:return: false]]])
 					ifFalse: [d @env0:at: nm put: v]]]].
 	"(c)/(b) shared: collapse a selector to its Python name and store an
 	UnboundMethod wrapper unless a data value already claimed the name.
@@ -10700,7 +10785,9 @@ Object >> ___classDict___ [
 				p @env0:keyword == #grailProtocolRefusal
 					or: [p @env0:keyword == #grailSubclassInstanceDict
 					or: [p @env0:keyword == #grailNotAnAttribute]]]]]
-			@env0:on: AbstractException do: [:e | e @env0:return: false].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: false].
 		merged := refusal or: [[ | category |
 				category := defCls @env0:categoryOfSelector: sel environmentId: 1.
 				category == nil
@@ -10709,7 +10796,9 @@ Object >> ___classDict___ [
 					ifFalse: [#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
 						#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
 						#'Grail-Fixed Arity Forwarders') @env0:includes: category]]
-			@env0:on: AbstractException do: [:e | e @env0:return: false]].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: false]].
 		"A refusal SHADOWS the hidden ancestors folded in below: bytearray's
 		__getnewargs__ refuses because its ancestor ByteArray -- bytes -- has a
 		real one, which must not then enter bytearray.__dict__ in its place."
@@ -10759,7 +10848,9 @@ Object >> ___classDict___ [
 					selector: nm @env0:asSymbol)
 				@env0:ifNil: [um ___grailPropertyOrSelf___])]].
 	"(c) own instance-side methods."
-	imd := [self @env0:methodDictForEnv: 1] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+	imd := [self @env0:methodDictForEnv: 1] @env0:on: AbstractException do: [:e |
+		BaseException @env0:___passStackOverflow___: e.
+		e @env0:return: nil].
 	imd == nil ifFalse: [
 		| allowed |
 		allowed := self ___grailPythonDictNames___.
@@ -10807,7 +10898,9 @@ Object >> ___classDict___ [
 		[ | mroSet walker |
 		mroSet := IdentitySet @env0:new.
 		[(self ___pyAttrLoad___: #'__mro__') @env0:do: [:m | mroSet @env0:add: m]]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil].
 		walker := self @env0:isMeta ifTrue: [nil] ifFalse: [self @env0:superclass].
 		[walker @env0:notNil
 			and: [(mroSet @env0:includes: walker) @env0:not
@@ -10816,7 +10909,9 @@ Object >> ___classDict___ [
 				(walker @env0:methodDictForEnv: 1) @env0:keys @env0:do: [:sel |
 					addSel @env0:value: sel value: walker value: allowed].
 				walker := walker @env0:superclass]]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil]].
 	"(b) metaclass own: accessor PAIRS read as data; the rest wrap.
 
 	Two exclusions, both of them ``this belongs to the METACLASS, not to the
@@ -10835,7 +10930,9 @@ Object >> ___classDict___ [
 	    Without this, Enum.__dict__ advertised __iter__, __len__ and
 	    __members__, and classify_class_attrs stopped there instead of walking
 	    on to the metaclass."
-	cmd := [self @env0:class @env0:methodDictForEnv: 1] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+	cmd := [self @env0:class @env0:methodDictForEnv: 1] @env0:on: AbstractException do: [:e |
+		BaseException @env0:___passStackOverflow___: e.
+		e @env0:return: nil].
 	cmd == nil ifFalse: [
 		| allowed metaCls |
 		allowed := self ___grailPythonDictNames___.
@@ -10873,7 +10970,9 @@ Object >> ___classDict___ [
 						used to do by running last and overwriting.  Without this
 						the two swapped places when the sections did."
 						(d @env0:includesKey: nm) ifFalse: [
-							v := [self @env0:perform: sel env: 1] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+							v := [self @env0:perform: sel env: 1] @env0:on: AbstractException do: [:e |
+								BaseException @env0:___passStackOverflow___: e.
+								e @env0:return: nil].
 							v == nil ifFalse: [d @env0:at: nm put: v]]]
 					ifFalse: [addSel @env0:value: sel value: self @env0:class value: nil]]]].
 	"THE SYNTHESIZED DUNDERS ARE NOT IN THE NAMESPACE of a class that lacks
@@ -10916,7 +11015,9 @@ Object >> ___classDict___ [
 			or: [(d @env0:includesKey: '__new__') @env0:not]]) ifTrue: [ | new |
 		d @env0:removeKey: '__new__' ifAbsent: [].
 		new := [self ___pyAttrLoad___: #'__new__']
-			@env0:on: AbstractException do: [:e | e @env0:return: nil].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil].
 		(((new @env0:isKindOf: BoundMethod)
 				and: [new @env0:receiver == self
 					or: [new @env0:receiver == (Python @env0:at: #'Enum' otherwise: nil)]])
@@ -10939,7 +11040,9 @@ Object >> ___classDict___ [
 						__subclasshook__ has an instance-side twin."
 						ifTrue: [UnboundMethod definingClass: self @env0:class selector: nm @env0:asSymbol]
 						ifFalse: [d @env0:at: nm]))]]] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	"A PYTHON class's @staticmethod and @classmethod defs, as the descriptor
 	objects CPython keeps in the class dict.  Both compile onto the metaclass,
 	so (b) above found each as a plain function; ClassDefAst's
@@ -10993,7 +11096,9 @@ Object >> ___classDict___ [
 								ifTrue: [PyStaticMethod]
 								ifFalse: [PyClassMethod])
 							wrapping: v)]]] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	"A BUILT-IN's class side, as CPython's type dicts show it.  Grail writes a
 	built-in's Python-level class and static methods as class-side Smalltalk
 	methods -- often on a kernel ancestor, not on the class builtins binds
@@ -11022,7 +11127,9 @@ Object >> ___classDict___ [
 					ifTrue: [d @env0:removeKey: k]].
 		mroSet := IdentitySet @env0:new.
 		[(self ___pyAttrLoad___: #'__mro__') @env0:do: [:m | mroSet @env0:add: m]]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil].
 		found := KeyValueDictionary @env0:new.
 		walker := self.
 		[walker @env0:notNil
@@ -11105,14 +11212,20 @@ Object >> ___classDict___ [
 			owner @env0:notNil ifTrue: [
 				d @env0:at: nm put: (self ___classDictEntry___: nm kind: PyClassMethodDescriptor
 					wrapping: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol))]] ]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil].
 		"__doc__ is the docstring, not an accessor: CPython's
 		``object.__dict__['__doc__']'' is a str.  Every built-in type has one."
 		[ | doc |
 		doc := self ___pyAttrLoad___: #'__doc__'.
 		(doc @env0:isKindOf: CharacterCollection) ifTrue: [d @env0:at: '__doc__' put: doc]]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil] ]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil] ]
+			@env0:on: AbstractException do: [:e |
+				BaseException @env0:___passStackOverflow___: e.
+				e @env0:return: nil]].
 	"(d) session-local overlay entries shadow everything (last setattr
 	wins; flag-on only, so the common case adds nothing)."
 	[ | ov inner |
@@ -11122,7 +11235,9 @@ Object >> ___classDict___ [
 		inner == nil ifFalse: [
 			inner @env0:keysAndValuesDo: [:k :v |
 				v == nil ifFalse: [d @env0:at: k @env0:asString put: v]]]] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	"A FUNCTIONAL enum's _generate_next_value_ is a staticmethod in the session
 	gnv-static store (functional enums have no ___dynInstVars___ holder to carry it; a
 	CLASS-syntax enum already surfaces it via branch (a)).  Surface it so
@@ -13615,6 +13730,28 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailGetattributeOverrideFor___: aSym [
+	"What a call of aSym on the receiver, whose class defines __getattribute__,
+	has to call, as object >> ___grailSelfSendOverrideFor___: answers it; nil
+	when that is the method the send has already found.
+
+	CPython reads the attribute first, through __getattribute__ and then
+	__getattr__, and calls what comes back.  A hook that lets the name through
+	answers the receiver's own bound method, and running the method itself is
+	what calling that means."
+
+	| v |
+	v := self ___pyAttrLoad___: aSym.
+	(v @env0:class == BoundMethod
+		and: [(v @env0:receiver) == self
+		and: [v @env0:selector ~~ nil
+		and: [object @env0:___grailSelectorMatchesPythonName___: v @env0:selector name: aSym]]])
+			ifTrue: [^ nil].
+	^ { false. v }
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailGetSetDescriptor___: aName [
 	"The ``getset_descriptor'' this class's __dict__ lists under aName, built
@@ -13938,6 +14075,9 @@ Object >> ___grailInstallAssignedGetattributeHookAsSessionMethods: isSession [
 						ifTrue: [k ___compileSessionMethod: src category: 'Grail-Assigned Getattribute']
 						ifFalse: [k @env1:___compileMethod: src category: 'Grail-Assigned Getattribute']]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			"Calls as well as reads, and in a subclass with defs of its own."
+			k @env0:___grailTakesOverAttributeReads___
+				ifTrue: [k ___grailTryDivertCallsToGetattribute___].
 			todo @env0:addAll: (il @env0:___pythonSubclassesOf___: k)]].
 	^ self
 ]
@@ -15768,11 +15908,15 @@ Object >> ___grailObjectRepr___ [
 		(qn isKindOf: CharacterCollection)
 			ifTrue: [qn @env0:asString]
 			ifFalse: [myClass @env0:name @env0:asString] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: myClass @env0:name @env0:asString].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: myClass @env0:name @env0:asString].
 	mod := [ | mv |
 		mv := myClass @env1:___pyAttrLoad___: #'__module__'.
 		(mv isKindOf: CharacterCollection) ifTrue: [mv @env0:asString] ifFalse: [nil] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	stream := AppendStream @env0:on: (Unicode7 ___new___).
 	stream @env0:nextPut: $<.
 	(mod @env0:notNil and: [mod @env0:~= 'builtins']) ifTrue: [
@@ -16763,6 +16907,16 @@ Object >> ___grailResetClassMethods___ [
 	    body bound to a data descriptor (___grailDataDescriptorNamed___:).  A
 	    body that binds none compiles no new one.
 
+	  - ``Grail-Attr Method Shadows'' and ``Grail-Attr Property Shadows'' --
+	    the forwarders the end of the class statement compiles for a value the
+	    body binds over an inherited method or property
+	    (___grailInstallAttrMethodShadows___:,
+	    ___grailInstallPropertyCallForwarders___).  Each is derived from the
+	    body, and the new body's own statement compiles again every one it
+	    needs.  Left behind, one stood in front of the base's attribute after
+	    the body stopped binding the name: a base that turned its @property
+	    into a plain value was read as a bound method on the subclass (#3471).
+
 	NOT cleared, and deliberately: the tables the rebuild re-emits
 	UNCONDITIONALLY (``Grail-Slots'', ``Grail-Signatures'', ``Grail-Tracebacks''),
 	because an unconditional re-emit cannot go stale; the ``Grail-Class Attrs''
@@ -16789,7 +16943,9 @@ Object >> ___grailResetClassMethods___ [
 				or: [(cat @env0:= #'Grail-Class Side Forwarders')
 				or: [(cat @env0:= #'Grail-Dynamic Rebinding Originals')
 				or: [(cat @env0:= #'Grail-Property-Setter')
-				or: [cat @env0:= #'Grail-Property-ReadOnly']]]]]])
+				or: [(cat @env0:= #'Grail-Property-ReadOnly')
+				or: [(cat @env0:= #'Grail-Attr Method Shadows')
+				or: [cat @env0:= #'Grail-Attr Property Shadows']]]]]]]])
 					ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	(meta @env0:methodDictForEnv: 1) @env0:keys @env0:asArray @env0:do: [:sel | | cat |
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
@@ -17482,6 +17638,18 @@ Object >> ___grailSynthesizedDunderSelectors___: aString [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailTryDivertCallsToGetattribute___ [
+	"object class >> ___grailDivertCallsToGetattribute___, guarded as the read
+	hook beside it is: a compile that refuses must not turn a class definition
+	into an error, and costs only that calls skip the hook."
+
+	[self @env0:___grailDivertCallsToGetattribute___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ self
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailTypeDescriptorsCleared___ [
 	"Has sys._clear_type_descriptors removed this class's __dict__ /
@@ -18157,7 +18325,9 @@ Object >> ___isBuiltinsBindingOf: aName in: aBuiltinsClass [
 
 	^ ([aBuiltinsClass @env1:instance ___pyAttrLoad___: aName @env0:asSymbol]
 		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: nil]) == self
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil]) == self
 
 ]
 
@@ -19574,6 +19744,36 @@ Object >> ___noteOffChainStore___: aName [
 	sym := aName @env0:asString @env0:asSymbol.
 	(st @env0:at: #'GrailOffChainStores' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym.
 	(st @env0:at: #'GrailOffChainValues' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym
+]
+
+{ #category : 'Grail-Class Compilation' }
+Object >> ___noteStandIn___: standIn for: aClass [
+	"aClass is built, or kept, for a class statement whose sole base is this
+	object, and standIn is what ___standInForSoleBase___ answered.  Leave what
+	the header said and what it resolved to where the end of the statement looks
+	for them.  Answers aClass.
+
+	PEP 560 records what was WRITTEN in the class header, which is the only way
+	back to a base the substitution replaced or removed.
+
+	STASHED, not stored: the class exists but its ___dynInstVars___ holder does
+	not yet -- ClassDefAst declares it later -- so storing here is an uncatchable
+	``does not understand ___dynInstVars___''.  ___pyClassDefined___: installs it
+	at the end of the class statement (___grailInstallOrigBases___).
+
+	What the bases RESOLVED to is what __prepare__ is handed next, read back by
+	___grailPrepareBases___: so the hook is not asked twice."
+
+	(SessionTemps @env0:current
+		@env0:at: #'GrailPendingOrigBases'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: aClass put: (standIn @env0:at: 2).
+	(SessionTemps @env0:current
+		@env0:at: #'GrailPendingResolvedBases'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: aClass put: (standIn @env0:at: 3).
+	^ aClass
+
 ]
 
 { #category : 'Grail-Arithmetic' }
@@ -22855,7 +23055,9 @@ Object >> ___pyMetaclass___ [
 	fails.  The failure was invisible: the handler below turned it into nil, so
 	every MI class quietly skipped the walk and answered ``type''."
 	mro := [(Python @env0:at: #importlib) @env0:___mroOf___: self]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	mro == nil ifFalse: [
 		mro @env0:do: [:c |
 			(c isKindOf: Behavior) ifTrue: [
@@ -23225,8 +23427,11 @@ Object >> ___raiseUnhashableType___ [
 { #category : 'Grail-Hashability' }
 Object >> ___raiseUnhashableUse___: ex context: ctx [
 	"Re-raise an ``unhashable type: 'X''' TypeError from __hash__ as CPython's
-	richer ``cannot use 'X' as <ctx> (unhashable type: 'X')''.  A __hash__ that
-	failed for any OTHER reason propagates unchanged."
+	richer ``cannot use 'X' as <ctx> (unhashable type: 'Y')''.  X is the key's
+	own type, qualified by its module (%T), and Y the type whose hash failed, which is another for a key that
+	hashes what it holds: ``cannot use 'tuple' as a set element (unhashable
+	type: 'list')''.  A __hash__ that failed for any OTHER reason propagates
+	unchanged."
 
 	| m idx tn |
 	m := ex @env0:messageText.
@@ -23234,7 +23439,7 @@ Object >> ___raiseUnhashableUse___: ex context: ctx [
 	idx := m @env0:indexOfSubCollection: 'unhashable type: '.
 	idx == 0 ifTrue: [^ ex @env0:pass].
 	tn := m @env0:copyFrom: (idx @env0:+ 17) to: (m @env0:size).
-	TypeError ___signal___: ('cannot use ' @env0:, tn @env0:, ' as ' @env0:, ctx
+	TypeError ___signal___: ('cannot use ''' @env0:, (bytes ___pyQualifiedTypeNameOf___: self) @env0:, ''' as ' @env0:, ctx
 		@env0:, ' (unhashable type: ' @env0:, tn @env0:, ')')
 
 ]
@@ -23777,6 +23982,30 @@ Object >> ___slotNameMangled___: aName in: aClass [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Object >> ___standInForSoleBase___ [
+	"What a class statement whose only base is this object, no class, is built
+	on (PEP 560): { the class to subclass. the bases as written. the bases they
+	resolve to }, or nil for an object that offers no __mro_entries__.  Runs the
+	hook, which a class statement must do once.
+
+	Only the first entry can become the Smalltalk superclass -- single
+	inheritance -- and an EMPTY answer means the base contributed nothing, so
+	the class is rooted at PythonInstance exactly as ``class D:'' would be."
+
+	| hook written entries |
+	self ___isMetaclassBase___ ifTrue: [^ nil].
+	hook := self ___grailMroEntriesHook___.
+	hook == nil ifTrue: [^ nil].
+	written := tuple @env0:withAll: (Array @env0:with: self).
+	entries := self ___grailMroEntriesFor___: written hook: hook.
+	entries @env0:isNil ifTrue: [entries := #()].
+	^ { (entries @env0:isEmpty ifTrue: [PythonInstance] ifFalse: [entries @env0:at: 1]).
+		written.
+		(tuple @env0:withAll: entries) }
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class X(base)`` where base is NOT a class (a BoundMethod --
@@ -23820,7 +24049,7 @@ Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: cla
 	from one, so M gets type's methods rather than EnumMeta's.  CPython's mro
 	here is (M, EnumType, type, object) and Grail's is (M, type, object) --
 	nearer than before, and still short one link."
-	| meth |
+	| standIn newCls |
 	self ___isMetaclassBase___ ifTrue: [
 		^ type @env1:___subclass___: aSymbol
 			instVarNames: ivarNames classInstVarNames: classIvarNames].
@@ -23828,50 +24057,14 @@ Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: cla
 	subclass INSTEAD of itself.  importlib ___resolveMroEntries___ does the
 	same substitution where a class has several bases; this is the SOLE-base
 	path, which reaches here because codegen sent ___subclass___ straight to
-	the object it was given.
-
-	Only the first entry can become the Smalltalk superclass -- single
-	inheritance -- and an EMPTY answer means the base contributed nothing, so
-	the class is rooted at PythonInstance exactly as ``class D:'' would be.
-	PyGenericAlias overrides this method for the same reason; this generalises
-	it to any object that implements the protocol."
-	meth := self ___grailMroEntriesHook___.
-	meth == nil ifFalse: [ | entries base newCls origTuple |
-		origTuple := tuple @env0:withAll: (Array @env0:with: self).
-		entries := self ___grailMroEntriesFor___: origTuple hook: meth.
-		base := (entries @env0:isNil or: [entries @env0:isEmpty])
-			ifTrue: [PythonInstance]
-			ifFalse: [entries @env0:at: 1].
-		newCls := base @env1:___subclass___: aSymbol
-			instVarNames: ivarNames classInstVarNames: classIvarNames.
-		"PEP 560 records what was WRITTEN in the class header, which is the
-		only way back to a base the substitution replaced or removed.  The
-		multi-base path in importlib ___registerBases___ has always done
-		this; the sole-base path did not, so ``class E(c)'' -- the shape the
-		protocol is most used in, since a generic alias is normally the only
-		base -- came out with no __orig_bases__ at all.
-
-		STASHED, not stored: the class exists but its ___dynInstVars___
-		holder does not yet -- ClassDefAst declares it AFTER this returns --
-		so storing here is an uncatchable ``does not understand
-		___dynInstVars___''.  ___pyClassDefined___: installs it at the end of
-		the class statement, by which time the holder is there."
-		(SessionTemps @env0:current
-			@env0:at: #'GrailPendingOrigBases'
-			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-				@env0:at: newCls put: origTuple.
-		"And what they RESOLVED to, which __prepare__ is handed next -- read back
-		by ___grailPrepareBases___: so the hook is not asked twice.  Dropped with
-		the orig bases, at the end of the class statement."
-		(SessionTemps @env0:current
-			@env0:at: #'GrailPendingResolvedBases'
-			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-				@env0:at: newCls
-				put: (tuple @env0:withAll: (entries @env0:isNil
-					ifTrue: [#()] ifFalse: [entries])).
-		^ newCls].
-	TypeError ___signal___: ('cannot subclass a non-class base ('
-		@env0:, self @env0:class @env0:name @env0:asString @env0:, ')')
+	the object it was given."
+	standIn := self ___standInForSoleBase___.
+	standIn == nil ifTrue: [
+		TypeError ___signal___: ('cannot subclass a non-class base ('
+			@env0:, self @env0:class @env0:name @env0:asString @env0:, ')')].
+	newCls := (standIn @env0:at: 1) @env1:___subclass___: aSymbol
+		instVarNames: ivarNames classInstVarNames: classIvarNames.
+	^ self ___noteStandIn___: standIn for: newCls
 
 ]
 
@@ -24169,7 +24362,9 @@ Object >> ___typeReprString___ [
 	the dispatch is guarded per receiver (SessionTemps #GrailMetaReprActive):
 	a nested request for the class being repr'd gets type.__repr__'s answer."
 	meta := [self @env1:___pyAttrLoad___: #'__class__']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	active := SessionTemps @env0:current @env0:at: #GrailMetaReprActive otherwise: nil.
 	"A class that is ITS OWN metaclass is dispatched too.  h11's sentinels are
 	(``v.__class__ = v'', object >> ___pyChangeMetaclassOf:to:), and CPython
@@ -24196,11 +24391,15 @@ Object >> ___typeReprString___ [
 		(qn isKindOf: CharacterCollection)
 			ifTrue: [qn @env0:asString]
 			ifFalse: [self @env0:name @env0:asString] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: self @env0:name @env0:asString].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: self @env0:name @env0:asString].
 	mod := [ | mv |
 		mv := self @env1:___pyAttrLoad___: #'__module__'.
 		(mv isKindOf: CharacterCollection) ifTrue: [mv @env0:asString] ifFalse: [nil] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		@env0:on: AbstractException do: [:e |
+			BaseException @env0:___passStackOverflow___: e.
+			e @env0:return: nil].
 	stream := AppendStream @env0:on: (Unicode7 ___new___).
 	stream @env0:nextPutAll: '<class '''.
 	(mod @env0:notNil and: [mod @env0:~= 'builtins']) ifTrue: [
@@ -24735,6 +24934,9 @@ Object >> __contains__: item [
 				''' is not a container or iterable')].
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	it := self __iter__.
+	(it ___hasProtocolForCall___: '__next__') ifFalse: [
+		^ TypeError ___signal___: 'argument of type ''' @env0:,
+			self ___pyTypeNameForError___ @env0:, ''' is not a container or iterable'].
 	[true] @env0:whileTrue: [ | elem eq |
 		elem := [ it @env0:___nextOrDrained___ ] @env0:on: PythonLoopDrained do: [:ex | ^ false].
 		"CPython's ``item in self'' is PySequence_Contains: for each ELEMENT,
@@ -25026,7 +25228,9 @@ Object >> __dir__ [
 		user-defined and raise, and self class need not be a Python class at all."
 		[(self @env0:class @env1:__dir__) @env0:do: [:n |
 			names @env0:add: n @env0:asString]]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			@env0:on: AbstractException do: [:ex |
+				BaseException @env0:___passStackOverflow___: ex.
+				ex @env0:return: nil].
 		"The instance's own attributes.  A strict __slots__ class has no
 		__dict__ and raises AttributeError -- correctly, and there is nothing to
 		add in that case.
@@ -25053,7 +25257,9 @@ Object >> __dir__ [
 			(self @env0:class @env0:___pythonValueAttrs___) @env0:do: [:n |
 				(self ___grailDirListsSelector___: n @env0:asSymbol in: myClass)
 					ifTrue: [names @env0:add: n @env0:asString]]]]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			@env0:on: AbstractException do: [:ex |
+				BaseException @env0:___passStackOverflow___: ex.
+				ex @env0:return: nil].
 		result := names].
 	"THE DUNDERS GRAIL SYNTHESIZES ARE NOT LISTED WHERE A CLASS LACKS THEM.
 	object and PythonInstance install default __enter__/__iter__/__getitem__
@@ -25161,7 +25367,9 @@ instance that has no instance attributes and cannot be given any.
 	(self ___isValueDescriptor___: d) ifTrue: [^ self ___descriptorGet___: d].
 	d := [cls @env1:___pyAttrLoad___: #'__doc__']
 		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: nil].
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	^ (d @env0:isKindOf: CharacterCollection) ifTrue: [d] ifFalse: [None]
 
 ]
@@ -25353,7 +25561,14 @@ Object >> __getattribute__: name [
 	the name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
 	sym := name @env0:asString @env0:asSymbol.
-	method := object @env0:compiledMethodAt: #'___pyAttrLoad___:' environmentId: 1.
+	"An instance of an int or float SUBCLASS wraps its number, whose methods
+	only the wrapper's own lookup finds: ``int.__getattribute__(d,
+	'bit_length')'' raised AttributeError where ``d.bit_length'' did not."
+	method := ((self @env0:isKindOf: AbstractPyInt)
+		ifTrue: [AbstractPyInt]
+		ifFalse: [(self @env0:isKindOf: AbstractPyFloat)
+			ifTrue: [AbstractPyFloat]
+			ifFalse: [object]]) @env0:compiledMethodAt: #'___pyAttrLoad___:' environmentId: 1.
 	self ___pyAttrHasGetattr___ ifFalse: [^ self @env0:with: sym @env0:performMethod: method].
 	marks := SessionTemps @env0:current @env0:at: #'GrailLookupsWithoutGetattr' otherwise: nil.
 	marks == nil ifTrue: [

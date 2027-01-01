@@ -13,6 +13,8 @@ before the harness goes on, as CPython's TestSuite._handleClassSetUp runs
 doClassCleanups after a failed setUpClass: the bare test that follows a
 failed one sees the cleanup done, not a half-built fixture (#2825).
 
+Each skip's reason is kept for the runner, which prints it beside the count.
+
 Not self-running: it drives Grail's own harness, test/_grail_harness.py,
 which CPython does not have.
 """
@@ -73,6 +75,13 @@ class PlainClass(unittest.TestCase):
         pass
 
 
+class TwoSkippedSubtests(unittest.TestCase):
+    def test_subtests(self):
+        for i in range(2):
+            with self.subTest(i=i):
+                self.skipTest('reason %d' % i)
+
+
 def module_with(fixture):
     module = types.ModuleType('fixture_module')
     if fixture is not None:
@@ -85,6 +94,7 @@ def skipping_module_fixture():
 
 
 r['a_class_fixture_that_skips'] = harness.run_one(SkippingClass('test_needs_the_fixture'))
+r['the_reason_of_a_class_fixture'] = harness.skip_reasons()
 r['a_class_fixture_that_fails'] = harness.run_one(FailingClass('test_runs_without_it'))
 r['a_failed_fixture_is_cleaned_up_before_the_bare_test'] = [
     harness.run_one(HalfBuiltClass('test_sees_the_cleanup_done')), HalfBuiltClass.events]
@@ -92,10 +102,14 @@ r['a_skipping_fixture_is_cleaned_up'] = [
     harness.run_one(HalfBuiltSkippingClass('test_never_runs')), HalfBuiltSkippingClass.events]
 skipping = module_with(skipping_module_fixture)
 r['a_module_fixture_that_skips'] = [harness.setup_module(skipping), harness.run_one(PlainClass('test_plain'))]
+r['the_reason_of_a_module_fixture'] = harness.skip_reasons()
 harness.teardown_module(skipping)
 plain = module_with(None)
 r['the_next_module_runs'] = [harness.setup_module(plain), harness.run_one(PlainClass('test_plain'))]
+r['a_test_that_ran_has_no_reason'] = harness.skip_reasons()
 harness.teardown_module(plain)
+r['one_reason_for_each_skip_counted'] = [
+    harness.run_one(TwoSkippedSubtests('test_subtests'))[2], harness.skip_reasons()]
 
 EXPECTED = {
     'a_class_fixture_that_skips': (0, 0, 1, ''),
@@ -104,6 +118,10 @@ EXPECTED = {
     'a_skipping_fixture_is_cleaned_up': [(0, 0, 1, ''), ['cleanup']],
     'a_module_fixture_that_skips': ['', (0, 0, 1, '')],
     'the_next_module_runs': ['', (0, 0, 0, '')],
+    'the_reason_of_a_class_fixture': ['the resource is not enabled'],
+    'the_reason_of_a_module_fixture': ['the module needs a resource'],
+    'a_test_that_ran_has_no_reason': [],
+    'one_reason_for_each_skip_counted': [2, ['reason 0', 'reason 1']],
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

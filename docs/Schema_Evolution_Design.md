@@ -330,6 +330,16 @@ MOVE and the class rename both write every instance, so both are commands.
   gemdb.schema.rebase('mod.Customer')";
 - a `__renamed__` target that already exists.
 
+**A base written with a subscript counts as the class it stands for** (#3858).
+`class Stack(Generic[T])` and `class Table(dict[str, int])` name an alias, and
+its `__mro_entries__` says what to subclass. So `dict[str, int]` edited to
+`dict[int, str]`, or to plain `dict`, is no base change and keeps the class,
+while `class Account:` edited to `class Account(Generic[T])` is one and is
+refused, as `class Account(Base)` is. Before that fix, the alias itself was
+compared, so every rebuild replaced such a class without a word and left its
+stored instances on the old one. A PEP 695 `class Stack[T]` is still replaced
+(#2509).
+
 **An install rebuilds a base change that strands nothing.** The refusal exists
 for stored instances, so a class with none (none of it, and none of any class
 below it) has nothing to protect. An import cannot know that, because counting

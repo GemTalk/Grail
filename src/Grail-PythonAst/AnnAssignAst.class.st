@@ -171,7 +171,9 @@ AnnAssignAst >> ___emitIRStatementOn___: aBuilder [
 		^ self ___plainAssign___ ___emitIRStatementOn___: aBuilder].
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
-	aBuilder add: (aBuilder assign: (aBuilder leafFor: target id asSymbol) from: v).
+	aBuilder add: (target ___storesInDoitNames___
+		ifTrue: [target ___emitIRDoitGlobalStoreOf___: target id from: v on: aBuilder]
+		ifFalse: [aBuilder assign: (aBuilder leafFor: target id asSymbol) from: v]).
 	self ___emitExecutionRecordWith___: (ClassBuildIREmitter on: aBuilder).
 	^ self
 
@@ -185,7 +187,8 @@ AnnAssignAst >> ___irEligibleStatementLocals___: localNames [
 	classAttrNames); a foreign ``obj.attr: T = v'' is the setter send; a
 	subscript is __setitem__.  An attribute target is its AssignAst's
 	(___plainAssign___).  A pure annotation (no value) emits nothing.  A
-	module-scope Name target (a global-declared name) stays on text.  With no
+	module-scope Name target (a global-declared name) stays on text, unless it is
+	stored through the names of an exec() with locals of its own.  With no
 	value an attribute or subscript target still evaluates its parts
 	(___targetChecks___).
 
@@ -201,7 +204,7 @@ AnnAssignAst >> ___irEligibleStatementLocals___: localNames [
 			check ___irEligibleStatementLocals___: localNames]].
 	(value ___irEligibleValueLocals___: localNames) ifFalse: [^ false].
 	(target isKindOf: NameAst) ifTrue: [
-		(self isModuleScopeAnnTarget: target) ifTrue: [^ false].
+		(self isModuleScopeAnnTarget: target) ifTrue: [^ target ___storesInDoitNames___].
 		^ localNames includes: target id asString].
 	(target isKindOf: AttributeAst) ifTrue: [
 		^ self ___plainAssign___ ___irEligibleStatementLocals___: localNames].
@@ -295,6 +298,7 @@ AnnAssignAst >> ___isModuleLevelFinal___ [
 
 	| ann node |
 	value isNil ifTrue: [^ false].
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ false].
 	(target isKindOf: NameAst) ifFalse: [^ false].
 	ann := annotation.
 	(ann isKindOf: SubscriptAst) ifTrue: [ann := ann value].

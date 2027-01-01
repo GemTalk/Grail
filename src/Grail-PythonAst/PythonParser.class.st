@@ -5542,6 +5542,10 @@ PythonParser >> ___readInvalidComprehension___ [
 		ifFalse: [self parseExpression].
 	self ___checkStrayEquals___: first.
 	self ___signalRuleErrorBefore___: self peek.
+	"Before a comma it is a star_named_expression, a bitwise_or after the
+	star: ``a[*b or c, for x in y]'' is no such comprehension."
+	((first isKindOf: StarredAst) and: [(self atOp: ',')
+		and: [(self ___isBitwiseOrLevel___: first value) not]]) ifTrue: [^ self].
 	elts := OrderedCollection with: first.
 	comma := false.
 	[self matchOp: ','] whileTrue: [
@@ -7573,6 +7577,31 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 			and: [#('(' '[' '{' ',' '=' ':' ';') includes: before value]]])
 		ifFalse: [^ self].
 	self ___signalStringInterruptionAfter___: index - 1
+
+]
+
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___signalSubscriptComprehensionErrorFrom___: anIndex [
+	"Raise the error of a comprehension's clauses after the items of the
+	subscript that opens at anIndex, ``a[b, c for x in y]'', if a rule of
+	CPython's has one.  With the error rules on, its primary tries a call with
+	a generator expression after every primary, and invalid_comprehension
+	takes a ``['' to open one, as it does a ``{''
+	(___signalBraceErrorBefore___:).  So the subscript is told that the target
+	needs parentheses, as a list is, or an error in the clauses is raised
+	(#3270).  Plain invalid syntax is left for the caller, which places it at
+	the ``for''."
+
+	| named |
+	self ___atComprehensionClause___ ifFalse: [^ self].
+	(self ___errorRulesAreOff___ or: [self ___trailerWasReadWithRulesOff___]) ifTrue: [^ self].
+	named := nil.
+	self ___lookAheadAt___: anIndex do: [
+		[self ___withWalrus___: true do: [self ___readInvalidComprehension___]]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+				ex return: nil]].
+	named isNil ifFalse: [self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)]
 
 ]
 
@@ -12444,13 +12473,15 @@ PythonParser >> parsePrimary [
 				from: startTok to: self lastToken ; yourself.
 		] ifFalse: [
 		(self atOp: '[') ifTrue: [
-			| slice |
+			| slice open |
+			open := position.
 			self advance.
 			"A subscript is a namedexpr_test too: ``a[b := 0]'' is legal,
 			and it is the shape test_named_expressions itself uses -- which is
 			how the first cut of this gate stopped that module importing at
 			all."
 			slice := self ___withWalrus___: true do: [self parseSubscript].
+			self ___signalSubscriptComprehensionErrorFrom___: open.
 			self expect: #OP value: ']'.
 			expr := SubscriptAst new
 				value: expr;
@@ -12908,10 +12939,10 @@ PythonParser >> parseSubscript [
 	(self matchOp: ',') ifTrue: [
 		items := Array new.
 		items add: first.
-		(self atOp: ']') ifFalse: [
+		((self atOp: ']') or: [self ___atComprehensionClause___]) ifFalse: [
 			items add: self parseSliceOrExpr.
 			[self matchOp: ','] whileTrue: [
-				(self atOp: ']') ifFalse: [
+				((self atOp: ']') or: [self ___atComprehensionClause___]) ifFalse: [
 					items add: self parseSliceOrExpr.
 				].
 			].

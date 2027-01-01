@@ -1018,32 +1018,10 @@ AssignAst >> printSmalltalkOn: aStream [
 		(tgt isKindOf: ListAst) ifTrue: [
 			^self printSmalltalkTupleStoreOn: aStream target: tgt.
 		].
-		"``global x; x = v'' inside a DOIT (exec/eval).  The read side explains
-		why a bare identifier cannot name the doit's scope slot here -- an
-		enclosing def's same-named temp captures it lexically -- and a STORE
-		has the same problem, with the worse consequence: the assignment
-		silently rebinds the enclosing local and the global keeps its old
-		value.  Route it through the scope handle, as NameAst's load does.
-
-		The NEAREST enclosing function's declaration is the right test for a
-		store (unlike the read's walk): ``x = v'' binds the scope it is
-		written in, so only that scope's own declaration can send it
-		elsewhere."
-		((tgt isKindOf: NameAst)
-			and: [ModuleAst compilingDoitScope notNil
-			and: [tgt ___nearestEnclosingScopeDeclaresGlobal___: tgt id]])
-			ifTrue: [
-				"Through NameError class >> ___storeDoitGlobal___:value:scope:, which
-				 writes the exec's globals dict too: a function the exec defined may
-				 run after the exec is over."
-				aStream
-					nextPutAll: '(NameError @env0:___storeDoitGlobal___: ''';
-					nextPutAll: (NameAst ___bindingKeyFor___: tgt id) asString;
-					nextPutAll: ''' value: '.
-				value printSmalltalkWithParenthesisOn: aStream.
-				aStream nextPutAll: ' scope: ___pyGlobals___).'.
-				^ self
-			].
+		"In a DOIT too (exec/eval): there ``global x; x = v'' stores in the exec's
+		globals (PyDoitGlobals), as a bare identifier could not when an enclosing
+		def has a local of that name, and at the top level of an exec with locals
+		of its own every store goes through its names (PyDoitNames)."
 		((tgt isKindOf: NameAst) and: [self isModuleScopeStoreTarget: tgt])
 			ifTrue: [
 				^ self printSmalltalkModuleStoreOn: aStream target: tgt

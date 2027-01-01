@@ -1015,62 +1015,31 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	belongs to a DOIT: what its f_globals answers, and what its f_locals
 	answers at module level.
 
-	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED, when it was
-	handed one and has returned (#3449).  CPython's f_globals is that very
-	object: ``exec(src, g)'' then ``g['f']()'' has ``sys._getframe().f_globals
-	is g'', and the function's ``__globals__'' is g in both.  Answering the
-	view of the scope instead gave a dict with g's keys that was not g, and a
-	store through it reached the scope and never g.  A traceback frame
-	answered None (___noteDoitGlobalsOf___:).  So the mapping is answered as
-	``f.__globals__'' answers it, brought up to date with what the scope has
-	bound since it was seeded (builtins >> ___doitGlobalsCurrent___:).  A
-	module's ``__dict__'' handed to exec() is answered as itself.
-
-	WHILE AN EXEC INTO THE SCOPE RUNS, the view of the scope, which is what
-	globals() answers there (builtins >> ___execRunsIn___:): a store through
-	it has to reach the names the source binds, and a store into the dict
-	reaches them only at the next exec into it (#2622).
+	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED (#3449), and the
+	module-level locals are the locals mapping, when it was handed one of its own.
+	Both are up to date at any time (PyExecNamespace, PyDoitNames).  CPython's
+	f_globals is that very object: ``exec(src, g)'' then ``g['f']()'' has
+	``sys._getframe().f_globals is g'', and the function's ``__globals__'' is g in
+	both.
 
 	A doit no mapping was handed to -- the REPL, an embedder's
 	evaluateSource: -- has its scope as its globals, served by PyModuleDict
-	as it serves a module (see its ___isDoitScope___).
+	as it serves a module (see its ___isDoitScope___)."
 
-	``globals()'' inside the doit answers the same mapping (builtins >>
-	___doitGlobalsView___:), and so does a module-level f_locals, as
-	``locals()'' does there -- except for a three-argument exec, whose
-	locals() is the locals mapping and whose module-level f_locals is the
-	merged view of the scope, as before.
-
-	Decided when the frame is built, not on each read: a frame taken while
-	the exec ran keeps the view after it has returned."
-
-	| scope view given |
+	| scope names given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	scope @env0:isNil ifTrue: [^ self ___doitNamespacesForMethodOfClass___: aMethod].
-	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+	given := scope @env0:dynamicInstVarAt: #'___grailExecGlobals___'.
+	given @env0:== nil ifTrue: [
+		given := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		given @env0:== nil ifTrue: [^ nil]].
+	names := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitNamesFor___: aMethod]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	view @env0:isNil ifTrue: [^ nil].
-	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	given @env0:isNil ifTrue: [^ { view. view }].
-	"A dict the source ran in is a live view of its scope at any time, and so is
-	the ``__dict__'' of a module made by hand."
-	(((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
-		@env0:or: [(given @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
-			@env0:and: [given @env0:source @env0:isKindOf: (Python @env0:at: #'PyExecModule')]])
-		@env0:and: [(scope @env0:includesKey: #'___pyGlobalsView___') @env0:not])
-			ifTrue: [^ { given. given }].
-	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
-		@env0:and: [[((Python @env0:at: #builtins) @env0:___instance___)
-				@env1:___execRunsIn___: scope]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: false]])
-				ifTrue: [^ { view. view }].
-	given := [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___doitGlobalsCurrent___: given]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
-	^ { given.
-		(scope @env0:includesKey: #'___pyGlobalsView___') ifTrue: [view] ifFalse: [given] }
+	^ { given. names @env0:== nil ifTrue: [given] ifFalse: [names @env0:locals] }
 
 ]
 
@@ -1084,12 +1053,9 @@ BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
 	it was made (builtins >> ___doitGlobalsMapping___:), which is what
 	``C.m.__globals__'' answers.  Read from that class's own holder, with no
 	walk of its bases: the class that compiles the method is the one whose
-	globals it has, and every frame of every method asks this.
+	globals it has, and every frame of every method asks this."
 
-	While an exec into the mapping still runs, the view of its scope, as for
-	a function the exec defined."
-
-	| cls holder given link |
+	| cls holder given |
 	cls := aMethod @env0:inClass.
 	cls @env0:isNil ifTrue: [^ nil].
 	(cls @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1) ifFalse: [
@@ -1102,19 +1068,6 @@ BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
 	holder @env0:isNil ifTrue: [^ nil].
 	given := holder @env0:dynamicInstVarAt: #'___grailDoitGlobals___'.
 	given @env0:isNil ifTrue: [^ nil].
-	link := [given @env0:dynamicInstVarAt: #'___grailExecScope___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	((link @env0:isKindOf: Array)
-		@env0:and: [link @env0:size @env0:>= 2
-		@env0:and: [(link @env0:at: 1) @env0:== given
-		@env0:and: [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___execRunsIn___: (link @env0:at: 2)]]]) ifTrue: [
-				| view |
-				view := (Python @env0:at: #'PyModuleDict') @env0:on: (link @env0:at: 2).
-				^ { view. view }].
-	given := [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___doitGlobalsCurrent___: given]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
 	^ { given. given }
 
 ]
@@ -1481,6 +1434,18 @@ BaseException class >> ___forgetMethodCaches___ [
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___')
 		do: [:k | st removeKey: k otherwise: nil]
+
+]
+
+{ #category : 'Grail-Exception handling' }
+BaseException class >> ___forgetMiSecondaryBasesOf___: aClass [
+	"Take back every ___registerMiSecondaryBase___:for: of aClass: a rebuild
+	keeps the class and is about to give it its bases again.  Writes only where
+	aClass is recorded, as this is committed state."
+
+	MiSecondaryBases == nil ifTrue: [^ self].
+	MiSecondaryBases keysAndValuesDo: [:base :subs |
+		(subs includesIdentical: aClass) ifTrue: [subs remove: aClass]]
 
 ]
 
@@ -2059,7 +2024,16 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 	Parsed in one pass without collecting the map, because the ip-keyed caller
 	runs while a traceback is being built and asks about one offset.  A caller
 	asking about many offsets of one method (pythonSendSitesIn:selector:) pays
-	this per offset; maps are short next to the sources they describe."
+	this per offset; maps are short next to the sources they describe.
+
+	A POSITION OTHER THAN THE TWO OFFSETS MAY BE ``nil'', which both writers
+	print for a position the node does not have: the columns of a node whose
+	tree compile() renumbered (AbstractLocationNode >> ___remapLines___:), whose
+	columns are the unparse's and not the tree's.  It reads as nil, as the
+	text's ___curPos___ literal for the same node reads, so the entry still
+	gives the node's LINE.  This used to end the parse, which lost the map of
+	a renumbered tree's IR doit, whose lines come from nowhere else (plan
+	P5.3)."
 
 	| k n best bestWidth |
 	"Six numbers per entry, whitespace separated, to the closing quote."
@@ -2079,6 +2053,13 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 				any := true.
 				digits := digits * 10 + (src at: k) digitValue.
 				k := k + 1].
+			(any not and: [j > 2
+				and: [k + 2 <= src size
+				and: [(src at: k) == $n and: [(src at: k + 1) == $i and: [(src at: k + 2) == $l]]]]])
+					ifTrue: [
+						any := true.
+						digits := nil.
+						k := k + 3].
 			any
 				ifTrue: [n at: j put: digits]
 				ifFalse: [good := false]].
@@ -2408,7 +2389,11 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 	Element 5 is the RAW source line, indentation included, because the columns
 	are absolute and traceback.FrameSummary does its own stripping.  An IR
 	method's attached source is the UNPADDED def slice, so the absolute line is
-	rebased by the slice's first module line (___irSliceFirstLineIn___:)."
+	rebased by the slice's first module line (___irSliceFirstLineIn___:).
+	There is none when the entry has no columns: its node's line was renumbered
+	(a tree compile() was handed, plan P5.3), so it does not number a line of
+	the attached text, the unparse, and no line is better than the wrong one,
+	as AbstractLocationNode >> sourceLineNumbered: has it for the text."
 
 	| line map src |
 	line := self ___irPythonLineForMethod___: aMethod ip: anIp.
@@ -2425,7 +2410,9 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 		map @env0:at: 2.
 		map @env0:at: 3.
 		map @env0:at: 4.
-		self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src }
+		(map @env0:at: 2) isNil
+			ifTrue: [nil]
+			ifFalse: [self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src] }
 
 ]
 
@@ -5064,16 +5051,18 @@ BaseException class >> ___positionMapMarkerIn___: src [
 	So walk back over what the map is MADE of instead -- trailing whitespace, the
 	closing quote, then a run of digits and spaces -- and require the marker
 	immediately before it.  A method with no map fails on its last character and
-	pays nothing."
+	pays nothing.  The letters of ``nil'' are part of what it is made of: a
+	position a node does not have is written so (___innermostMapEntryIn___:...)."
 
-	| k marker |
+	| k marker c |
 	src isNil ifTrue: [^ nil].
 	k := src size.
 	[k >= 1 and: [(src at: k) isSeparator]] whileTrue: [k := k - 1].
 	(k >= 1 and: [(src at: k) == $"]) ifFalse: [^ nil].
 	k := k - 1.
-	[k >= 1 and: [(src at: k) isDigit or: [(src at: k) == $ ]]]
-		whileTrue: [k := k - 1].
+	[k >= 1 and: [(c := src at: k) isDigit
+		or: [c == $  or: [c == $n or: [c == $i or: [c == $l]]]]]]
+			whileTrue: [k := k - 1].
 	marker := k - 14.
 	(marker >= 1 and: [(src copyFrom: marker to: k) = '"___GRAILPOS___'])
 		ifFalse: [^ nil].

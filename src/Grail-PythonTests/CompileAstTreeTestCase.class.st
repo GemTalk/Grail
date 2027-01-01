@@ -55,6 +55,31 @@ CompileAstTreeTestCase >> testAFrameReportsItsFunctionsCode [
 
 ]
 
+{ #category : 'Grail-Tests - compile' }
+CompileAstTreeTestCase >> testARenumberedTreeBuildsThroughIR [
+	"On the IR arm the exec of a tree whose lines were renumbered is built
+	through IR (plan P5.3), and reports the tree's lines: the doit's position
+	map carries each node's renumbered line, with no columns.  It ran as text
+	(``doit:lineMap'') until the map could say so."
+
+	| doits answer |
+	importlib ___irCodegenEnabled___ ifFalse: [^ self].
+	importlib ___irStatsReset___.
+	answer := (testModule @env1:___pyAttrLoad___: #'run_tree')
+		@env1:___pyCallValue___: {
+			testModule @env1:___pyAttrLoad___: #renumbered.
+			'renumbered.py'.
+			5 }
+		kw: nil.
+	doits := importlib ___irStats___ at: #doit.
+	self assert: (doits at: 'built' otherwise: 0) equals: 1.
+	self assert: (doits keys reject: [:k | k = 'built']) isEmpty description: doits printString.
+	self
+		assert: ((builtins @env1:instance) @env1:repr: answer) asString
+		equals: '([], (''f'', 60), ''z was 6'', 30)'
+
+]
+
 { #category : 'Grail-Tests - ast' }
 CompileAstTreeTestCase >> testDumpUnparseAndTheParseTheyRead [
 

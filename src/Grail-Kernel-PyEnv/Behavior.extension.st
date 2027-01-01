@@ -1,5 +1,14 @@
 Extension { #name : 'Behavior' }
 
+{ #category : 'Grail-Instance Creation' }
+Behavior >> ___clsFirstTypeFor___: cls [
+	"Object class >> ___clsFirstTypeFor___: answers for a class.  A Smalltalk
+	metaclass, as EnumType is ``Enum class'', does not inherit it."
+
+	^ nil
+
+]
+
 { #category : 'Grail-Class Compilation' }
 Behavior >> ___compileMethod: aSource category: aCategory [
 	"Compile aSource as a method on the receiver, env-1, using the

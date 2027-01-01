@@ -13,6 +13,24 @@ BoundMethod class >> ___callableTypeNamed___: aTypeName [
 ]
 
 { #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___clsFirstNewOf___: aType [
+	"``X.__new__'' for a built-in type X that ___clsFirstTypeFor___: answered:
+	every call reaches Object class >> ___newWithClsFirst___:kw:.  One handle
+	per type and session, as CPython has one object: ``S.__new__ is
+	list.__new__''."
+
+	| cache |
+	cache := SessionTemps @env0:current
+		@env0:at: #'GrailClsFirstNew'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	^ (cache @env0:at: aType otherwise: nil) @env0:ifNil: [ | handle |
+		handle := self receiver: aType selector: #'__new__' everyCallTo: #'___newWithClsFirst___:kw:'.
+		cache @env0:at: aType put: handle.
+		handle]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 BoundMethod class >> ___excNewOwnerFor___: aClass [
 	"The class whose __new__ an exception class aClass reads: aClass or the
 	nearest class above it that ___excNewOwners___ names, and BaseException
@@ -125,6 +143,12 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	(aReceiver == TextIOWrapper
 		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
 			ifTrue: [^ self ___textIOStaticNew___].
+	"list, set, dict, bytearray, weakref.ref, property and the rest of the types
+	whose ``__new__:'' family is the constructor (Object class >>
+	___clsFirstTypeFor___:)."
+	((aReceiver ___pythonClassDefines: #'__new__') not) ifTrue: [ | type |
+		type := aReceiver ___clsFirstTypeFor___: aReceiver.
+		type == nil ifFalse: [^ self ___clsFirstNewOf___: type]].
 	"A built-in CPython writes in Python with no __new__ reads object's, even
 	when its native class side reaches a constructor (Object class >>
 	___grailReadsObjectNew___)."
@@ -455,6 +479,22 @@ BoundMethod class >> ___moduleStaticNew___ [
 		h := self receiver: module selector: #'__new__' everyCallTo: #'___moduleStaticNew:kw:'.
 		st @env0:at: #'GrailModuleStaticNew' put: h].
 	^ h
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___mutableNewTypeOf___: aClass [
+	"list, set, dict or bytearray when aClass is one of them or a Python subtype
+	of one, else nil.  Their __new__ ignores every argument after cls."
+
+	| type |
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	type := (self ___isStaticNewType___: aClass)
+		ifTrue: [aClass]
+		ifFalse: [(importlib @env0:___visibleMroOf___: aClass)
+			@env0:detect: [:each | self ___isStaticNewType___: each] ifNone: [nil]].
+	^ (type == OrderedCollection or: [type == set or: [type == PyDict or: [type == bytearray]]])
+		ifTrue: [type] ifFalse: [nil]
 
 ]
 
@@ -2205,7 +2245,9 @@ BoundMethod >> __eq__: other [
 	agree with ``C.m.__get__(c) == c.m''."
 
 	(other isKindOf: MethodBinding) ifTrue: [^ other __eq__: self].
-	(other isKindOf: BoundMethod) ifFalse: [^ false].
+	"Anything else decides for itself: types.MethodType(f, obj) is a method
+	too, and its __eq__ compares with this one."
+	(other isKindOf: BoundMethod) ifFalse: [^ NotImplemented].
 	^ (receiver == (other @env0:receiver))
 		and: [selector == (other @env0:selector)]
 
@@ -2543,7 +2585,9 @@ BoundMethod >> __name__ [
 
 { #category : 'Grail-Comparison' }
 BoundMethod >> __ne__: other [
-	^ (self __eq__: other) @env0:not
+	| equal |
+	equal := self __eq__: other.
+	^ equal == NotImplemented ifTrue: [equal] ifFalse: [equal @env0:not]
 
 ]
 
@@ -2706,11 +2750,15 @@ BoundMethod >> __repr__ [
 
 	| q addr |
 	q := [(self __qualname__) @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: (self __name__) @env0:asString].
+		@env0:on: AbstractException do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: (self __name__) @env0:asString].
 	addr := (self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase.
 	(receiver @env0:isKindOf: module) ifTrue: [ | mn |
 		mn := [(receiver @env1:__name__) @env0:asString]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			@env0:on: AbstractException do: [:ex |
+				BaseException @env0:___passStackOverflow___: ex.
+				ex @env0:return: nil].
 		((mn @env0:= 'builtins') or: [self ___receiverIsBuiltinModule___]) ifTrue: [
 			^ ('<built-in function ' @env0:, (self __name__) @env0:asString
 				@env0:, '>') @env0:asUnicodeString].

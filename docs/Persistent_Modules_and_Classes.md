@@ -551,6 +551,11 @@ feature. An entry the machinery itself unloads (D9) is not this pattern: the
 session's hash-state verdict is dropped with it, so the next import is simply
 cold rather than a "you deleted this" raise.
 
+`atexit` is the one exception (`___isBuiltAgainWhenDeleted___:`): it is built
+again for the session, as CPython builds it, and the deployed module is left
+alone. It has no state of its own to discard, because its callbacks belong to
+the session, so two instances share them.
+
 The contract this buys is worth stating plainly: **within a session, Grail either
 behaves as CPython does or raises with instructions. The only silent divergence
 is at the session boundary.**

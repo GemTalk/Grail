@@ -436,7 +436,8 @@ struct >> _floatToBits: aFloat expBits: eb mantBits: mb code: codeString [
 
 { #category : 'Grail-Private' }
 struct >> _formatString: format [
-	"Normalise a format to a Smalltalk String, accepting str OR bytes.
+	"Normalise a format to a Smalltalk String, accepting str OR bytes
+	and refusing anything else (Modules/_struct.c, cache_struct_converter).
 
 	CPython takes either -- struct.Struct(b'=i2H') is legal, and
 	Struct.format always reports back a STR regardless.  Sending
@@ -467,6 +468,9 @@ struct >> _formatString: format [
 		"Every code point is ASCII, so this cannot be a surrogate string."
 		^ format @env0:asString
 	].
+	(format @env0:isKindOf: CharacterCollection) ifFalse: [
+		^ TypeError ___signal___: 'Struct() argument 1 must be a str or bytes object, not '
+			@env0:, format ___pyTypeNameForError___ @env0:asString].
 	str := format @env0:asString.
 	1 @env0:to: str @env0:size do: [:i |
 		self _checkAsciiCodePoint: (str @env0:at: i) @env0:codePoint at: i @env0:- 1

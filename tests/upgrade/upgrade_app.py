@@ -246,6 +246,30 @@ class TypedPair(typing.NamedTuple):
     second: str = 'b'
 
 
+T = typing.TypeVar('T')
+
+
+class Table(dict[str, int]):
+    """A base written with a subscript.  The class statement's base is then the
+    alias, not dict, and every rebuild used to make a new class for that reason
+    (#3858), leaving what was stored an instance of the old one."""
+    def total(self):
+        return sum(self.values())
+
+
+class Stack(typing.Generic[T]):
+    def __init__(self, *items):
+        self.items = list(items)
+
+    def top(self):
+        return self.items[-1]
+
+
+class IntStack(Stack[int]):
+    def double(self):
+        return self.top() * 2
+
+
 def make_scaler(k):
     def scale(x):
         return x * k
@@ -317,6 +341,9 @@ def build():
         'pair': Pair(1, 2),
         'span': Span(3, 8),
         'typed_pair_obj': TypedPair(5, 'x'),
+        'table': Table(a=1, b=2),
+        'stack': Stack('x', 'y'),
+        'int_stack': IntStack(3, 4),
         'built': _make_built('b1'),
         'func': module_func,
         'closure': make_scaler(3),
@@ -389,6 +416,7 @@ def expected_types():
         'weak_set': weakref.WeakSet, 'weak_values': weakref.WeakValueDictionary,
         'weak_keys': weakref.WeakKeyDictionary, 'weak_proxy': weakref.ProxyType,
         'finalizer': weakref.finalize,
+        'table': Table, 'stack': Stack, 'int_stack': IntStack,
     }
 
 
@@ -471,6 +499,10 @@ def describe(stored):
                  s['pair'].index(2), s['pair'].count(1)],
         'span': [s['span'].lo, s['span'].hi, s['span'].width()],
         'typed_pair_obj': [s['typed_pair_obj'].first, s['typed_pair_obj'].second],
+        'table': [sorted(s['table'].items()), s['table'].total(), isinstance(s['table'], dict)],
+        'stack': [s['stack'].items, s['stack'].top()],
+        'int_stack': [s['int_stack'].items, s['int_stack'].double(),
+                      isinstance(s['int_stack'], Stack)],
         'built': s['built'].kind(),
         'func': s['func'](5),
         'closure': s['closure'](5),

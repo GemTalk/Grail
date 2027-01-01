@@ -272,9 +272,17 @@ UnboundMethod class >> ___forClassRead___: aClass family: family selector: aSym 
 
 	A built-in's COMPUTED attribute -- ``float.real'', ``FileIO.closed'' -- is
 	no method either: CPython's class holds a getset or member descriptor, and
-	the read answers that (___builtinDataDescriptorRead___:selector:definedBy:)."
+	the read answers that (___builtinDataDescriptorRead___:selector:definedBy:).
+
+	Nor is a built-in's __new__.  One whose instance side holds the varargs
+	``___new__:kw:'' that a subclass's call runs, as itertools' types have, came
+	here for it, and the call then ran it on any class at all
+	(BoundMethod class >> ___clsFirstNewOf___:)."
 
 	| handle descriptor |
+	(aSym == #'__new__' and: [(aClass ___pythonClassDefines: #'__new__') not]) ifTrue: [ | type |
+		type := aClass ___clsFirstTypeFor___: aClass.
+		type == nil ifFalse: [^ BoundMethod ___clsFirstNewOf___: type]].
 	handle := self ___forClassReadMethod___: aClass family: family selector: aSym.
 	descriptor := self ___builtinDataDescriptorRead___: aClass selector: aSym
 		definedBy: handle @env0:definingClass.
@@ -1948,7 +1956,9 @@ UnboundMethod >> ___pyModuleStringOf___: aClass [
 	| v |
 	v := [aClass @env1:___pyAttrLoad___: #'__module__']
 		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: nil].
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	^ (v @env0:isKindOf: CharacterCollection) ifTrue: [v] ifFalse: [nil]
 
 ]

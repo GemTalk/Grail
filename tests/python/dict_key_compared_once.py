@@ -9,10 +9,13 @@ test_ordered_dict's test_issue119004_attribute_error deletes a key from
 inside the second call, which must be OrderedDict.__eq__'s order check and
 not dict equality.
 
-Not covered, because Grail still differs: ``d.pop(k)`` and ``del d[k]``
-compare more than once, and storing under an equal key replaces the key object
-in the table while the order list keeps the original, so a later ``items()``
-or ``values()`` walk compares the two with ``__eq__``.
+Taking a key out compares once too: ``del d[k]``, ``d.pop(k)``, and a set's
+remove() and discard(), which walked the whole set, comparing with each element
+until one was equal.
+
+Not covered, because Grail still differs: storing under an equal key replaces
+the key object in the table while the order list keeps the original, so a later
+``items()`` or ``values()`` walk compares the two with ``__eq__``.
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 the Smalltalk test case asserts is empty.
@@ -101,6 +104,57 @@ class Sub(dict):
 r['dict subclass s[k]'] = calls(lambda: Sub(fresh())[Key(2)])
 r['OrderedDict o[k]'] = calls(lambda: OrderedDict(fresh())[Key(2)])
 
+
+
+def deleted(d, k):
+    def delete():
+        del d[k]
+        return [(q.v, v) for q, v in d.items()]
+    return delete
+
+
+r['del d[k]'] = calls(deleted(fresh(), Key(1)))
+r['del d[k] missing'] = calls(deleted(fresh(), Key(3)))
+r['d.pop(k)'] = calls(lambda: fresh().pop(Key(2)))
+r['d.pop(k) missing'] = calls(lambda: fresh().pop(Key(3)))
+r['d.pop(k, default) missing'] = calls(lambda: fresh().pop(Key(3), 'z'))
+r['dict subclass del s[k]'] = calls(deleted(Sub(fresh()), Key(1)))
+
+
+class Collides(Key):
+    def __hash__(self):
+        return 7
+
+
+def colliding():
+    d = {Collides(i): i for i in range(6)}
+    del d[Collides(3)]
+    d[Collides(9)] = 9
+    popped = d.pop(Collides(0))
+    return popped, [k.v for k in d], Collides(3) in d, Collides(9) in d
+
+
+r['equal hashes'] = colliding()
+
+
+def set_calls(name, k, elements=(0, 1, 2, 3, 4)):
+    s = {Key(v) for v in elements}
+
+    def run():
+        getattr(s, name)(k)
+        return sorted(e.v for e in s)
+    return calls(run)
+
+
+r['s.remove(k)'] = set_calls('remove', Key(3))
+r['s.remove(k) missing'] = set_calls('remove', Key(8))
+r['s.discard(k)'] = set_calls('discard', Key(3))
+r['s.discard(k) missing'] = set_calls('discard', Key(8))
+r['s.pop() until empty'] = (lambda s: ([s.pop() for _ in range(3)], s))({5, 6, 7})
+r['remove by an equal number'] = (
+    lambda s: (s.remove(1.0), s.discard(2 + 0j), s))({1, 2, 3})
+r['discard a set'] = (lambda s: (s.discard({1}), s))({frozenset({1})})
+
 nan = float('nan')
 r['{nan: 1} == {nan: 1}, one nan'] = {nan: 1} == {nan: 1}
 
@@ -162,6 +216,9 @@ EXPECTED = {
     'OrderedDict o[k]': ['b', 1],
     'd.get(k)': ['b', 1],
     'd.get(k, default) missing': ['z', 0],
+    'd.pop(k)': ['b', 1],
+    'd.pop(k) missing': ['KeyError', 0],
+    'd.pop(k, default) missing': ['z', 0],
     'd.setdefault(k) missing': ['z', 0],
     'd.setdefault(k) present': ['a', 1],
     'd1 != d2': [False, 2],
@@ -171,9 +228,20 @@ EXPECTED = {
     'd[k] = v present': [None, 1],
     'd[k] = v present, the value': [(1, 'A'), (2, 'b')],
     'd[k] missing': ['KeyError', 0],
+    'del d[k]': [[(2, 'b')], 1],
+    'del d[k] missing': ['KeyError', 0],
     'dict == counts one comparison per key': [True, 1],
+    'dict subclass del s[k]': [[(2, 'b')], 1],
     'dict subclass s[k]': ['b', 1],
+    'discard a set': (None, set()),
+    'equal hashes': (0, [1, 2, 4, 5, 9], False, True),
     'k in d': [True, 1],
+    'remove by an equal number': (None, None, {3}),
+    's.discard(k)': [[0, 1, 2, 4], 1],
+    's.discard(k) missing': [[0, 1, 2, 3, 4], 0],
+    's.pop() until empty': ([5, 6, 7], set()),
+    's.remove(k)': [[0, 1, 2, 4], 1],
+    's.remove(k) missing': ['KeyError', 0],
     '{nan: 1} == {nan: 1}, one nan': True,
 }
 

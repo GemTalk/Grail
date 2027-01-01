@@ -14,6 +14,7 @@ import unittest
 
 
 _MAY_START_PYTHON = {
+    'test.test_atexit',
     'test.test_source_encoding',
 }
 
@@ -139,8 +140,15 @@ def assert_python_failure(*args, **env_vars):
 
 spawn_python = _skip
 kill_python = _skip
-# run_test_script runs the script in a child interpreter (assert_python_ok).
-run_test_script = _skip
+
+
+def run_test_script(script):
+    """Run the file script in a child ./grail, which must succeed.
+
+    CPython's without -u, which ./grail does not take: it only says when output
+    is flushed, and all of it is read after the child has ended.  CPython also
+    prints the output between two lines of dashes when the tests are verbose."""
+    assert_python_ok(script, "-v")
 
 
 def make_script(script_dir, script_basename, source, omit_suffix=False):

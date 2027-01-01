@@ -13,6 +13,17 @@ output pushnew runRebuildDropsGlobalsTest.out
 ! binding a name found the previous build's -- socket.py's IntEnum._convert_
 ! collected an AF_UNIX that _socket no longer defined, and kept it.
 !
+! A database built before #3693 holds a star import's names in the module's
+! dictionary entries as well as its globals, and the drop has to take out both
+! homes (#3192): the entry answered every read after the global was dropped,
+! so socket.AF_UNIX outlived _socket's.  An entry the record names goes even
+! when its global is already gone; one no record names stays, as the import
+! system writes that home too.
+!
+! A class the rebuild reuses loses the attribute-shadow forwarders its old
+! body asked for and its new body does not (#3471): one stood in front of the
+! base's new plain value, and an instance read a bound method.
+!
 ! A name the new source binds with a def, where the previous build imported
 ! it, answers the def (#3047): the def is a method of the module class, the
 ! body stores nothing for it, and the old import's slot answered in its place.
@@ -54,7 +65,7 @@ out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok | ok ifFalse: [failures add: label]].
 "SELF-HEAL: a run that stopped before session D leaves its deployment behind."
-#('grail_rebuild_drop_mod' 'grail_rebuild_drop_help' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg') do: [:each |
+#('grail_rebuild_drop_mod' 'grail_rebuild_drop_help' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg' 'grail_rebuild_drop_star' 'grail_rebuild_drop_star_src' 'grail_rebuild_drop_cls') do: [:each |
   importlib ___forgetCanonicalModule___: each.
   importlib removeModule: each].
 System commit.
@@ -104,6 +115,29 @@ OLD = 2
 '.
 write value: 'grail_rebuild_drop_pkg/sub.py' value: 'S = 1
 '.
+write value: 'grail_rebuild_drop_star_src.py' value: '__all__ = [''SA'', ''SB'']
+SA = 1
+SB = 2
+'.
+write value: 'grail_rebuild_drop_star.py' value: 'from grail_rebuild_drop_star_src import *
+SC = 3
+'.
+write value: 'grail_rebuild_drop_cls.py' value: 'class Base:
+    @property
+    def size(self):
+        return 1
+
+    def meth(self):
+        return ''base''
+
+    def run(self):
+        return self.meth()
+
+
+class K(Base):
+    size = 2048
+    meth = lambda self: ''sub''
+'.
 [
   importlib @env1:addSearchRoot: dir.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m, grail_rebuild_drop_pkg.sub as s
@@ -119,6 +153,19 @@ repr((m.X, m.DYN, m.gone(), p.OLD, p.sub.S, sorted(m.Fam.__members__)))'.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m
 m.swapped()'.
   check value: 'A: rev 1 imports swapped from the helper: got ' , answer value: answer = 'helper f'.
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_star as s, grail_rebuild_drop_cls as c
+repr((s.SA, s.SB, c.K().size, c.K().run()))'.
+  check value: 'A: rev 1 star import and class: got ' , answer value: answer = '(1, 2, 2048, ''sub'')'.
+  "What a build before #3693 left (#3192): SB in the dictionary entries as
+  well as the globals, which is how its star import stored a name; SC, which
+  the record names, in the entries alone, its global gone; and KEPT_ENTRY in
+  the entries alone with no record naming it, as the import system writes."
+  [:star |
+    star at: #SB put: (star dynamicInstVarAt: #SB).
+    star removeDynamicInstVar: #SC.
+    star at: #SC put: 3.
+    star at: #'KEPT_ENTRY' put: 9]
+      value: (importlib @env1:lookupModule: 'grail_rebuild_drop_star').
 ] on: AbstractException do: [:exception |
   failures add: 'A: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1
@@ -187,6 +234,25 @@ class Kept:
 write value: 'grail_rebuild_drop_pkg/__init__.py' value: 'SEEN = (''OLD'' in globals(), ''sub'' in globals())
 A = 2
 '.
+write value: 'grail_rebuild_drop_star_src.py' value: '__all__ = [''SA'']
+SA = 1
+'.
+write value: 'grail_rebuild_drop_star.py' value: 'SEEN = [n for n in (''SB'', ''SC'') if n in globals()]
+from grail_rebuild_drop_star_src import *
+'.
+write value: 'grail_rebuild_drop_cls.py' value: 'class Base:
+    size = 2048
+
+    def meth(self):
+        return ''base''
+
+    def run(self):
+        return self.meth()
+
+
+class K(Base):
+    pass
+'.
 [
   importlib @env1:addSearchRoot: dir.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m, grail_rebuild_drop_pkg as p
@@ -222,6 +288,14 @@ r'.
 repr((m.swapped(), m.swapped.__module__))'.
   check value: 'B: an imported name the new source defines answers the def (#3047): got ' , answer
     value: answer = '(''def swapped'', ''grail_rebuild_drop_mod'')'.
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_star as s
+repr((hasattr(s, ''SA''), hasattr(s, ''SB''), hasattr(s, ''SC''), s.SEEN, s.KEPT_ENTRY))'.
+  check value: 'B: the old names are gone from both homes, the body saw neither, and an entry no record names stays (#3192): got ' , answer
+    value: answer = '(True, False, False, [], 9)'.
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_cls as c
+repr((c.K().size, ''size'' in c.K.__dict__, c.K().meth(), c.K().run()))'.
+  check value: 'B: the reused class lost the forwarders its new body does not ask for (#3471): got ' , answer
+    value: answer = '(2048, False, ''base'', ''base'')'.
 ] on: AbstractException do: [:exception |
   failures add: 'B: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1
@@ -268,6 +342,11 @@ repr([n for n in names if hasattr(m, n)])'.
 m.swapped()'.
   check value: 'C: a warm bind answers the def too (#3047): got ' , answer
     value: answer = 'def swapped'.
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_star as s, grail_rebuild_drop_cls as c
+repr((hasattr(s, ''SB''), hasattr(s, ''SC''), c.K().size, ''size'' in c.K.__dict__, c.K().run()))'.
+  check value: 'C: a warm bind answers what the rebuild committed for the star import and the class: got ' , answer
+    value: answer = '(False, False, 2048, False, ''base'')'.
+  check value: 'C: ...and binding them left nothing to commit' value: System needsCommit not.
 
   "importlib.reload() keeps the old names, as CPython's does."
   write value: 'grail_rebuild_drop_mod.py' value: 'def kept():
@@ -329,7 +408,7 @@ out := GsFile stdout.
 failures := OrderedCollection withAll:
   (UserGlobals at: #'Grail_rdrop_failures' ifAbsent: [#('D: no verdict recorded')]).
 System abort.
-#('grail_rebuild_drop_mod' 'grail_rebuild_drop_help' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg') do: [:each |
+#('grail_rebuild_drop_mod' 'grail_rebuild_drop_help' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg' 'grail_rebuild_drop_star' 'grail_rebuild_drop_star_src' 'grail_rebuild_drop_cls') do: [:each |
   importlib ___forgetCanonicalModule___: each.
   importlib removeModule: each].
 (importlib ___canonicalBodyNames___ ifNil: [false] ifNotNil: [:reg | reg includesKey: 'grail_rebuild_drop_mod'])
@@ -338,7 +417,8 @@ importlib ___canonicalRegistryRestore___:
   (UserGlobals at: #'Grail_rdrop_snap' ifAbsent: [importlib ___canonicalRegistrySnapshot___]).
 dir := UserGlobals at: #'Grail_rdrop_dir' ifAbsent: [nil].
 dir ifNotNil: [
-  #('grail_rebuild_drop_mod.py' 'grail_rebuild_drop_help.py' 'grail_rebuild_drop_pkg/__init__.py' 'grail_rebuild_drop_pkg/sub.py') do: [:each |
+  #('grail_rebuild_drop_mod.py' 'grail_rebuild_drop_help.py' 'grail_rebuild_drop_pkg/__init__.py' 'grail_rebuild_drop_pkg/sub.py'
+     'grail_rebuild_drop_star.py' 'grail_rebuild_drop_star_src.py' 'grail_rebuild_drop_cls.py') do: [:each |
     (GsFile existsOnServer: dir , '/' , each) == true
       ifTrue: [GsFile removeServerFile: dir , '/' , each]]].
 #(#'Grail_rdrop_snap' #'Grail_rdrop_dir' #'Grail_rdrop_failures') do: [:key |

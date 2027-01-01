@@ -165,11 +165,15 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 				'x' scope: ___pyGlobals___'' (plan P5.1)."
 				(t ___nameStoreRoutesToDoitGlobals___: t id)
 					ifTrue: [
-						aBuilder add: (aBuilder
-							send: #'___deleteDoitGlobal___:scope:'
-							to: (aBuilder globalNamed: #NameError)
-							with: { aBuilder obj: (NameAst ___bindingKeyFor___: t id) asString.
-								aBuilder doitGlobalsVar } env: 0)]
+						aBuilder add: (t ___storesInDoitNames___
+							ifTrue: [aBuilder
+								send: #'___deleteGlobal___:' to: aBuilder doitNamesVar
+								with: { aBuilder obj: (NameAst ___bindingKeyFor___: t id) } env: 1]
+							ifFalse: [aBuilder
+								send: #'___deleteDoitGlobal___:scope:'
+								to: (aBuilder globalNamed: #NameError)
+								with: { aBuilder obj: (NameAst ___bindingKeyFor___: t id) asString.
+									aBuilder doitGlobalsVar } env: 0])]
 					ifFalse: [
 				(self isModuleScopeTarget: t)
 					ifTrue: [

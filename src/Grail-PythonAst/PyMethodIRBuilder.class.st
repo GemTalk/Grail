@@ -1384,6 +1384,16 @@ PyMethodIRBuilder >> doitGlobalsVar [
 ]
 
 { #category : 'doit' }
+PyMethodIRBuilder >> doitNamesVar [
+	"A read of ``___pyNames___'', what the top level of an exec() with locals of its
+	own goes through (PyDoitNames), or nil in one without it."
+
+	^ ModuleAst compilingDoitNamesAssociation ifNotNil: [:assoc |
+		self var: (GsComVarLeaf new literalVariable: assoc)]
+
+]
+
+{ #category : 'doit' }
 PyMethodIRBuilder >> doitScope [
 	"The SymbolDictionary a doit build runs against (beDoitOver:label:), or nil."
 

@@ -40,7 +40,7 @@ def set_recursion_limit_is_callable_as_a_decorator():
     """Asserted by SHAPE rather than by running it.
 
     Grail's set_recursion_limit is deliberately not a no-op -- sys.setrecursion
-    limit raises NotImplementedError here, because the recursion limit is
+    limit refuses a limit this low, because the recursion limit is
     physical stack exhaustion and not a counter -- so entering it raises by
     design.  Exercising it would be testing that decision, not this change.
     hasattr is true under CPython too, so the fixture still agrees.

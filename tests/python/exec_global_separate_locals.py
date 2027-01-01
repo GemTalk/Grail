@@ -81,10 +81,6 @@ class Live(dict):
         return 'from Live' if key == 'b' else dict.__getitem__(self, key)
 
 
-# globals() in such an exec is not yet the mapping it was given.
-NOT_LIVE = ('store globals() then read', 'nested def after store')
-
-
 def shown(new, old):
     """What ``new`` gained, changed and lost against ``old``."""
     def show(v):
@@ -110,12 +106,12 @@ def ran(source, locals_):
 r = {}
 for _name, _source in CASES.items():
     r[_name] = ran(_source, {'b': 'lb', 'max': lambda *a: 'lmax'})
-    if _name not in NOT_LIVE:
-        r[_name + ', live locals'] = ran(_source, Live())
+    r[_name + ', live locals'] = ran(_source, Live())
 
 
 EXPECTED = {
     'store globals() then read': ['ran', {'y': 5}, [], {'r': 5}, []],
+    'store globals() then read, live locals': ['ran', {'y': 5}, [], {'r': 5}, []],
     'given global read': ['ran', {}, [], {'r': 1}, []],
     'given global read, live locals': ['ran', {}, [], {'r': 1}, []],
     'given in both, read': ['ran', {}, [], {'r': 'gb'}, []],
@@ -155,6 +151,7 @@ EXPECTED = {
     'nested def reads': ['ran', {'n': 1}, [], {'f': 'function', 'r': 1}, []],
     'nested def reads, live locals': ['ran', {'n': 1}, [], {'f': 'function', 'r': 1}, []],
     'nested def after store': ['ran', {'n': 7}, [], {'f': 'function', 'r': 7}, []],
+    'nested def after store, live locals': ['ran', {'n': 7}, [], {'f': 'function', 'r': 7}, []],
     'comp reads': ['ran', {}, [], {'r': [1]}, []],
     'comp reads, live locals': ['ran', {}, [], {'r': [1]}, []],
     'lambda reads': ['ran', {}, [], {'r': 1}, []],
