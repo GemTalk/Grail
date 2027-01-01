@@ -10,7 +10,7 @@ Compared with CPython 3.14: run this file with either.
 
 import copy
 import pickle
-from collections import deque
+from collections import OrderedDict, deque
 
 r = {}
 
@@ -204,6 +204,38 @@ r['elements compare by identity first'] = (
     deque([nan]) == deque([nan]), deque([nan]) != deque([nan]), deque([nan]) < deque([nan]))
 r['sizes'] = (deque([1]) < deque([1, 2]), deque([1, 2]) <= deque([1]),
               deque([1]) >= deque([1, 2]), deque([1]) != deque([1, 2]))
+
+
+# deque's iterator and OrderedDict's repr read the object, not what a subclass
+# says its size and its elements are (#3662).
+class Changed:
+    def __repr__(self):
+        return 'S:' + super().__repr__()
+
+    def __iter__(self):
+        return iter([('S', x) for x in super().__iter__()])
+
+    def __len__(self):
+        return super().__len__() + 100
+
+
+class ChangedDeque(Changed, deque):
+    pass
+
+
+class ChangedOrderedDict(Changed, OrderedDict):
+    pass
+
+
+class KeysChanged(OrderedDict):
+    def keys(self):
+        return list(super().keys())[1:]
+
+
+r["a subclass's __iter__ and __len__"] = (
+    list(ChangedDeque([1, 2])), repr(ChangedOrderedDict(k=1)),
+    repr(ChangedOrderedDict()), repr(KeysChanged(a=1, b=2)),
+    repr(OrderedDict(a=1)), repr(OrderedDict()))
 r['docs'] = [getattr(deque, name).__doc__ for name in (
     'append', 'extendleft', 'index', 'insert', 'popleft', 'rotate', 'maxlen')]
 
@@ -455,6 +487,8 @@ EXPECTED = {
         (True, False, False),
     'sizes':
         (True, False, False, True),
+    "a subclass's __iter__ and __len__":
+        ([('S', 1), ('S', 2)], "S:ChangedOrderedDict({'k': 1})", 'S:ChangedOrderedDict()', "KeysChanged({'b': 2})", "OrderedDict({'a': 1})", 'OrderedDict()'),
     'docs':
         ['Add an element to the right side of the deque.', 'Extend the left side of the deque with elements from the iterable.', 'Return first index of value.\n\nRaises ValueError if the value is not present.', 'Insert value before index.', 'Remove and return the leftmost element.', 'Rotate the deque n steps to the right.  If n is negative, rotates left.', 'maximum size of a deque or None if unbounded'],
 }

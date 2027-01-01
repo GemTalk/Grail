@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DequeOperationsTestCase >> fixtureCheckCount [
 
-	^ 124
+	^ 125
 
 ]
 

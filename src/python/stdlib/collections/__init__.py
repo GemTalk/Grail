@@ -425,9 +425,16 @@ class OrderedDict(dict):
     @_recursive_repr()
     def __repr__(self):
         'od.__repr__() <==> repr(od)'
-        if not self:
-            return '%s()' % (self.__class__.__name__,)
-        return '%s(%r)' % (self.__class__.__name__, dict(self.items()))
+        # GRAIL: the C type's (odict_repr), which reads its own size and order
+        # and not a subclass's __len__ and __iter__; a subclass's keys() it asks.
+        cls = type(self)
+        if not dict.__len__(self):
+            return '%s()' % cls.__name__
+        if cls.keys is OrderedDict.keys:
+            keys = OrderedDict.__iter__(self)
+        else:
+            keys = self.keys()
+        return '%s(%r)' % (cls.__name__, {key: self[key] for key in keys})
 
     def __reduce__(self):
         'Return state information for pickling'
