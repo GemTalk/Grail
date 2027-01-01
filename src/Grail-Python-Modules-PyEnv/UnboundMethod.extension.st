@@ -652,9 +652,14 @@ UnboundMethod >> ___appliesTo___: anObject [
 	"Is anObject's own type -- not what its __class__ claims -- this
 	descriptor's type or a subtype of it, as PyObject_TypeCheck asks?"
 
-	| functions |
+	| functions owner |
 	functions := builtins @env1:instance.
-	^ (functions @env1:issubclass: (functions @env1:type: anObject) _: self __objclass__)
+	"Behavior holds the methods of Python's type, and a C type is no subclass of
+	it."
+	owner := definingClass == Behavior
+		ifTrue: [functions @env1:___pyAttrLoad___: #'type']
+		ifFalse: [self __objclass__].
+	^ (functions @env1:issubclass: (functions @env1:type: anObject) _: owner)
 		___isTruthy___
 
 ]
@@ -2244,11 +2249,29 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 	"___refusesForeignInstance___: for a receiver that is no Python instance: a
-	built-in slot wrapper refuses it unless isinstance(anObject, the type)."
+	built-in slot wrapper refuses it unless isinstance(anObject, the type).
 
-	| typ |
-	(self @env0:___isSlotWrapper___ and: [self @env0:___isBuiltinTypeMethod___])
-		ifFalse: [^ false].
+	So does a built-in type's method that is no slot wrapper: ``str.upper(b'x')''
+	is ``descriptor 'upper' for 'str' objects doesn't apply to a 'bytes'
+	object''.  It ran on the object instead, and ``float.hex('x')'' ended the
+	process on a MessageNotUnderstood."
+
+	| typ found |
+	"Every string class is a str, and a wide string is not of the class that
+	defines str's methods.  Asked first, since the rest takes 100 us."
+	((anObject @env0:isKindOf: CharacterCollection)
+		and: [definingClass @env0:isSubclassOf: CharacterCollection]) ifTrue: [^ false].
+	"A Python class's own def is a function and checks nothing.  Told without
+	reading the class's __module__, which a metaclass's __getattribute__ sees."
+	(self ___isPythonClass___: definingClass) ifTrue: [
+		found := self ___nearestImplementorOf___: selector
+			family: (self ___selectorFamilyFor___: selector string: selector @env0:asString)
+			in: definingClass.
+		(found @env0:isNil or: [self ___isPythonClass___: found]) ifTrue: [^ false]].
+	(self @env0:___isBuiltinTypeMethod___) ifFalse: [^ false].
+	(self @env0:___isSlotWrapper___) ifFalse: [
+		^ self @env0:___isAboutItsClass___ not
+			and: [(self ___appliesTo___: anObject) not]].
 	typ := (builtins @env0:___instance___) @env1:___pyAttrLoad___:
 		self @env0:___descriptorTypeName___ @env0:asSymbol.
 	(typ @env0:isKindOf: Behavior) ifFalse: [^ false].
