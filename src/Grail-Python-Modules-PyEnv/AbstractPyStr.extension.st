@@ -24,7 +24,7 @@ AbstractPyStr class >> __new__ [
 
 	| inst |
 	inst := self @env0:basicNew.
-	inst @env0:dynamicInstVarAt: #value put: Unicode7 @env0:new.
+	inst @env0:dynamicInstVarAt: #'___builtinValue___' put: Unicode7 @env0:new.
 	^ inst
 
 ]
@@ -32,12 +32,12 @@ AbstractPyStr class >> __new__ [
 { #category : 'Grail-Instantiation' }
 AbstractPyStr class >> __new__: source [
 	"``class MyStr(str): pass`` then ``MyStr(x)`` -> a boxed string whose
-	#value is ``str(x)'' (an already-string source is stored directly;
+	text is ``str(x)'' (an already-string source is stored directly;
 	anything else is stringified via __str__)."
 
 	| inst |
 	inst := self @env0:basicNew.
-	inst @env0:dynamicInstVarAt: #value put: (source __str__).
+	inst @env0:dynamicInstVarAt: #'___builtinValue___' put: (source __str__).
 	^ inst
 
 ]
@@ -54,11 +54,14 @@ AbstractPyStr >> ___isTruthy___ [
 AbstractPyStr >> ___pyHiddenStateNames___ [
 	"The dynamic instVars that are Grail's IMPLEMENTATION rather than Python
 	attributes: a subclass instance of this root keeps its builtin value under
-	#value.  The __dict__ view and __getstate__ leave them out -- otherwise
+	#___builtinValue___, or #value (see value).  The __dict__ view and
+	__getstate__ leave it out -- otherwise
 	``vars(MyInt(7))'' answered {'value': 7} and a pickle of it carried that as
 	instance state, which CPython would read back as a real attribute."
 
-	^ #( #value )
+	^ (self @env0:dynamicInstVarAt: #'___builtinValue___') == nil
+		ifTrue: [#( #value )]
+		ifFalse: [#( #'___builtinValue___' )]
 
 ]
 

@@ -878,7 +878,10 @@ fsencode, fsdecode = _fscodec()
 del _fscodec
 
 # Supply spawn*() (probably only for Unix)
-if _exists("fork") and not _exists("spawnv") and _exists("execv"):
+# GRAIL ADAPTATION: posix_spawn starts the program, where CPython forks and execs:
+# a database session can do neither to itself.  A start that fails still gives a
+# child that exits with 127, as CPython's child does when its exec fails.
+if _exists("posix_spawn") and not _exists("spawnv"):
 
     P_WAIT = 0
     P_NOWAIT = P_NOWAITO = 1
@@ -889,32 +892,46 @@ if _exists("fork") and not _exists("spawnv") and _exists("execv"):
     # and close the std I/O streams.  Also, P_OVERLAY is the same
     # as execv*()?
 
-    def _spawnvef(mode, file, args, env, func):
-        # Internal helper; func is the exec*() function to use
+    def _spawnfile(file, args, env, search):
+        # Start file, or with search the first of its name along $PATH, as
+        # _execvpe looks for it.
+        if not search or path.dirname(file):
+            return posix_spawn(file, args, env)
+        saved_exc = None
+        file = fsencode(file)
+        for dir in map(fsencode, get_exec_path(env)):
+            try:
+                return posix_spawn(path.join(dir, file), args, env)
+            except (FileNotFoundError, NotADirectoryError) as e:
+                last_exc = e
+            except OSError as e:
+                last_exc = e
+                if saved_exc is None:
+                    saved_exc = e
+        raise saved_exc or last_exc
+
+    def _spawnvef(mode, file, args, env, search):
+        # Internal helper; search says whether to look for file along $PATH
         if not isinstance(args, (tuple, list)):
             raise TypeError('argv must be a tuple or a list')
         if not args or not args[0]:
             raise ValueError('argv first element cannot be empty')
-        pid = fork()
-        if not pid:
-            # Child
-            try:
-                if env is None:
-                    func(file, args)
-                else:
-                    func(file, args, env)
-            except:
-                _exit(127)
-        else:
-            # Parent
-            if mode == P_NOWAIT:
-                return pid # Caller is responsible for waiting!
-            while 1:
-                wpid, sts = waitpid(pid, 0)
-                if WIFSTOPPED(sts):
-                    continue
+        if env is not None and not search and isinstance(file, int):
+            # os.execve takes one on some systems, and posix_spawn does not.
+            raise NotImplementedError(
+                'spawnve: an open file descriptor for file is not supported')
+        try:
+            pid = _spawnfile(file, args, env, search)
+        except Exception:
+            pid = posix_spawn('/bin/sh', ['/bin/sh', '-c', 'exit 127'], {})
+        if mode == P_NOWAIT:
+            return pid # Caller is responsible for waiting!
+        while 1:
+            wpid, sts = waitpid(pid, 0)
+            if WIFSTOPPED(sts):
+                continue
 
-                return waitstatus_to_exitcode(sts)
+            return waitstatus_to_exitcode(sts)
 
     def spawnv(mode, file, args):
         """spawnv(mode, file, args) -> integer
@@ -923,7 +940,7 @@ Execute file with arguments from args in a subprocess.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, None, execv)
+        return _spawnvef(mode, file, args, None, False)
 
     def spawnve(mode, file, args, env):
         """spawnve(mode, file, args, env) -> integer
@@ -933,7 +950,7 @@ specified environment.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, env, execve)
+        return _spawnvef(mode, file, args, env, False)
 
     # Note: spawnvp[e] isn't currently supported on Windows
 
@@ -945,7 +962,7 @@ args in a subprocess.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, None, execvp)
+        return _spawnvef(mode, file, args, None, True)
 
     def spawnvpe(mode, file, args, env):
         """spawnvpe(mode, file, args, env) -> integer
@@ -955,7 +972,7 @@ args in a subprocess with the supplied environment.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, env, execvpe)
+        return _spawnvef(mode, file, args, env, True)
 
 
     __all__.extend(["spawnv", "spawnve", "spawnvp", "spawnvpe"])

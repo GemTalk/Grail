@@ -68,6 +68,7 @@ Class {
 		'expressionStarts',
 		'memoizedStarts',
 		'memoizedOperand',
+		'starErrors',
 		'targetsStart'
 	],
 	#category : 'Grail-Parser'
@@ -1850,18 +1851,28 @@ PythonParser >> ___endOfLongestRunFrom___: start before: stop parsing: aBlock [
 	that aBlock parses whole, or nil when none does.  A PEG rule takes the
 	longest prefix that parses, where Grail's parse raises at the first token
 	it cannot take, so each run is parsed on its own, ended by the input's
-	last token.  A run can end inside a bracket, which the tokenizer never
-	hands the parser, so any error at all means the run does not parse.  An
-	error path only: the tokens and the cursor are restored."
+	last token.  A run that ends inside a bracket does not parse, and is not
+	tried: the tokenizer never hands the parser one, and in nested brackets
+	they are nearly all of them (#3759).  An error path only: the tokens and
+	the cursor are restored."
 
-	| original saved |
+	| original saved depth ends |
 	original := tokens.
 	saved := position.
-	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+	depth := 0.
+	ends := OrderedCollection new.
+	start to: ((stop - 1) min: (original size - 1)) do: [:k | | each |
+		each := original at: k.
+		(#('(' '[' '{') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:op | each isOp: op]) ifTrue: [depth := depth - 1].
+		depth = 0 ifTrue: [ends add: k]].
+	^ [ends reverseDo: [:last |
 			tokens := (original copyFrom: 1 to: last) copyWith: original last.
 			position := start.
 			([aBlock value. position = (last + 1)]
-				on: SyntaxError, Error do: [:ex | ex return: false])
+				on: SyntaxError, Error do: [:ex |
+						(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+						ex return: false])
 					ifTrue: [^ original at: last]].
 		nil]
 			ensure: [
@@ -1902,7 +1913,9 @@ PythonParser >> ___endOfNotOperandFrom___: start binary: isBinary before: stop [
 			tokens := (original copyFrom: 1 to: last) copyWith: original last.
 			position := start.
 			([self ___parseNotOperand___: isBinary. position = (last + 1)]
-				on: SyntaxError, Error do: [:ex | ex return: false])
+				on: SyntaxError, Error do: [:ex |
+						(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+						ex return: false])
 					ifTrue: [^ original at: last]].
 		nil]
 			ensure: [
@@ -2055,6 +2068,18 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 			or: [self ___argumentsReadComprehensionAt___: at]]]]])
 				ifTrue: [^ true].
 	^ self ___errorRulesReadToTheEndAfter___: at
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___errorRecordOf___: aSyntaxError [
+	"What raises aSyntaxError again once its stack is gone: {class. message.
+	location}, for ___signal___:message:located:."
+
+	^ { aSyntaxError class. self ___messageOf___: aSyntaxError.
+		(aSyntaxError dynamicInstVarAt: #'lineno') isNil ifTrue: [nil] ifFalse: [
+			#(#'filename' #'lineno' #'offset' #'text' #'end_lineno' #'end_offset')
+				collect: [:each | aSyntaxError dynamicInstVarAt: each]] }
 
 ]
 
@@ -3079,23 +3104,18 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	``else'' (___endOfStatementBeforeIfFrom___:).  The second read happens only on the way to an error, so a valid operand is
 	parsed once."
 
-	| start stop |
+	| start error failed |
 	start := position.
-	^ aBlock on: SyntaxError do: [:ex |
+	error := [^ aBlock value] on: SyntaxError do: [:ex |
 		(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
-		position := start.
-		"Under #leave, so a ``:='' after the operand is not the operand
-		failing: ``f(*x := 1)'' is invalid syntax at the ``:='' (#3454)."
-		[self ___readStarredExpressionFrom___: start] on: SyntaxError do: [:probe |
-			(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
-			stop := self ___tokenIndexOfError___: probe.
-			(self ___expressionPrefixFrom___: start before: stop + 1) ifFalse: [
-				(stop < tokens size and: [#('pass' 'break' 'continue') anySatisfy: [:each |
-					(tokens at: stop) isKeyword: each]]) ifTrue: [
-						^ self ___syntaxError___: 'Invalid star expression'
-							at: (tokens at: (self ___endOfStatementBeforeIfFrom___: stop))].
-				^ self ___resignalInvalidSyntax___: probe as: 'Invalid star expression']].
-		ex pass]
+		failed := position.
+		ex return: (self ___errorRecordOf___: ex)].
+	"Read again from here, not from the handler: that runs on top of the
+	failed parse, and with a ``*'' inside a ``*'' the stacks added up."
+	(self ___starExpressionErrorAt___: start)
+		ifNil: [position := failed]
+		ifNotNil: [:found | error := found].
+	^ PythonParser ___signal___: (error at: 1) message: (error at: 2) located: (error at: 3)
 
 ]
 
@@ -5644,6 +5664,29 @@ PythonParser >> ___readsPrefixOfStatementFrom___: start [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readStarExpressionErrorAt___: start [
+	"___starExpressionErrorAt___:'s answer, found by reading the operand: nil
+	when it parses as an expression, or when a prefix of it does; else the
+	error, raised."
+
+	| stop |
+	position := start.
+	"Under #leave, so a ``:='' after the operand is not the operand
+	failing: ``f(*x := 1)'' is invalid syntax at the ``:='' (#3454)."
+	stop := [self ___readStarredExpressionFrom___: start. ^ nil]
+		on: SyntaxError do: [:probe |
+			(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
+			probe return: (self ___tokenIndexOfError___: probe)].
+	(self ___expressionPrefixFrom___: start before: stop + 1) ifTrue: [^ nil].
+	^ self ___syntaxError___: 'Invalid star expression'
+		at: (tokens at: ((stop < tokens size and: [#('pass' 'break' 'continue') anySatisfy: [:each |
+				(tokens at: stop) isKeyword: each]])
+			ifTrue: [self ___endOfStatementBeforeIfFrom___: stop]
+			ifFalse: [stop]))
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readStarredExpressionFrom___: start [
 	"Read the operand of the ``*'' before the token at start as CPython's
 	starred_expression does, as an expression with the error rules on, and
@@ -7780,6 +7823,37 @@ PythonParser >> ___specFieldStartFor: anFString field: aFieldStart at: aBraceInd
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___starExpressionErrorAt___: start [
+	"The error CPython reports for the operand at token start of a ``*'', which
+	has failed with plain invalid syntax: {class. message. location}, or nil when
+	that is the one (___invalidStarExpressionIn___:).
+
+	Found once for each operand, and for each end of the input it is read up to
+	(___endOfLongestRunFrom___:before:parsing: cuts the tokens short).  The
+	operand can hold another ``*'', whose own operand is read again each time
+	this one is, so without the record the time grew by five with each level of
+	``f(*f(*f(* ...''  (#3759).  CPython memoizes each expression it parses."
+
+	| known state error |
+	starErrors isNil ifTrue: [starErrors := IdentityKeyValueDictionary new].
+	known := starErrors at: (tokens at: start) otherwise: nil.
+	known isNil ifTrue: [
+		known := OrderedCollection new.
+		starErrors at: (tokens at: start) put: known].
+	state := { tokens size. expressionStarts. walrusRefusalReads. memoizedStarts. memoizedOperand.
+		openExpressions size }.
+	known do: [:each |
+		((1 to: state size) allSatisfy: [:k | ((each at: 1) at: k) == (state at: k)]) ifTrue: [
+			position := each at: 3.
+			^ each at: 2]].
+	error := [self ___readStarExpressionErrorAt___: start]
+		on: SyntaxError do: [:ex | ex return: (self ___errorRecordOf___: ex)].
+	known add: { state. error. position }.
+	^ error
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___starredOperandReadsToTheEndBefore___: anIndex [
 	"Would CPython's error pass read to the end of the input from the token at
 	anIndex, where a parse failed right after a starred operand?  Where its
@@ -9782,6 +9856,13 @@ PythonParser >> parseCallArgList [
 					"Check for keyword argument: name=value"
 					(self atOp: '=') ifTrue: [
 						| name value eqTok |
+						"A walrus is no ``expression'', so invalid_kwarg does not
+						match it: ``f(b := 1 = 2)'' is plain invalid syntax at the
+						``=''.  After a keyword or ``**'' the first pass read no
+						further than the ``:='' (#3504)."
+						((expr isKindOf: NamedExprAst) and: [(tokens at: exprStart + 1) isOp: ':=']) ifTrue: [
+							^ self ___syntaxError___: 'invalid syntax'
+								at: (firstPositional ifTrue: [tokens at: exprStart + 1] ifFalse: [self peek])].
 						eqTok := self advance.
 						"CPython's invalid_kwarg: only a bare name takes a keyword
 						value.  True/False/None, any other expression, and a missing
