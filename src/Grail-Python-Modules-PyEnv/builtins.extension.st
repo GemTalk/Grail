@@ -12450,149 +12450,35 @@ builtins >> vars [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> vars: anObject [
-	"Python builtin vars(obj) — the instance namespace as a fresh
-	dict: dynamic instVars plus non-nil named instVars (nil means
-	unbound in Grail); module/dict-backed receivers also contribute
-	their dict entries.  The zero-arg vars() is rewritten to locals()
-	at compile time (CallAst), matching CPython's equivalence."
+	"Python builtin vars(obj), which IS obj.__dict__ in CPython: the attribute
+	read, with its AttributeError made a TypeError.  So a property named
+	__dict__ runs, and may raise (FastAPI's jsonable_encoder tells an object it
+	cannot encode by exactly that raise), a write made through the answer
+	reaches the object (#1657), and an object without a __dict__ is refused,
+	an instance of a built-in type among them.  This listed the Smalltalk
+	instance variables of such an object, and refused every instance of a
+	subclass of int, str and the other types of values (#3892).
 
-	| d inferredPairs hidden |
-	"Reject receivers that cannot carry attributes BEFORE touching the
-	dynamic-instVar API — signaling from inside an on:Error handler
-	around dynamicInstVarPairs on a special (immediate) object loops
-	the signal machinery into AlmostOutOfStack."
-	(((anObject == nil)
-		or: [(anObject == None)
-		or: [(anObject isKindOf: Number)
-		or: [(anObject isKindOf: Boolean)
-		or: [(anObject isKindOf: CharacterCollection)
-		or: [(anObject @env0:class @env0:isPointers) @env0:not]]]]])
-		"...but an instance of a Python SUBCLASS of int, float, str or bytes has
-		a __dict__, like any other (#3943)."
-		and: [(anObject @env0:class ___grailIsPythonClass___) @env0:not]) ifTrue: [
-		TypeError ___signal___: 'vars() argument must have __dict__ attribute'].
-	"A WHEEL'S OWN OBJECT OR TYPE answers __dict__ in C -- a type's is a
-	read-only view of its own entries -- and one with none is CPython's
-	TypeError.  It fell to the instance-variable scan below, which listed
-	the proxy's Smalltalk slots (cPtr, typeName, ...).
+	The zero-arg vars() is rewritten to locals() at compile time (CallAst),
+	matching CPython's equivalence."
 
-	SO DOES A FUNCTION OR A METHOD, whichever of Grail's three classes it is:
-	the scan listed a block's kernel fields (_method, staticLink, ...) or the
-	handle's selectors, and for a block not one attribute (#3618)."
-	((anObject ___respondsTo___: #'___grailForeignTypeCheck___:subclass:')
-		or: [(anObject isKindOf: ExecBlock)
-		or: [(anObject isKindOf: BoundMethod)
-		or: [anObject isKindOf: UnboundMethod]]]) ifTrue: [ | missing found |
-		missing := false.
-		found := [anObject ___pyAttrLoad___: #'__dict__']
-			@env0:on: AttributeError do: [:ex | missing := true. ex @env0:return: nil].
-		missing ifTrue: [TypeError ___signal___: 'vars() argument must have __dict__ attribute'].
-		^ found].
-	"A Python class that defines __dict__ ITSELF -- a property, typically --
-	is asked for it: CPython's vars() is ``obj.__dict__'' through the
-	attribute protocol, so the property runs (and may raise).  FastAPI's
-	jsonable_encoder tells an unserializable object by exactly that raise
-	(test_jsonable_encoder test_encode_unsupported)."
-	((anObject @env0:isKindOf: Behavior) not and: [(anObject isKindOf: module) not]) ifTrue: [
-		(anObject @env0:class @env0:whichClassIncludesSelector: #'__dict__' environmentId: 1)
-			@env0:ifNotNil: [:owner |
-				(owner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
-					ifTrue: [^ anObject ___pyAttrLoad___: #'__dict__']]].
-	"vars(module) IS the module's __dict__ in CPython -- a LIVE mapping.
-	Return the PyModuleDict view (same object semantics as globals()
-	inside the module) instead of a snapshot that would drop writes."
+	| d missing found |
+	"vars(module) IS the module's __dict__, a LIVE mapping.  Return the
+	PyModuleDict view (same object semantics as globals() inside the module)
+	instead of a snapshot that would drop writes."
 	(anObject isKindOf: module) ifTrue: [
 		^ (Python @env0:at: #'PyModuleDict') @env0:on: anObject].
-	"vars(cls) IS cls.__dict__ in CPython -- the class's own namespace as a
-	mappingproxy.  The generic walk below enumerates the receiver's instVars,
-	and a class's instVars are its METACLASS's slots: the kernel's ``name'',
-	``format'', ``methDicts'', ...  While a class attribute was a classInstVar
-	that walk happened to list the class body's names among the kernel ones;
-	now that class attributes live in the per-class holder
-	(docs/Class_Attribute_Single_Home.md) it would list only the kernel slots.
-	Route to the class __dict__ read, which assembles the namespace from the
-	holder, the accessor pairs, the class's own methods and the session
-	overlay (object >> ___classDict___)."
-	(anObject isKindOf: Behavior) ifTrue: [
-		^ anObject ___pyAttrLoad___: #'__dict__'].
-	"A TYPE THAT SUPPLIES ITS OWN __dict__ decides the answer, because vars(obj)
-	IS obj.__dict__ in CPython -- not an enumeration that usually agrees with
-	it.  The walk below reads the receiver's instVars, so a class whose
-	__dict__ is a property or any other descriptor was ignored entirely and
-	vars() answered {} while ``obj.__dict__'' answered the property's value.
-
-	    class C:
-	        def getDict(self): return {'a': 2}
-	        __dict__ = property(fget=getDict)
-
-	Gated on the type DECLARING the name, not on the attribute being readable:
-	every object can be asked for __dict__ and ordinary ones fall through
-	___pyAttrLoad___ to a synthesized view or a method wrap, so reading it
-	unconditionally would replace the walk for every receiver -- and hand back
-	a callable for the ones that have no view.  test_builtin test_vars."
-	((anObject @env0:class @env1:___dynamicClassAttr___: #'__dict__') @env0:notNil)
-		ifTrue: [^ anObject ___pyAttrLoad___: #'__dict__'].
-	"An instance of a STRICT-slots class has no __dict__ at all, so vars()
-	refuses it as CPython does; the walk below answered {} -- or the slot
-	values -- instead.  Strict, not merely slotted: a slotted class under a
-	plain base still has a __dict__ (cached_property asks the same thing).
-	test_statistics test_slots: ``vars(NormalDist(300, 23))''."
-	(anObject ___respondsTo___: #'___pySlotsStrict___') ifTrue: [
-		anObject ___pySlotsStrict___ ifTrue: [
-			^ TypeError ___signal___: 'vars() argument must have __dict__ attribute']].
-	"An EXCEPTION is a kernel object whose named instVars are GemStone's own
-	(gsNumber, gsResumable, gsStack, ...): the walk below listed them all,
-	stack included, where CPython answers only what Python code stored.
-	BaseException >> __dict__ is that view."
-	(anObject isKindOf: BaseException) ifTrue: [^ anObject __dict__].
-	"AN INSTANCE OF A PYTHON CLASS answers the LIVE view ``obj.__dict__''
-	answers, because vars(obj) IS obj.__dict__.  The snapshot below dropped
-	every write made through it: ``vars(self).update(name=...)'' is how a
-	class whose __setattr__ refuses stores initialises itself
-	(importlib.metadata's EntryPoint), and ``vars(res).update(vars(orig))''
-	how one copies another's state (its _adapters.Message) -- both were
-	silently lost (#1657).  The walk stays for kernel objects, which have no
-	such view."
-	(anObject @env0:class ___grailIsPythonClass___) ifTrue: [
-		^ anObject ___pyAttrLoad___: #'__dict__'].
-	d := dict ___new___.
+	"A Smalltalk dictionary of names is no Python object, so CPython has no
+	rule for it: its entries."
 	(anObject isKindOf: SymbolDictionary) ifTrue: [
+		d := dict ___new___.
 		anObject @env0:keysDo: [:k |
-			d __setitem__: k @env0:asString @env0:asUnicodeString _: (anObject @env0:at: k)]].
-	"INFERRED slots (GRAIL_INFERRED_SLOTS) first, under their Python names --
-	they are instance attributes -- then the dynamic instVars."
-	inferredPairs := anObject ___pyInferredSlotPairs___.
-	1 @env0:to: inferredPairs @env0:size @env0:by: 2 do: [:i |
-		d __setitem__: ((inferredPairs @env0:at: i) @env0:asString @env0:asUnicodeString)
-			_: (inferredPairs @env0:at: i @env0:+ 1)].
-	"An object's IMPLEMENTATION state is no attribute of it (object >>
-	___pyHiddenStateNames___), here as in __getstate__: a str subclass's
-	instance holding a lone surrogate (PyStrSurrogate class >> ___twinFor___:)
-	listed its 'codePoints' beside the attributes its __new__ set."
-	hidden := (anObject ___respondsTo___: #'___pyHiddenStateNames___')
-		ifTrue: [anObject ___pyHiddenStateNames___]
-		ifFalse: [#()].
-	"A dynamic instVar named like a SET slot is a promotion leftover: the slot
-	is the home the read answers from, so it is reported once, above."
-	(anObject @env0:dynamicInstanceVariables) @env0:do: [:nm | | shadowed |
-		shadowed := hidden @env0:includes: nm.
-		1 @env0:to: inferredPairs @env0:size @env0:by: 2 do: [:i |
-			(inferredPairs @env0:at: i) == nm ifTrue: [shadowed := true]].
-		shadowed ifFalse: [
-			d __setitem__: (nm @env0:asString @env0:asUnicodeString)
-				_: (anObject @env0:dynamicInstVarAt: nm)]].
-	(anObject @env0:class @env0:allInstVarNames) @env0:doWithIndex: [:nm :i |
-		| v |
-		v := anObject @env0:instVarAt: i.
-		"An inferred slot's ``___slot_x___'' instVar was already reported above
-		under its Python name; skip the raw spelling.  Everything else is
-		reported as before."
-		(v == nil or: [(hidden @env0:includes: nm) or: [inferredPairs @env0:size @env0:> 0
-				and: [(nm @env0:asString @env0:size @env0:> 11)
-				and: [(nm @env0:asString @env0:copyFrom: 1 to: 8) @env0:= '___slot_'
-				and: [inferredPairs @env0:includes:
-					(nm @env0:asString @env0:copyFrom: 9 to: nm @env0:asString @env0:size @env0:- 3) @env0:asSymbol]]]]]) ifFalse: [
-			d __setitem__: (nm @env0:asString @env0:asUnicodeString) _: v]].
-	^ d
+			d __setitem__: k @env0:asString @env0:asUnicodeString _: (anObject @env0:at: k)].
+		^ d].
+	missing := false.
+	found := [anObject ___pyAttrLoad___: #'__dict__']
+		@env0:on: AttributeError do: [:ex | missing := true. ex @env0:return: nil].
+	missing ifTrue: [TypeError ___signal___: 'vars() argument must have __dict__ attribute'].
+	^ found
 
 ]

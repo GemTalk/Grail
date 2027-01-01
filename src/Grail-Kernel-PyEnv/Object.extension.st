@@ -14565,6 +14565,20 @@ Object >> ___grailIsPythonClass___ [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+Object >> ___grailIsPythonMadeInstance___ [
+	"Is the receiver an instance of a class that Python code made, by a class
+	statement or by type(), or of one below such a class?  CPython gives each of
+	them a __dict__ unless the class says __slots__, and gives a built-in type's
+	own instances none."
+
+	| cls |
+	cls := self @env0:class.
+	^ (cls @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) ~~ nil
+		or: [(cls @env0:whichClassIncludesSelector: #'___pyTypeBuiltClass___' environmentId: 1) ~~ nil]
+
+]
+
 { #category : 'Grail-Hashability' }
 Object >> ___grailIsUnhashableBuiltin___ [
 	"True for the built-in types whose own __dict__ holds ``__hash__ = None'' in
@@ -22090,6 +22104,12 @@ Object >> ___pyAttrLoad___: aSym [
 	CPython: an instance of ``class memmap(ndarray)'' reads ndarray's ``shape''
 	and ``sum'' off its C body (ShimForeignSubclass)."
 	(self ___pyAttrForeignBaseLoad___: aSym) @env0:ifNotNil: [:assoc | ^ assoc @env0:value].
+	"``x.__dict__'' of an instance of a Python subclass of a built-in type that
+	has no __dict__ method here: date, zip, enumerate, property, super and the
+	rest (#3892).  At the miss, so no successful read pays for it."
+	(aSym == #'__dict__' and: [self ___grailIsPythonMadeInstance___
+		and: [(self @env0:isKindOf: Behavior) not]]) ifTrue: [
+			^ self ___grailInstanceDictView___].
 	"A class attribute stored on a stdlib class Grail writes in Smalltalk, read
 	through an instance (#3441) -- here, at the miss, for the reason the slot
 	descriptor below is."
@@ -25402,7 +25422,7 @@ Object >> __dir__ [
 		__dir__ reports it verbatim, and stringifying turned the int 0 into '0' --
 		which then passes the ``isinstance(k, str)'' filter that CPython's own
 		suggestion machinery applies to a __dir__ result, and reads as a name."
-		[(self @env1:__dict__) @env1:keys @env0:do: [:k |
+		[(self @env1:___pyAttrLoad___: #'__dict__') @env1:keys @env0:do: [:k |
 			names @env0:add: ((k @env0:isKindOf: CharacterCollection)
 				ifTrue: [k @env0:asString]
 				ifFalse: [k])]]

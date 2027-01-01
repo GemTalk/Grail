@@ -26,9 +26,10 @@ Class {
 { #category : 'Grail-Python Attribute Hook' }
 functools_singledispatchmethod_get class >> ___pythonValueAttrs___ [
 	"Read as values, not as methods: CPython's __getattr__ and its __wrapped__
-	property answer them from the wrapped callable."
+	property answer them from the wrapped callable.  __dict__ is the object's own."
 
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #'__name__';
 		add: #'__doc__';
 		add: #'__qualname__';

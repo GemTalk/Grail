@@ -1425,6 +1425,15 @@ PyDateTime >> ___pyDayOfWeek___ [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyDateTime >> ___pyHiddenStateNames___ [
+	"The datetime's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #_year #_month #_day #_hour #_minute #_second #_microsecond #_tzinfo #_fold )
+
+]
+
 { #category : 'Grail-Mutation' }
 PyDateTime >> ___replace__: positional kw: kwargs [
 	"copy.replace's protocol (CPython 3.13): datetime.__replace__ is
