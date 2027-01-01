@@ -65,7 +65,7 @@ IntFlag >> ___flagOperandOrNil___: other [
 		^ other @env0:dynamicInstVarAt: #'_value_'].
 	(other isKindOf: AbstractPyInt) ifTrue: [
 		| v |
-		v := other @env0:dynamicInstVarAt: #value.
+		v := other @env0:value.
 		v @env0:isNil ifFalse: [^ v]].
 	(other isKindOf: Integer) ifTrue: [^ other].
 	(other isKindOf: Boolean) ifTrue: [^ other __int__].

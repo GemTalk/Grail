@@ -4,11 +4,12 @@ Extension { #name : '_subprocess' }
 _subprocess >> spawn: argvList _: cwd _: envPairs _: modes [
 	"Fork a child; answers the handle subprocess.Popen drives.
 
-	argv    list of str
-	cwd     str or None
-	env     list of 'K=V' str replacing the environment, or None
-	modes   [stdin, stdout, stderr] ints -- 0 inherit, 1 PIPE, 2 DEVNULL,
-	        3 stderr-to-stdout"
+	argv    list of bytes
+	cwd     bytes or None
+	env     list of b'K=V' replacing the environment, or None
+	modes   [stdin, stdout, stderr, umask, program]: for the streams 0 inherit,
+	        1 PIPE, 2 DEVNULL, 3 stderr-to-stdout; umask an int or None; and the
+	        program as the caller gave it, which an error names"
 
 	^ PyHostProcess ___spawn___: argvList _: cwd _: envPairs _: modes
 

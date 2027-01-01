@@ -48,7 +48,11 @@ PyHostProcess class >> ___forkUntilExec___: proc [
 
 { #category : 'Grail-Private' }
 PyHostProcess class >> ___hostProcessText___: aString [
-	"aString as GsHostProcess accepts it -- a one-byte String or a Utf8 -- and
+	"SUPERSEDED: ___spawn___ is given bytes, and nothing sends this.  It stays
+	because a method cannot be removed from a -PyEnv package yet
+	(rowan/needs-newer-rowan.txt).
+
+	aString as GsHostProcess accepts it -- a one-byte String or a Utf8 -- and
 	as CPython passes it to execve: its UTF-8 bytes.  So every string is
 	encoded, not just a wide one: a one-byte String holding Latin-1 past 127
 	(``é'') would pass the check but reach the child as Latin-1.  The kernel's
@@ -65,59 +69,75 @@ PyHostProcess class >> ___hostProcessText___: aString [
 PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: modesList [
 	"Fork a child and answer the PyHostProcess watching it.
 
-	argvList   list of str -- argv, argv[0] being the program
-	cwdOrNone  str working directory, or None
-	envPairsOrNone  list of 'K=V' str replacing the whole environment, or None
-	modesList  3 ints: stdin, stdout, stderr; 0 inherit 1 PIPE 2 DEVNULL
-	           3 = stderr to stdout (stderr only)
+	argvList   list of bytes -- argv, argv[0] being the program
+	cwdOrNone  bytes, the working directory, or None
+	envPairsOrNone  list of b'K=V' replacing the whole environment, or None
+	modesList  stdin, stdout, stderr: 0 inherit 1 PIPE 2 DEVNULL
+	           3 = stderr to stdout (stderr only); then the umask or None, and
+	           the program as the caller gave it, for the error's filename
 
-	Raises FileNotFoundError when the program cannot be resolved, which is the
-	one failure CPython reports before the child exists."
+	Each bytes becomes a String of the same bytes, which GsHostProcess hands to
+	execve as they are.  subprocess has refused a NUL and a cwd that is not a
+	directory.  Raises FileNotFoundError when the program cannot be resolved, and
+	PermissionError when it is a path to something that cannot be run."
 
-	| argv cwd envPairs prog resolved merged needShell cmdLine args proc inM outM errM child |
+	| argv cwd envPairs prog resolved merged needShell cmdLine args proc inM outM errM umask child |
 	argv := OrderedCollection @env0:new.
-	argvList @env0:do: [:a | argv @env0:add: (a @env0:asString)].
+	argvList @env0:do: [:a | argv @env0:add: (PyHostProcess @env0:___bytesToString___: a)].
 	argv @env0:isEmpty ifTrue: [ValueError ___signal___: 'argv must not be empty'].
-	cwd := (cwdOrNone == None or: [cwdOrNone == nil]) ifTrue: [nil] ifFalse: [cwdOrNone @env0:asString].
+	cwd := (cwdOrNone == None or: [cwdOrNone == nil]) ifTrue: [nil]
+		ifFalse: [PyHostProcess @env0:___bytesToString___: cwdOrNone].
 	envPairs := (envPairsOrNone == None or: [envPairsOrNone == nil])
 		ifTrue: [nil]
 		ifFalse: [ | oc | oc := OrderedCollection @env0:new.
-			envPairsOrNone @env0:do: [:p | oc @env0:add: (p @env0:asString)]. oc].
+			envPairsOrNone @env0:do: [:p | oc @env0:add: (PyHostProcess @env0:___bytesToString___: p)]. oc].
 	"1-based env-0 indexing: a Python list IS an OrderedCollection, so this
 	 works whether the caller is Python or Smalltalk."
 	inM := modesList @env0:at: 1.
 	outM := modesList @env0:at: 2.
 	errM := modesList @env0:at: 3.
+	umask := modesList @env0:at: 4.
+	umask == None ifTrue: [umask := nil].
 
 	prog := argv @env0:first.
-	resolved := PyHostProcess @env0:___resolveExecutable___: prog env: envPairs.
+	resolved := PyHostProcess @env0:___resolveExecutable___: prog env: envPairs cwd: cwd.
 	"Through os, so the error carries errno, strerror and filename as CPython's
 	does: code that catches this reads e.filename to say WHICH program was not
 	found, and got None before."
 	resolved == nil ifTrue: [
-		(os instance) ___signalErrno: 2 filename: prog].
+		(os instance)
+			___signalErrno: (PyHostProcess @env0:___errnoForUnresolved___: prog cwd: cwd)
+			filename: (modesList @env0:at: 5)].
 
-	"A cd, an env replacement, a space in the path, or stderr=STDOUT over a pipe
-	all need a shell."
+	"A cd, an env replacement, a umask, a space in the path, or stderr=STDOUT over
+	a pipe all need a shell."
 	merged := errM @env0:= 3 @env0:and: [outM @env0:= 1].
 	needShell := (cwd ~~ nil) @env0:or: [
-		(envPairs ~~ nil) @env0:or: [(resolved @env0:includesValue: $ ) @env0:or: [merged]]].
+		(envPairs ~~ nil) @env0:or: [(umask ~~ nil) @env0:or: [
+			(resolved @env0:includesValue: $ ) @env0:or: [merged]]]].
 
 	needShell
 		ifTrue: [ | ws |
-			"Shape:  [exec 2>&1;] [cd DIR &&] exec [/usr/bin/env -i K=V ...] ``$@''
+			"Shape:  [umask N;] [exec 2>&1;] [cd DIR &&] exec [/usr/bin/env -i K=V ...] ``$@''
 			 ``exec'' has to come FIRST: written the other way round the shell
 			 hands ``exec'' to env(1) as the program name, env cannot find a
 			 binary called exec, and the child produces nothing at all."
 			ws := WriteStream @env0:on: String @env0:new.
+			umask == nil ifFalse: [
+				ws @env0:nextPutAll: 'umask '.
+				ws @env0:nextPutAll: ((umask @env0:bitAnd: 8r777) @env0:printStringRadix: 8 showRadix: false).
+				ws @env0:nextPutAll: '; '].
 			merged ifTrue: [ws @env0:nextPutAll: 'exec 2>&1; '].
 			cwd == nil ifFalse: [
 				ws @env0:nextPutAll: 'cd '.
+				"./ keeps the shell from reading a relative name as an option, as
+				``-'' for the last directory, or as one to look for in CDPATH."
+				(cwd @env0:at: 1) @env0:== $/ ifFalse: [ws @env0:nextPutAll: './'].
 				ws @env0:nextPutAll: (PyHostProcess @env0:___shellQuote___: cwd).
 				ws @env0:nextPutAll: ' && '].
 			ws @env0:nextPutAll: 'exec '.
 			envPairs == nil ifFalse: [
-				ws @env0:nextPutAll: '/usr/bin/env -i'.
+				ws @env0:nextPutAll: '/usr/bin/env -i --'.
 				envPairs @env0:do: [:p |
 					ws @env0:nextPutAll: ' '.
 					ws @env0:nextPutAll: (PyHostProcess @env0:___shellQuote___: p)].
@@ -133,12 +153,6 @@ PyHostProcess class >> ___spawn___: argvList _: cwdOrNone _: envPairsOrNone _: m
 			args := OrderedCollection @env0:new.
 			2 @env0:to: argv @env0:size do: [:i | args @env0:add: (argv @env0:at: i)]].
 
-	"GsHostProcess takes a String or a Utf8, and a Python str holding anything
-	past Latin-1 is a Unicode16/32: ``git commit -m '🌐 Update ...''' was
-	``argument must be a String or Utf8'' (FastAPI's test_translate).  Such an
-	argument goes as its UTF-8 bytes, which is what CPython hands execve."
-	cmdLine := self ___hostProcessText___: cmdLine.
-	args := args @env0:collect: [:a | self ___hostProcessText___: a].
 	proc := GsHostProcess @env0:new.
 	proc @env0:commandLine: cmdLine.
 	args @env0:isEmpty ifFalse: [proc @env0:args: (args @env0:asArray)].
