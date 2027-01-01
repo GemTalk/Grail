@@ -129,10 +129,28 @@ TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: nam
 
 	Answers nil when the keywords bind.  A method, not code emitted at each
 	def, for the reasons ___grailCheckMultipleValues___:pos:kw:skip:name:
-	gives; called only when the call passed keywords."
+	gives; called only when the call passed keywords.
 
-	| bound text |
+	The loop ahead of that pass answers for a call with nothing wrong, each of its
+	keywords a parameter no positional argument has taken, and decides nothing
+	about any other: a name it does not find, a str subclass's or a Symbol's, is
+	looked for again below."
+
+	| bound text order fine |
 	bound := ((positional size - skip) max: 0) min: names size.
+	keywords class == PyDict ifTrue: [
+		order := keywords ___order___.
+		fine := true.
+		1 to: order size do: [:j | | k at |
+			fine ifTrue: [
+				k := order at: j.
+				at := 0.
+				1 to: names size do: [:i | (names at: i) = k ifTrue: [at := i]].
+				fine := at = 0
+					ifTrue: [(k class == Unicode7 or: [k class == String])
+						and: [accepted == nil or: [accepted includes: k]]]
+					ifFalse: [at > bound]]].
+		fine ifTrue: [^ nil]].
 	keywords keysDo: [:k | | s i |
 		text isNil ifTrue: [
 			s := k asString.
