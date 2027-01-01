@@ -948,6 +948,9 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (r == NULL) return NULL;
         return PyTuple_Pack(2, r, PyBool_FromLong(r == a));
     }
+    if (IS("number_long")) return PyNumber_Long(a);
+    if (IS("number_float")) return PyNumber_Float(a);
+    if (IS("type_new")) return ((PyTypeObject *)a)->tp_new((PyTypeObject *)a, b, NULL);
     if (IS("as_ascii")) return PyUnicode_AsASCIIString(a);
     if (IS("as_latin1")) return PyUnicode_AsLatin1String(a);
     if (IS("as_encoded")) return PyUnicode_AsEncodedString(a, PyUnicode_AsUTF8(b), NULL);

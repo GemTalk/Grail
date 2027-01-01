@@ -605,6 +605,22 @@ static int grail_mp_ass_subscript(PyObject *obj, PyObject *key, PyObject *value)
 static PyMappingMethods grail_builtin_as_mapping = {
     PyObject_Length, grail_mp_subscript, grail_mp_ass_subscript };
 
+/* T.__new__ of int, bool, list, dict and tuple, which C calls through the type
+   (``PyLong_Type.tp_new(&PyLong_Type, args, NULL)''): it was NULL, a jump to 0.
+   A C subtype's own instances are not made here, as before. */
+static PyObject *builtin_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    if (type != &PyLong_Type && type != &PyBool_Type && type != &PyList_Type
+            && type != &PyDict_Type && type != &PyTuple_Type) {
+        PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", type->tp_name);
+        return NULL;
+    }
+    /* list's and dict's tp_init is what reads the arguments. */
+    if (type == &PyList_Type) return PyList_New(0);
+    if (type == &PyDict_Type) return PyDict_New();
+    PyObject *r = grail_static_type_call(type, args, kwds);
+    return r == NULL ? NULL : type == &PyTuple_Type ? real_layout_arg(r, 0) : r;
+}
+
 static void init_types(void) {
     init_type(&PyType_Type, "type", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_TYPE_SUBCLASS);
@@ -733,6 +749,9 @@ static void init_types(void) {
     register_shim_type(&PySlice_Type);
     register_shim_type(&PyByteArray_Type);
 
+    PyTypeObject *const made_by_grail[] = {
+        &PyLong_Type, &PyBool_Type, &PyList_Type, &PyDict_Type, &PyTuple_Type };
+    for (PyTypeObject *t : made_by_grail) t->tp_new = builtin_tp_new;
     init_exception_types();
     install_value_type_slots();
 }
@@ -6392,21 +6411,47 @@ extern "C" PyObject *PyNumber_Index(PyObject *obj) {
                  Py_TYPE(obj)->tp_name);
     return NULL;
 }
+/* int(o) and float(o) for an object of a C type: its number slot, then the
+   text of a str or bytes -- numpy casts an array of strings by converting each
+   numpy.str_ -- and otherwise CPython's refusal.  Both read the slot's answer
+   through a C integer or double, so text failed and a wide int overflowed. */
+extern "C" PyObject *PyLong_FromUnicodeObject(PyObject *u, int base);   /* shim_numpy.cc */
+extern "C" PyObject *PyFloat_FromString(PyObject *v);
+extern "C" PyObject *PyNumber_Float(PyObject *o);
+static PyObject *foreign_to_number(PyObject *o, int want_float) {
+    PyTypeObject *t = Py_TYPE(o);
+    PyNumberMethods *nb = t->tp_as_number;
+    unaryfunc first = nb == NULL ? NULL : want_float ? nb->nb_float : nb->nb_int;
+    if (first != NULL) return first(o);
+    if (nb != NULL && nb->nb_index != NULL) {
+        PyObject *i = nb->nb_index(o);
+        if (i == NULL || !want_float) return i;
+        PyObject *f = PyNumber_Float(i);
+        Py_DECREF(i);
+        return f;
+    }
+    if (is_text_subtype(t) || PyObject_CheckBuffer(o))
+        return want_float ? PyFloat_FromString(o) : PyLong_FromUnicodeObject(o, 10);
+    PyErr_Format(PyExc_TypeError, want_float
+                     ? "float() argument must be a string or a real number, not '%.200s'"
+                     : "int() argument must be a string, a bytes-like object or a real number, not '%.200s'",
+                 t->tp_name);
+    return NULL;
+}
 extern "C" PyObject *PyNumber_Long(PyObject *o) {
     if (o == NULL) return NULL;
-    if (PyLong_Check(o)) { Py_INCREF(o); return o; }
+    if (PyLong_CheckExact(o)) { Py_INCREF(o); return o; }
     if (!is_foreign(o)) return number_op("int", 1, o, NULL, NULL);
-    Py_ssize_t v = PyLong_AsSsize_t(o);
-    if (v == -1 && PyErr_Occurred()) return NULL;
-    return PyLong_FromSsize_t(v);
+    return foreign_to_number(o, 0);
 }
 extern "C" PyObject *PyNumber_Float(PyObject *o) {
     if (o == NULL) return NULL;
-    if (PyFloat_Check(o)) { Py_INCREF(o); return o; }
+    if (PyFloat_CheckExact(o)) { Py_INCREF(o); return o; }
     if (!is_foreign(o)) return number_op("float", 1, o, NULL, NULL);
-    double v = PyFloat_AsDouble(o);
-    if (v == -1.0 && PyErr_Occurred()) return NULL;
-    return PyFloat_FromDouble(v);
+    /* float(x) of a float subtype's instance is its value, a plain float. */
+    if (Py_TYPE(o)->tp_as_number == NULL || Py_TYPE(o)->tp_as_number->nb_float == NULL)
+        if (PyFloat_Check(o)) return PyFloat_FromDouble(PyFloat_AsDouble(o));
+    return foreign_to_number(o, 1);
 }
 
 extern "C" PyObject *PyLong_FromSize_t(size_t v) {
