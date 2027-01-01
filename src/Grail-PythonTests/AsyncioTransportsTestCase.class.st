@@ -8,7 +8,7 @@ Class {
 { #category : 'Grail-Fixture' }
 AsyncioTransportsTestCase >> fixtureCheckCount [
 
-	^ 30
+	^ 31
 
 ]
 

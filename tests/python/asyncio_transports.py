@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import warnings
+import weakref
 
 r = {}
 HOST = '127.0.0.1'
@@ -659,6 +660,24 @@ async def unclosed():
     return [len(caught), caught[0].category.__name__, text.startswith('unclosed transport <_SelectorSocketTransport fd=')]
 
 
+class Thing:
+    pass
+
+
+def weak_set_copied():
+    # all_tasks() copies the WeakSet of tasks, and finished tasks may be
+    # collected while it does.
+    for _ in range(4):
+        live = [Thing() for _ in range(2000)]
+        weak = weakref.WeakSet(live)
+        while live:
+            del live[-50:]
+            junk = [bytearray(60000) for _ in range(10)]
+            if not len(live) <= len(list(weak)) <= 2000:
+                return 'lost a member'
+    return 'copied'
+
+
 def classes():
     loop = asyncio.new_event_loop()
     loop.close()
@@ -676,6 +695,7 @@ r['handles'] = handles()
 r["a caller's selector"] = another_selector()
 r['an unclosed transport'] = attempt(unclosed)
 r['classes'] = classes()
+r['a weak set copied while its members die'] = weak_set_copied()
 
 
 EXPECTED = {
@@ -735,6 +755,8 @@ EXPECTED = {
         [['SelectSelector', True, 1, 'Server', b'ONE\n', b'TWO\nTHREE\n', True, b'bye', True, True, False, ()], 'stopped'],
     'an unclosed transport':
         [1, 'ResourceWarning', True],
+    'a weak set copied while its members die':
+        'copied',
     'classes':
         [True, True, True, True, True, ['_UnixSelectorEventLoop', 'BaseSelectorEventLoop', 'BaseEventLoop', 'AbstractEventLoop', 'object']],
 }
