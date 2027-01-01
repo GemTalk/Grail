@@ -20,6 +20,8 @@ loaded from.  A plan is an Array:
     11       the name
     12       whether 5 serves a call with more than three arguments
     13       when the bound method was made (BoundMethod >> pinGeneration)
+    14       that bound method without its receiver, which reading ``recv.m'' as a
+             value copies (object >> ___grailBuiltinTypeRead___:)
 
 with nil for a form the method does not have.  A call of such a form is made by
 the bound method this stands for, which raises its TypeError.  So is a call
@@ -184,7 +186,7 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	unaryHome := cls whichClassIncludesSelector: aSym environmentId: 1.
 	(varargsHome ~~ nil and: [unaryHome ~~ nil and: [unaryHome inheritsFrom: varargsHome]])
 		ifTrue: [^ self].
-	plan := Array new: 13.
+	plan := Array new: 14.
 	plan at: 5 put: (varargsHome == nil ifTrue: [nil] ifFalse: [varargs]).
 	plan at: 10 put: varargsHome.
 	plan at: 11 put: aSym.
@@ -193,6 +195,7 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	plan at: 12 put: (varargsHome ~~ nil
 		and: [(varargsHome @env1:___grailIsPythonClass___) == true]).
 	plan at: 13 put: aBoundMethod pinGeneration.
+	plan at: 14 put: (aBoundMethod boundTo: nil).
 	"As BoundMethod >> value:value: chooses: the form for this many arguments,
 	unless a nearer class has the name in its _m:kw: form."
 	0 to: 3 do: [:nargs | | sel home |
@@ -436,7 +439,6 @@ PyKnownCall >> boundMethod [
 	"The bound method the full load would have answered, made when it would have
 	been: a pin empties the table, so none has come between the plan and me."
 
-	^ (BoundMethod new _setReceiver: receiver selector: (plan at: 11))
-		_setPinGeneration: (plan at: 13)
+	^ (plan at: 14) boundTo: receiver
 
 ]

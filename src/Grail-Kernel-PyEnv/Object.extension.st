@@ -13069,9 +13069,23 @@ Object >> ___grailBuiltinStorage___ [
 
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailBuiltinTypeRead___: aSym [
-	"Nothing: the receiver is not a class.  See Behavior's."
+	"The receiver is not a class: see Behavior's for one.  A method of mine read
+	as a value, ``f = o.m'', when PyKnownCall's table has the name, which the
+	first full read put there (___grailNoteMethodRead___:name:); otherwise nil,
+	and the ordinary read finds what the name is (#1439).
 
-	^ nil
+	The caller has looked for a value of my own, so this does not."
+
+	| table byName plan |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifTrue: [^ nil].
+	byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
+	byName == nil ifTrue: [^ nil].
+	plan := byName @env0:at: aSym otherwise: nil.
+	plan == nil ifTrue: [^ nil].
+	plan @env0:class == Array ifTrue: [^ (plan @env0:at: 14) @env0:boundTo: self].
+	"A @classmethod or @staticmethod, which each instance reads as one handle."
+	^ plan @env0:class == BoundMethod ifTrue: [plan] ifFalse: [nil]
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -15972,6 +15986,17 @@ Object >> ___grailNoteMetaclassStore___: aValue [
 		ifAbsent: [nil].
 	SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true
 
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailNoteMethodRead___: aValue name: aSym [
+	"The full read of my attribute aSym has come to aValue.  PyKnownCall keeps
+	what the next read or call of it on an object of my class needs, if aValue is
+	a method that every such object answers."
+
+	aValue @env0:class == BoundMethod ifTrue: [
+		PyKnownCall @env0:noteLoad: aValue of: self name: aSym].
+	^ aValue
 ]
 
 { #category : 'Grail-Class Namespace' }
@@ -22077,7 +22102,7 @@ Object >> ___pyAttrLoad___: aSym [
 				name that resolved to a class-side method in the first place."
 				(self ___classChainAttrLookup___: aSym)
 					@env0:ifNotNil: [:___cv | ^ ___cv].
-				^ BoundMethod receiver: self @env0:class selector: aSym].
+				^ self ___grailNoteMethodRead___: (BoundMethod receiver: self @env0:class selector: aSym) name: aSym].
 	].
 	"Shim wrapper classes (SrePattern, SreMatch, ...) advertise the
 	subset of their unary methods that should be treated as Python
@@ -22237,7 +22262,7 @@ Object >> ___pyAttrLoad___: aSym [
 					ifFalse: [^ BoundMethod receiver: self @env0:class selector: aSym].
 				(self ___classChainAttrLookup___: aSym)
 					@env0:ifNotNil: [:___cv | ^ ___cv].
-				^ self @env0:class ___pyAttrLoad___: aSym].
+				^ self ___grailNoteMethodRead___: (self @env0:class ___pyAttrLoad___: aSym) name: aSym].
 	].
 	"Other classes (built-in collections, strings, ...): if any class
 	in the receiver's class chain implements a same-named callable
@@ -22282,7 +22307,7 @@ Object >> ___pyAttrLoad___: aSym [
 							or: [(self ___respondsTo___: sym6)
 								or: [self ___respondsTo___: symVA]]]]]]])
 		and: [(self ___isProtocolFallback___: aSym family: family in: self @env0:class) not])
-		ifTrue: [^ BoundMethod ___forAttrRead___: self selector: aSym].
+		ifTrue: [^ self ___grailNoteMethodRead___: (BoundMethod ___forAttrRead___: self selector: aSym) name: aSym].
 	"Unbound class-method lookup: ``Cls.method'' where ``method'' is
 	an instance method defined on Cls itself (env 1).  Python returns
 	a function that, when called with ``(instance, args...)'', runs
@@ -22340,7 +22365,7 @@ Object >> ___pyAttrLoad___: aSym [
 				@classmethod (@contextlib.contextmanager, ...), whose wrapper
 				lives in the class dict while the selector is the raw function.
 				The class is a Behavior, so it cannot re-enter this branch."
-				^ self @env0:class ___pyAttrLoad___: aSym]].
+				^ self ___grailNoteMethodRead___: (self @env0:class ___pyAttrLoad___: aSym) name: aSym]].
 	"NO CALLABLE SELECTOR MATCHED anywhere in the receiver's class chain, so this
 	is the miss.  The __getattr__ fallback and the terminal AttributeError are
 	factored out because the __getattribute__ hook router needs the SAME fallback
@@ -23507,7 +23532,7 @@ Object >> ___pyMethodToCall___: aSym [
 	and the call of what it answers.  PyKnownCall's comment says what keeps the
 	plan true."
 
-	| table byName plan method |
+	| table byName plan |
 	table := System @env0:__sessionStateAt: 29.
 	table == nil ifFalse: [
 		byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
@@ -23516,10 +23541,7 @@ Object >> ___pyMethodToCall___: aSym [
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
 				plan @env0:class == BoundMethod ifTrue: [^ plan].
 				^ PyKnownCall @env0:on: self plan: plan table: table]]].
-	method := self ___pyAttrLoad___: aSym.
-	method @env0:class == BoundMethod ifTrue: [
-		PyKnownCall @env0:noteLoad: method of: self name: aSym].
-	^ method
+	^ self ___pyAttrLoad___: aSym
 
 ]
 
