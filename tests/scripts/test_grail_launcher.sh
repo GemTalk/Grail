@@ -656,11 +656,24 @@ out_case "the process is the program" $'True\ngone' -- "$TMP/process.py"
 if [ "$(cat "$OUT_FILE" "$TMP/seven")" = $'5\nseven' ]; then ok; else
     bad "an inherited descriptor" "got: $(cat "$OUT_FILE" "$TMP/seven" "$ERR_FILE")"
 fi
-./grail -c 'import os
-try: os.fstat(0)
-except OSError as e: print(e)' >"$OUT_FILE" 2>"$ERR_FILE" <&-
-if [ "$(cat "$OUT_FILE")" = "[Errno 9] Bad file descriptor" ]; then ok; else
+# The gem must not get the number for a file of its own, hence the program it starts.
+./grail -c 'import os, subprocess, sys
+print(subprocess.run(["/bin/echo", "x"], capture_output=True).stdout, sys.stdin)
+for f in os.fstat, os.dup, os.close:
+    try: print(f(0))
+    except OSError as e: print(e)
+fd = os.open("/dev/null", os.O_RDONLY)
+print(os.dup2(fd, 0), os.read(0, 1))' >"$OUT_FILE" 2>"$ERR_FILE" <&-
+if [ "$(cat "$OUT_FILE")" = "b'x\n' None
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+0 b''" ]; then ok; else
     bad "a closed standard input" "got: $(cat "$OUT_FILE" "$ERR_FILE")"
+fi
+./grail -c 'import sys; print("lost"); print(sys.stdout, file=sys.stderr)' >&- 2>"$ERR_FILE"
+if [ "$?$(cat "$ERR_FILE")" = "0None" ]; then ok; else
+    bad "a closed standard output" "got: $(cat "$ERR_FILE")"
 fi
 
 # sys.argv is decoded as os.fsdecode does (#3991).

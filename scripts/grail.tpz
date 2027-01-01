@@ -174,13 +174,17 @@ SessionTemps current at: #'GrailConsole'
   Without it they share the box above and land on stdout. "
 SessionTemps current at: #'GrailConsoleErr'
     put: (Array with: GsFile stderr with: #'utf8' with: 2).
-" The descriptors the caller passed are the program's (#3990), and a standard one
-  it closed is closed: topaz has opened /dev/null there. "
+" The descriptors the caller passed are the program's (#3990).  A standard one it
+  closed is closed to the program, and its stream is None, as in CPython. "
 (System gemEnvironmentVariable: 'GRAIL_INHERITED_FDS') ifNotNil:[:text |
     (text subStrings: ' ') do:[:each | (os @env1:___openFds) add: each asNumber ] ].
 (System gemEnvironmentVariable: 'GRAIL_CLOSED_FDS') ifNotNil:[:text |
-    (text subStrings: ' ') do:[:each |
-        (CCallout library: nil name: 'close' result: #int32 args: #(#int32)) callWith: { each asNumber } ] ].
+    | closed |
+    closed := (text subStrings: ' ') collect:[:each | each asNumber ].
+    SessionTemps current at: #'GrailClosedStandardFds' put: closed .
+    closed do:[:each |
+        sys @env1:___sessionStreams___
+            at: (#( #'__stdin__' #'__stdout__' #'__stderr__' ) at: each + 1) put: None ] ].
 [
     options := sys @env1:___interpreterOptions___: args .
     haveDashD := false .
