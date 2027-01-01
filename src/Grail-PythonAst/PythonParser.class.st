@@ -1751,6 +1751,29 @@ PythonParser >> ___endCasePatternAt___: anIndex [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endOfAnnotationAfter___: anIndex past: aPosition [
+	"The source index of the token after the annotation of the target whose
+	first token is at anIndex and that reads on to source index aPosition:
+	CPython reads the longest expression after the colon."
+
+	| index depth end |
+	index := anIndex.
+	[index < tokens size and: [(tokens at: index) position < aPosition]]
+		whileTrue: [index := index + 1].
+	depth := 0.
+	[index >= tokens size ifTrue: [^ aPosition].
+	 depth <= 0 and: [(tokens at: index) isOp: ':']] whileFalse: [
+		(#('(' '[' '{') anySatisfy: [:each | (tokens at: index) isOp: each])
+			ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:each | (tokens at: index) isOp: each])
+			ifTrue: [depth := depth - 1].
+		index := index + 1].
+	end := self ___endOfExpressionFrom___: index + 1.
+	^ (tokens at: (end ifNil: [index + 1])) position
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___endOfDisjunctionFrom___: anIndex [
 	"The index of the token after a disjunction parsed from the token at
 	anIndex, as for_if_clause parses its iterable and its conditions, or nil
@@ -5694,7 +5717,9 @@ PythonParser >> ___positionReadBefore___: aSyntaxError [
 	end.  Of a missing comma's two operands only the first is read so.  Plain
 	invalid syntax is at the token that stopped the parse, where an
 	expression may still open, and a ``:='' there is
-	invalid_named_expression's, which reads the expression after it."
+	invalid_named_expression's, which reads the expression after it.  A target
+	that cannot be annotated is named once the annotation has parsed:
+	``f(): print -1'' (#3475)."
 
 	| message lineno offset index end |
 	message := self ___messageOf___: aSyntaxError.
@@ -5713,7 +5738,11 @@ PythonParser >> ___positionReadBefore___: aSyntaxError [
 	offset := aSyntaxError dynamicInstVarAt: #'end_offset'.
 	((lineno isKindOf: Integer) and: [(offset isKindOf: Integer) and: [offset > 0]])
 		ifFalse: [^ self ___positionOf___: aSyntaxError].
-	^ PythonParser ___indexIn___: source line: lineno offset: offset
+	end := PythonParser ___indexIn___: source line: lineno offset: offset.
+	(index notNil and: [message = 'illegal target for annotation'
+		or: [message endsWith: ') can be annotated']]) ifTrue: [
+			^ self ___endOfAnnotationAfter___: index past: end].
+	^ end
 
 ]
 
@@ -6215,7 +6244,8 @@ PythonParser >> ___refuseAnnotationOf___: expr from: startTok after: colonTok [
 	``f(): int = pass'' name the target (___checkAnnotationTarget___:).  A
 	starred target is no expression, so no rule takes it: ``*x: int'' is
 	invalid syntax at the colon.  An error with a message of its own, which
-	that pass raises as it parses the annotation, stands: ``x * a: 1 if 2''.
+	that pass raises as it parses the annotation or looks at what follows it,
+	stands: ``x * a: 1 if 2'', ``x * a: print 1''.
 
 	Grail's parse raises at the first token it cannot take, so a parse that
 	fails is tried again on shorter runs (___endOfLongestRunFrom___:before:parsing:).
@@ -6226,6 +6256,7 @@ PythonParser >> ___refuseAnnotationOf___: expr from: startTok after: colonTok [
 	start := position.
 	parsed := false.
 	(expr isKindOf: StarredAst) ifFalse: [
+		self ___signalRuleErrorOfExpressionAt___: start.
 		self ___secondPass___: [
 			parsed := [self parseExpression. true]
 				on: SyntaxError do: [:ex |
@@ -7956,6 +7987,24 @@ PythonParser >> ___signalRuleErrorBefore___: aTok [
 	self ___signalLegacyCallBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
 	self ___signalOperandErrorBefore___: aTok
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalRuleErrorOfExpressionAt___: anIndex [
+	"Raise the error that one of CPython's rules gives the expression at
+	anIndex, parsed with the error rules on, if one does.  The position is
+	left as it was."
+
+	| start |
+	start := position.
+	position := anIndex.
+	[self parseExpression.
+	 self ___signalRuleErrorBefore___: self peek]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: nil].
+	position := start
 
 ]
 
