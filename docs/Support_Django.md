@@ -59,10 +59,9 @@ loop).  These import cleanly but are not driven end to end.
 Django imports a wider stdlib slice than Flask.  New modules landed as
 either faithful CPython vendor copies or intentional Grail stubs:
 
-* `subprocess` — **stub.**  Grail gems spawn no child processes;
-  every entry point raises `OSError`.  Django imports it at module
-  level (`django.utils.version` stamps a dev build with its git hash)
-  but the hello-world path never calls it.
+* `subprocess` — CPython's, starting children with posix_spawn(3).  Django
+  imports it at module level (`django.utils.version` stamps a dev build with
+  its git hash) but the hello-world path never calls it.
 * `asyncio` (package) — **stub.**  Grail has no event loop.
   `get_running_loop()` raises `RuntimeError` (the canonical
   "am I async?" probe asgiref.local uses, so raising is *correct*, not

@@ -846,6 +846,37 @@ BuiltinsTestCase >> testExit [
 
 ]
 
+{ #category : 'Grail-Tests - System Functions' }
+BuiltinsTestCase >> testExitAndQuitRaiseSystemExit [
+	"exit(code) and quit(code) ended the gem with status 0, whatever code was, and no
+	except or finally clause ran (#4098).  The answers are CPython's."
+
+	self assert: (self eval: '
+def f():
+    seen = []
+    for call, args, kwargs in ((exit, (), {}), (quit, (3,), {}), (exit, (), {"code": "x"}),
+                               (exit, (1, 2), {}), (quit, (1,), {"code": 2}), (exit, (), {"k": 1})):
+        try:
+            call(*args, **kwargs)
+        except SystemExit as e:
+            seen.append((e.code, e.args))
+        except TypeError as e:
+            seen.append(str(e))
+    try:
+        exit(4)
+    except SystemExit as e:
+        seen.append(e.code)
+    finally:
+        seen.append("finally")
+    return repr(seen)
+f()') equals: '[(None, (None,)), (3, (3,)), (''x'', (''x'',)), '
+		, '''Quitter.__call__() takes from 1 to 2 positional arguments but 3 were given'', '
+		, '"Quitter.__call__() got multiple values for argument ''code''", '
+		, '"Quitter.__call__() got an unexpected keyword argument ''k''", '
+		, '4, ''finally'']'
+
+]
+
 { #category : 'Grail-Tests - Phase 4c Arity Errors' }
 BuiltinsTestCase >> testFixedArityWithKwargsRaisesTypeError [
 	"Phase 4c: passing kwargs to a fixed-arity-only builtin raises

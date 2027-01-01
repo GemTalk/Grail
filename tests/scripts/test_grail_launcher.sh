@@ -163,6 +163,10 @@ exit_case "sys.exit(1.5)"                 1   "1.5"  # non-int: str() to stderr
 # A lone surrogate is written escaped, as CPython's backslashreplace stderr
 # writes it (#2976); the launcher's asString refused it.
 exit_case "sys.exit('bad \\udc80')"      1   "bad \\udc80"
+# The builtins do as sys.exit does (#4098: the status was always 0).
+exit_case "exit(3)"                       3   ""
+exit_case "quit('no')"                    1   "no"
+exit_case "exit()"                        0   ""
 
 # A SystemExit the script itself catches must not exit at all.
 cat > "$TMP/caught.py" <<'EOF'
@@ -1316,6 +1320,34 @@ if grep -q 'next$' "$OUT_FILE" && grep -q '42$' "$OUT_FILE"; then
     ok
 else
     bad "stdin: the prompt's last line" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
+# --- a child has the program's standard streams (#4091, #4092) --------------
+#
+# Each was /dev/null, so what a command printed was lost.
+
+printf 'typed\n' | ./grail -c 'import os, subprocess, sys
+print("first", flush=True)
+subprocess.run(["/bin/cat"])
+print(os.system("echo from system; echo its error >&2; exit 3"), flush=True)
+subprocess.run("echo moved", shell=True, stdout=sys.stderr)
+subprocess.run("echo merged >&2", shell=True, stderr=subprocess.STDOUT)
+print(repr(sys.stdin.read()))' >"$OUT_FILE" 2>"$ERR_FILE"
+if [ "$(cat "$OUT_FILE")" = "$(printf "first\ntyped\nfrom system\n768\nmerged\n''")" ] \
+        && [ "$(cat "$ERR_FILE")" = "$(printf 'its error\nmoved')" ]; then
+    ok
+else
+    bad "a child's standard streams" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
+# A file is written where the program left off, by the child and then by it.
+echo before > "$TMP/shared"
+./grail -c 'import os
+print("one", flush=True); os.system("echo two"); print("three")' >> "$TMP/shared" 2>"$ERR_FILE"
+if [ "$(cat "$TMP/shared")" = "$(printf 'before\none\ntwo\nthree')" ]; then
+    ok
+else
+    bad "a child writes to the program's file" "file: $(cat "$TMP/shared")" "stderr: $(cat "$ERR_FILE")"
 fi
 
 # --- report ----------------------------------------------------------------
