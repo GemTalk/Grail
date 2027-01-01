@@ -1937,3 +1937,14 @@ test.test_logging
 # needs __del__ to run as the last reference goes, with no gc.collect().
 #
 test.test_tempfile
+
+# --- test_weakref, test_weakset (added 2027-01-01) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own weakref.py (#3866).
+# Two tests are skip-listed: they end by asserting that `del` has freed an
+# object, with no gc.collect().  test_weakref's other 12 skips are CPython's own
+# decorators: 7 cpython_only, 4 that ask for the 'cpu' resource, and one that
+# starts a child Python.
+#
+test.test_weakref
+test.test_weakset

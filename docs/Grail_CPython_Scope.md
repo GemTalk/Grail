@@ -41,10 +41,10 @@ Where the in-scope tiers stand:
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
 | P1 | 92 | 0 | 1 | 93 |
-| P2 | 33 | 1 | 2 | 36 |
+| P2 | 33 | 3 | 0 | 36 |
 | P3 | 73 | 2 | 6 | 81 |
 | P4 | 69 | 7 | 6 | 82 |
-| **In-scope** | **267** | **10** | **15** | **292** |
+| **In-scope** | **267** | **12** | **13** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **277 are wired into the harness** (P1 92 · P2 34 · P3 75 · P4 76) and **267 of those score OK**.
+Of the 292 in-scope modules, **279 are wired into the harness** (P1 92 · P2 36 · P3 75 · P4 76) and **267 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -337,8 +337,8 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
-|  | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
-|  | `test_weakset` | WeakSet — as `test_weakref`. |
+| ❗ | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
+| ❗ | `test_weakset` | WeakSet — as `test_weakref`. |
 
 ### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  81 modules
 
@@ -872,6 +872,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
 - `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_weakref`, `test_weakset`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

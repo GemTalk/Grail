@@ -463,6 +463,17 @@ def names():
                 deep.note == s.note, deep.note is s.note, shallow.note is s.note,
                 shallow == s, shallow is s)
     row('set_copied', set_copied)
+
+    def union_in_place():
+        b = A(8)
+        values, keys = WeakValueDictionary({1: a}), WeakKeyDictionary({a: 1})
+        same = values, keys
+        values |= [(2, b), (1, b)]
+        keys |= {b: 2, a: 3}
+        return (values is same[0], keys is same[1],
+                [(k, v is b) for k, v in values.items()],
+                keys[a], keys[b], len(keys))
+    row('union_in_place', union_in_place)
     row('pickle_a_ref', lambda: outcome(lambda: pickle.dumps(ref(a)))[:9])
 
 
@@ -647,6 +658,8 @@ EXPECTED = {
         (1, 0),
     'set_copied':
         (True, 2, 3, True, False, True, True, False),
+    'union_in_place':
+        (True, True, [(1, True), (2, True)], 3, 2, 2),
     'pickle_a_ref':
         'TypeError',
 }
