@@ -2421,16 +2421,17 @@ extern "C" Py_ssize_t PyUnicode_CopyCharacters(PyObject *to, Py_ssize_t to_start
         PyErr_SetString(PyExc_SystemError, "PyUnicode_CopyCharacters: not strs in CPython's layout");
         return -1;
     }
-    if (*(OopType *)((char *)to - 8) != 0) {
-        PyErr_SetString(PyExc_SystemError, "Cannot modify a string currently used");
-        return -1;
-    }
     Py_ssize_t from_len = grail_str_length(from), to_len = grail_str_length(to);
     if (from_start < 0 || to_start < 0 || from_start > from_len || to_start > to_len) {
         PyErr_SetString(PyExc_IndexError, "string index out of range");
         return -1;
     }
     if (how_many > from_len - from_start) how_many = from_len - from_start;
+    if (how_many == 0) return 0;
+    if (*(OopType *)((char *)to - 8) != 0) {
+        PyErr_SetString(PyExc_SystemError, "Cannot modify a string currently used");
+        return -1;
+    }
     if (how_many > to_len - to_start) {
         PyErr_SetString(PyExc_SystemError, "Cannot write characters past the end of the string");
         return -1;
@@ -2451,12 +2452,29 @@ extern "C" Py_ssize_t PyUnicode_CopyCharacters(PyObject *to, Py_ssize_t to_start
     return how_many;
 }
 
-/* Shrink or grow a str C is filling, in place when it can. */
+/* Shrink or grow a str: one C is filling in place, any other as a copy of the
+   new length, as CPython's unicode_resize does with a str it may not modify.
+   Cython's ``s += t'' resizes s and writes t at its end, and numpy's
+   SeedSequence.__repr__ is made of those (#2694). */
 extern "C" int PyUnicode_Resize(PyObject **unicode, Py_ssize_t length) {
     PyObject *u = unicode ? *unicode : NULL;
-    if (u == NULL || length < 0 || !has_grail_prefix(u) || *(OopType *)((char *)u - 8) != 0) {
-        PyErr_SetString(PyExc_SystemError, "PyUnicode_Resize: not a str C is filling");
+    if (u == NULL || length < 0 || !has_grail_prefix(u)) {
+        PyErr_SetString(PyExc_SystemError, "PyUnicode_Resize: not a str in CPython's layout");
         return -1;
+    }
+    if (*(OopType *)((char *)u - 8) != 0) {
+        Py_ssize_t have = grail_str_length(u);
+        if (have == length) return 0;
+        int k = grail_str_kind(u);
+        int ascii = (grail_str_state(u) >> 6) & 1;
+        PyObject *copy = PyUnicode_New(length, ascii ? 0x7f : k == 1 ? 0xff
+                                               : k == 2 ? 0xffff : 0x10ffff);
+        if (copy == NULL) return -1;
+        memcpy(grail_str_data(copy), grail_str_data(u),
+               (size_t)(have < length ? have : length) * (size_t)k);
+        *unicode = copy;
+        Py_DECREF(u);
+        return 0;
     }
     int kind = grail_str_kind(u);
     size_t hdr = (size_t)(grail_str_data(u) - (char *)u);
@@ -6279,7 +6297,7 @@ static PyObject *foreign_str(PyObject *obj, int want_repr) {
 
 extern "C" PyObject *PyObject_Repr(PyObject *obj) {
     CHECK_pyObj(obj, "PyObject_Repr obj");
-    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 1); if (r) return r; }
+    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 1); if (r || PyErr_Occurred()) return r; }
     OopType arg = pyobj_oop(obj);
     OopType addrOop = GciPerform(server, "PyObject_Repr:", &arg, 1);
     if (check_gci_error()) return NULL;
@@ -6288,7 +6306,7 @@ extern "C" PyObject *PyObject_Repr(PyObject *obj) {
 
 extern "C" PyObject *PyObject_Str(PyObject *obj) {
     CHECK_pyObj(obj, "PyObject_Str obj");
-    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 0); if (r) return r; }
+    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 0); if (r || PyErr_Occurred()) return r; }
     OopType arg = pyobj_oop(obj);
     OopType addrOop = GciPerform(server, "PyObject_Str:", &arg, 1);
     if (check_gci_error()) return NULL;
@@ -10361,7 +10379,9 @@ static OopType shimForeignStr(OopType ptrOop, OopType reprOop)
     PyErr_Clear();
     PyObject *r = foreign_str(obj, reprOop == OOP_TRUE);
     buffer_cache_clear();
-    if (r == NULL) { PyErr_Clear(); return OOP_NIL; }
+    /* An error the slot raised is the caller's, as in CPython; it was dropped,
+       and the proxy printed itself in place of it. */
+    if (r == NULL) { check_and_raise_error(); return OOP_NIL; }
     OopType res = pyobj_oop(r);
     check_and_raise_error();
     return res;

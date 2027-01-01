@@ -753,8 +753,7 @@ ShimForeignObject >> __repr__ [
 	"repr() of a wheel's own object: its C tp_repr; see __str__."
 
 	| r |
-	r := [(CPythonShim @env0:current) @env0:foreignStr: cPtr repr: true]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	r := (CPythonShim @env0:current) @env0:foreignStr: cPtr repr: true.
 	r == nil ifTrue: [^ self @env0:printString].
 	^ r
 
@@ -846,8 +845,7 @@ ShimForeignObject >> __str__ [
 	no slot."
 
 	| r |
-	r := [(CPythonShim @env0:current) @env0:foreignStr: cPtr repr: false]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	r := (CPythonShim @env0:current) @env0:foreignStr: cPtr repr: false.
 	r == nil ifTrue: [^ self @env0:printString].
 	^ r
 

@@ -1236,6 +1236,29 @@ repr((m.caller(), m.caller2()))') equals: '((''vectorcall'', 1, (''k'',)), (''ve
 
 ]
 
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testAReprThatFailsInCRaisesAndAStrGrows [
+	"PyUnicode_Resize of a str that is in use makes a longer copy, which is how
+	Cython's ``s += t'' works; it failed, and repr() dropped the error and
+	printed a proxy for numpy's SeedSequence (#2694).  An error a C tp_repr
+	raises is repr()'s.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+s = ''abc''
+b = d.capi(''bad_repr'', None)
+repr(([d.capi(''double_str'', x) for x in (s, chr(233), chr(8364) + ''1'', chr(128512), '''')], s, t(lambda: repr(b)), t(lambda: str(b)), t(lambda: f''{b}''), t(lambda: [b].__repr__())))') equals: '([''abcabc'', ''éé'', ''€1€1'', ''😀😀'', ''''], ''abc'', ''ValueError: no repr today'', ''ValueError: no repr today'', ''ValueError: no repr today'', ''ValueError: no repr today'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testArgumentParsingTakesNestedTuplesStrAndSubtypes [
 	"PyArg_ParseTuple's ``(...)'' unit (a sequence of exactly that many items, each
