@@ -49,6 +49,7 @@ Class {
 		'fstringNesting',
 		'endsAtSpecColon',
 		'lastCompoundStmt',
+		'lastTypeParamScope',
 		'numberRefusal',
 		'unclosedBrackets',
 		'defersUnclosedBracket',
@@ -11312,7 +11313,7 @@ PythonParser >> parseExpressionOrAssignment [
 		value ifNil: [value := targets removeLast].
 		^AssignAst new
 			targets: targets;
-			value: value;
+			value: (GenericClassAst valueOf: value for: targets scope: lastTypeParamScope);
 			type_comment: (self ___claimTypeCommentBefore___: self peek);
 			from: startTok to: self lastToken ; yourself
 	].
@@ -13664,7 +13665,14 @@ PythonParser >> parseStatement [
 	(tok isKeyword: 'if') ifTrue: [^self ___registerCompound___: self parseIf].
 	(tok isKeyword: 'while') ifTrue: [^self ___registerCompound___: self parseWhile].
 	(tok isKeyword: 'for') ifTrue: [^self ___registerCompound___: self parseFor].
-	(tok isKeyword: 'def') ifTrue: [^self ___registerCompound___: self parseFunctionDef].
+	(tok isKeyword: 'def') ifTrue: [ | def |
+		def := self parseFunctionDef.
+		"For the statement after it, which binds what the function answers
+		(GenericClassAst).  Only outside every def and class: a class made in one
+		is new at each execution, and its statement needs nothing more."
+		lastTypeParamScope := (classNesting = 0 and: [variableStack size <= 1
+			and: [CallAst ___isTypeParamScope___: def]]) ifTrue: [def] ifFalse: [nil].
+		^self ___registerCompound___: def].
 	(tok isKeyword: 'class') ifTrue: [^self ___registerCompound___: self parseClassDef].
 	(tok isKeyword: 'try') ifTrue: [^self ___registerCompound___: self parseTry].
 	(tok isKeyword: 'with') ifTrue: [^self ___registerCompound___: self parseWith].
