@@ -41,6 +41,144 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer class >> ___endOfFieldIn___: aText at: aStart quote: aQuote triple: isTriple raw: isRaw [
+	"The index past the ``}'' that closes the replacement field whose ``{'' is at
+	aStart of aText, in an f-string delimited by aQuote, or nil when the text
+	from there is no whole field (___endOfFStringIn___:at:)."
+
+	| i char closers |
+	i := aStart + 1.
+	closers := OrderedCollection new.
+	[i > aText size ifTrue: [^ nil].
+	 char := aText at: i.
+	 char == $: and: [closers isEmpty]] whileFalse: [
+		(char == $' or: [char == $"])
+			ifTrue: [
+				i := self ___endOfLiteralIn___: aText at: i.
+				i isNil ifTrue: [^ nil]]
+			ifFalse: [
+				char == $#
+					ifTrue: [
+						[i <= aText size and: [(aText at: i) ~~ Lf]] whileTrue: [i := i + 1]]
+					ifFalse: [
+						char == $\ ifTrue: [
+							(i < aText size and: [(aText at: i + 1) == Lf]) ifFalse: [^ nil].
+							i := i + 1].
+						(char == $} and: [closers isEmpty]) ifTrue: [^ i + 1].
+						char == $( ifTrue: [closers add: $)].
+						char == $[ ifTrue: [closers add: $]].
+						char == ${ ifTrue: [closers add: $}].
+						(char == $) or: [char == $] or: [char == $}]]) ifTrue: [
+							(closers isEmpty or: [closers last ~~ char]) ifTrue: [^ nil].
+							closers removeLast].
+						i := i + 1]]].
+	"The format spec: text, but for its fields."
+	i := i + 1.
+	[i <= aText size] whileTrue: [
+		char := aText at: i.
+		char == $} ifTrue: [^ i + 1].
+		char == ${
+			ifTrue: [
+				i := self ___endOfFieldIn___: aText at: i quote: aQuote triple: isTriple raw: isRaw.
+				i isNil ifTrue: [^ nil]]
+			ifFalse: [
+				(isTriple not and: [char == Lf or: [char == aQuote]]) ifTrue: [^ nil].
+				(isTriple and: [self ___isTriple___: aQuote in: aText at: i]) ifTrue: [^ nil].
+				i := i + ((char == $\ and: [isRaw not]) ifTrue: [2] ifFalse: [1])]].
+	^ nil
+
+]
+
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer class >> ___endOfFStringIn___: aText at: aQuoteIndex [
+	"The index past the f-string or t-string whose opening quote is at
+	aQuoteIndex of aText, or nil when the literal there is of another kind or
+	does not close properly.
+
+	A string in a replacement field is read with the fields of its own, as
+	CPython's lexer reads it (PEP 701): ``f'{f'{a
+	}'}''' holds one, whose line break is in a field and so does not end it,
+	and ``f'{f'{d['}']}'}''' one whose quoted brace closes nothing.  A scan
+	that only pairs quotes ends both in the wrong place.
+
+	Only a whole literal is answered.  What is wrong with one that is not is
+	for the callers to find, as they did."
+
+	| start quote triple raw i char isF |
+	start := aQuoteIndex.
+	raw := false.
+	isF := false.
+	[start > 1 and: [aQuoteIndex - start < 2
+		and: [((char := aText at: start - 1) isKindOf: Character)
+		and: ['rRfFtT' includesValue: char]]]] whileTrue: [
+			(char == $r or: [char == $R]) ifTrue: [raw := true] ifFalse: [isF := true].
+			start := start - 1].
+	isF ifFalse: [^ nil].
+	(start > 1 and: [(char := aText at: start - 1) isKindOf: Character]) ifTrue: [
+		(self ___isIdentifierPart___: char) ifTrue: [^ nil]].
+	quote := aText at: aQuoteIndex.
+	triple := self ___isTriple___: quote in: aText at: aQuoteIndex.
+	i := aQuoteIndex + (triple ifTrue: [3] ifFalse: [1]).
+	[i <= aText size] whileTrue: [ | next |
+		char := aText at: i.
+		next := i < aText size ifTrue: [aText at: i + 1] ifFalse: [nil].
+		(char == quote and: [triple not or: [self ___isTriple___: quote in: aText at: i]])
+			ifTrue: [^ i + (triple ifTrue: [3] ifFalse: [1])].
+		(char == Lf and: [triple not]) ifTrue: [^ nil].
+		(char == ${ or: [char == $}])
+			ifTrue: [
+				next == char
+					ifTrue: [i := i + 2]
+					ifFalse: [
+						char == $} ifTrue: [^ nil].
+						i := self ___endOfFieldIn___: aText at: i quote: quote triple: triple raw: raw.
+						i isNil ifTrue: [^ nil]]]
+			ifFalse: [
+				char == $\
+					ifTrue: [
+						"A backslash escapes no brace, and \N{...} is no field."
+						(next == ${ or: [next == $}])
+							ifTrue: [i := i + 1]
+							ifFalse: [
+								i := i + 2.
+								(next == $N and: [raw not and: [i <= aText size and: [(aText at: i) == ${]]]) ifTrue: [
+									i := aText indexOf: $} startingAt: i.
+									i = 0 ifTrue: [^ nil].
+									i := i + 1]]]
+					ifFalse: [i := i + 1]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer class >> ___endOfLiteralIn___: aText at: aQuoteIndex [
+	"The index past the string literal, of any kind, whose opening quote is at
+	aQuoteIndex of aText, or nil when it does not close properly
+	(___endOfFStringIn___:at:)."
+
+	| quote triple i char prefix start |
+	start := aQuoteIndex.
+	[start > 1 and: [aQuoteIndex - start < 2 and: ['rRbBfFuUtT' includesValue: (aText at: start - 1)]]]
+		whileTrue: [start := start - 1].
+	prefix := (start > 1 and: [self ___isIdentifierPart___: (aText at: start - 1)])
+		ifTrue: ['']
+		ifFalse: [(aText copyFrom: start to: aQuoteIndex - 1) asLowercase].
+	((prefix includes: $f) or: [prefix includes: $t])
+		ifTrue: [^ self ___endOfFStringIn___: aText at: aQuoteIndex].
+	quote := aText at: aQuoteIndex.
+	triple := self ___isTriple___: quote in: aText at: aQuoteIndex.
+	i := aQuoteIndex + (triple ifTrue: [3] ifFalse: [1]).
+	[i <= aText size] whileTrue: [
+		char := aText at: i.
+		(char == quote and: [triple not or: [self ___isTriple___: quote in: aText at: i]])
+			ifTrue: [^ i + (triple ifTrue: [3] ifFalse: [1])].
+		(char == Lf and: [triple not]) ifTrue: [^ nil].
+		i := i + (char == $\ ifTrue: [2] ifFalse: [1])].
+	^ nil
+
+]
+
 { #category : 'Grail-Identifiers' }
 PythonTokenizer class >> ___identifierEndIn___: aString from: anIndex [
 	"The index past the identifier that starts at anIndex in aString, or
@@ -120,6 +258,17 @@ PythonTokenizer class >> ___isLayoutCharacter___: aCharacter [
 	character''."
 
 	^ aCharacter == $  or: [aCharacter == Tab or: [aCharacter == FormFeed or: [aCharacter == Lf]]]
+
+]
+
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer class >> ___isTriple___: aQuote in: aText at: anIndex [
+	"Do three aQuotes stand at anIndex of aText?"
+
+	^ anIndex + 2 <= aText size
+		and: [(aText at: anIndex) == aQuote
+		and: [(aText at: anIndex + 1) == aQuote
+		and: [(aText at: anIndex + 2) == aQuote]]]
 
 ]
 
@@ -2300,13 +2449,22 @@ PythonTokenizer >> tokenizeString [
 						ifFalse: [
 							"Expression."
 							(char == $' or: [char == $"])
-								ifTrue: [
+								ifTrue: [ | literalEnd |
+									"An f-string here is read whole, by its own fields; any
+									other string, and one that is not whole, by its quotes."
+									literalEnd := PythonTokenizer ___endOfFStringIn___: source at: position.
+									literalEnd isNil
+										ifFalse: [
+											(nested ifNil: [nested := OrderedCollection new])
+												add: { self ___stringPrefixStartBefore___: position. literalEnd - 1 }.
+											[position < literalEnd] whileTrue: [str add: self advance]]
+										ifTrue: [
 									nestQuote := char.
 									nestStart := self ___stringPrefixStartBefore___: position.
 									nestValueSize := str size - (position - nestStart).
 									nestTriple := self ___atTripleQuote___.
 									nestTriple ifTrue: [str add: self advance. str add: self advance].
-									str add: self advance]
+									str add: self advance]]
 								ifFalse: [
 							char == $#
 								ifTrue: [

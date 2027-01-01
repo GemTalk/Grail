@@ -109,7 +109,10 @@ PyThreadRLock >> _acquire: positional kw: kwargs [
 	a lock's is (PyThreadLock class >> ___acquireTimeout___:kw:).  A re-entrant
 	acquire by the owner never waits."
 
-	^ self @env0:_take: (PyThreadLock ___acquireTimeout___: positional kw: kwargs)
+	| taken |
+	taken := self @env0:_take: (PyThreadLock ___acquireTimeout___: positional kw: kwargs).
+	_thread @env0:___runPendingSignals___.
+	^ taken
 
 ]
 
@@ -156,7 +159,9 @@ PyThreadRLock >> _release_save [
 
 { #category : 'Grail-Lock' }
 PyThreadRLock >> acquire [
-	^ self @env0:_take
+	self @env0:_take.
+	_thread @env0:___runPendingSignals___.
+	^ true
 
 ]
 

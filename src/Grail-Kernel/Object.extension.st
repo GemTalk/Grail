@@ -1596,8 +1596,15 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	``Cls.attr(x)'' compiles to when the compiler could not tell that the receiver
 	is a class, and the generated setter (ClassDefAst) then diverts to the call
 	semantics unless this marker is set -- see ___grailClassAttrSetterDiverts___.
-	Marked whatever the flag says: the setter asks whatever it says too."
+	Marked whatever the flag says: the setter asks whatever it says too.
 
+	The pair is gone once the body has deleted the name through its mapping,
+	``del locals()['b']'', which the compiler cannot see; the store then binds
+	the name as a conditional one does (#2392)."
+
+	(aClass @env1:___respondsTo___: setterSym) ifFalse: [
+		^ aClass @env1:___classBodyDefinitionalStore___: (setterSym asString copyFrom: 1 to: setterSym size - 1) asSymbol
+			put: aValue].
 	^ self ___grailStoringDo___: [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
 
 ]

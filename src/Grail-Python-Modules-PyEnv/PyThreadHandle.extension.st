@@ -87,6 +87,7 @@ PyThreadHandle >> join: timeout [
 	self @env0:_ident @env0:= (importlib @env0:___pythonThreadOf___: GsProcess @env0:current) @env0:asOop
 		ifTrue: [^ RuntimeError ___signal___: 'Cannot join current thread'].
 	self @env0:_waitSeconds: seconds.
+	_thread @env0:___runPendingSignals___.
 	^ None
 
 ]

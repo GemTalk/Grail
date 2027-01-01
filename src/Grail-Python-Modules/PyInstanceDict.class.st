@@ -160,7 +160,7 @@ PyInstanceDict >> ___overflowCreate___ [
 	d := self ___overflow___.
 	d == nil ifTrue: [
 		d := (Python @env0:at: #dict) @env0:new.
-		source @env0:dynamicInstVarAt: self ___overflowSlot___ put: d].
+		source @env1:___pyStoreDynamic___: self ___overflowSlot___ put: d].
 	^ d
 
 ]
@@ -304,7 +304,10 @@ PyInstanceDict >> ___slotOrDynamicAt___: sym put: value [
 			source @env1:___pySlotAt___: idx put: value.
 			"One home per name: a promotion leftover is superseded."
 			(source dynamicInstVarAt: sym) == nil ifFalse: [source removeDynamicInstVar: sym]]
-		ifFalse: [source dynamicInstVarAt: sym put: value].
+		ifFalse: [
+			"The same MemoryError as setattr's when the object is full; the
+			kernel's own error ended the process (#2630)."
+			source @env1:___pyStoreDynamic___: sym put: value].
 	source ___grailNoteInstanceOverride___: sym value: value.
 	^ value
 
