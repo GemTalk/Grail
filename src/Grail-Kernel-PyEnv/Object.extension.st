@@ -49,6 +49,25 @@ Object class >> ___binaryOpStringFor___: bSel [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___checkStaticNewClass___: cls [
+	"The two refusals CPython's tp_new_wrapper makes of the class passed to
+	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
+	(Objects/typeobject.c)."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
+		n := self ___grailTpName___.
+		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
+			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
+	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
+		ifFalse: [ | n c |
+			n := self ___grailTpName___.
+			c := cls ___grailTpName___.
+			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
+				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___classBodyDefTakesName___: aName [
 	"The class body has reached a ``def aName'' whose name an earlier statement
@@ -179,6 +198,23 @@ Object class >> ___classBodyValueAt___: aSym [
 		do: [:ex |
 			BaseException @env0:___passStackOverflow___: ex.
 			ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___clsFirstTypeFor___: cls [
+	"The built-in type whose ``X.__new__(cls, *args, **kwargs)'' serves a call
+	that reached the receiver's __new__ with cls as its first argument, or nil
+	when the receiver's ``__new__:'' family copes with that itself.
+
+	A built-in type's class-side ``__new__:'' family is the CONSTRUCTOR that
+	``X(...)'' calls, so for the types that answer themselves here it read cls as
+	the first constructor argument (#3845).
+
+	Asked by SuperBoundMethod >> value:value: of the class super() reached, and
+	by BoundMethod class >> ___forAttrRead___:selector: of the class read."
+
+	^ nil
 
 ]
 
@@ -340,6 +376,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 		'posix.DirEntry'
 		'posix.times_result'
 		'posix.uname_result'
+		'posix.waitid_result'
 		'posix.waitid_result'
 		'pwd.struct_passwd'
 		'pyexpat.xmlparser'
@@ -6128,6 +6165,21 @@ Object class >> ___grailTakesNoArgumentsError___ [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailTpName___ [
+	"The name CPython's messages give the type: tp_name, which has the module for
+	a type written in C and not for a class made by a class statement."
+
+	| typeName moduleName |
+	typeName := (self ___pyAttrLoad___: #'__name__') @env0:asString.
+	self ___grailIsPythonClass___ ifTrue: [^ typeName].
+	moduleName := (self ___pyAttrLoad___: #'__module__') @env0:asString.
+	^ moduleName @env0:= 'builtins'
+		ifTrue: [typeName]
+		ifFalse: [(moduleName @env0:, '.') @env0:, typeName]
+
+]
+
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailTransientAttrNames___ [
 	"The receiver class's __transient__ names, own and inherited, or #()."
@@ -6468,6 +6520,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyTimesResult' put: #('times_result' 'posix').
 		t @env0:at: #'PyUnameResult' put: #('uname_result' 'posix').
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
+		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
@@ -6621,6 +6674,28 @@ Object class >> ___new__: positional kw: kwargs [
 						@env0:, (positional @env0:at: 1) @env0:name @env0:asString
 						@env0:, ''' instances')]
 				ifFalse: [ex @env0:pass]]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newOf___: cls args: args kw: kwargs [
+	"An instance of cls from the arguments after it.  A mutable built-in
+	ignores them: its __init__ is what fills the object (#3672)."
+
+	^ self ___staticNewOf___: cls
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___newWithClsFirst___: positional kw: kwargs [
+	"``X.__new__(cls, *args, **kwargs)'' for a type X that ___clsFirstTypeFor___:
+	answered."
+
+	| cls |
+	positional @env0:isEmpty ifTrue: [^ self ___staticNewWithoutClass___].
+	cls := positional @env0:at: 1.
+	self ___checkStaticNewClass___: cls.
+	^ self ___newOf___: cls args: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs
 
 ]
 
@@ -7852,16 +7927,7 @@ Object class >> ___staticNewOf___: cls [
 	bytearray inherits from bytes here but not in Python, and a str subclass
 	is built on Unicode32, not on str."
 
-	(cls @env0:isKindOf: Behavior) ifFalse: [ | n |
-		n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-		^ TypeError ___signal___: n @env0:, '.__new__(X): X is not a type object ('
-			@env0:, cls ___pyTypeNameForError___ @env0:, ')'].
-	(cls == self or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: self])
-		ifFalse: [ | n c |
-			n := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-			c := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
-			^ TypeError ___signal___: n @env0:, '.__new__(' @env0:, c @env0:, '): '
-				@env0:, c @env0:, ' is not a subtype of ' @env0:, n].
+	self ___checkStaticNewClass___: cls.
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
 
 ]
@@ -7870,7 +7936,7 @@ Object class >> ___staticNewOf___: cls [
 Object class >> ___staticNewWithoutClass___ [
 	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
 
-	^ TypeError ___signal___: (self ___pyAttrLoad___: #'__name__') @env0:asString
+	^ TypeError ___signal___: self ___grailTpName___
 		@env0:, '.__new__(): not enough arguments'
 
 ]
@@ -23357,8 +23423,11 @@ Object >> ___raiseUnhashableType___ [
 { #category : 'Grail-Hashability' }
 Object >> ___raiseUnhashableUse___: ex context: ctx [
 	"Re-raise an ``unhashable type: 'X''' TypeError from __hash__ as CPython's
-	richer ``cannot use 'X' as <ctx> (unhashable type: 'X')''.  A __hash__ that
-	failed for any OTHER reason propagates unchanged."
+	richer ``cannot use 'X' as <ctx> (unhashable type: 'Y')''.  X is the key's
+	own type, qualified by its module (%T), and Y the type whose hash failed, which is another for a key that
+	hashes what it holds: ``cannot use 'tuple' as a set element (unhashable
+	type: 'list')''.  A __hash__ that failed for any OTHER reason propagates
+	unchanged."
 
 	| m idx tn |
 	m := ex @env0:messageText.
@@ -23366,7 +23435,7 @@ Object >> ___raiseUnhashableUse___: ex context: ctx [
 	idx := m @env0:indexOfSubCollection: 'unhashable type: '.
 	idx == 0 ifTrue: [^ ex @env0:pass].
 	tn := m @env0:copyFrom: (idx @env0:+ 17) to: (m @env0:size).
-	TypeError ___signal___: ('cannot use ' @env0:, tn @env0:, ' as ' @env0:, ctx
+	TypeError ___signal___: ('cannot use ''' @env0:, (bytes ___pyQualifiedTypeNameOf___: self) @env0:, ''' as ' @env0:, ctx
 		@env0:, ' (unhashable type: ' @env0:, tn @env0:, ')')
 
 ]
@@ -24861,6 +24930,9 @@ Object >> __contains__: item [
 				''' is not a container or iterable')].
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	it := self __iter__.
+	(it ___hasProtocolForCall___: '__next__') ifFalse: [
+		^ TypeError ___signal___: 'argument of type ''' @env0:,
+			self ___pyTypeNameForError___ @env0:, ''' is not a container or iterable'].
 	[true] @env0:whileTrue: [ | elem eq |
 		elem := [ it @env0:___nextOrDrained___ ] @env0:on: PythonLoopDrained do: [:ex | ^ false].
 		"CPython's ``item in self'' is PySequence_Contains: for each ELEMENT,
