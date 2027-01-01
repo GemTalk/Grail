@@ -190,6 +190,37 @@ grail_same_object(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     return PyBool_FromLong(args[0] == args[1]);
 }
 
+/* metaclass_in_c(cls, meta): Py_TYPE(cls), whether that is the object meta
+   crosses as, and whether cls is a type and meta one of its metaclass's
+   bases -- the comparisons pydantic_core and PyO3 make to know a class. */
+static PyObject *
+grail_metaclass_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "metaclass_in_c() takes 2 arguments");
+        return NULL;
+    }
+    PyTypeObject *mt = Py_TYPE(args[0]);
+    return Py_BuildValue("(Oiii)", (PyObject *)mt, (PyObject *)mt == args[1],
+                         PyType_IsSubtype(mt, &PyType_Type),
+                         PyType_IsSubtype(mt, (PyTypeObject *)args[1]));
+}
+
+/* instance_in_c(a, b, sub): PyObject_IsInstance, or PyObject_IsSubclass. */
+static PyObject *
+grail_instance_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "instance_in_c() takes 3 arguments");
+        return NULL;
+    }
+    int r = args[2] == Py_True ? PyObject_IsSubclass(args[0], args[1])
+                               : PyObject_IsInstance(args[0], args[1]);
+    return r < 0 ? NULL : PyBool_FromLong(r);
+}
+
 /* ------------------------------------------------------------------ */
 /* Box: the shape of numpy's _ArrayFunctionDispatcher and dtype as     */
 /* Grail sees them -- an object of the wheel's own type, never a Grail */
@@ -2542,6 +2573,8 @@ static PyMethodDef grail_demo_methods[] = {
      METH_FASTCALL, "ml_name of a builtin function, else None."},
     {"same_object", (PyCFunction)(void *)grail_same_object,
      METH_FASTCALL, "Whether two arguments are one C object."},
+    {"metaclass_in_c", (PyCFunction)(void *)grail_metaclass_in_c, METH_FASTCALL, NULL},
+    {"instance_in_c", (PyCFunction)(void *)grail_instance_in_c, METH_FASTCALL, NULL},
     {"make_box", (PyCFunction)(void *)grail_make_box,
      METH_FASTCALL, "A Box holding a value."},
     {"getattr_in_c", (PyCFunction)(void *)grail_getattr_in_c,

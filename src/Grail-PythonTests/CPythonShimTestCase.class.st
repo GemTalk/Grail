@@ -2663,6 +2663,62 @@ repr((Sub(1).describe(), SubSub(2).describe(), SubSub(2).doubled()))') equals: '
 
 ]
 
+{ #category : 'Grail-Tests - Dynamic Loading' }
+CPythonShimTestCase >> testCSeesAClassesMetaclass [
+	"Py_TYPE of a class is its metaclass in C too (#4058).  It was ``type'' for
+	every class, so pydantic_core, which knows an enum member by its class's
+	metaclass, took any object for one.  Each row: the metaclass C sees, whether
+	it is the object the metaclass itself crosses as, whether the class is a
+	type, and whether the metaclass is a subtype of the one named.  Then
+	PyObject_IsInstance and PyObject_IsSubclass, which ask a metaclass's hooks.
+	The expected text is what CPython 3.14 prints for this extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, abc, enum, collections.abc, decimal, collections
+class Meta(type): pass
+class Hook(type):
+    def __instancecheck__(cls, x): return x == ''yes''
+    def __subclasscheck__(cls, c): return c is int
+class MetaMeta(type): pass
+class Meta2(type, metaclass=MetaMeta): pass
+class SubMeta(Meta): pass
+class Plain: pass
+class M(metaclass=Meta): pass
+class N(M): pass
+class S(metaclass=SubMeta): pass
+class H(metaclass=Hook): pass
+class K(H): pass
+class T(metaclass=Meta2): pass
+class A(abc.ABC): pass
+class B(A): pass
+A.register(Plain)
+class E(enum.Enum): X = 1
+class IE(enum.IntEnum): X = 1
+class Err(Exception, metaclass=Meta): pass
+def n(c): return [(x.__name__ if isinstance(x, type) else x) for x in c]
+def t(f, *a):
+    try: return f(*a)
+    except Exception as e: return type(e).__name__
+def rows():
+    r = []
+    for c, m in ((Plain, type), (M, Meta), (N, Meta), (S, Meta), (S, SubMeta), (T, Meta2), (A, abc.ABCMeta), (B, abc.ABCMeta),
+                 (E, enum.EnumType), (E, type(enum.Enum)), (IE, enum.EnumMeta), (enum.Enum, enum.EnumType), (Err, Meta),
+                 (Meta, type), (enum.EnumType, type), (abc.ABCMeta, type), (int, type), (type, type), (object, type),
+                 (ValueError, type), (collections.OrderedDict, type), (decimal.Decimal, type), (collections.abc.Sized, abc.ABCMeta),
+                 (d.Cell, type), (Plain, enum.EnumType), (M, type)):
+        r.append((c.__name__, m.__name__, n(d.metaclass_in_c(c, m))))
+    for x, c in ((M(), M), (N(), M), (N(), N), (M(), N), (K(), H), (H(), H), (''yes'', H), (Plain(), A), (B(), A), (A(), B), (E.X, E), (E.X, enum.Enum),
+                 (IE.X, int), (IE.X, enum.Enum), ([], collections.abc.Sized), (M, Meta), (E, enum.EnumType), (Plain, type), (Err(), Exception), (Err(), Err)):
+        r.append((c.__name__, t(d.instance_in_c, x, c, False)))
+    for x, c in ((N, M), (M, M), (M, N), (M, object), (K, H), (H, H), (int, H), (Plain, A), (B, A), (IE, int), (IE, enum.Enum), (Meta, type), (list, collections.abc.Sized), (Err, Exception), (bool, int)):
+        r.append((c.__name__, t(d.instance_in_c, x, c, True)))
+    return r
+repr(rows())') equals: '[(''Plain'', ''type'', [''type'', 1, 1, 1]), (''M'', ''Meta'', [''Meta'', 1, 1, 1]), (''N'', ''Meta'', [''Meta'', 1, 1, 1]), (''S'', ''Meta'', [''SubMeta'', 0, 1, 1]), (''S'', ''SubMeta'', [''SubMeta'', 1, 1, 1]), (''T'', ''Meta2'', [''Meta2'', 1, 1, 1]), (''A'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''B'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''IE'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Enum'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Err'', ''Meta'', [''Meta'', 1, 1, 1]), (''Meta'', ''type'', [''type'', 1, 1, 1]), (''EnumType'', ''type'', [''type'', 1, 1, 1]), (''ABCMeta'', ''type'', [''type'', 1, 1, 1]), (''int'', ''type'', [''type'', 1, 1, 1]), (''type'', ''type'', [''type'', 1, 1, 1]), (''object'', ''type'', [''type'', 1, 1, 1]), (''ValueError'', ''type'', [''type'', 1, 1, 1]), (''OrderedDict'', ''type'', [''type'', 1, 1, 1]), (''Decimal'', ''type'', [''type'', 1, 1, 1]), (''Sized'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''Cell'', ''type'', [''type'', 1, 1, 1]), (''Plain'', ''EnumType'', [''type'', 0, 1, 0]), (''M'', ''type'', [''Meta'', 0, 1, 1]), (''M'', True), (''M'', True), (''N'', True), (''N'', False), (''H'', False), (''H'', True), (''H'', True), (''A'', True), (''A'', True), (''B'', False), (''E'', True), (''Enum'', True), (''int'', True), (''Enum'', True), (''Sized'', True), (''Meta'', True), (''EnumType'', True), (''type'', True), (''Exception'', True), (''Err'', True), (''M'', True), (''M'', True), (''N'', False), (''object'', True), (''H'', False), (''H'', False), (''H'', True), (''A'', True), (''A'', True), (''int'', True), (''Enum'', True), (''type'', True), (''Sized'', True), (''Exception'', True), (''int'', True)]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testCSubscriptsAGrailContainerThroughItsMappingSlot [
 	"str, bytes, list, tuple and dict have the mapping slots, which Cython calls

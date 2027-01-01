@@ -595,6 +595,17 @@ CPythonShim >> ___buildTypeMirrorFor: aClass [
 	inline ``tp_as_number->nb_int'', and a NULL slot is its ''an integer is
 	required''."
 	self ___installNumberSlotsIn: m for: aClass layout: lay.
+	"ob_type is the class's METACLASS, as Py_TYPE of a class is: type() says
+	which.  pydantic_core knows an enum member by it, and with ``type'' there
+	for every class it read ``.value'' off any object at all.  The C side looks
+	one level up (is_type_mirror), so a metaclass keeps ``type''."
+	(aClass isBehavior and: [aClass isMeta]) ifFalse: [ | meta |
+		meta := [(builtins @env1:instance) @env1:type: aClass]
+			on: AbstractException do: [:e | e return: nil].
+		(meta notNil and: [meta isBehavior and: [meta ~~ aClass and: [meta ~~ (Python at: #type)]]]) ifTrue: [
+			meta := self typeObjectFor: meta.
+			(meta int64At: 8) = (typeAddresses at: #type) ifTrue: [
+				m int64At: 8 put: meta memoryAddress]]].
 	"tp_new: the shim's trampoline into cls.__new__(cls) (PyType_GenericNew:)."
 	m int64At: (lay at: 9) put: (lay at: 10).
 	m int64At: (lay at: 6) put: 16r524F5252494D4C47.

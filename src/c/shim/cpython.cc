@@ -4067,10 +4067,13 @@ static int is_shim_module(PyObject *obj);
    Grail-side proxy is consulted. */
 extern "C" PyObject *PyObject_GenericGetAttr(PyObject *, PyObject *);  /* below */
 
-static int is_foreign_type(PyObject *obj) {
-    if (!is_foreign(obj)) return 0;
+static int is_type_object(PyObject *obj) {
     PyTypeObject *mt = obj->ob_type;
     return mt != NULL && (mt == &PyType_Type || PyType_IsSubtype(mt, &PyType_Type));
+}
+
+static int is_foreign_type(PyObject *obj) {
+    return is_foreign(obj) && is_type_object(obj);
 }
 
 /* The types t has attributes from, in the order CPython looks: its MRO, or
@@ -10468,6 +10471,10 @@ static int c_answers_subtype(PyObject *t) {
 
 extern "C" int PyObject_IsInstance(PyObject *obj, PyObject *cls) {
     if (obj == NULL || cls == NULL) return -1;
+    /* An exact instance is one whatever the metaclass, as in CPython; past
+       that, only a class whose metaclass is type itself has no
+       __instancecheck__ to ask. */
+    if (obj->ob_type == (PyTypeObject *)cls) return 1;
     if (cls->ob_type == &PyType_Type && (is_foreign(cls) || is_type_mirror(cls))
             && obj->ob_type != NULL && PyType_IsSubtype(obj->ob_type, (PyTypeObject *)cls))
         return 1;
@@ -10488,7 +10495,9 @@ extern "C" int PyObject_IsInstance(PyObject *obj, PyObject *cls) {
 
 extern "C" int PyObject_IsSubclass(PyObject *derived, PyObject *cls) {
     if (derived == NULL || cls == NULL) return -1;
-    if (derived->ob_type == &PyType_Type && cls->ob_type == &PyType_Type
+    /* Only a class whose metaclass is type itself: another may define
+       __subclasscheck__, which the server asks. */
+    if (cls->ob_type == &PyType_Type && is_type_object(derived)
             && PyType_IsSubtype((PyTypeObject *)derived, (PyTypeObject *)cls))
         return 1;
     /* Both C's to answer -- see PyObject_IsInstance. */
@@ -10779,7 +10788,7 @@ PyObject *PyErr_NewException(const char *name, PyObject *base, PyObject *dict) {
        types; a tuple of bases, or anything else, keeps Exception, which is
        also what PyErr_GivenExceptionMatches below assumes for a NULL base. */
     dyn_exceptions[idx].obj.tp_base =
-        (base != NULL && base->ob_type == &PyType_Type)
+        (base != NULL && is_type_object(base))
             ? (PyTypeObject *)base : &_exc_Exception;
     dyn_exceptions[idx].base = base;
     return (PyObject *)&dyn_exceptions[idx].obj;
