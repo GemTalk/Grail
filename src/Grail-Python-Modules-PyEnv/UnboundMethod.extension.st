@@ -2587,8 +2587,9 @@ UnboundMethod >> __code__ [
 	value would make every handle claim to be one."
 
 	^ (self ___codeForClass___: self ___metadataClass___)
-		ifNil: [AttributeError ___signal___:
-			'''method'' object has no attribute ''__code__''']
+		ifNil: [AttributeError @env0:___signalAttr___: #'__code__' on: self
+			message: '''' @env0:, self ___pyTypeNameForError___
+				@env0:, ''' object has no attribute ''__code__''']
 
 ]
 

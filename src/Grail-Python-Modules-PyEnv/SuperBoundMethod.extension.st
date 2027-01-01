@@ -19,6 +19,72 @@ SuperBoundMethod >> ___call__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Reflection' }
+SuperBoundMethod >> ___face___ [
+	"The object CPython answers for this read, or nil when Grail has none to
+	show: what the class that defines the name holds under it, bound as CPython's
+	super binds it (Objects/typeobject.c, do_super_lookup).
+
+	``super().m'' is an ordinary bound method in CPython.  This handle is only
+	quick to make and to call, and had none of a method's attributes: no
+	__func__, __name__, __code__ or __annotations__, type() named Grail's own
+	class, and inspect.signature() answered ``()'' (#2617).  They are all asked
+	of the face, made anew for each read: most handles are called and dropped.
+
+	A property of an instance has none: its value was answered already
+	(Super >> ___pyAttrLoadCompiled___:)."
+
+	| pair method owner raw |
+	pair := nil.
+	0 @env0:to: 4 do: [:arity |
+		pair @env0:isNil ifTrue: [
+			pair := [resolver @env0:value: arity value: true]
+				@env0:on: AbstractException do: [:ex |
+					BaseException @env0:___passStackOverflow___: ex.
+					ex @env0:return: nil]]].
+	pair @env0:isNil ifTrue: [^ nil].
+	method := pair @env0:at: 1.
+	(method @env0:isKindOf: GsNMethod) ifFalse: [^ nil].
+	owner := method @env0:inClass.
+	owner @env0:isMeta ifTrue: [owner := owner @env0:thisClass].
+	(owner @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil
+		ifTrue: [raw := UnboundMethod definingClass: owner selector: selector @env0:asSymbol]
+		ifFalse: [
+			raw := (owner ___classDict___) @env0:at: selector @env0:asString otherwise: nil.
+			raw == nil ifTrue: [^ nil]].
+	(raw @env0:isKindOf: PropertyDescriptor) ifTrue: [
+		^ (obj @env0:isKindOf: Behavior) ifTrue: [raw] ifFalse: [nil]].
+	(raw @env0:isKindOf: PyStaticMethod) ifTrue: [^ raw __get__: obj _: None].
+	selector @env0:asSymbol == #'__new__' ifTrue: [^ raw].
+	"A class reading its own base's method gets the function, as off the class;
+	a metaclass's method is bound to the class."
+	((obj @env0:isKindOf: Behavior) and: [obj __mro__ @env0:includesIdentical: owner]) ifTrue: [
+		^ (raw @env0:isKindOf: PyClassMethod)
+			ifTrue: [raw __get__: None _: obj]
+			ifFalse: [raw]].
+	^ obj ___typeAttrBound___: raw
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+SuperBoundMethod >> ___pyAttrLoad___: aSym [
+	"What a method has beyond being called is the face's to answer
+	(___face___).  The names here are this class's own, but for __get__ where
+	CPython's object is a builtin, which has none."
+
+	| face |
+	aSym @env0:asSymbol == #'__get__' ifTrue: [
+		face := self ___face___.
+		((face @env0:isKindOf: MethodBinding) and: [face ___lacksDescriptorGet___])
+			ifTrue: [^ face ___pyAttrLoad___: aSym]].
+	(#('__get__' '__set__' '__call__' '__eq__' '__ne__' '__repr__' '__class__')
+		@env0:includes: aSym @env0:asString) ifFalse: [
+			face := self ___face___.
+			face == nil ifFalse: [^ face ___pyAttrLoad___: aSym]].
+	^ super ___pyAttrLoad___: aSym
+
+]
+
 { #category : 'Grail-Printing' }
 SuperBoundMethod >> ___reprName___ [
 	"The __qualname__ of the function the resolver finds for some arity --
@@ -45,6 +111,33 @@ SuperBoundMethod >> ___reprName___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+SuperBoundMethod >> __class__ [
+	"The type of what CPython answers: types.MethodType for a method, a function
+	or a builtin otherwise (___face___)."
+
+	| face |
+	face := self ___face___.
+	^ face == nil ifTrue: [self @env0:class] ifFalse: [face __class__]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+SuperBoundMethod >> __delattr__: name [
+	| face |
+	face := self ___face___.
+	^ face == nil ifTrue: [super __delattr__: name] ifFalse: [face __delattr__: name]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+SuperBoundMethod >> __dir__ [
+	| face |
+	face := self ___face___.
+	^ face == nil ifTrue: [super __dir__] ifFalse: [face __dir__]
+
+]
+
 { #category : 'Grail-Comparison' }
 SuperBoundMethod >> __eq__: other [
 	"``super(C, e).__reduce__ == e.__reduce__''.
@@ -66,9 +159,19 @@ SuperBoundMethod >> __eq__: other [
 	written down.  The limitation is worth restating because a super proxy makes
 	it easier to hit: resolution starts AFTER cls, so if a class between cls and
 	the owner overrides the name, CPython compares the two __func__s and answers
-	False where this answers True.  Nothing in the corpus overrides the pickling
-	dunders, which is the case the test is about."
+	False where this answers True.  So a method written in Python is compared by
+	its function instead (___face___, #2617): ``super().m == self.m'' is False
+	where self's class overrides m."
 
+	| face |
+	((other @env0:isKindOf: BoundMethod) @env0:or: [(other @env0:isKindOf: MethodBinding)
+		@env0:or: [other @env0:isKindOf: SuperBoundMethod]]) @env0:ifTrue: [
+			face := self ___face___.
+			((face @env0:isKindOf: MethodBinding)
+				and: [face @env0:___nativeTypeName___ == nil]) ifTrue: [
+					^ face __eq__: ((other @env0:isKindOf: SuperBoundMethod)
+						ifTrue: [other ___face___]
+						ifFalse: [other])]].
 	(other @env0:isKindOf: BoundMethod) @env0:ifTrue: [
 		^ (obj == (other @env0:receiver))
 			@env0:and: [selector @env0:asSymbol == (other @env0:selector) @env0:asSymbol]].
@@ -94,7 +197,7 @@ SuperBoundMethod >> __eq__: other [
 	(other @env0:isKindOf: SuperBoundMethod) @env0:ifTrue: [
 		^ (obj == (other @env0:_obj))
 			@env0:and: [selector @env0:asSymbol == (other @env0:_selector) @env0:asSymbol]].
-	^ false
+	^ NotImplemented
 
 ]
 
@@ -111,8 +214,15 @@ SuperBoundMethod >> __get__: anInstance _: anOwner [
 	a read through super answers this handle, not the property; CPython code
 	that reaches the descriptor this way (ssl.py's SSLContext does it for every
 	property it overrides) needs the handle to answer the descriptor protocol.
-	With no instance it answers itself, as a property read off a class does."
+	With no instance it answers itself, as a property read off a class does.
 
+	A handle for a method or a function is asked as CPython's is: a method is
+	bound already and answers itself (#2617)."
+
+	| face |
+	face := self ___face___.
+	(face == nil or: [face @env0:isKindOf: PropertyDescriptor]) ifFalse: [
+		^ (face ___pyAttrLoad___: #'__get__') value: { anInstance. anOwner } value: nil].
 	anInstance == None ifTrue: [^ self].
 	^ (SuperBoundMethod obj: anInstance resolver: resolver selector: selector)
 		@env1:value: #() value: nil
@@ -120,8 +230,20 @@ SuperBoundMethod >> __get__: anInstance _: anOwner [
 ]
 
 { #category : 'Grail-Comparison' }
+SuperBoundMethod >> __hash__ [
+	"Equal to the method it stands for, so with its hash."
+
+	| face |
+	face := self ___face___.
+	^ face == nil ifTrue: [super __hash__] ifFalse: [face __hash__]
+
+]
+
+{ #category : 'Grail-Comparison' }
 SuperBoundMethod >> __ne__: other [
-	^ (self __eq__: other) @env0:not
+	| same |
+	same := self __eq__: other.
+	^ same == NotImplemented ifTrue: [same] ifFalse: [same @env0:not]
 
 ]
 
@@ -184,6 +306,18 @@ SuperBoundMethod >> __set__: anInstance _: aValue [
 		(SuperBoundMethod obj: anInstance resolver: resolver selector: selector)
 			@env1:value: { aValue } value: nil].
 	^ None
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+SuperBoundMethod >> __setattr__: name _: value [
+	"A store lands on what CPython answers, which refuses it for a method.  Kept
+	here, it was lost with the handle."
+
+	| face |
+	face := self ___face___.
+	^ face == nil ifTrue: [super __setattr__: name _: value]
+		ifFalse: [face __setattr__: name _: value]
 
 ]
 
