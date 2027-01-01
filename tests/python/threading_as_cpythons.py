@@ -6,6 +6,7 @@ never started waited for ever, and which ran a thread started twice twice.
 Verified by running this file with CPython.
 """
 import _thread
+import gc
 import threading
 import time
 
@@ -182,6 +183,34 @@ check('main_thread', lambda: (threading.current_thread() is threading.main_threa
       (True, 'MainThread', True))
 check('main_ident', lambda: threading.main_thread().ident == threading.get_ident(), True)
 check('native_ids_differ', lambda: len({threading.get_native_id(), *run(threading.get_native_id)}), 2)
+
+
+def native_ids_of_ended_threads():
+    ids = []
+    for _ in range(30):
+        t = threading.Thread(target=int)
+        t.start()
+        t.join()
+        ids.append(t.native_id)
+        del t
+        gc.collect()
+    return len(set(ids))
+
+
+def native_id_in_its_thread():
+    out = []
+
+    def body():
+        out.append(threading.get_native_id())
+        out.extend(threading.get_native_id() for _ in range(2))
+    t = threading.Thread(target=body)
+    t.start()
+    t.join()
+    return [n == t.native_id for n in out]
+
+
+check('native_ids_of_ended_threads', native_ids_of_ended_threads, 30)
+check('native_id_in_its_thread', native_id_in_its_thread, [True, True, True])
 check('all_names_exist', lambda: [n for n in threading.__all__ if not hasattr(threading, n)], [])
 check('thread_error', lambda: threading.ThreadError is RuntimeError, True)
 check('except_hook_args', lambda: threading.ExceptHookArgs([1, 2, 3, 4]).thread, 4)

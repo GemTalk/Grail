@@ -38,7 +38,10 @@ socket gets only values it can use:
   name is str, bytes or os.PathLike, encoded as a file name is, and an index
   a C unsigned int.
 * peeked_address() reads the struct sockaddr the C library's recvfrom()
-  fills in when a datagram is peeked at (MSG_PEEK).
+  fills in when a datagram is peeked at (MSG_PEEK), or read.
+* datagram_address() is the struct sockaddr of a (host, port), for the C
+  library's sendto(), which sends the empty datagram GsSocket cannot, and
+  bind().
 """
 
 import _socket
@@ -68,6 +71,7 @@ _SOCK_STREAM, _SOCK_DGRAM, _SOCK_RAW = 1, 2, 3
 
 # The two getaddrinfo() flags used here, the same on Linux and Darwin.
 _AI_PASSIVE, _AI_NUMERICHOST = 1, 4
+_AI_V4MAPPED = 8 if _GLIBC else 0x800
 
 
 def _int(x):
@@ -435,10 +439,14 @@ def gethostbyaddr(host):
         for p in packed]
 
 
-def _first_address(name):
-    # setipaddr(): (family, struct sockaddr) of the first address name has.
+def _first_address(name, family=0):
+    # setipaddr(): (family, struct sockaddr) of the first address name has,
+    # in family if one is given.  For AF_INET6 an IPv4 address answers its
+    # ::ffff: form: GemStone binds ::1 as 127.0.0.1, so that is the address an
+    # IPv6 socket here reports, and glibc refuses it without the flag.
     if not name:
-        found = _socket.___addrinfo___(None, '0', (_AI_PASSIVE, 0, _SOCK_DGRAM, 0))
+        found = _socket.___addrinfo___(
+            None, '0', (_AI_PASSIVE, family, _SOCK_DGRAM, 0))
         if len(found) > 1:
             raise OSError("wildcard resolved to multiple address")
     else:
@@ -449,7 +457,8 @@ def _first_address(name):
         packed = _pton4(name)
         if packed is not None:
             name = '.'.join(map(str, packed.to_bytes(4, 'big')))
-        found = _socket.___addrinfo___(name, None, (0, 0, 0, 0))
+        flags = _AI_V4MAPPED if family == _socket.AF_INET6 else 0
+        found = _socket.___addrinfo___(name, None, (flags, family, 0, 0))
     return found[0][0], found[0][3]
 
 
@@ -583,3 +592,13 @@ def peeked_address(raw):
     if family == 2:
         return ('%d.%d.%d.%d' % tuple(raw[4:8]), port)
     return (_socket.inet_ntop(_socket.AF_INET6, bytes(raw[8:24])), port)
+
+
+def datagram_address(sock, host, port):
+    """The struct sockaddr of (host, port) for sock, as bytes: what
+    getaddrinfo() answers for the host, with the port written into it.  The
+    port is at the same place in both families' structs on both platforms
+    (peeked_address)."""
+    raw = bytearray(_first_address(host, int(sock.family))[1])
+    raw[2:4] = port.to_bytes(2, 'big')
+    return bytes(raw)

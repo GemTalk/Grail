@@ -42,7 +42,7 @@ grail >> ___moduleFunctionForCode___: aCode [
 		@env0:and: [name @env0:isKindOf: CharacterCollection]) ifFalse: [^ nil].
 	(importlib @env1:modules) @env0:do: [:mod |
 		((mod @env0:isKindOf: module)
-			@env0:and: [((importlib @env0:___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__'))
+			@env0:and: [((importlib @env0:___moduleCodeFilename___: mod)
 				@env0:= file) @env0:== true])
 				ifTrue: [ | table |
 					table := mod @env0:class ___grailMethodCodeTable___.
@@ -123,6 +123,15 @@ grail >> _code_reads_only_its_arguments: aCode [
 
 ]
 
+{ #category : 'Grail-Function Support' }
+grail >> _command_lines: aCode [
+	"grail._command_lines(code) -- the lines of the code given to ./grail -c, if
+	code is a function of it, else an empty list."
+
+	^ importlib @env0:___commandLinesFor___: aCode
+
+]
+
 { #category : 'Grail-Slots' }
 grail >> _declares_slot: anObject _: aName [
 	"grail._declares_slot(obj, name) -- is name in the __slots__ of obj's class or
@@ -179,6 +188,19 @@ grail >> _export_while_reachable: aView [
 
 	(aView isKindOf: memoryview) ifTrue: [aView ___keepExportWhileReachable___].
 	^ None
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+grail >> _export_while_reachable: aView _: anExporter [
+	"grail._export_while_reachable(view, exporter) -- the same for a view that
+	exporter's __buffer__ answers over its own storage: the view's ``obj'' is
+	then exporter, as an array's is in CPython, and not the bytearray in which
+	Grail keeps the array's items."
+
+	(aView isKindOf: memoryview) ifTrue: [
+		aView @env0:dynamicInstVarAt: #'obj' put: anExporter].
+	^ self _export_while_reachable: aView
 
 ]
 
@@ -264,6 +286,15 @@ grail >> _hide_frame: aCode [
 
 	(aCode @env0:isKindOf: PyCode) ifTrue: [BaseException @env0:___hideFrameCode___: aCode].
 	^ None
+
+]
+
+{ #category : 'Grail-Function Support' }
+grail >> _is_command_line: aLine _: aNumber [
+	"grail._is_command_line(line, n) -- is line the n-th line of the code given
+	to ./grail -c?  traceback shows only those lines of a file <string>."
+
+	^ importlib @env0:___isCommandLine___: aLine at: aNumber
 
 ]
 

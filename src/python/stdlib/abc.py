@@ -124,7 +124,7 @@ def _grail_session_caches(cls):
 # instances in the repository may not stop being defined by the module that
 # defined it (gemdb refuses the import).  ``abc.ABCMeta.__module__`` is 'abc'
 # either way; _py_abc re-exports this class.  WeakSet comes from weakref,
-# which is where Grail keeps it (there is no _weakrefset).
+# which is where Grail keeps it (_weakrefset re-exports it).
 try:
     from _abc import (get_cache_token, _abc_init, _abc_register,
                       _abc_instancecheck, _abc_subclasscheck, _get_dump,

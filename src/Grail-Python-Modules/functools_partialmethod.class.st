@@ -28,9 +28,11 @@ Class {
 functools_partialmethod class >> ___pythonValueAttrs___ [
 	"func / args / keywords are the documented DATA attributes, and
 	__isabstractmethod__ is a @property in CPython -- abc consults it with
-	getattr, where a callable would test truthy whatever it wrapped."
+	getattr, where a callable would test truthy whatever it wrapped.
+	__dict__ is the instance's namespace, which vars() reads."
 
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #func;
 		add: #args;
 		add: #keywords;

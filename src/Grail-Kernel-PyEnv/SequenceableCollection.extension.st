@@ -364,7 +364,7 @@ SequenceableCollection >> __doc__ [
 	``Base class for sequences'' for every str, bytes and range, a text
 	CPython does not have."
 
-	^ self __class__ __doc__
+	^ self ___docstringOfClass___: self __class__
 
 ]
 

@@ -171,12 +171,15 @@ WithAst >> ___emitIRItem___: anIndex on: aBuilder [
 	      (BaseException ___whileHandling___: payload do: [
 	          __exit__(payload class, payload, nil)]) ___isTruthy___
 	              ifFalse: [___ex___ pass]
-	  ]] @env0:ensure: [___handled___ ifFalse: [__exit__(None, None, None)]]
+	  ]] -- and the whole in
+	  BaseException ___leaveWith___: [...]
+	      exit: [___handled___ ifFalse: [__exit__(None, None, None)]]
 	The __exit__ calls are the same ___pyAttrLoad___ / value:value: /
 	___grailAwait___: sends the text makes.  Two departures, both because IR
 	``return'' is a real ``^'' (returnFromHome) where the text signals
 	PythonReturn for its handler to catch:
-	  * the CLEAN __exit__ runs from an ensure: block, guarded by a
+	  * the CLEAN __exit__ runs from an ensure: block (BaseException class >>
+	    ___leaveWith___:exit:), guarded by a
 	    ``___handled___'' flag the handler sets, instead of the text's
 	    ``(protected) == true ifTrue: [...]'' after the on:do:.  A ``^'' out of
 	    the body never reaches the handler, but ensure blocks run on every
@@ -288,8 +291,8 @@ WithAst >> ___emitIRItem___: anIndex on: aBuilder [
 							aBuilder globalNamed: #None }
 						builder: aBuilder at: item context_expr)]].
 			aBuilder add: (aBuilder
-				send: #ensure: to: (aBuilder inBlockDo: [aBuilder add: guarded])
-				with: { ensureBlk } env: 0)].
+				send: #'___leaveWith___:exit:' to: (aBuilder globalNamed: #BaseException)
+				with: { aBuilder inBlockDo: [aBuilder add: guarded]. ensureBlk } env: 0)].
 	aBuilder atNode: item context_expr.
 	^ aBuilder
 		send: #value: to: outer

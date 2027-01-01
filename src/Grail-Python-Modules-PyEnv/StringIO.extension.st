@@ -584,7 +584,7 @@ StringIO >> __enter__ [
 { #category : 'Grail-Context manager' }
 StringIO >> __exit__: a _: b _: c [
 	self close.
-	^ false
+	^ None
 
 ]
 

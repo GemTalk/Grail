@@ -41,10 +41,10 @@ Where the in-scope tiers stand:
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
 | P1 | 92 | 0 | 1 | 93 |
-| P2 | 33 | 1 | 2 | 36 |
-| P3 | 73 | 2 | 6 | 81 |
-| P4 | 69 | 7 | 6 | 82 |
-| **In-scope** | **267** | **10** | **15** | **292** |
+| P2 | 34 | 0 | 2 | 36 |
+| P3 | 75 | 2 | 4 | 81 |
+| P4 | 76 | 3 | 3 | 82 |
+| **In-scope** | **277** | **5** | **10** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **277 are wired into the harness** (P1 92 · P2 34 · P3 75 · P4 76) and **267 of those score OK**.
+Of the 292 in-scope modules, **282 are wired into the harness** (P1 92 · P2 34 · P3 77 · P4 79) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -154,13 +154,13 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 92 | 4856 | 582 | 4274 | 12% |
-| P2 | 58 | 6305 | 729 | 5574 | 12% |
-| P3 | 75 | 11003 | 1568 | 9434 | 14% |
-| P4 | 93 | 10264 | 1283 | 8974 | 12% |
-| **all** | **318** | **32428** | **4162** | **28256** | **13%** |
+| P1 | 92 | 4856 | 535 | 4321 | 11% |
+| P2 | 58 | 6321 | 674 | 5647 | 11% |
+| P3 | 75 | 11003 | 1517 | 9486 | 14% |
+| P4 | 93 | 10264 | 1234 | 9030 | 12% |
+| **all** | **318** | **32444** | **3960** | **28484** | **12%** |
 
-OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 41 of 57 · `test_sys` 69 of 103 · `test_stat` 14 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 160 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
+OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 222 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 41 of 57 · `test_sys` 68 of 103 · `test_stat` 14 of 22 · `test_strptime` 94 of 57 · `test_atexit` 5 of 8 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_socket` 451 of 749 · `test_ordered_dict` 160 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164 · `test_import` 65 of 119.
 <!-- /test-tally -->
 
 Most of the heavy skips are CPython's own, not Grail's. A module that tests a C
@@ -333,7 +333,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_strtod` | String→double conversion (float parsing). |
 | ✅ | `test_structseq` | Named-field tuples such as `time.struct_time` and `os.stat_result`. *(edge — see below)* |
 | ✅ | `test_textwrap` | textwrap — core (in harness). |
-| ❗ | `test_unittest` | unittest (vendored) — the test framework itself. |
+| ✅ | `test_unittest` | unittest (vendored) — the test framework itself. |
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
@@ -348,7 +348,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |:------:|--------|-----------|
 | ✅ | `test_annotationlib` | PEP 649 deferred annotations (new in 3.14) — annotation evaluation semantics. |
 | ✅ | `test_argparse` | argparse — pure-Python CLI parsing. |
-| ❗ | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
+| ✅ | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
 | ✅ | `test_base64` | base64 — pure-Python encoding. |
 | ✅ | `test_binascii` | binascii encodings — pure semantics. |
 | ✅ | `test_bufio` | Buffered I/O layer — in-scope for StringIO/BytesIO; real-file backing is OS. *(edge — see below)* |
@@ -378,7 +378,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
-|  | `test_glob` | glob — pathname patterns over directories. |
+| ❗ | `test_glob` | glob — pathname patterns over directories. |
 | ✅ | `test_gzip` | gzip — over Grail's zlib. *(edge — see below)* |
 | ✅ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ✅ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
@@ -403,7 +403,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_sched` | sched — pure event scheduler. |
 | ✅ | `test_shelve` | shelve — dbm and pickle persistence. |
 | ✅ | `test_shlex` | shlex — pure lexer. |
-|  | `test_shutil` | shutil — high-level file operations. |
+| ❗ | `test_shutil` | shutil — high-level file operations. |
 | ✅ | `test_signal` | Signal handlers, masks and timers. |
 | ✅ | `test_stat` | stat — file mode constants and helpers. |
 | ✅ | `test_strftime` | time.strftime formatting — pure. |
@@ -412,7 +412,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_sundry` | Imports the standard modules that have no test of their own. |
 | ✅ | `test_sys` | sys — what programs read and set; the interpreter-internal tests skip. *(edge — see below)* |
 |  | `test_tarfile` | tarfile — tar archives. |
-| ❗ | `test_tempfile` | tempfile (vendored) — files and directories in a temporary directory. |
+| ✅ | `test_tempfile` | tempfile (vendored) — files and directories in a temporary directory. |
 | ✅ | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
 | ✅ | `test_timeit` | timeit — pure timing harness. |
 | ✅ | `test_tokenize` | tokenize — pure Python tokenizer. |
@@ -443,11 +443,11 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_codecencodings_jp` | Japanese codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_kr` | Korean codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_tw` | Traditional-Chinese codec tables — C-table-backed; low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 |  | `test_concurrent_futures` | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. *(edge — see below)* |
 | ✅ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
@@ -461,7 +461,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_httplib` | http.client — web stack (needs socket bridge). |
 | ✅ | `test_httpservers` | http.server — web stack (needs socket bridge). |
 | ✅ | `test_imaplib` | imaplib — IMAP client (net stack). |
-| ❗ | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
+| ✅ | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
 | ✅ | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
 | ✅ | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
@@ -484,16 +484,16 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
-|  | `test_select` | select() — used by the networking modules. |
-|  | `test_selectors` | selectors — I/O multiplexing, under asyncio and socketserver. |
+| ❗ | `test_select` | select() — used by the networking modules. |
+| ❗ | `test_selectors` | selectors — I/O multiplexing, under asyncio and socketserver. |
 | ✅ | `test_smtplib` | smtplib — SMTP client (net stack). |
 | ✅ | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
-| ❗ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
+| ✅ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
 | ✅ | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
 | ✅ | `test_ssl` | ssl — C/OpenSSL TLS; needed by the secure net stack. *(edge — see below)* |
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
-|  | `test_thread` | _thread — starting threads, and locks. |
+| ❗ | `test_thread` | _thread — starting threads, and locks. |
 |  | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
 |  | `test_threading_local` | threading.local. |
 | ✅ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
@@ -860,18 +860,9 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**10 of the 318 rows on the committed board are not OK.**
+**0 of the 318 rows on the committed board are not OK.**
 
-- `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
-- `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 457 skipped
-- `test.test_codecmaps_cn` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_codecmaps_hk` SKIP, 3 tests: 0 failed, 0 errors, 3 skipped
-- `test.test_codecmaps_jp` SKIP, 15 tests: 0 failed, 0 errors, 15 skipped
-- `test.test_codecmaps_kr` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
-- `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
-- `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
+Wired, but not on the board until the next nightly measures them: `test_glob`, `test_select`, `test_selectors`, `test_shutil`, `test_thread`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

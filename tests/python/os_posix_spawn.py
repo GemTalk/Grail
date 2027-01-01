@@ -242,6 +242,22 @@ def refused(*args, **kw):
     return attempt(os.posix_spawn, *args, **kw)
 
 
+def schedulers():
+    """The scheduler option, which macOS does not have.  A priority of 1 is not
+    one of SCHED_OTHER's, so the error shows that the system got it."""
+    param = getattr(os, 'sched_param', int)
+    ok = ['cat', '/proc/self/stat']
+    answers = []
+    for scheduler in ((0, param(0)), (None, param(0)), (0, param(1)), (None, param(1)), (), (0,),
+                      (0, param(0), 1), (0, 0), (None, None), ('x', param(0)), (2 ** 40, param(0)),
+                      (99, param(0)), (0, param('x')), (0, param(2 ** 40)), (0, param(2 ** 70))):
+        got = attempt(output, ok, path='/bin/cat', scheduler=scheduler)
+        # The fields after the name: the 40th is the priority, the 41st the policy.
+        answers.append(got if isinstance(got[0], str)
+                       else got[0].rpartition(b')')[2].split()[37:39])
+    return answers
+
+
 NONE = '/nonexistent/x'
 
 row('arguments and exit code', lambda: output(
@@ -284,6 +300,11 @@ row('attribute refusals', lambda: [
         dict(setsigmask=3), dict(setsigmask=None), dict(setsigmask=['a']), dict(setsigmask=[0]),
         dict(setsigmask=[99]), dict(setsigmask=[1.5]), dict(setsigmask=[2 ** 70]),
         dict(setsigmask=[True]), dict(setsigdef=[-1]), dict(setsigdef=3), dict(scheduler=3))])
+if sys.platform == 'linux':
+    row('scheduler', schedulers)
+else:
+    row('scheduler', lambda: [
+        refused(NONE, ['x'], {}, scheduler=scheduler) for scheduler in ((), (0, 0), (None, 1))])
 
 for name in os.listdir(HERE):
     os.unlink(os.path.join(HERE, name))
@@ -323,6 +344,11 @@ EXPECTED = {
     'attribute refusals':
         [['TypeError', "'str' object cannot be interpreted as an integer"], ['OverflowError', 'Python int too large to convert to C int'], ['FileNotFoundError', "[Errno 2] No such file or directory: '/nonexistent/x'"], ['FileNotFoundError', "[Errno 2] No such file or directory: '/nonexistent/x'"], ['TypeError', "'int' object is not iterable"], ['TypeError', "'NoneType' object is not iterable"], ['TypeError', "'str' object cannot be interpreted as an integer"], ['ValueError', 'signal number 0 out of range [1; 31]'], ['ValueError', 'signal number 99 out of range [1; 31]'], ['TypeError', "'float' object cannot be interpreted as an integer"], ['ValueError', 'signal number -1 out of range [1; 31]'], ['FileNotFoundError', "[Errno 2] No such file or directory: '/nonexistent/x'"], ['ValueError', 'signal number -1 out of range [1; 31]'], ['TypeError', "'int' object is not iterable"], ['TypeError', 'posix_spawn: scheduler must be a tuple or None']],
 }
+if sys.platform == 'linux':
+    EXPECTED['scheduler'] = [[b'0', b'0'], [b'0', b'0'], ['OSError', "[Errno 22] Invalid argument: '/bin/cat'"], ['OSError', "[Errno 22] Invalid argument: '/bin/cat'"], ['TypeError', 'A scheduler tuple must have two elements'], ['TypeError', 'A scheduler tuple must have two elements'], ['TypeError', 'A scheduler tuple must have two elements'], ['TypeError', 'must have a sched_param object'], ['TypeError', 'must have a sched_param object'], ['TypeError', "'str' object cannot be interpreted as an integer"], ['OverflowError', 'Python int too large to convert to C int'], ['OSError', '[Errno 22] Invalid argument'], ['TypeError', "'str' object cannot be interpreted as an integer"], ['OverflowError', 'sched_priority out of range'], ['OverflowError', 'Python int too large to convert to C long']]
+else:
+    EXPECTED['scheduler'] = 3 * [
+        ['NotImplementedError', 'The scheduler option is not supported in this system.']]
 
 RESULTS = {name: r.get(name) == EXPECTED[name] for name in EXPECTED}
 RESULTS['every row has an expected value'] = set(r) == set(EXPECTED)
