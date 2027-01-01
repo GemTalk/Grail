@@ -3066,7 +3066,16 @@ Enum class >> ___grailInstallClassDescriptor: cls name: nm descriptor: aDescript
 	^ AttributeError ___signal___: ''property ''''' @env0:, nm @env0:asString
 		@env0:, ''''' has no setter'''.
 	[cls ___compileMethod: src category: 'Grail-Property-ReadOnly']
-		@env0:on: AbstractException do: [:e | nil]
+		@env0:on: AbstractException do: [:e | nil].
+	"object >> ___pyAttrLoad___: reads a pair through its getter on a Python
+	class of any base, and tells one by the mark a class statement leaves, which
+	a functional enum has not got.  So ``Enum('B', {'first': enum.property(f)},
+	type=date)'' gave its members' ``first'' as the class has it.  Answered by
+	an override here, since every attribute read of a str or a list asks."
+	cls ___compileMethod: '___grailPyDefinedAccessorPair___: getterSym setter: setterSym
+	^ (super ___grailPyDefinedAccessorPair___: getterSym setter: setterSym)
+		or: [Enum ___grailIsClassDescriptor: getterSym setter: setterSym on: self @env0:class]'
+		category: 'Grail-Enum Descriptor'
 
 ]
 
@@ -3466,6 +3475,19 @@ Enum class >> ___grailIsBytesType: mt [
 	^ (mt == ByteArray)
 		or: [(mt @env0:isKindOf: Behavior)
 			and: [mt @env0:inheritsFrom: ByteArray]]
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailIsClassDescriptor: getterSym setter: setterSym on: cls [
+	"Is the pair one ___grailInstallClassDescriptor: compiled, and not
+	overridden in part since?"
+
+	| owner |
+	owner := cls @env0:whichClassIncludesSelector: getterSym environmentId: 1.
+	^ owner ~~ nil
+		and: [(owner @env0:categoryOfSelector: getterSym environmentId: 1) == #'Grail-Enum Descriptor'
+		and: [(cls @env0:whichClassIncludesSelector: setterSym environmentId: 1) == owner]]
 
 ]
 
