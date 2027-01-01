@@ -438,7 +438,9 @@ Super >> ___pyAttrLoad___: aSym [
 	bound to obj.  We piggy-back on BoundMethod for arity dispatch
 	via a thin _Super-bound shim that exposes ``value:value:``."
 
-	| s symVA pickMethod walker holder v overlay |
+	| walker holder v overlay |
+	v := self @env0:___knownMethod___: aSym.
+	v == nil ifFalse: [^ v].
 	"``__class__'' is the proxy's OWN type, not a name to resolve against the
 	parent chain -- CPython answers the ``super'' type itself, and
 	``super().__class__ is super'' is how test_super___class__ checks that the
@@ -581,66 +583,9 @@ Super >> ___pyAttrLoadCompiled___: aSym [
 	"The compiled-method half of ___pyAttrLoad___:, reached once the holder
 	walk has found no stored value nearer than the nearest defining class."
 
-	| s symVA pickMethod v |
+	| s pickMethod |
 	s := aSym @env0:asString.
-	symVA := ('_' @env0:, s @env0:, ':kw:') @env0:asSymbol.
-	pickMethod := [:nargs :kwOk |
-		| fixedSel instSel |
-		"Resolve the fixed-arity selector for the call-site arity.
-
-		BUILT, not enumerated.  This used to stop at three positional arguments
-		and leave fixedSel nil beyond that, so ``super().m(a, b, c, d)'' could
-		only ever reach a VARARGS method and silently missed a fixed-arity one.
-
-		The case that exposed it is the standard metaclass idiom:
-		``super().__new__(cls, name, bases, namespace)'' is FOUR positional
-		arguments, so it never tried __new__:_:_:_:, fell through to the generic
-		allocation path, and answered an INSTANCE of the metaclass where CPython
-		answers the class.  Nothing about that was specific to metaclasses --
-		any four-argument super() call had it."
-		fixedSel := self @env0:_fixedSelectorFor: s nargs: nargs.
-		"``__new__'' IS THE ONE NAME WHOSE TWO SIDES DISAGREE ABOUT ARITY.
-		CPython makes __new__ an implicit staticmethod, so the target class is
-		an ordinary first POSITIONAL argument and ``super().__new__(cls, a, b)''
-		is a three-argument call.  Grail's built-in __new__ methods are compiled
-		CLASS-side and written to exactly that convention -- ``object class >>
-		__new__: cls'', ``type class >> __new__: mcls _: name _: bases _: ns''.
-		But a class-body ``def __new__(cls, a, b)'' compiles INSTANCE-side with
-		``cls'' as the Smalltalk receiver, i.e. ``__new__:_:'': one argument
-		FEWER than the call site wrote.
-
-		So the same three-argument call must look for ``__new__:_:_:'' on the
-		class side and ``__new__:_:'' on the instance side.  Searching both with
-		the class-side arity is what made ``super().__new__(cls, a, b)'' reach a
-		user-written parent __new__ as ``(cls, cls, a, b)'' -- the leading class
-		bound twice, reported as ``A.__new__() takes 2 positional arguments but
-		3 were given''.  Searching both with the INSTANCE arity would have
-		broken the metaclass idiom instead, which resolves class-side onto
-		type >> __new__:_:_:_: and needs all four.  Neither single family can be
-		right for both, which is why the lookup takes two.
-
-		The varargs form ``___new__:kw:'' sits at the same position in both
-		families and needs no shift: the instance-side one is a generated
-		forwarder that expects the arguments AFTER cls, and the class-side one
-		(object class >> ___new__:kw:) expects cls included -- each already
-		agrees with the side it is found on.
-
-		SuperBoundMethod completes the story: an instance-side hit is invoked
-		with the leading class stripped back off and used as the receiver."
-		instSel := ((s @env0:= '__new__') @env0:and: [nargs @env0:> 0])
-			@env0:ifTrue: [self @env0:_fixedSelectorFor: s nargs: nargs @env0:- 1]
-			@env0:ifFalse: [fixedSel].
-		"Per-class probe of both forms — the NEAREST parent class
-		defining either form wins (Python MRO semantics; see
-		_lookupMethodFirstOf:).  With no kwargs prefer the fixed
-		form at each class; with kwargs present prefer varargs
-		``_<name>:kw:`` (a fixed-arity method would silently drop
-		them — typically Object>>__init__, the env-1 default no-op)."
-		kwOk
-			ifTrue: [self @env0:_lookupMethodAndSideFirstOf: { instSel. symVA }
-				metaSelectors: { fixedSel. symVA }]
-			ifFalse: [self @env0:_lookupMethodAndSideFirstOf: { symVA. instSel }
-				metaSelectors: { symVA. fixedSel }]].
+	pickMethod := GrailSuperLookup @env0:of: self name: s pairs: (Array @env0:new: 10).
 	"RESOLVE EAGERLY ENOUGH TO FAIL EAGERLY.  The proxy below defers the real
 	arity-sensitive lookup to call time, which is right -- but it also meant a
 	name the parent chain does NOT define at any arity still produced a
@@ -721,7 +666,9 @@ Super >> ___pyAttrLoadCompiled___: aSym [
 				^ (SuperBoundMethod obj: obj resolver: pickMethod selector: aSym)
 					value: #() value: nil]].
 	"Wrap (obj, pickMethod) in a callable proxy that resolves the
-	method at call time once arity is known."
+	method at call time once arity is known.  The next super() from cls for an
+	object of obj's class starts here (___knownMethod___:)."
+	PyKnownCall @env0:noteSuper: pickMethod @env0:pairs from: cls of: obj name: aSym.
 	^ SuperBoundMethod obj: obj resolver: pickMethod selector: aSym
 
 ]
