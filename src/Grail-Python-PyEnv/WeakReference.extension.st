@@ -78,6 +78,21 @@ WeakReference class >> ___isRootedAtObject___: aClass [
 
 ]
 
+{ #category : 'Grail-Weak-Python' }
+WeakReference class >> ___isValue___: anObject [
+	"Is anObject of one of the built-in value types that CPython gives no
+	weak-reference support?  CPython refuses list, dict, bytearray, object and
+	the exceptions too, whose references Grail keeps taking."
+
+	^ anObject @env0:isSpecial or: [
+		anObject ___grailIsPythonClass___ not and: [
+			anObject @env0:class ___grailIsPythonClass___ not and: [
+				#( 'int' 'float' 'str' 'bytes' 'tuple' 'complex' 'NoneType' 'bool'
+					'range' 'slice' 'ellipsis' 'NotImplementedType' )
+						@env0:includes: (anObject ___pyTypeNameForError___ @env0:asString)]]]
+
+]
+
 { #category : 'Grail-Instance Creation' }
 WeakReference class >> ___newOf___: cls args: args kw: kwargs [
 	"weakref___new__ reads the referent and the callback itself
@@ -92,21 +107,6 @@ WeakReference class >> ___newOf___: cls args: args kw: kwargs [
 	^ n @env0:= 1
 		ifTrue: [cls @env1:__new__: (args @env0:at: 1)]
 		ifFalse: [cls @env1:__new__: (args @env0:at: 1) _: (args @env0:at: 2)]
-
-]
-
-{ #category : 'Grail-Weak-Python' }
-WeakReference class >> ___isValue___: anObject [
-	"Is anObject of one of the built-in value types that CPython gives no
-	weak-reference support?  CPython refuses list, dict, bytearray, object and
-	the exceptions too, whose references Grail keeps taking."
-
-	^ anObject @env0:isSpecial or: [
-		anObject ___grailIsPythonClass___ not and: [
-			anObject @env0:class ___grailIsPythonClass___ not and: [
-				#( 'int' 'float' 'str' 'bytes' 'tuple' 'complex' 'NoneType' 'bool'
-					'range' 'slice' 'ellipsis' 'NotImplementedType' )
-						@env0:includes: (anObject ___pyTypeNameForError___ @env0:asString)]]]
 
 ]
 
