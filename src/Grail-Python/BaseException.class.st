@@ -232,6 +232,36 @@ BaseException class >> ___captureHandlerState___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___captureOf___: anException [
+	"anException's ``_gsStack'', with every method in it the method itself.
+
+	Past slot 2033, where the array outgrows one page, the VM puts in something
+	else: an object with the method's oop, class and answers that is not
+	identical to it (measured on 4.0.0.a11, in plain Smalltalk, and reported in
+	#3902).  The walks know a block's method by ``homeMethod ==''.  So beyond
+	some 677 Smalltalk frames a function whose frame has a block lost its
+	entry, every one after it on the text arm, and a module's statement was
+	named for its helper.
+
+	Done in place, so once per capture in effect: 30 us for 1,000 frames.  A
+	committed capture is not written to."
+
+	| st copied |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ st].
+	copied := st isCommitted not.
+	2033 to: st size by: 3 do: [:i | | meth own |
+		meth := st at: i.
+		meth isNil ifTrue: [^ st].
+		own := Object _objectForOop: meth asOop.
+		own == meth ifFalse: [
+			copied ifFalse: [st := st copy. copied := true].
+			st at: i put: own]].
+	^ st
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___captureThreadState___ [
 	"This thread's whole exception bookkeeping, for a generator to keep across
@@ -4113,7 +4143,7 @@ BaseException class >> ___liveFrameStack___ [
 	Error reach any outer handler -- notably not a Python ``except''."
 	probe := [Error @env0:new @env0:signal: 'grail live-frame probe']
 		@env0:on: Error do: [:ex | ex @env0:return: ex].
-	st := [probe @env0:_gsStack] @env0:on: Error do: [:ex | ex @env0:return: nil].
+	st := [self ___captureOf___: probe] @env0:on: Error do: [:ex | ex @env0:return: nil].
 	st isNil ifTrue: [^ nil].
 	"Same currency problem as ___walkableStack___, and for the same reason: this
 	is a _gsStack capture, so its ips are NATIVE offsets whenever the gem
@@ -6005,7 +6035,7 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anEx
 	(aBlock isNil and: [System stackDepth > 512]) ifTrue: [^ self].
 	payload := self ___payloadOf___: anException.
 	(payload isKindOf: BaseException) ifFalse: [^ self].
-	st := payload _gsStack.
+	st := self ___captureOf___: payload.
 	(st isNil or: [payload isCommitted]) ifTrue: [^ self].
 	[payload ___saveUnwound___: aBlock in: aGenerator capture: st]
 		on: Exception do: [:ex |
@@ -6403,7 +6433,7 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	traceback instead.  The consumer's half is still captured."
 
 	| st levels level unwound |
-	st := anException _gsStack.
+	st := self ___captureOf___: anException.
 	st isNil ifTrue: [^ self].
 	levels := self ___generatorStackFor___: anException.
 	levels isNil ifTrue: [levels := OrderedCollection new].
@@ -8185,7 +8215,7 @@ BaseException >> ___catchIndexIn___: walkable outside: aCount [
 	boundary := walkable at: 2.
 	(boundary isNil or: [boundary isEmpty]) ifTrue: [
 		^ BaseException ___catchingHandlerIndexIn___: (walkable at: 1) for: self outside: aCount].
-	idx := BaseException ___catchingHandlerIndexIn___: self _gsStack for: self outside: aCount.
+	idx := BaseException ___catchingHandlerIndexIn___: (BaseException ___captureOf___: self) for: self outside: aCount.
 	^ idx isNil ifTrue: [nil] ifFalse: [idx - 2 + boundary last]
 
 ]
@@ -9197,7 +9227,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
 	(levels isNil or: [levels size <= skipped]) ifTrue: [
-		^ { BaseException ___toPortableIps___: self _gsStack. nil. nil.
+		^ { BaseException ___toPortableIps___: (BaseException ___captureOf___: self). nil. nil.
 			levels isNil ifTrue: [0] ifFalse: [levels size]. nil }].
 	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
@@ -9205,7 +9235,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	"Which generator each stashed level ran, read off its own frames: the
 	flush at its boundary names a generator expression by it (#2394)."
 	gens := levels collect: [:each | BaseException ___generatorOwningStack___: each].
-	sections add: (BaseException ___trimCapturedStack___: self _gsStack).
+	sections add: (BaseException ___trimCapturedStack___: (BaseException ___captureOf___: self)).
 	combined := OrderedCollection new.
 	combined add: 0.
 	boundaries := OrderedCollection new.
