@@ -119,7 +119,7 @@ PyKnownCall class >> markReadOf: aClass name: aSym [
 { #category : 'Grail-Known Calls' }
 PyKnownCall class >> noteClassSideLoad: aBoundMethod of: anObject name: aSym [
 	"A full load of anObject's attribute aSym has answered aBoundMethod, which is
-	bound to anObject's class.  Remember it when it is a @classmethod or
+	bound to anObject's class or to one it inherits from.  Remember it when it is a @classmethod or
 	@staticmethod that a Python class defines with a def: not a function stored
 	under the name, nor anything of a class that takes attribute reads over, nor a
 	name the instance may hold in a slot.
@@ -160,7 +160,10 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	instance or not."
 
 	| cls varargs varargsHome unaryHome plan |
-	aBoundMethod receiver == anObject class
+	"An inherited @staticmethod's handle is bound to the class that defines it."
+	(aBoundMethod receiver == anObject class
+		or: [(aBoundMethod receiver isKindOf: Behavior)
+			and: [anObject class inheritsFrom: aBoundMethod receiver]])
 		ifTrue: [^ self noteClassSideLoad: aBoundMethod of: anObject name: aSym].
 	(aBoundMethod receiver == anObject
 		and: [aBoundMethod definingClass == nil
