@@ -49,10 +49,10 @@ PyDict >> ___odictSameOrder___: other [
 	same order.  A port of _odict_keys_equal: a key's __eq__ that changes
 	either one is an error."
 
-	| mine theirs version otherVersion i j key otherKey same |
+	| mine theirs myVersion otherVersion i j key otherKey same |
 	self @env0:___odictAdopt___.
 	other @env0:___odictAdopt___.
-	version := self @env0:___version___.
+	myVersion := self @env0:___version___.
 	otherVersion := other @env0:___version___.
 	mine := self @env0:___order___.
 	theirs := other @env0:___order___.
@@ -64,7 +64,7 @@ PyDict >> ___odictSameOrder___: other [
 	i @env0:> (mine @env0:size) ifTrue: [^ j @env0:> (theirs @env0:size)].
 	j @env0:> (theirs @env0:size) ifTrue: [^ false].
 	same := key ___pyRichEqBool___: otherKey.
-	(self @env0:___version___ @env0:= version
+	(self @env0:___version___ @env0:= myVersion
 		and: [other @env0:___version___ @env0:= otherVersion]) ifFalse: [
 			^ RuntimeError ___signal___: 'OrderedDict mutated during iteration'].
 	same ifFalse: [^ false].
