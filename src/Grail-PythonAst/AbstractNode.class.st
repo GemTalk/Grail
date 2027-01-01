@@ -317,6 +317,15 @@ AbstractNode >> ___addScopeAnnotationsTo___: aCollection [
 ]
 
 { #category : 'Grail-Annotations' }
+AbstractNode >> ___annotateFirstLine___ [
+	"The co_firstlineno of this scope's annotate function: 1 for a module's.
+	ClassDefAst has its own."
+
+	^ 1
+
+]
+
+{ #category : 'Grail-Annotations' }
 AbstractNode >> ___annotateQualname___ [
 	"The __qualname__ of this scope's generated annotate function: a module's
 	(and an exec() body's) is plain ``__annotate__'', as CPython's is.
@@ -1278,7 +1287,7 @@ AbstractNode >> ___emitAnnotateBlockWith___: e [
 	| qualname |
 	qualname := self ___annotateQualname___.
 	e paren: [
-		e send: #'___pyAnnotateNamed___:' env: 0
+		e send: #'___pyAnnotateNamed___:code:filename:firstlineno:flags:' env: 0
 			to: [
 				e blockWithArgs: #('___annArgs___' '___annKw___') temps: #('___annotations___') do: [
 					e statementWithoutNewline: [
@@ -1294,7 +1303,12 @@ AbstractNode >> ___emitAnnotateBlockWith___: e [
 							ifFalse: [annotation ___emitAnnotateEntryOn___: e]].
 					e space.
 					e var: '___annotations___']]
-			with: {[e string: qualname]}]
+			with: {
+				[e string: qualname].
+				[e string: qualname].
+				[e string: AbstractNode ___sourceFilename___].
+				[e integer: self ___annotateFirstLine___].
+				[e integer: (CallAst ___annotateCodeFlagsOf___: self)]}]
 
 ]
 

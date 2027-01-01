@@ -259,6 +259,7 @@ ExecBlock >> __code__ [
 	| attrs c |
 	attrs := ExecBlock @env0:___pyAttrsClass___.
 	c := attrs @env0:slotAt: self attr: '__code__'.
+	c ifNil: [c := attrs @env0:___annotateCodeForMethod___: self @env0:method].
 	c ifNotNil: [
 		"So that types.FunctionType(c, globals) can find this function's
 		compiled body -- see the receiver for when it records one."

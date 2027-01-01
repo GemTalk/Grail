@@ -625,10 +625,14 @@ BaseException class >> ___classBodyHelperClassNameFor___: aSelector [
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___codeForBlockMethod___: aBlockMethod name: aName [
 	"The PyCode of the function whose block aBlockMethod compiles, when one was
-	stamped in this session and it is named aName; nil otherwise."
+	stamped in this session and it is named aName; nil otherwise.  An annotate
+	function's is made when it is asked for."
 
 	| table code |
 	aBlockMethod isNil ifTrue: [^ nil].
+	aName = '__annotate__' ifTrue: [
+		(ExecBlockAttrs ___annotateCodeForMethod___: aBlockMethod)
+			ifNotNil: [:annotate | ^ annotate]].
 	table := SessionTemps current at: #'GrailBlockMethodCodes' otherwise: nil.
 	table isNil ifTrue: [^ nil].
 	code := table at: aBlockMethod otherwise: nil.

@@ -33,6 +33,31 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-Annotations' }
+CallAst class >> ___annotateCodeFlagsOf___: aNode [
+	"The co_flags of the annotate function of aNode, a def, a class or the
+	module: OPTIMIZED and NEWLOCALS, and NESTED when a function holds it, a
+	PEP 695 scope included."
+
+	(self ___scopeStack___ ifNil: [#()]) do: [:frame |
+		(frame at: 1) == aNode ifTrue: [^ 3].
+		(frame at: 2) == #function ifTrue: [^ 19]].
+	^ 3
+
+]
+
+{ #category : 'Grail-Annotations' }
+CallAst class >> ___annotateCodeQualnameOf___: aNode [
+	"The co_qualname of the annotate function of aNode, a def: ``__annotate__''
+	in the scope the def stands in, as CPython has it -- not the function's own
+	__qualname__, which names the def (``C.m.__annotate__'', #2567)."
+
+	^ (self ___qualnamePrefixBefore___: aNode)
+		ifNil: ['__annotate__']
+		ifNotNil: [:prefix | prefix , '.__annotate__']
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> ___classBeingCompiledVar___ [
 	"The Smalltalk IDENTIFIER that currently holds the class being defined --

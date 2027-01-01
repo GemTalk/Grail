@@ -324,10 +324,28 @@ ExecBlock >> ___pyAnnotateNamed___: aQualname [
 ]
 
 { #category : 'Grail-Attribute Access' }
+ExecBlock >> ___pyAnnotateNamed___: aQualname code: aCodeQualname filename: aFilename firstlineno: aLine flags: anInteger [
+	"___pyAnnotateNamed___:, with what the function's code object says (#2567).
+	The code object is not made here: a def that runs often would pay for one
+	that is rarely read (ExecBlockAttrs class >> ___annotateCodeForMethod___:).
+	The stamps are the def site's, so all are there once this one is."
+
+	| attrs |
+	attrs := ExecBlock ___pyAttrsClass___.
+	(attrs staticSlotAt: self attr: '___annotateCode___') == nil ifFalse: [^ self].
+	self ___pyAnnotateNamed___: aQualname.
+	attrs staticSlotAt: self attr: '___annotateCode___'
+		put: { aCodeQualname. aFilename. aLine. anInteger }.
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 ExecBlock >> ___pyClosure___: anArrayOfCells [
 	"Stamp this closure's ``__closure__'' cells at def-time.  Stored as the raw
-	Array; ``__closure__'' wraps it as a tuple per read, which keeps the stamp
-	cheap for the overwhelming majority of defs that nobody introspects.
+	Array; the first ``__closure__'' read makes the tuple (ExecBlockAttrs class
+	>> ___keepClosure___:for:), which keeps the stamp cheap for the overwhelming
+	majority of defs that nobody introspects.
 	Returns self so it composes in the def-time cascade beside ___pyCode___:.
 
 	Env 0, like ___pyCode___: beside it and for the same reason: FunctionDefAst

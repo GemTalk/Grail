@@ -77,6 +77,19 @@ PyCode class >> ___pythonValueAttrs___ [
 ]
 
 { #category : 'Instance Creation' }
+PyCode class >> annotateQualname: aQualname filename: aFilename firstlineno: aLine flags: anInteger [
+	"The code object of a PEP 649 annotate function the compiler generated: one
+	positional-only parameter, ``format'', and no other local."
+
+	^ (self name: '__annotate__' qualname: aQualname filename: aFilename firstlineno: aLine
+			argcount: 1 posonlyargcount: 1 kwonlyargcount: 0)
+		dynamicInstVarAt: #'___varnames___' put: #('format');
+		dynamicInstVarAt: #'co_flags' put: anInteger;
+		yourself
+
+]
+
+{ #category : 'Instance Creation' }
 PyCode class >> genexprQualname: aQualname filename: aFilename firstlineno: aLine [
 	"A generator expression's code object: named ``<genexpr>'', with one
 	positional parameter, CPython's ``.0'' -- the outermost iterator, which

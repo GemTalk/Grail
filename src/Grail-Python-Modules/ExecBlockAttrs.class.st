@@ -28,6 +28,29 @@ Class {
 	#category : 'Grail-Modules'
 }
 
+{ #category : 'Grail-Annotations' }
+ExecBlockAttrs class >> ___annotateCodeForMethod___: aBlockMethod [
+	"The code object of the generated annotate function whose block aBlockMethod
+	compiles, made on the first read from what the def site recorded (ExecBlock >>
+	___pyAnnotateNamed___:code:filename:firstlineno:flags:); nil for any other
+	block.  Its __code__ and its frames' f_code are then this one object."
+
+	| holder spec code |
+	holder := self staticSlotTable at: aBlockMethod ifAbsent: [nil].
+	holder isNil ifTrue: [
+		self ___mergeCommittedSlots___ ifFalse: [^ nil].
+		holder := self staticSlotTable at: aBlockMethod ifAbsent: [^ nil]].
+	spec := holder at: '___annotateCode___' ifAbsent: [nil].
+	spec isNil ifTrue: [^ nil].
+	code := holder at: '__code__' ifAbsent: [nil].
+	code isNil ifTrue: [
+		code := PyCode annotateQualname: (spec at: 1) filename: (spec at: 2)
+			firstlineno: (spec at: 3) flags: (spec at: 4).
+		holder at: '__code__' put: code].
+	^ code
+
+]
+
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> ___annotationsComputedBy___: anAnnotate [
 	"What a closure's __annotations__ is when anAnnotate computes it -- the rule
@@ -771,7 +794,8 @@ ExecBlockAttrs class >> ___deploySlotNames___ [
 
 	^ #('__name__' '__qualname__' '__module__' '__doc__' '__code__'
 		'__signature_spec__' '___typeParamNames___' '__annotate__'
-		'___generatedAnnotate___' '___closureTemplate___' '___closureBaseDepth___')
+		'___generatedAnnotate___' '___annotateCode___'
+		'___closureTemplate___' '___closureBaseDepth___')
 
 ]
 
