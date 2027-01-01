@@ -9690,8 +9690,14 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
         type->tp_new = type->tp_base->tp_new;
 
     /* __module__, as PyType_FromMetaclass stores it: the spec's name up to
-       its last dot, and no entry for a name with none (#2703). */
+       its last dot, and no entry for a name with none (#2703).  A type that
+       declares a __module__ of its own keeps that one: Cython's function type
+       has a member, each function's module, which pickle reads. */
     const char *dot = spec->name != NULL ? strrchr(spec->name, '.') : NULL;
+    for (PyMemberDef *mb = type->tp_members; mb != NULL && mb->name != NULL; mb++)
+        if (strcmp(mb->name, "__module__") == 0) dot = NULL;
+    for (PyGetSetDef *gs = type->tp_getset; gs != NULL && gs->name != NULL; gs++)
+        if (strcmp(gs->name, "__module__") == 0) dot = NULL;
     if (dot != NULL && type->tp_dict != NULL
             && PyDict_GetItemString(type->tp_dict, "__module__") == NULL) {
         PyObject *mod = PyUnicode_FromStringAndSize(spec->name, dot - spec->name);

@@ -1351,6 +1351,29 @@ repr((t(v, 1, 2), t(v, 1, k=2), type(v).__name__, d.Vec.__bases__ == (object,), 
 
 ]
 
+{ #category : 'Grail-Tests - CPython Slot Semantics' }
+CPythonShimTestCase >> testASpecTypesOwnModuleAttributeWins [
+	"PyType_FromSpec stores __module__ in the type's dict (#2703), but not over a
+	__module__ the type declares: Cython's function type has one, each
+	function's own module, and with the spec's in its place pickle did not find
+	a function numpy pickles.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+import re
+def t(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__ + '': '' + str(e)
+o = d.capi(''own_module'', None)
+T = type(o)
+repr((o.__module__, type(T.__dict__[''__module__'']).__name__, type(d.InitHeap.__dict__[''__module__'']).__name__))') equals: '("the instance''s own", ''getset_descriptor'', ''str'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testASpecTypeWithNoNewTakesItsBases [
 	"A C type from a spec that names no tp_new has its base's, as CPython's
