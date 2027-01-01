@@ -567,6 +567,15 @@ BoundMethod >> _setObjectNew [
 ]
 
 { #category : 'Grail-Private' }
+BoundMethod >> _setPinGeneration: aGeneration [
+	"Count as made when aGeneration was the latest pin (PyKnownCall >>
+	boundMethod)."
+
+	pinGeneration := aGeneration
+
+]
+
+{ #category : 'Grail-Private' }
 BoundMethod >> _setReceiver: aReceiver selector: aSymbol [
 	"Initialize and precompute arity-resolved selectors for arities 0..3
 	plus the varargs `_name:kw:` selector. Selector building happens ONCE
@@ -657,6 +666,14 @@ BoundMethod >> definingClass [
 { #category : 'Grail-Comparison' }
 BoundMethod >> hash [
 	^ receiver identityHash bitXor: selector hash
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> pinGeneration [
+	"The latest pin when I was made, or nil: see _setReceiver:selector:."
+
+	^ pinGeneration
 
 ]
 

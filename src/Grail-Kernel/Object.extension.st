@@ -2231,7 +2231,9 @@ Object >> ___directCallRecover___: aSelector args: anArray [
 			or: [((object @env0:___grailIsPatchableCallable___: attr)
 				or: [attr @env0:isKindOf: Behavior]) not]) ifTrue: [^ #'___noRecover___']]
 	ifFalse: [
-		attr := self @env1:___pyAttrLoad___: (entry @env0:at: 1)].
+		"A def with defaults or ``*args'' has no method for the count called with,
+		so its calls arrive here each time."
+		attr := self @env1:___pyMethodToCall___: (entry @env0:at: 1)].
 	"``self.m()'' of a def that takes defaults is the send ``self _m: {} kw: nil''."
 	(entry @env0:at: 3) ifTrue: [
 		^ attr @env1:value: (anArray @env0:at: 1) value: (anArray @env0:at: 2)].
