@@ -713,6 +713,8 @@ memoryview >> ___assignSlice___: aSlice from: value [
 
 	| target source ours bytes |
 	target := self ___sliceView___: aSlice.
+	"A bound's __index__ may have released this view."
+	self ___checkReleased___.
 	(value isKindOf: memoryview)
 		ifTrue: [source := value]
 		ifFalse: [
@@ -820,6 +822,14 @@ memoryview >> ___dropExportForWith___ [
 
 ]
 
+{ #category : 'Grail-Lifetime' }
+memoryview >> ___exports [
+	"How many calls are reading this view's memory now (___whileExported:)."
+
+	^ (self @env0:dynamicInstVarAt: #'_exports') ifNil: [0]
+
+]
+
 { #category : 'Grail-Sequence Protocol' }
 memoryview >> ___flatIndexOf___: aTuple [
 	"The item, counted in C order, that a tuple of one index per dimension
@@ -863,6 +873,22 @@ memoryview >> ___hasStructureOf___: aView [
 		and: [((self @env0:dynamicInstVarAt: #'itemsize') @env0:= (aView @env0:dynamicInstVarAt: #'itemsize'))
 		and: [(self @env0:dynamicInstVarAt: #'shape') @env0:asArray
 			@env0:= (aView @env0:dynamicInstVarAt: #'shape') @env0:asArray]]
+
+]
+
+{ #category : 'Grail-Conversion' }
+memoryview >> ___hexing: aBlock [
+	"aBlock's value for this view's bytes.  A separator is asked for its
+	length, which may be Python's and try to release this view: that is
+	refused over contiguous memory, which CPython formats in place, and
+	allowed over any other, which it copies first (memoryview_hex_impl,
+	Objects/memoryobject.c)."
+
+	| viewed |
+	viewed := self tobytes.
+	^ ((self @env0:dynamicInstVarAt: #'c_contiguous') @env0:= true)
+		ifTrue: [self ___whileExported: [aBlock @env0:value: viewed]]
+		ifFalse: [aBlock @env0:value: viewed]
 
 ]
 
@@ -966,9 +992,14 @@ memoryview >> ___itemAtIndices___: aKey [
 	for N-D either, and the refusals are its own (memory_subscript,
 	Objects/memoryobject.c)."
 
+	| item |
 	(self ___isIndexKey___: aKey) ifTrue: [
 		^ NotImplementedError ___signal___: 'multi-dimensional sub-views are not implemented'].
-	(self ___isMultiIndexKey___: aKey) ifTrue: [^ self ___itemAt___: (self ___flatIndexOf___: aKey)].
+	(self ___isMultiIndexKey___: aKey) ifTrue: [
+		item := self ___flatIndexOf___: aKey.
+		"An __index__ may have released the view."
+		self ___checkReleased___.
+		^ self ___itemAt___: item].
 	((aKey isKindOf: slice)
 		or: [(aKey isKindOf: tuple) and: [aKey @env0:allSatisfy: [:each | each isKindOf: slice]]])
 			ifTrue: [^ NotImplementedError ___signal___: 'multi-dimensional slicing is not implemented'].
@@ -1096,6 +1127,20 @@ memoryview >> ___normaliseSliceBound___: value default: aDefault length: n [
 
 ]
 
+{ #category : 'Grail-Sequence Protocol' }
+memoryview >> ___pack: value intoItem: anIndex [
+	"Store value, packed in this view's format, as item anIndex.  The index's
+	own __index__, or the value's conversion, may have released the view."
+
+	| packed |
+	self ___checkReleased___.
+	packed := memoryview ___packItem___: value format: self ___nativeFormat___.
+	self ___checkReleased___.
+	self ___storeItem___: anIndex bytes: packed startingAt: 1.
+	^ None
+
+]
+
 { #category : 'Grail-Instance Creation' }
 memoryview >> ___reexport___ [
 	"A new view onto exactly this view's memory: same exporter, window, format
@@ -1206,11 +1251,19 @@ memoryview >> ___sliceView___: aSlice [
 
 	The bounds follow CPython's slice.indices: a negative step counts down
 	from the end, and the result's _offset is the byte offset of its FIRST
-	item in view order.  Slicing a stepped view composes the strides."
+	item in view order.  Slicing a stepped view composes the strides.
 
-	| n start stop step itemsize count oldStep |
+	A bound's __index__ may release this view: the slice is then still one of
+	the memory it was over, as in CPython, so this view is read before them."
+
+	| n start stop step itemsize count oldStep obj format offset readonly view |
 	n := self __len__.
 	itemsize := self @env0:dynamicInstVarAt: #'itemsize'.
+	obj := self @env0:dynamicInstVarAt: #'_obj'.
+	format := self @env0:dynamicInstVarAt: #'format'.
+	offset := self @env0:dynamicInstVarAt: #'_offset'.
+	readonly := self @env0:dynamicInstVarAt: #'readonly'.
+	oldStep := self ___step___.
 	"``step'' / ``start'' / ``stop'' are read through slice's own ACCESSORS, not
 	 through ___pyAttrLoad___.  An attribute load on a slice built by codegen
 	 answers a BoundMethod wrapping the accessor rather than the value -- the
@@ -1234,17 +1287,18 @@ memoryview >> ___sliceView___: aSlice [
 			count := start @env0:> stop
 				ifTrue: [((start @env0:- stop) @env0:- 1) @env0:// step @env0:negated @env0:+ 1]
 				ifFalse: [0]].
-	oldStep := self ___step___.
-	^ ((memoryview
-		___over___: (self @env0:dynamicInstVarAt: #'_obj')
-		format: (self @env0:dynamicInstVarAt: #'format')
-		offset: (self @env0:dynamicInstVarAt: #'_offset')
+	view := memoryview
+		___over___: obj
+		format: format
+		offset: offset
 			@env0:+ (count @env0:= 0
 				ifTrue: [0]
 				ifFalse: [start @env0:* oldStep @env0:* itemsize])
-		length: count @env0:* itemsize)
-			___setStep___: oldStep @env0:* step)
-				___inheritReadOnlyFrom___: self
+		length: count @env0:* itemsize.
+	view ___setStep___: oldStep @env0:* step.
+	"Exactly as writable as this view (___inheritReadOnlyFrom___:)."
+	view @env0:dynamicInstVarAt: #'readonly' put: readonly.
+	^ view
 
 ]
 
@@ -1438,6 +1492,17 @@ memoryview >> ___viewBytes___ [
 
 ]
 
+{ #category : 'Grail-Lifetime' }
+memoryview >> ___whileExported: aBlock [
+	"aBlock's value, during which release() of this view is a BufferError:
+	hash() and hex() call out to Python while they read its memory."
+
+	self @env0:dynamicInstVarAt: #'_exports' put: self ___exports @env0:+ 1.
+	^ aBlock @env0:ensure: [
+		self @env0:dynamicInstVarAt: #'_exports' put: self ___exports @env0:- 1]
+
+]
+
 { #category : 'Grail-Private' }
 memoryview >> ___writableWindow___ [
 	"___writableWindowIfNone:, refused as os.readinto's second argument."
@@ -1567,6 +1632,7 @@ memoryview >> __getitem__: index [
 	object with __index__, or a tuple of one index per dimension, as CPython
 	takes them (memory_subscript, Objects/memoryobject.c)."
 
+	| item |
 	self ___checkReleased___.
 	"A view that is not 1-D (memoryview.cast(fmt, shape)) answers an item for a
 	full tuple of indices and refuses the rest, in CPython's words."
@@ -1579,7 +1645,11 @@ memoryview >> __getitem__: index [
 	(index isKindOf: slice) ifTrue: [
 		self ___checkRestricted___.
 		^ self ___sliceView___: index].
-	(self ___isIndexKey___: index) ifTrue: [^ self ___itemAt___: (self ___itemIndexOf___: index)].
+	(self ___isIndexKey___: index) ifTrue: [
+		item := self ___itemIndexOf___: index.
+		"An __index__ may have released the view."
+		self ___checkReleased___.
+		^ self ___itemAt___: item].
 	^ self ___itemAtIndices___: index
 
 ]
@@ -1592,14 +1662,26 @@ memoryview >> __hash__ [
 	hash, whose bytes are their items (memory_hash, Objects/memoryobject.c).
 
 	Without this the default identity hash applied, so
-	``hash(memoryview(b''''))'' answered an address instead of hash(b'''')."
+	``hash(memoryview(b''''))'' answered an address instead of hash(b'''').
 
+	The hash is kept, and a released view that was hashed still answers it."
+
+	| kept obj |
+	kept := self @env0:dynamicInstVarAt: #'_hash'.
+	kept @env0:isNil ifFalse: [^ kept].
 	self ___checkReleased___.
 	((self @env0:dynamicInstVarAt: #'readonly') @env0:= true) ifFalse: [
 		^ ValueError ___signal___: 'cannot hash writable memoryview object'].
 	(memoryview ___isByteFormat___: (memoryview ___nativeFormatOf___: (self @env0:dynamicInstVarAt: #'format')))
 		ifFalse: [^ ValueError ___signal___: 'memoryview: hashing is restricted to formats ''B'', ''b'' or ''c'''].
-	^ (self tobytes) @env1:__hash__
+	"What it views has to be hashable too, and may be Python's, which may try
+	to release this view."
+	obj := self @env0:dynamicInstVarAt: #'obj'.
+	obj @env0:class == ByteArray ifFalse: [
+		self ___whileExported: [(builtins instance) hash: obj]].
+	kept := (self tobytes) @env1:__hash__.
+	self @env0:dynamicInstVarAt: #'_hash' put: kept.
+	^ kept
 
 ]
 
@@ -1640,6 +1722,25 @@ memoryview >> __ne__: other [
 
 ]
 
+{ #category : 'Grail-Pickle Support' }
+memoryview >> __reduce__ [
+	"A view can be neither copied nor pickled.  The words are those of
+	object.__reduce__, which copyreg._reduce_ex gives."
+
+	^ TypeError ___signal___: 'cannot pickle ''memoryview'' object'
+
+]
+
+{ #category : 'Grail-Pickle Support' }
+memoryview >> __reduce_ex__: protocol [
+	"From protocol 2 on, object's reduction is C's and words its refusal
+	otherwise (object_getstate_default, Objects/typeobject.c)."
+
+	protocol @env0:< 2 ifTrue: [^ self __reduce__].
+	^ TypeError ___signal___: 'cannot pickle memoryview objects'
+
+]
+
 { #category : 'Grail-Printing' }
 memoryview >> __repr__ [
 	"``<memory at 0x...>'', as CPython prints it.
@@ -1675,7 +1776,8 @@ memoryview >> __setitem__: index _: value [
 	so ``memoryview(b).cast('i')[0] = 5'' raised NotImplementedError.  A
 	view of more dimensions takes a tuple of one index per dimension, and
 	every other key is refused in CPython's order and words (memory_ass_sub,
-	Objects/memoryobject.c)."
+	Objects/memoryobject.c).  An index or a value whose own method releases
+	the view is refused before anything is written."
 
 	| ndim |
 	self ___checkReleased___.
@@ -1689,17 +1791,9 @@ memoryview >> __setitem__: index _: value [
 		^ self ___assignSlice___: index from: value].
 	(self ___isIndexKey___: index) ifTrue: [
 		ndim @env0:> 1 ifTrue: [^ NotImplementedError ___signal___: 'sub-views are not implemented'].
-		self
-			___storeItem___: (self ___itemIndexOf___: index)
-			bytes: (memoryview ___packItem___: value format: self ___nativeFormat___)
-			startingAt: 1.
-		^ None].
+		^ self ___pack: value intoItem: (self ___itemIndexOf___: index)].
 	(self ___isMultiIndexKey___: index) ifTrue: [
-		self
-			___storeItem___: (self ___flatIndexOf___: index)
-			bytes: (memoryview ___packItem___: value format: self ___nativeFormat___)
-			startingAt: 1.
-		^ None].
+		^ self ___pack: value intoItem: (self ___flatIndexOf___: index)].
 	((index isKindOf: tuple) and: [index @env0:allSatisfy: [:each | each isKindOf: slice]]) ifTrue: [
 		^ NotImplementedError ___signal___: 'memoryview slice assignments are currently restricted to ndim = 1'].
 	^ TypeError ___signal___: 'memoryview: invalid slice key'
@@ -1727,7 +1821,7 @@ memoryview >> _hex: positional kw: keywords [
 	"``mv.hex(sep=':', bytes_per_sep=2)'': bytes.hex's keywords, on this view's
 	bytes (see hex:_:)."
 
-	^ self tobytes @env1:_hex: positional kw: keywords
+	^ self ___hexing: [:bytes | bytes @env1:_hex: positional kw: keywords]
 
 ]
 
@@ -1736,8 +1830,10 @@ memoryview >> c_contiguous [
 	"memoryview.c_contiguous, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'c_contiguous'
 
 ]
@@ -1801,8 +1897,10 @@ memoryview >> contiguous [
 	"memoryview.contiguous, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'contiguous'
 
 ]
@@ -1827,8 +1925,10 @@ memoryview >> f_contiguous [
 	"memoryview.f_contiguous, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'f_contiguous'
 
 ]
@@ -1838,8 +1938,10 @@ memoryview >> format [
 	"memoryview.format, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'format'
 
 ]
@@ -1857,7 +1959,7 @@ memoryview >> hex: sep [
 
 	"``mv.hex(':')'' (see hex:_:)."
 
-	^ self tobytes @env1:hex: sep
+	^ self ___hexing: [:bytes | bytes @env1:hex: sep]
 
 ]
 
@@ -1869,7 +1971,7 @@ memoryview >> hex: sep _: bytesPerSep [
 	formats the view's bytes as a bytes object's are formatted; only the
 	zero-argument form existed here."
 
-	^ self tobytes @env1:hex: sep _: bytesPerSep
+	^ self ___hexing: [:bytes | bytes @env1:hex: sep _: bytesPerSep]
 
 ]
 
@@ -1916,8 +2018,10 @@ memoryview >> itemsize [
 	"memoryview.itemsize, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'itemsize'
 
 ]
@@ -1927,8 +2031,10 @@ memoryview >> nbytes [
 	"memoryview.nbytes, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'nbytes'
 
 ]
@@ -1938,8 +2044,10 @@ memoryview >> ndim [
 	"memoryview.ndim, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'ndim'
 
 ]
@@ -1949,8 +2057,10 @@ memoryview >> obj [
 	"memoryview.obj, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'obj'
 
 ]
@@ -1960,8 +2070,10 @@ memoryview >> readonly [
 	"memoryview.readonly, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'readonly'
 
 ]
@@ -1977,17 +2089,28 @@ memoryview >> release [
 	Python's, a restricted view of the buffer -- one that refuses to make
 	another view of it -- released afterwards.  A release already under way
 	is not started again, so a __release_buffer__ that releases its view
-	(bytearray's does) does not come back here."
+	(bytearray's does) does not come back here.
 
-	| exporter |
+	Refused while hash() or hex() runs Python code over this view
+	(___whileExported:)."
+
+	| exporter exports |
 	((self @env0:dynamicInstVarAt: #'_released') @env0:= true
 		@env0:or: [(self @env0:dynamicInstVarAt: #'_releasing') @env0:= true]) ifTrue: [^ None].
+	exports := self ___exports.
+	exports @env0:> 0 ifTrue: [
+		^ BufferError ___signal___: 'memoryview has ' @env0:, exports @env0:printString
+			@env0:, ' exported buffer' @env0:, (exports @env0:= 1 ifTrue: [''] ifFalse: ['s'])].
 	"Before the hook, as CPython's bytearray drops its export count before
 	slot_bf_releasebuffer runs the Python one."
 	self ___dropExportForWith___.
 	exporter := self @env0:dynamicInstVarAt: #'_exporter'.
 	exporter @env0:isNil ifFalse: [self ___tellExporterOfRelease___: exporter].
 	self @env0:dynamicInstVarAt: #'_released' put: true.
+	"Its attributes go, so that reading one reaches the accessor, which
+	refuses (memory_obj_get and the rest check in CPython)."
+	(memoryview @env0:___pythonValueAttrs___) @env0:do: [:each |
+		self @env0:dynamicInstVarAt: each put: _remoteNil].
 	^ None
 
 ]
@@ -1997,8 +2120,10 @@ memoryview >> shape [
 	"memoryview.shape, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'shape'
 
 ]
@@ -2008,8 +2133,10 @@ memoryview >> strides [
 	"memoryview.strides, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'strides'
 
 ]
@@ -2019,8 +2146,10 @@ memoryview >> suboffsets [
 	"memoryview.suboffsets, a getset in CPython.  A view stores it, and an
 	instance read answers what is stored; this method is what a read off
 	the type and its __dict__ find, and answer the getset_descriptor for
-	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___).  A released
+	view stores it no longer, so a read of one comes here and is refused."
 
+	self ___checkReleased___.
 	^ self @env0:dynamicInstVarAt: #'suboffsets'
 
 ]
