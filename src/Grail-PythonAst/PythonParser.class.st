@@ -5453,10 +5453,13 @@ PythonParser >> ___parseParenExpr___ [
 		].
 		self ___checkUnparenthesizedComprehension___: 'invalid syntax'.
 		self expect: #OP value: ')'.
+		"The parentheses a field is parsed in are not in its source, so a bare
+		tuple there runs from its first item to its last token."
 		^TupleAst new
 			elts: exprs;
 			ctx: self loadCtx;
-			from: startTok to: self lastToken ; yourself
+			from: (isField ifTrue: [tokens at: 2] ifFalse: [startTok])
+			to: (isField ifTrue: [tokens at: position - 2] ifFalse: [self lastToken]); yourself
 	] ifFalse: [
 		"Parenthesized single expression.  CPython's invalid_group names the
 		star only when the group CLOSES after it, ``(*b)''; ``(*b:1)'' and
