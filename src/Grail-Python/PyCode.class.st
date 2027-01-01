@@ -375,7 +375,7 @@ PyCode >> ___setBodySource___: aString [
 PyCode >> ___setCellvars___: anArrayOfNames [
 	"Record the def's CELL VARIABLE names for ``co_cellvars'' -- the ones it
 	binds that a function nested in it reads -- in CPython's order, and answer
-	self for the emitters' chain (FunctionDefAst >> ___coCellvarsFrom___:)."
+	self for the emitters' chain (CompileOrderLocals >> cellsAmong:in:)."
 
 	anArrayOfNames isNil ifTrue: [^ self].
 	self dynamicInstVarAt: #'___cellvars___' put: anArrayOfNames.

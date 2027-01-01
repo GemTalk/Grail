@@ -58,7 +58,10 @@ def _getlines_from_code(code):
     entry = _interactive_cache.get(code_id, None)
     if entry is not None and len(entry) != 1:
         return entry[2]
-    return []
+    # GRAIL: the code of ./grail -c, which CPython registers here
+    # (_register_code) before it runs it.
+    import grail
+    return grail._command_lines(code)
 
 
 def _source_unavailable(filename):

@@ -605,9 +605,9 @@ warnings >> ___moduleAt___: loc [
 	[mods @env0:keysAndValuesDo: [:k :m |
 		hit == nil ifTrue: [
 			| f |
-			f := [m @env0:dynamicInstVarAt: #'__file__']
+			f := [importlib @env0:___moduleCodeFilename___: m]
 				@env0:on: Error do: [:ex | ex @env0:return: nil].
-			(f notNil and: [(importlib @env0:___codeFilenameOf___: f) @env0:asString @env0:= fname])
+			(f notNil and: [f @env0:asString @env0:= fname])
 				ifTrue: [hit := Array @env0:with: k with: m]]]]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	^ hit
@@ -1421,9 +1421,9 @@ warnings >> ___warningOrigin___ [
 	[mods @env0:keysAndValuesDo: [:k :m |
 		hit == nil ifTrue: [
 			| f |
-			f := [m @env0:dynamicInstVarAt: #'__file__']
+			f := [importlib @env0:___moduleCodeFilename___: m]
 				@env0:on: Error do: [:ex | ex @env0:return: nil].
-			(f notNil and: [(importlib @env0:___codeFilenameOf___: f) @env0:asString @env0:= fname])
+			(f notNil and: [f @env0:asString @env0:= fname])
 				ifTrue: [hit := k @env0:asString]]]]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	^ hit

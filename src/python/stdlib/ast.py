@@ -1339,6 +1339,30 @@ def _grail_unparse_with_lines(tree):
                 node = FormattedValue(value=node, conversion=-1, format_spec=None)
             super()._write_ftstring_inner(node, is_format_spec=is_format_spec)
 
+        # A t-string's field is unparsed by its text, Interpolation.str, and
+        # compiled from its value, which a transformer may have changed
+        # without it.  So it is written as the call Grail compiles a t-string
+        # to, where the two stand side by side.
+        def visit_TemplateStr(self, node):
+            self.write("__import__('string.templatelib', None, None, "
+                       "('_from_literal',))._from_literal(")
+            for value in node.values:
+                if isinstance(value, Interpolation):
+                    self.write("((")
+                    self.traverse(value.value)
+                    conversion = (None if value.conversion == -1
+                                  else chr(value.conversion))
+                    self.write(f"), {value.str!r}, {conversion!r}, ")
+                    if value.format_spec is None:
+                        self.write("''")
+                    else:
+                        self.traverse(value.format_spec)
+                    self.write("), ")
+                else:
+                    self.traverse(value)
+                    self.write(", ")
+            self.write(")")
+
         def __init__(self):
             super().__init__()
             self._grail_line = 1
