@@ -207,6 +207,14 @@ grail_metaclass_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                          PyType_IsSubtype(mt, (PyTypeObject *)args[1]));
 }
 
+/* iter_check(x): PyIter_Check. */
+static PyObject *
+grail_iter_check(PyObject *module, PyObject *x)
+{
+    (void)module;
+    return PyBool_FromLong(PyIter_Check(x));
+}
+
 /* instance_in_c(a, b, sub): PyObject_IsInstance, or PyObject_IsSubclass. */
 static PyObject *
 grail_instance_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
@@ -2574,6 +2582,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"same_object", (PyCFunction)(void *)grail_same_object,
      METH_FASTCALL, "Whether two arguments are one C object."},
     {"metaclass_in_c", (PyCFunction)(void *)grail_metaclass_in_c, METH_FASTCALL, NULL},
+    {"iter_check", (PyCFunction)grail_iter_check, METH_O, NULL},
     {"instance_in_c", (PyCFunction)(void *)grail_instance_in_c, METH_FASTCALL, NULL},
     {"make_box", (PyCFunction)(void *)grail_make_box,
      METH_FASTCALL, "A Box holding a value."},

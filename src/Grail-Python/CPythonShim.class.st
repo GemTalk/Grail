@@ -598,14 +598,17 @@ CPythonShim >> ___buildTypeMirrorFor: aClass [
 	"ob_type is the class's METACLASS, as Py_TYPE of a class is: type() says
 	which.  pydantic_core knows an enum member by it, and with ``type'' there
 	for every class it read ``.value'' off any object at all.  The C side looks
-	one level up (is_type_mirror), so a metaclass keeps ``type''."
+	two levels up (is_type_mirror), so the metaclass of a metaclass's metaclass
+	is ``type'' whatever it was."
 	(aClass isBehavior and: [aClass isMeta]) ifFalse: [ | meta |
 		meta := [(builtins @env1:instance) @env1:type: aClass]
 			on: AbstractException do: [:e | e return: nil].
 		(meta notNil and: [meta isBehavior and: [meta ~~ aClass and: [meta ~~ (Python at: #type)]]]) ifTrue: [
 			meta := self typeObjectFor: meta.
-			(meta int64At: 8) = (typeAddresses at: #type) ifTrue: [
-				m int64At: 8 put: meta memoryAddress]]].
+			((meta int64At: 8) = (typeAddresses at: #type)
+				or: [((CByteArray fromCPointer: (CPointer forAddress: (meta int64At: 8)) numBytes: 16)
+					int64At: 8) = (typeAddresses at: #type)]) ifTrue: [
+						m int64At: 8 put: meta memoryAddress]]].
 	"tp_new: the shim's trampoline into cls.__new__(cls) (PyType_GenericNew:)."
 	m int64At: (lay at: 9) put: (lay at: 10).
 	m int64At: (lay at: 6) put: 16r524F5252494D4C47.
@@ -3351,6 +3354,18 @@ CPythonShim >> PyImport_ImportModuleLevel: name globals: globals locals: locals 
 		r == -1
 			ifTrue: [-1]
 			ifFalse: [(self wrap: r) memoryAddress]]
+
+]
+
+{ #category : 'Grail-CPython API' }
+CPythonShim >> PyIter_Check: anObject [
+	"Whether the type of anObject has __next__, as CPython reads off
+	tp_iternext.  Asked of what type() answers, not of the Smalltalk class: a
+	class is an object too, and its type is its metaclass."
+
+	^ self ___guardCallback: [
+		self ___classDefinesReal: #'__next__'
+			in: ((builtins @env1:instance) @env1:type: anObject)]
 
 ]
 

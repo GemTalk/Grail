@@ -209,11 +209,18 @@ static inline int is_type_mirror(PyObject *obj) {
     if (is_grail_wrapper_magic(*(uint64_t *)((char *)obj + 24))) return 0;
     PyTypeObject *mt = obj->ob_type;
     if (mt == NULL || !plausible_pyobj(mt)) return 0;
-    /* Its metatype is type, or itself a mirror (a Grail metaclass). */
-    if (mt != &PyType_Type
-            && !(mt->ob_base.ob_base.ob_type == &PyType_Type
-                 && (uint64_t)(uintptr_t)mt->tp_cache == GRAIL_MIRROR_MAGIC))
-        return 0;
+    /* Its metatype is type, or itself a mirror (a Grail metaclass), whose own
+       metatype is again one or the other.  Each ob_type is checked before
+       anything further into the object is read. */
+    if (mt != &PyType_Type) {
+        PyTypeObject *mm = mt->ob_base.ob_base.ob_type;
+        if (mm != &PyType_Type
+                && !(mm != NULL && plausible_pyobj(mm)
+                     && mm->ob_base.ob_base.ob_type == &PyType_Type
+                     && (uint64_t)(uintptr_t)mm->tp_cache == GRAIL_MIRROR_MAGIC))
+            return 0;
+        if ((uint64_t)(uintptr_t)mt->tp_cache != GRAIL_MIRROR_MAGIC) return 0;
+    }
     return (uint64_t)(uintptr_t)((PyTypeObject *)obj)->tp_cache == GRAIL_MIRROR_MAGIC;
 }
 
@@ -11728,10 +11735,18 @@ extern "C" PyObject *PySeqIter_New(PyObject *seq) {
 }
 
 extern "C" int PyIter_Check(PyObject *obj) {
-    /* Best effort: anything with __next__ would pass; cheap heuristic is
-       to say yes and let PyIter_Next raise if not. Type-level info isn't
-       tracked for Smalltalk-backed objects. */
-    return obj != NULL;
+    /* Whether the type has __next__.  A wheel's own object, and an instance of
+       a Python class over one, say so in tp_iternext.  The server knows for the
+       rest: one Smalltalk class can stand for several Python types, so a
+       wrapper's ob_type does not decide it.  It answered yes for everything,
+       and pydantic_core read any object it did not know as an iterator. */
+    if (obj == NULL) return 0;
+    if (is_foreign(obj) || is_subtype_body(obj))
+        return Py_TYPE(obj) != NULL && Py_TYPE(obj)->tp_iternext != NULL;
+    OopType arg = pyobj_oop(obj);
+    OopType r = GciPerform(server, "PyIter_Check:", &arg, 1);
+    if (check_gci_error()) { PyErr_Clear(); return 0; }
+    return r == OOP_TRUE;
 }
 
 /* --- Integer 64-bit family --- */

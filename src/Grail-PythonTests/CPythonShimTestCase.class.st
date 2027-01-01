@@ -2671,12 +2671,14 @@ CPythonShimTestCase >> testCSeesAClassesMetaclass [
 	it is the object the metaclass itself crosses as, whether the class is a
 	type, and whether the metaclass is a subtype of the one named.  Then
 	PyObject_IsInstance and PyObject_IsSubclass, which ask a metaclass's hooks.
+	The last two rows name the iterators PyIter_Check denies, and the others it
+	accepts: both empty.  It answered yes for every object.
 	The expected text is what CPython 3.14 prints for this extension."
 
 	| soPath |
 	soPath := importlib grailDir , '/lib/_grail_demo.so'.
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
-	self assert: (self eval: 'import _grail_demo as d, abc, enum, collections.abc, decimal, collections
+	self assert: (self eval: 'import _grail_demo as d, abc, enum, collections.abc, decimal, collections, itertools, io, re, csv
 class Meta(type): pass
 class Hook(type):
     def __instancecheck__(cls, x): return x == ''yes''
@@ -2714,8 +2716,26 @@ def rows():
         r.append((c.__name__, t(d.instance_in_c, x, c, False)))
     for x, c in ((N, M), (M, M), (M, N), (M, object), (K, H), (H, H), (int, H), (Plain, A), (B, A), (IE, int), (IE, enum.Enum), (Meta, type), (list, collections.abc.Sized), (Err, Exception), (bool, int)):
         r.append((c.__name__, t(d.instance_in_c, x, c, True)))
+    class Nx:
+        def __next__(self): return 1
+    class Sub(Nx): pass
+    class Got:
+        def __getattr__(self, n): return lambda: 1
+    class MNx(type):
+        def __next__(cls): return 1
+    class OfM(metaclass=MNx): pass
+    class Off: pass
+    o = Off(); o.__next__ = lambda: 1
+    def gen(): yield 1
+    async def agen(): yield 1
+    its = [iter(x) for x in ([1], (1,), {1: 2}, {1}, frozenset([1]), ''a'', b''a'', bytearray(b''a''), range(2), {1: 2}.items(), {1: 2}.values(), collections.deque([1]), collections.OrderedDict(a=1), memoryview(b''a''))]
+    its += [zip(), map(str, []), filter(None, []), enumerate([]), reversed([1]), reversed((1,)), iter(int, 0), itertools.count(), itertools.chain(), itertools.cycle([1]),
+            itertools.islice([1], 1), itertools.repeat(1), itertools.product([1]), itertools.groupby([1]), gen(), (x for x in []), io.StringIO(''a''), io.BytesIO(b''a''), re.finditer(''a'', ''a''), csv.reader([]), Nx(), Sub(), OfM]
+    nots = [1, 1.5, ''a'', b''a'', None, [], (), {}, set(), range(2), {}.items(), collections.deque(), collections.OrderedDict(), object(), Plain(), Plain, int, Nx, Got(), o, gen, print, len, M, M(), E, E.X, agen(), slice(1), memoryview(b''a''), decimal.Decimal(1), d.Plain if hasattr(d, ''Plain'') else 0, d.Cell(1), re.compile(''a''), NotImplemented]
+    r.append((''iterators'', [type(x).__name__ for x in its if not d.iter_check(x)]))
+    r.append((''others'', [type(x).__name__ for x in nots if d.iter_check(x)]))
     return r
-repr(rows())') equals: '[(''Plain'', ''type'', [''type'', 1, 1, 1]), (''M'', ''Meta'', [''Meta'', 1, 1, 1]), (''N'', ''Meta'', [''Meta'', 1, 1, 1]), (''S'', ''Meta'', [''SubMeta'', 0, 1, 1]), (''S'', ''SubMeta'', [''SubMeta'', 1, 1, 1]), (''T'', ''Meta2'', [''Meta2'', 1, 1, 1]), (''A'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''B'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''IE'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Enum'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Err'', ''Meta'', [''Meta'', 1, 1, 1]), (''Meta'', ''type'', [''type'', 1, 1, 1]), (''EnumType'', ''type'', [''type'', 1, 1, 1]), (''ABCMeta'', ''type'', [''type'', 1, 1, 1]), (''int'', ''type'', [''type'', 1, 1, 1]), (''type'', ''type'', [''type'', 1, 1, 1]), (''object'', ''type'', [''type'', 1, 1, 1]), (''ValueError'', ''type'', [''type'', 1, 1, 1]), (''OrderedDict'', ''type'', [''type'', 1, 1, 1]), (''Decimal'', ''type'', [''type'', 1, 1, 1]), (''Sized'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''Cell'', ''type'', [''type'', 1, 1, 1]), (''Plain'', ''EnumType'', [''type'', 0, 1, 0]), (''M'', ''type'', [''Meta'', 0, 1, 1]), (''M'', True), (''M'', True), (''N'', True), (''N'', False), (''H'', False), (''H'', True), (''H'', True), (''A'', True), (''A'', True), (''B'', False), (''E'', True), (''Enum'', True), (''int'', True), (''Enum'', True), (''Sized'', True), (''Meta'', True), (''EnumType'', True), (''type'', True), (''Exception'', True), (''Err'', True), (''M'', True), (''M'', True), (''N'', False), (''object'', True), (''H'', False), (''H'', False), (''H'', True), (''A'', True), (''A'', True), (''int'', True), (''Enum'', True), (''type'', True), (''Sized'', True), (''Exception'', True), (''int'', True)]'
+repr(rows())') equals: '[(''Plain'', ''type'', [''type'', 1, 1, 1]), (''M'', ''Meta'', [''Meta'', 1, 1, 1]), (''N'', ''Meta'', [''Meta'', 1, 1, 1]), (''S'', ''Meta'', [''SubMeta'', 0, 1, 1]), (''S'', ''SubMeta'', [''SubMeta'', 1, 1, 1]), (''T'', ''Meta2'', [''Meta2'', 1, 1, 1]), (''A'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''B'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''IE'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Enum'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Err'', ''Meta'', [''Meta'', 1, 1, 1]), (''Meta'', ''type'', [''type'', 1, 1, 1]), (''EnumType'', ''type'', [''type'', 1, 1, 1]), (''ABCMeta'', ''type'', [''type'', 1, 1, 1]), (''int'', ''type'', [''type'', 1, 1, 1]), (''type'', ''type'', [''type'', 1, 1, 1]), (''object'', ''type'', [''type'', 1, 1, 1]), (''ValueError'', ''type'', [''type'', 1, 1, 1]), (''OrderedDict'', ''type'', [''type'', 1, 1, 1]), (''Decimal'', ''type'', [''type'', 1, 1, 1]), (''Sized'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''Cell'', ''type'', [''type'', 1, 1, 1]), (''Plain'', ''EnumType'', [''type'', 0, 1, 0]), (''M'', ''type'', [''Meta'', 0, 1, 1]), (''M'', True), (''M'', True), (''N'', True), (''N'', False), (''H'', False), (''H'', True), (''H'', True), (''A'', True), (''A'', True), (''B'', False), (''E'', True), (''Enum'', True), (''int'', True), (''Enum'', True), (''Sized'', True), (''Meta'', True), (''EnumType'', True), (''type'', True), (''Exception'', True), (''Err'', True), (''M'', True), (''M'', True), (''N'', False), (''object'', True), (''H'', False), (''H'', False), (''H'', True), (''A'', True), (''A'', True), (''int'', True), (''Enum'', True), (''type'', True), (''Sized'', True), (''Exception'', True), (''int'', True), (''iterators'', []), (''others'', [])]'
 
 ]
 
