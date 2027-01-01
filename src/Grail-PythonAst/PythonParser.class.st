@@ -3795,7 +3795,10 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	^ [[self ___withWalrus___: #leave do: [self parseExpression]. self lastToken]
 		on: SyntaxError do: [:ex |
 			| stop |
-			stop := (self ___tokenIndexOfError___: ex) + 1.
+			"Past where the cursor stands, too: a rule's error is located where
+			the rule's expression begins, and ``c + 1'' of ``(b c + 1 if d)''
+			would be tried no further than ``c'' (#4010)."
+			stop := ((self ___tokenIndexOfError___: ex) max: position) + 1.
 			ex return: (self ___lookAheadAt___: anIndex do: [
 				walrusRefusalReads := false.
 				self ___endOfLongestRunFrom___: anIndex before: stop parsing: [
