@@ -2701,6 +2701,9 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 		ifFalse: [aParent @env1:___standInForSoleBase___].
 	standIn == nil ifFalse: [parent := standIn at: 1].
 	root := self ___subclassRootOf___: parent.
+	"...or the class of a module-level ``class C[T]'' committed without a key."
+	(existing isNil and: [(minted includes: key) not]) ifTrue: [
+		existing := self ___previousGenericClass___: aName module: aModuleName parent: root].
 	"...and never a class something else in this session is rebuilding right
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
@@ -5336,6 +5339,50 @@ importlib class >> ___generationNowOf___: aName [
 		^ 'changed:' , now printString].
 	(self ___isCurrentModule___: aName) ifFalse: [^ 'changed-dependency'].
 	^ self ___recordedGenerationOf___: aName
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassBuilt___: aModuleName name: aClassName value: anObject [
+	"The end of a module-level ``class C[T]'' that was built: anObject is what the
+	statement binds, after the decorators.  Marks the build ended, registers it,
+	and answers it ready for this session, as the code emitted around an ordinary
+	class statement does (ClassDefAst).  See GenericClassAst."
+
+	anObject @env1:___grailEndClassBuild___.
+	self ___canonicalClassRegister___: aModuleName name: aClassName value: anObject.
+	^ self ___genericClassForSession___: anObject
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassCurrent___: aModuleName name: aClassName [
+	"What an earlier run of the same source bound for the module-level ``class
+	C[T]'' named, ready for this session.  Only after
+	___genericClassIsCurrent___:name: answered true."
+
+	^ self ___genericClassForSession___:
+		(self ___canonicalClassProbe___: aModuleName name: aClassName)
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassForSession___: anObject [
+	"anObject, with none of the class attributes an earlier run of the module in
+	this session stored, and with this session's copy of each transient one."
+
+	self ___resetClassAttrOverlay___: anObject.
+	(anObject isKindOf: Behavior) ifTrue: [anObject @env1:___grailSeedTransientClassAttrs___].
+	^ anObject
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassIsCurrent___: aModuleName name: aClassName [
+	"Can the module-level ``class C[T]'' named be bound without building it?  See
+	___canonicalClassProbe___:name:."
+
+	^ (self ___canonicalClassProbe___: aModuleName name: aClassName) ~~ nil
 
 ]
 
@@ -14656,6 +14703,38 @@ importlib class >> ___previousBuiltClass___: aName module: aModuleName parent: a
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___previousGenericClass___: aName module: aModuleName parent: aParent [
+	"The class a previous build of aModuleName made for a module-level ``class
+	aName[T]'', found without a key: for a module committed by a Grail that
+	recorded none (before #2509), so that the first upgrade from it keeps the
+	class, and the instances stored of it, as every later one does by the key.
+
+	A rebuild runs the body over the committed module's old globals, so the
+	global aName still names that class.  It must be committed, descend from the
+	same parent, and have type parameters, which no class recorded without a key
+	has unless its statement did.  Anything else answers nil, and the class is
+	minted."
+
+	| inst g |
+	inst := self ___canonicalModules___ at: aModuleName asString otherwise: nil.
+	(inst isNil or: [inst isCommitted not]) ifTrue: [^ nil].
+	g := [inst @env1:___pyAttrLoad___: aName asString asSymbol]
+		on: AbstractException do: [:ex | ex return: nil].
+	((g isKindOf: Behavior)
+		and: [g isCommitted
+		and: [g superclass == aParent
+		and: [(self ___canonicalClassKnown___: g) not
+		and: [(g includesSelector: #'___pyTypeBuiltClass___' environmentId: 1) not]]]])
+			ifFalse: [^ nil].
+	^ [((g @env1:___pyAttrLoad___: #'__type_params__') size > 0
+			and: [(g @env1:___pyAttrLoad___: #'__name__') asString = aName asString
+			and: [(g @env1:___pyAttrLoad___: #'__module__') asString = aModuleName asString]])
+				ifTrue: [g] ifFalse: [nil]]
+		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___primaryChainProvides___: aSelector forClass: aClass [
 	^ self ___primaryChainProvides___: aSelector forClass: aClass mergingFrom: nil
@@ -16451,7 +16530,7 @@ importlib class >> ___replayExitCallbacksOf___: aModuleName [
 	Straight into atexit's session state, whose shape src/python/stdlib/atexit.py
 	gives, so that binding a module does not import atexit."
 
-	| seen deps record state callbacks |
+	| seen deps record module state callbacks |
 	seen := self ___exitCallbacksRegistered___.
 	(seen includes: aModuleName asString) ifTrue: [^ self].
 	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
@@ -16463,6 +16542,13 @@ importlib class >> ___replayExitCallbacksOf___: aModuleName [
 		(deps at: 2) do: [:pair | self ___replayExitCallbacksOf___: (pair at: 1)]].
 	record := self ___bodyRecord___: #'GrailCanonicalExitCallbacks' of: aModuleName.
 	(record isNil or: [record isEmpty]) ifTrue: [^ self].
+	"A module that another imports is not bound yet, and its callback reads its
+	globals: logging's shutdown() a list that __session_init__ makes.  Bound
+	here, as an import would; this method is then done for it (seen)."
+	module := self ___canonicalModules___ at: aModuleName asString otherwise: nil.
+	(module notNil and: [
+		(module class ___sessionInstances___ at: module class otherwise: nil) isNil])
+			ifTrue: [self ___canonicalInstanceForModuleClass___: module class].
 	state := (Python at: #gemstone) @env1:instance @env1:sessionDict: 'atexit'.
 	callbacks := state @env1:get: 'callbacks'.
 	(callbacks == nil or: [callbacks == None]) ifTrue: [
