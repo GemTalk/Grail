@@ -30,7 +30,7 @@ on:
         type: string
         default: ""
       arm:
-        description: "Codegen arm.  text (GRAIL_IR_CODEGEN=0) is the one a PR's own checks do not run; the merge queue does."
+        description: "Codegen arm.  text (GRAIL_IR_CODEGEN=0) is the one neither a PR nor the merge queue runs; ci.yml runs it on main every six hours."
         type: choice
         options: [ir, text]
         default: ir
