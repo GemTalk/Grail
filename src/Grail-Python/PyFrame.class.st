@@ -305,7 +305,7 @@ PyFrame class >> ___innermostPythonFrameLocals___ [
 	| snapshot |
 	snapshot := self ___innermostPythonFrameSnapshot___.
 	snapshot isNil ifTrue: [^ nil].
-	^ snapshot at: 1
+	^ self ___frameTempsWithoutTransports___: (snapshot at: 1)
 
 ]
 
@@ -356,9 +356,11 @@ PyFrame class >> ___innermostPythonFrameReceiverAndTemps___ [
 PyFrame class >> ___innermostPythonFrameSnapshot___ [
 	"The innermost Grail-generated frame on the live stack as
 
-	    { localsDictionary. receiverName. receiverValue }
+	    { frameContents. receiverName. receiverValue. pythonName }
 
-	or nil when there is none.  ``receiverName'' is the name the PYTHON SOURCE
+	or nil when there is none.  ___frameTempsWithoutTransports___: makes the
+	variables of the contents, which costs more than this walk, so it is left to
+	whoever needs them (PyPendingLocals).  ``receiverName'' is the name the PYTHON SOURCE
 	gave that frame's receiver parameter (``self'' by convention) and is nil --
 	with the value nil beside it -- whenever the frame is not a method body's.
 
@@ -507,12 +509,23 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 					 f_locals of {'i': 1} on a frame named 'driver'.  So the push
 					 compares names and declines when they disagree."
 					^ Array
-						with: (self ___frameTempsWithoutTransports___: fc)
+						with: fc
 						with: (rcvr isNil ifTrue: [nil] ifFalse: [rcvrName])
 						with: rcvr
 						with: (self ___pythonNameForFrameMethod___: meth home: home contents: fc)]].
 		lvl := lvl + 1].
 	^ nil
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame class >> ___isGeneratorBody___: aMethod [
+	"Whether the running process belongs to a generator whose body aMethod is:
+	whether ___addGeneratorLocalsTo___:method:process: has anything to add."
+
+	| gen |
+	gen := GsProcess _current environmentAt: #'GrailPyGenerator' ifAbsent: [nil].
+	^ gen notNil and: [aMethod notNil and: [gen @env1:___bodyMethod___ == aMethod]]
 
 ]
 
@@ -546,6 +559,30 @@ PyFrame class >> ___isInternalTempName___: aString [
 	^ (sz >= 7)
 		and: [((aString copyFrom: 1 to: 3) = '___')
 			and: [(aString copyFrom: sz - 2 to: sz) = '___']]
+
+]
+
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___liveFrameContentsAtLevels___: someLevels [
+	"___liveFrameContentsByLevel___: for these levels alone, as an Array whose
+	INDEX IS THE LEVEL, nil at every other index.  nil when a level could not be
+	read: the whole sweep has the retry.
+
+	The same caller gets the same level numbers from both, because both read
+	from a block under an on:do:, one method below it."
+
+	| out most |
+	most := 0.
+	1 to: someLevels size do: [:i | most := most max: (someLevels at: i)].
+	out := Array new: most.
+	1 to: someLevels size do: [:i | | lvl fc |
+		lvl := someLevels at: i.
+		fc := [GsProcess _frameContentsAt: lvl] on: Error do: [:e |
+			(e isKindOf: AlmostOutOfStackError) ifTrue: [e pass].
+			e return: nil].
+		fc isNil ifTrue: [^ nil].
+		out at: lvl put: fc].
+	^ out
 
 ]
 
@@ -1367,5 +1404,20 @@ PyFrame class >> code: aCode lineno: aLineno back: aBack globals: aGlobals [
 	(aGlobals isNil or: [aGlobals == None]) ifFalse: [
 		inst dynamicInstVarAt: #'f_globals' put: aGlobals].
 	^ inst
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___storedLocals___ [
+	"The variables stored in this frame, making the dict of them if that is still
+	to do (PyPendingLocals), or nil when none are stored."
+
+	| pending made |
+	pending := self dynamicInstVarAt: #'___pendingLocals___'.
+	pending isNil ifTrue: [^ self dynamicInstVarAt: #'f_locals'].
+	self dynamicInstVarAt: #'___pendingLocals___' put: nil.
+	made := pending ___locals___.
+	made isNil ifFalse: [self dynamicInstVarAt: #'f_locals' put: made].
+	^ made
 
 ]
