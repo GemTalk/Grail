@@ -327,8 +327,9 @@ gemstone >> describe_session: aSerial [
 
 { #category : 'Grail-Initialization' }
 gemstone >> initialize [
-	"No-op. The `module>>instance` class method still calls `initialize`
-	on the newly-created instance, so this stub keeps that contract."
+	"``SessionDict'' is the class of the views that _grail_session.py describes."
+
+	self @env0:at: #SessionDict put: PySessionDict
 
 ]
 
@@ -418,10 +419,7 @@ gemstone >> sessionDict: name [
 	concurrent sessions.  Python callers go through the `SessionDict` proxy
 	in stdlib `_grail_session.py`, which forwards every dict operation here."
 
-	| temps key |
-	temps := SessionTemps @env0:current.
-	key := ('___GrailSessionDict___' @env0:, name @env0:asString) @env0:asSymbol.
-	^ temps @env0:at: key ifAbsentPut: [dict ___new___]
+	^ (PySessionDict @env0:named: name) @env0:_dict
 
 ]
 
