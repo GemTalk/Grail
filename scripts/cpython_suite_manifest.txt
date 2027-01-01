@@ -1937,3 +1937,6 @@ test.test_logging
 # needs __del__ to run as the last reference goes, with no gc.collect().
 #
 test.test_tempfile
+
+test.test_glob
+test.test_shutil
