@@ -318,6 +318,11 @@ def build():
     keyed = {}
     for k, v in key_values():
         keyed[k] = v
+    # Older Grails kept an OrderedDict's order beside the dict, where a moved key
+    # made the two differ.
+    moved = collections.OrderedDict([('z', 1), ('a', 2), ('m', 3)])
+    moved.move_to_end('z')
+    moved.move_to_end('m', last=False)
     return {
         'int_small': 42,
         'int_big': 2 ** 100 + 7,
@@ -339,6 +344,7 @@ def build():
         'datetime': datetime.datetime(2024, 2, 29, 13, 45, 6, 789),
         'timedelta': datetime.timedelta(days=3, seconds=5),
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
+        'ordered_moved': moved,
         'counter': collections.Counter('abracadabra'),
         'deque': collections.deque([1, 2, 3]),
         'defaultdict': collections.defaultdict(list, k=[1]),
@@ -435,6 +441,7 @@ def expected_types():
         'decimal': decimal.Decimal, 'fraction': fractions.Fraction,
         'date': datetime.date, 'datetime': datetime.datetime,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
+        'ordered_moved': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
         'defaultdict': collections.defaultdict, 'chainmap': collections.ChainMap,
         'userdict': collections.UserDict, 'userlist': collections.UserList,
@@ -479,6 +486,7 @@ def describe(stored):
         'datetime': s['datetime'].isoformat(),
         'timedelta': s['timedelta'].total_seconds(),
         'ordereddict': list(s['ordereddict'].items()),
+        'ordered_moved': [list(s['ordered_moved'].items()), list(s['ordered_moved'].copy())],
         'counter': [sorted(s['counter'].items()), s['counter']['zz'],
                     s['counter'].most_common(1), sorted((s['counter'] + s['counter']).items())],
         'deque': list(s['deque']),

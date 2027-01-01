@@ -7567,6 +7567,7 @@ Object class >> ___pythonBuiltinOwnNames___ [
 		#seq_iterator #callable_iterator
 		#dict_keyiterator #dict_valueiterator #dict_itemiterator
 		#dict_reversekeyiterator #dict_reversevalueiterator #dict_reverseitemiterator
+		#odict_iterator #odict_keys #odict_values #odict_items
 		#dict_keys #dict_values #dict_items #module ).
 		names @env0:addAll: self ___pythonBuiltinExceptionNames___.
 		names]

@@ -913,9 +913,7 @@ class CPythonOrderedDictTests(OrderedDictTests,
                               unittest.TestCase):
 
     module = c_coll
-    # GRAIL: Grail has no C _collections, so c_coll is None and this body,
-    # which runs before skipUnless(c_coll) skips the class, cannot read it.
-    OrderedDict = c_coll.OrderedDict if c_coll else None
+    OrderedDict = c_coll.OrderedDict
     check_sizeof = support.check_sizeof
 
     @support.cpython_only
@@ -1016,7 +1014,7 @@ class PurePythonOrderedDictSubclassTests(PurePythonOrderedDictTests):
 class CPythonOrderedDictSubclassTests(CPythonOrderedDictTests):
 
     module = c_coll
-    class OrderedDict(c_coll.OrderedDict if c_coll else dict):  # GRAIL: as above
+    class OrderedDict(c_coll.OrderedDict):
         pass
 
 
@@ -1032,7 +1030,7 @@ class PurePythonOrderedDictWithSlotsCopyingTests(unittest.TestCase):
 class CPythonOrderedDictWithSlotsCopyingTests(unittest.TestCase):
 
     module = c_coll
-    class OrderedDict(c_coll.OrderedDict if c_coll else dict):  # GRAIL: as above
+    class OrderedDict(c_coll.OrderedDict):
         __slots__ = ('x', 'y')
     test_copying = OrderedDictTests.test_copying
 
