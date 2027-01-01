@@ -2715,8 +2715,9 @@ static PyType_Spec plain_spec = {
 };
 /* Managed: an instance dict the interpreter places (Py_TPFLAGS_MANAGED_DICT),
    as Cython's function type has; ManagedChild inherits it.
-   managed_dict_released(): an instance's dict goes when the instance does --
-   the change in the count of an object stored in one, before and after. */
+   managed_dict_stale(T): an instance's dict goes when the instance does.  An
+   attribute is stored on one, which is freed, and then how many of the next
+   100, which malloc puts at the same address, have it. */
 static int managed_traverse(PyObject *self, visitproc visit, void *arg) {
     Py_VISIT(Py_TYPE(self));
     return PyObject_VisitManagedDict(self, visit, arg);
@@ -2758,21 +2759,21 @@ static PyType_Spec managedchild_spec = {
     "_grail_demo.ManagedChild", sizeof(PyObject), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC, managedchild_slots
 };
-static PyObject *grail_managed_dict_released(PyObject *module, PyObject *type) {
-    PyObject *one = PyLong_FromLong(1);
-    PyObject *value = one != NULL ? grail_make_box(module, &one, 1) : NULL;
-    Py_XDECREF(one);
-    PyObject *o = value != NULL ? PyObject_CallNoArgs(type) : NULL;
-    if (o == NULL || PyObject_SetAttrString(o, "held", value) < 0) {
-        Py_XDECREF(value);
-        Py_XDECREF(o);
-        return NULL;
+static PyObject *grail_managed_dict_stale(PyObject *module, PyObject *type) {
+    (void)module;
+    long stale = 0;
+    for (int i = 0; i < 100; i++) {
+        PyObject *o = PyObject_CallNoArgs(type);
+        if (o == NULL) return NULL;
+        int has = PyObject_HasAttrString(o, "held");
+        stale += has;
+        if (!has && PyObject_SetAttrString(o, "held", Py_None) < 0) {
+            Py_DECREF(o);
+            return NULL;
+        }
+        Py_DECREF(o);
     }
-    Py_ssize_t with = Py_REFCNT(value);
-    Py_DECREF(o);
-    Py_ssize_t without = Py_REFCNT(value);
-    Py_DECREF(value);
-    return Py_BuildValue("(nn)", with, without);
+    return PyLong_FromLong(stale);
 }
 static PyType_Spec sealed_spec = {
     "_grail_demo.Sealed", sizeof(PyObject), 0,
@@ -3077,7 +3078,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"kw_plain", (PyCFunction)(void *)grail_kw_plain, METH_VARARGS | METH_KEYWORDS, NULL},
     {"kw_conv", (PyCFunction)(void *)grail_kw_conv, METH_VARARGS | METH_KEYWORDS, NULL},
     {"inherits_init", (PyCFunction)(void *)grail_inherits_init, METH_O, NULL},
-    {"managed_dict_released", grail_managed_dict_released, METH_O, NULL},
+    {"managed_dict_stale", grail_managed_dict_stale, METH_O, NULL},
 #endif
     {NULL, NULL, 0, NULL}
 };

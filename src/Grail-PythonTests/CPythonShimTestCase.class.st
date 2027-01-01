@@ -787,8 +787,8 @@ repr(r)') equals: '[((), [''a'', ''b'', ''c'', ''d''], [[1, 2, 3], (1, 2), ''x''
 CPythonShimTestCase >> testAManagedDictIsTheInstancesOwn [
 	"A type with Py_TPFLAGS_MANAGED_DICT leaves its instances' dict to the
 	interpreter, and the shim had no place for one.  Cython's function type is
-	such a type.  managed_dict_released counts the references to an object
-	held in one, before and after the instance goes.  Values are CPython's."
+	such a type.  managed_dict_stale counts new instances that have a freed
+	one's attribute.  Values are CPython's."
 
 	| soPath |
 	soPath := importlib grailDir , '/lib/_grail_demo.so'.
@@ -808,8 +808,8 @@ for T in (d.Managed, d.ManagedChild):
     o.r = 3
     del o.q
     r.append((o.__dict__ is e, e, t(lambda: o.zz), t(lambda: delattr(o, "nope"))))
-    r.append((t(lambda: setattr(o, "__dict__", 3)), t(lambda: delattr(o, "__dict__")), d.managed_dict_released(T)))
-repr(r)') equals: '[(-1, 1, {''zz'': 1}, False, 1, 5, {''a'': 1}), (True, {''r'': 3}, (''AttributeError'', "''_grail_demo.Managed'' object has no attribute ''zz''"), (''AttributeError'', "''_grail_demo.Managed'' object has no attribute ''nope''")), ((''TypeError'', "__dict__ must be set to a dictionary, not a ''int''"), (''TypeError'', ''cannot delete __dict__''), (2, 1)), (-1, 1, {''zz'': 1}, False, 1, 5, {''a'': 1}), (True, {''r'': 3}, (''AttributeError'', "''_grail_demo.ManagedChild'' object has no attribute ''zz''"), (''AttributeError'', "''_grail_demo.ManagedChild'' object has no attribute ''nope''")), ((''TypeError'', "__dict__ must be set to a dictionary, not a ''int''"), (''TypeError'', ''cannot delete __dict__''), (2, 1))]'
+    r.append((t(lambda: setattr(o, "__dict__", 3)), t(lambda: delattr(o, "__dict__")), d.managed_dict_stale(T)))
+repr(r)') equals: '[(-1, 1, {''zz'': 1}, False, 1, 5, {''a'': 1}), (True, {''r'': 3}, (''AttributeError'', "''_grail_demo.Managed'' object has no attribute ''zz''"), (''AttributeError'', "''_grail_demo.Managed'' object has no attribute ''nope''")), ((''TypeError'', "__dict__ must be set to a dictionary, not a ''int''"), (''TypeError'', ''cannot delete __dict__''), 0), (-1, 1, {''zz'': 1}, False, 1, 5, {''a'': 1}), (True, {''r'': 3}, (''AttributeError'', "''_grail_demo.ManagedChild'' object has no attribute ''zz''"), (''AttributeError'', "''_grail_demo.ManagedChild'' object has no attribute ''nope''")), ((''TypeError'', "__dict__ must be set to a dictionary, not a ''int''"), (''TypeError'', ''cannot delete __dict__''), 0)]'
 
 ]
 
@@ -1057,8 +1057,8 @@ b = d.make_box(1)
 b.u = 1
 r = [t(lambda: d.capi(op, x, k)) for op in ("dict_del", "dict_set", "dict_setdefault", "dict_has") for k in ([], H())]
 r += [t(lambda: d.capi(op, x, k)) for op, k in (("dict_del", "nope"), ("dict_merge", {"b": 2}), ("dict_pop", "zz"), ("dict_pop", "b"), ("dict_del", "a"))]
-r += [x, t(lambda: delattr(b, "nope")), t(lambda: delattr(b, "u")), b.__dict__]
-repr(r)') equals: '[(''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''KeyError'', "''nope''"), None, ''absent'', 2, None, {}, (''AttributeError'', "''_grail_demo.Box'' object has no attribute ''nope''"), None, {}]'
+r += [x, t(lambda: delattr(b, "nope")), t(lambda: delattr(b, "u")), b.__dict__, d.capi("dict_pop", {}, [])]
+repr(r)') equals: '[(''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''KeyError'', "''nope''"), None, ''absent'', 2, None, {}, (''AttributeError'', "''_grail_demo.Box'' object has no attribute ''nope''"), None, {}, ''absent'']'
 
 ]
 

@@ -1178,6 +1178,10 @@ extern "C" PyObject *_PyDict_GetItem_KnownHash(PyObject *mp, PyObject *key, Py_h
    -1 on error. */
 extern "C" int PyDict_Pop(PyObject *dict, PyObject *key, PyObject **result) {
     PyObject *v = NULL;
+    if (PyDict_Size(dict) == 0) {       /* an empty dict asks no hash */
+        if (result != NULL) *result = NULL;
+        return 0;
+    }
     int rc = PyDict_GetItemRef(dict, key, &v);
     if (rc == 1 && PyDict_DelItem(dict, key) < 0) { Py_DECREF(v); v = NULL; rc = -1; }
     if (result != NULL) *result = v;
