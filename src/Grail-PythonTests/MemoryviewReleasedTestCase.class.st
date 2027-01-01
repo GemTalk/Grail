@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 MemoryviewReleasedTestCase >> fixtureCheckCount [
 
-	^ 81
+	^ 84
 
 ]
 

@@ -619,6 +619,14 @@ memoryview class >> __from_flags: positional kw: keywords [
 ]
 
 { #category : 'Grail-Instance Creation' }
+memoryview class >> __new__ [
+	"``memoryview()'' answered a view of nothing."
+
+	^ self _new: #() kw: nil
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 memoryview class >> __new__: anObject [
 	"``memoryview(obj)''.
 
@@ -933,10 +941,13 @@ memoryview >> ___inheritReadOnlyFrom___: aView [
 	"A view derived from aView -- a slice or a cast -- is exactly as writable
 	as aView.  ___over___: reads the flag off the SOURCE, which is wrong both
 	ways: a slice of ``memoryview(bytearray).toreadonly()'' accepted writes,
-	and a slice of BytesIO.getbuffer()'s view refused them."
+	and a slice of BytesIO.getbuffer()'s view refused them.  It is of the
+	same object, too, which for an array is not the one that holds the bytes."
 
 	self @env0:dynamicInstVarAt: #'readonly'
 		put: (aView @env0:dynamicInstVarAt: #'readonly').
+	self @env0:dynamicInstVarAt: #'obj'
+		put: (aView @env0:dynamicInstVarAt: #'obj').
 	^ self
 
 ]
@@ -1154,8 +1165,7 @@ memoryview >> ___reexport___ [
 		format: (self @env0:dynamicInstVarAt: #'format')
 		offset: (self @env0:dynamicInstVarAt: #'_offset')
 		length: (self @env0:dynamicInstVarAt: #'_length').
-	view @env0:dynamicInstVarAt: #'readonly'
-		put: (self @env0:dynamicInstVarAt: #'readonly').
+	view ___inheritReadOnlyFrom___: self.
 	"The STRIDE too: re-exporting ``memoryview(b)[::2]'' answered a
 	unit-stride view of the same window -- different bytes, and contiguous.
 	And the SHAPE: base64's input check takes ``memoryview(s).ndim'' to refuse
@@ -1256,13 +1266,14 @@ memoryview >> ___sliceView___: aSlice [
 	A bound's __index__ may release this view: the slice is then still one of
 	the memory it was over, as in CPython, so this view is read before them."
 
-	| n start stop step itemsize count oldStep obj format offset readonly view |
+	| n start stop step itemsize count oldStep obj format offset readonly viewed view |
 	n := self __len__.
 	itemsize := self @env0:dynamicInstVarAt: #'itemsize'.
 	obj := self @env0:dynamicInstVarAt: #'_obj'.
 	format := self @env0:dynamicInstVarAt: #'format'.
 	offset := self @env0:dynamicInstVarAt: #'_offset'.
 	readonly := self @env0:dynamicInstVarAt: #'readonly'.
+	viewed := self @env0:dynamicInstVarAt: #'obj'.
 	oldStep := self ___step___.
 	"``step'' / ``start'' / ``stop'' are read through slice's own ACCESSORS, not
 	 through ___pyAttrLoad___.  An attribute load on a slice built by codegen
@@ -1296,8 +1307,9 @@ memoryview >> ___sliceView___: aSlice [
 				ifFalse: [start @env0:* oldStep @env0:* itemsize])
 		length: count @env0:* itemsize.
 	view ___setStep___: oldStep @env0:* step.
-	"Exactly as writable as this view (___inheritReadOnlyFrom___:)."
+	"Of the same object as this view, and as writable (___inheritReadOnlyFrom___:)."
 	view @env0:dynamicInstVarAt: #'readonly' put: readonly.
+	view @env0:dynamicInstVarAt: #'obj' put: viewed.
 	^ view
 
 ]
@@ -1666,7 +1678,7 @@ memoryview >> __hash__ [
 
 	The hash is kept, and a released view that was hashed still answers it."
 
-	| kept obj |
+	| kept obj exporter |
 	kept := self @env0:dynamicInstVarAt: #'_hash'.
 	kept @env0:isNil ifFalse: [^ kept].
 	self ___checkReleased___.
@@ -1675,9 +1687,12 @@ memoryview >> __hash__ [
 	(memoryview ___isByteFormat___: (memoryview ___nativeFormatOf___: (self @env0:dynamicInstVarAt: #'format')))
 		ifFalse: [^ ValueError ___signal___: 'memoryview: hashing is restricted to formats ''B'', ''b'' or ''c'''].
 	"What it views has to be hashable too, and may be Python's, which may try
-	to release this view."
+	to release this view.  One whose __buffer__ handed out some other object's
+	memory is viewed through a wrapper in CPython, and that is hashable."
 	obj := self @env0:dynamicInstVarAt: #'obj'.
-	obj @env0:class == ByteArray ifFalse: [
+	exporter := self @env0:dynamicInstVarAt: #'_exporter'.
+	(obj @env0:class == ByteArray
+		or: [exporter @env0:notNil and: [exporter ~~ obj]]) ifFalse: [
 		self ___whileExported: [(builtins instance) hash: obj]].
 	kept := (self tobytes) @env1:__hash__.
 	self @env0:dynamicInstVarAt: #'_hash' put: kept.

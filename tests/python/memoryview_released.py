@@ -94,6 +94,23 @@ r['a stepped view released by its separator'] = says(view.hex, Sep(b':'))
 r['and that is released'] = says(view.hex)
 
 
+# What a view is of, where an array keeps its items somewhere else in Grail.
+a = array.array('h', [1, 2])
+view = memoryview(a)
+r['a view of an array'] = [v.obj is a for v in (
+    view, view[1:], view[::-1], view.toreadonly(), view.cast('B'),
+    view.cast('B', (2, 2)), memoryview(view), view.toreadonly()[1:])]
+r['and its hash'] = says(hash, memoryview(array.array('B', b'a')).toreadonly())
+
+
+class Exports:
+    def __buffer__(self, flags):
+        return memoryview(bytearray(b'xyz')).toreadonly()
+
+
+r['hash over what __buffer__ hands out'] = hash(memoryview(Exports())) == hash(b'xyz')
+
+
 # An index or a value that releases the view it is used on.
 class Index:
     def __init__(self, value):
@@ -244,6 +261,12 @@ EXPECTED = {
         '63:62:61',
     'and that is released':
         'ValueError: operation forbidden on released memoryview object',
+    'a view of an array':
+        [True, True, True, True, True, True, True, True],
+    'and its hash':
+        "TypeError: unhashable type: 'array.array'",
+    'hash over what __buffer__ hands out':
+        True,
     'item by an index':
         ('ValueError: operation forbidden on released memoryview object', True),
     'slice to an index':
