@@ -1535,21 +1535,32 @@ PythonParser >> ___conditionalReadsToTheEndFrom___: anIndex [
 	invalid_expression (Grammar/python.gram) parses the conditional's
 	condition, a disjunction with the error rules on, so past a ``{'' after
 	it (___readsPastBraceAt___:), and after an ``else'' the expression it is
-	given, in turn (``[*a if b else c if d {'')."
+	given, in turn (``[*a if b else c if d {'').
 
-	| index depth tok stop |
+	The ``if'' is the one the disjunction at anIndex ends at, in a lambda's
+	body or a walrus's value as well.  Where none parses there, at the ``:'' of
+	``(b: c if d'', the rule reads nothing (#3979).  A pass, break or continue
+	may stand before the ``if'' instead.  Where no ``if'' follows, what the
+	search read does not count."
+
+	| index stop furthest |
 	index := anIndex.
-	depth := 0.
-	[index < tokens size
-		and: [depth > 0 or: [((tokens at: index) isKeyword: 'if') not]]] whileTrue: [
-			tok := tokens at: index.
-			(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth + 1].
-			(#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [
-				depth = 0 ifTrue: [^ false].
-				depth := depth - 1].
-			(depth = 0 and: [(tok isOp: ',') or: [tok type == #NEWLINE]]) ifTrue: [^ false].
-			index := index + 1].
-	index >= tokens size ifTrue: [^ false].
+	furthest := furthestRead.
+	(index < tokens size and: [(tokens at: index) isName and: [((tokens at: index + 1) isOp: ':=')
+		and: [(index > 1 and: [(tokens at: index - 1) isOp: '*']) not]]])
+			ifTrue: [index := index + 2].
+	[index < tokens size and: [(tokens at: index) isKeyword: 'lambda']] whileTrue: [
+		[index < tokens size and: [((tokens at: index) isOp: ':') not]]
+			whileTrue: [index := index + 1].
+		index := index + 1].
+	index := (index < tokens size
+		and: [#('pass' 'break' 'continue') anySatisfy: [:k | (tokens at: index) isKeyword: k]])
+			ifTrue: [index + 1]
+			ifFalse: [self ___endOfParseBy___: #parseDisjunction from: index withErrorRules: true].
+	(index notNil and: [index < tokens size and: [(tokens at: index) isKeyword: 'if']])
+		ifFalse: [
+			furthestRead := furthest.
+			^ false].
 	stop := self ___endOfExpressionFrom___: index + 1.
 	furthestRead >= tokens size ifTrue: [^ true].
 	stop isNil ifTrue: [^ false].
@@ -5722,7 +5733,8 @@ PythonParser >> ___readStarredExpressionFrom___: start [
 	"Read the operand of the ``*'' before the token at start as CPython's
 	starred_expression does, as an expression with the error rules on, and
 	raise the error of what follows it.  An ``='' and another expression are
-	an assignment to it (invalid_starred_expression_unpacking).  Where it is
+	an assignment to it (invalid_starred_expression_unpacking), unless a rule
+	refuses that expression first (``(*b = c if d)'', #3979).  Where it is
 	the first thing in a bracket, a comprehension's clauses may not follow it
 	(invalid_comprehension), and in parentheses that close after it the star
 	has no place (invalid_group)."
@@ -5734,6 +5746,7 @@ PythonParser >> ___readStarredExpressionFrom___: start [
 	self ___errorRulesAreOff___ ifTrue: [^ self].
 	self ___signalRuleErrorBefore___: self peek.
 	(self atOp: '=') ifTrue: [
+		self ___signalRuleErrorOfExpressionAt___: position + 1.
 		end := self ___lastTokenOfExpressionFrom___: position + 1.
 		end isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot assign to iterable argument unpacking'
@@ -7503,6 +7516,24 @@ PythonParser >> ___signalRuleErrorBefore___: aTok [
 	self ___signalLegacyCallBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
 	self ___signalOperandErrorBefore___: aTok
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalRuleErrorOfExpressionAt___: anIndex [
+	"Raise the error that one of CPython's rules gives the expression at
+	anIndex, parsed with the error rules on, if one does.  The position is
+	left as it was."
+
+	| start |
+	start := position.
+	position := anIndex.
+	[self parseExpression.
+	 self ___signalRuleErrorBefore___: self peek]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: nil].
+	position := start
 
 ]
 
