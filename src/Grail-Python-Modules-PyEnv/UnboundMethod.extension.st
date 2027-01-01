@@ -601,9 +601,14 @@ UnboundMethod >> ___appliesTo___: anObject [
 	"Is anObject's own type -- not what its __class__ claims -- this
 	descriptor's type or a subtype of it, as PyObject_TypeCheck asks?"
 
-	| functions |
+	| functions owner |
 	functions := builtins @env1:instance.
-	^ (functions @env1:issubclass: (functions @env1:type: anObject) _: self __objclass__)
+	"Behavior holds the methods of Python's type, and a C type is no subclass of
+	it."
+	owner := definingClass == Behavior
+		ifTrue: [functions @env1:___pyAttrLoad___: #'type']
+		ifFalse: [self __objclass__].
+	^ (functions @env1:issubclass: (functions @env1:type: anObject) _: owner)
 		___isTruthy___
 
 ]
