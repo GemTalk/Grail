@@ -75,7 +75,22 @@ sys class >> ___argvFromCommandLine___: cmdArgs [
 		a deterministic argv rather than an empty one so nothing downstream has
 		to cope with a zero-length sys.argv."
 		(tail @env0:isEmpty) ifTrue: [^ Array @env0:with: '-m']].
+	"``-c code'': CPython's argv[0] is '-c', and the code is nowhere."
+	((tail @env0:size @env0:> 1) and: [(tail @env0:first) @env0:= '-c'])
+		ifTrue: [tail @env0:removeAtIndex: 2].
 	^ tail @env0:asArray
+
+]
+
+{ #category : 'Grail-Initialization' }
+sys class >> ___decodedArgument___: anArgument [
+	"An argument of the command line, which the VM answers as its bytes, as
+	CPython decodes it: UTF-8, and a lone surrogate for each byte that is not
+	(#3991)."
+
+	^ (anArgument @env0:allSatisfy: [:each | each @env0:codePoint @env0:< 128])
+		ifTrue: [anArgument]
+		ifFalse: [(os instance) fsdecode: (ByteArray @env0:withAll: anArgument @env0:asByteArray)]
 
 ]
 
@@ -2187,10 +2202,10 @@ sys >> initialize_runtime_info [
 	self ___dataGlobalAt___: #argv put: (list ___new___).
 	self @env0:at: #orig_argv put: (list ___new___).
 	argvArgs @env0:do: [:arg |
-		(self ___dataGlobalAt___: #argv) append: arg.
+		(self ___dataGlobalAt___: #argv) append: (sys ___decodedArgument___: arg).
 	].
 	cmdArgs @env0:do: [:arg |
-		(self @env0:at: #orig_argv) append: arg.
+		(self @env0:at: #orig_argv) append: (sys ___decodedArgument___: arg).
 	].
 	"``sys.modules'' is served by the instance accessor (-> the session-local
 	class-side registry), so do NOT snapshot the dict into a #modules instance

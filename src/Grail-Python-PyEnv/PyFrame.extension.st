@@ -722,7 +722,7 @@ PyFrame >> f_globals [
 	VALUES -- not a Python mapping walk."
 	[(importlib @env1:modules) @env0:do: [:mod |
 		(found isNil and: [(mod isKindOf: module)
-			and: [((importlib @env0:___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__'))
+			and: [((importlib @env0:___moduleCodeFilename___: mod)
 				@env0:= fname) == true]])
 				ifTrue: [found := mod]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
@@ -742,7 +742,7 @@ PyFrame >> f_globals [
 	found isNil ifTrue: [
 		[(module @env0:___sessionInstances___) @env0:do: [:mod |
 			(found isNil and: [(mod isKindOf: module)
-				and: [((importlib @env0:___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__'))
+				and: [((importlib @env0:___moduleCodeFilename___: mod)
 					@env0:= fname) == true]])
 					ifTrue: [found := mod]]]
 			@env0:on: AbstractException do: [:e | e @env0:return: nil]].

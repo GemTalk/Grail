@@ -125,29 +125,11 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-# -c 'code': materialise the code as a file, because runPath: is what gives a
-# real __main__.  In its own directory, so the temp name cannot collide with a
-# module the code imports, and so cleanup is one rm.  CPython leaves '-c' in
-# sys.argv[0]; GRAIL_ARGV0 tells grail.tpz to put it back, and to put the
-# current directory on sys.path instead of the temporary one.  Unset first: a
-# program that -c runs hands its environment to a ./grail it starts.
-unset GRAIL_ARGV0
-CODE_DIR=""
-cleanup() { [ -n "$CODE_DIR" ] && rm -rf "$CODE_DIR"; }
-trap cleanup EXIT
-if [ "$1" = "-c" ]; then
-    CODE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/grail-c-XXXXXX")"
-    printf '%s\n' "$2" > "$CODE_DIR/grail_dash_c.py"
-    export GRAIL_ARGV0='-c'
-    shift 2
-    set -- "$CODE_DIR/grail_dash_c.py" "$@"
-fi
-
 # A script that is not there should fail HERE -- with CPython's message and exit
 # status, and without paying for a gem login -- rather than as a Smalltalk stack.
 # Measured against python3 3.14.6, which prints the path made absolute.
 case "$1" in
-    ''|-m|-V|--version) ;;
+    ''|-c|-m|-V|--version) ;;
     *)
         if [ ! -e "$1" ]; then
             case "$1" in
@@ -160,6 +142,29 @@ case "$1" in
         ;;
 esac
 
+# What the program inherits, for the session to know it by: the descriptors the
+# caller passed, which are the program's own and not the gem's, and standard
+# ones that are closed, where topaz opens /dev/null.  255 is bash's for this
+# script, and the one that lists them is closed when they are looked at again.
+unset GRAIL_INHERITED_FDS GRAIL_CLOSED_FDS
+INHERITED=""
+for FD in /dev/fd/*; do
+    FD="${FD##*/}"
+    case "$FD" in
+        0|1|2|255|*[!0-9]*) ;;
+        *) [ -e "/dev/fd/$FD" ] && INHERITED="$INHERITED $FD" ;;
+    esac
+done
+[ -n "$INHERITED" ] && export GRAIL_INHERITED_FDS="$INHERITED"
+CLOSED=""
+for FD in 0 1 2; do
+    [ -e "/dev/fd/$FD" ] || CLOSED="$CLOSED $FD"
+done
+[ -n "$CLOSED" ] && export GRAIL_CLOSED_FDS="$CLOSED"
+
+# exec: the caller's process is then the program itself, so that its pid is
+# os.getpid(), and a signal sent to it reaches the program (#3990).
+#
 # "$@" and not $*: unquoted $* re-splits every argument on whitespace, so
 # `grail "dir with space/app.py"` reached topaz as three arguments and died
 # with "'.../dir' not found!".  Now that sys.argv carries the script's own
@@ -169,4 +174,4 @@ esac
 # needs more -- FastAPI with its TestClient uses ~300 MB warm, and the first
 # run after install.sh, which compiles every module it imports, runs out at
 # 400 MB (docs/Support_FastAPI.md, Phase 5).  GRAIL_TEMPOBJ_KB overrides it.
-topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;" -- "${PRE[@]}" "${OPTS[@]}" "$@"
+exec topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;" -- "${PRE[@]}" "${OPTS[@]}" "$@"
