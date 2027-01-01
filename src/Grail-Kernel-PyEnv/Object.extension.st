@@ -2298,14 +2298,15 @@ Object class >> ___grailForwardsAssignedDunder___: aName [
 	"Does an ASSIGNED function under aName get an instance-side forwarder?  The
 	protocol dunders (___grailIsProtocolDunderName___:), plus __setattr__ and
 	__delattr__, which ``obj.x = v'' and ``del obj.x'' reach only as sends --
-	CPython's dataclasses installs a frozen class's pair with setattr().  NOT
+	CPython's dataclasses installs a frozen class's pair with setattr() -- and
+	__del__, which the collector's watch sends (___grailRunDel___).  NOT
 	__init__ / __new__: instantiation already reads an assigned one
 	(___dynamicClassAttr___:), and a forwarder there would be stale code once a
 	reload empties the holder."
 
 	| s |
 	s := aName @env0:asString.
-	(s @env0:= '__setattr__' or: [s @env0:= '__delattr__']) ifTrue: [^ true].
+	(#('__setattr__' '__delattr__' '__del__') @env0:includes: s) ifTrue: [^ true].
 	^ self ___grailIsProtocolDunderName___: aName
 
 ]
@@ -3314,7 +3315,12 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 						'	| ___i |' @env0:, lf @env0:,
 						'	___i := self ___pySlotIndexFor___: #''' @env0:, n @env0:, '''.' @env0:, lf @env0:,
-						'	___i == 0 ifTrue: [self @env0:dynamicInstVarAt: #''' @env0:, n @env0:,
+						'	___i == 0 ifTrue: [self ' @env0:,
+						"The checked store, for an instance that holds elements too:
+						it can be too close to a page in size for one more (#4084)."
+						(self @env0:isIndexable
+							ifTrue: ['___pyStoreDynamic___: #''']
+							ifFalse: ['@env0:dynamicInstVarAt: #''']) @env0:, n @env0:,
 						''' put: ___1] ifFalse: [self @env0:instVarAt: ___i put: ___1]']]]]].
 	"A __transient__ or __session_local__ name gets the DYNAMIC pair whatever it
 	had before -- an inherited indexed pair, or this class's own from a build
@@ -3334,8 +3340,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 			setattrHookInChain
 				ifTrue: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 					'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']
-				ifFalse: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
-					'	self @env0:dynamicInstVarAt: #''' @env0:, n @env0:, ''' put: ___1']]].
+				ifFalse: [
+					"An instance that holds elements too can be too close to a
+					page in size for another attribute (#4084): the checked store."
+					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
+						(self @env0:isIndexable
+							ifTrue: ['	self ___pyStoreDynamic___: #''']
+							ifFalse: ['	self @env0:dynamicInstVarAt: #''']) @env0:, n @env0:, ''' put: ___1']]].
 	"The owner may be this class itself, on a rebuild: its pair is then the one
 	the previous body needed, or the one its parent's rebuild handed down
 	(___grailPropagateSlotLayoutToSubclasses___), and reads a slot."
@@ -3685,12 +3696,13 @@ Object class >> ___grailInternedNameString___: aString [
 Object class >> ___grailIsAttributeHookName___: aName [
 	"Is aName a hook an attribute store or delete reaches only as a SEND to a
 	compiled method -- __setattr__ and __delattr__ of the instance's class,
-	__set__ and __delete__ of a data descriptor's?  The other protocol dunders
+	__set__ and __delete__ of a data descriptor's -- or the collector does, as
+	__del__ of an instance it found dead?  The other protocol dunders
 	find a canonical class's assigned value by READING the class attribute
-	(___typeDunder___:), and a forwarder for one of them outlives a ``del'':
-	``del C.__bool__'' then raised where CPython falls back to truth."
+	(___typeDunder___:), and need none."
 
-	^ #('__setattr__' '__delattr__' '__set__' '__delete__') @env0:includes: aName @env0:asString
+	^ #('__setattr__' '__delattr__' '__set__' '__delete__' '__del__')
+		@env0:includes: aName @env0:asString
 
 ]
 
@@ -4051,10 +4063,12 @@ Object class >> ___grailMetaclassConstructs___: aMetaclass [
 
 { #category : 'Grail-Metaclass' }
 Object class >> ___grailMetaclassDefinesGetattribute___: aMetaclass [
-	"Does this Python metaclass define __getattribute__ itself, below type?"
+	"Does this Python metaclass define __getattribute__ itself, below type, or
+	has a program assigned one to it or a base (#4009)?"
 
 	| owner |
 	(aMetaclass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	(aMetaclass ___dynamicClassAttr___: #'__getattribute__') == nil ifFalse: [^ true].
 	owner := aMetaclass @env0:whichClassIncludesSelector: #'__getattribute__:'
 		environmentId: 1.
 	^ owner @env0:notNil
@@ -8514,6 +8528,15 @@ Object >> ___allocateInstance___: positional kw: keywords [
 	first positional, which here is the class itself."
 
 	| n sel stream found abstractName assignedNew |
+	"Made before with no __new__ but object's, and nothing else to ask (#4069):
+	the note says whether object.__new__ takes the arguments."
+	found := System @env0:__sessionStateAt: 29.
+	(found ~~ nil
+		and: [(found := (found @env0:at: 1) @env0:at: #plain otherwise: nil) ~~ nil
+		and: [(found := found @env0:at: self otherwise: nil) ~~ nil
+		and: [found
+			or: [positional @env0:isEmpty
+			and: [keywords == nil or: [keywords @env0:isEmpty]]]]]]) ifTrue: [^ self @env0:new].
 	"CPython refuses to instantiate a class that still has abstract methods.
 	Only an ABCMeta class is checked, as there -- see
 	___grailAbcMetaclassInChain___ and ___grailAbstractInstantiationError___."
@@ -8728,6 +8751,7 @@ Object >> ___allocateInstance___: positional kw: keywords [
 		"An __init__ of its own may never call the type's (___grailFilledByNew___)."
 		((found ___respondsTo___: #'___grailFillNew___') and: [self ___grailFilledByNew___ ~~ self])
 			ifTrue: [found ___grailFillNew___].
+		PyKnownCall @env0:notePlain: self.
 		^ found].
 	^ (UnboundMethod definingClass: self selector: #'__new__')
 		value: ({ self } @env0:, positional) value: keywords
@@ -12569,6 +12593,11 @@ Object >> ___dynamicClassAttr___: aSym [
 	raw callable (typically by prepending the receiver itself)."
 
 	| walker |
+	"The __init__ of a class made plainly, looked for before and not found (#4069)."
+	(aSym == #'__init__'
+		and: [(walker := System @env0:__sessionStateAt: 29) ~~ nil
+		and: [(walker := (walker @env0:at: 1) @env0:at: #noInit otherwise: nil) ~~ nil
+		and: [walker @env0:includes: self]]]) ifTrue: [^ nil].
 	walker := (self isKindOf: Behavior)
 		ifTrue: [self]
 		ifFalse: [self @env0:class].
@@ -12613,6 +12642,7 @@ Object >> ___dynamicClassAttr___: aSym [
 			].
 		walker := walker @env0:superClass
 	].
+	aSym == #'__init__' ifTrue: [PyKnownCall @env0:noteNoStoredInit: self].
 	^ nil
 
 ]
@@ -13051,9 +13081,39 @@ Object >> ___grailBuiltinStorage___ [
 
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailBuiltinTypeRead___: aSym [
-	"Nothing: the receiver is not a class.  See Behavior's."
+	"The receiver is not a class: see Behavior's for one.  What a read
+	of my attribute aSym comes to, when PyKnownCall's table has the name, which
+	the first full read put there; otherwise nil, and the ordinary read finds
+	out.  The name is a method read as a value, ``f = o.m'' (#1439), a class
+	body's ``x = v'', or nothing at all, and then this raises AttributeError.
 
-	^ nil
+	The caller has looked for a value of my own, so this does not."
+
+	| table byName plan |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifTrue: [^ nil].
+	byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
+	byName == nil ifTrue: [^ nil].
+	plan := byName @env0:at: aSym otherwise: nil.
+	plan == nil ifTrue: [^ nil].
+	plan @env0:class == Array ifTrue: [^ (plan @env0:at: 14) @env0:boundTo: self].
+	"The class body's ``x = v'', read where that load reads it."
+	plan == #classAttribute ifTrue: [
+		^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
+	plan == #absent ifTrue: [
+		^ AttributeError @env0:___signalMissing___: aSym @env0:asString on: self].
+	"A @classmethod or @staticmethod, which each instance reads as one handle."
+	^ plan @env0:class == BoundMethod ifTrue: [plan] ifFalse: [nil]
+]
+
+{ #category : 'Grail-Attribute Lookup' }
+Object >> ___grailCallMetaclassHook___: aHook with: aName [
+	"Call what ___grailMetaclassHook___: answered, with the receiver, a class, for
+	its self."
+
+	^ aHook @env0:class == GsNMethod
+		ifTrue: [self @env0:with: aName performMethod: aHook]
+		ifFalse: [(self ___typeAttrBound___: aHook) ___pyCallValue___: { aName } kw: nil]
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -13719,6 +13779,15 @@ Object >> ___grailDeleteDefsNamed___: aName in: aSide [
 				and: [self @env0:___grailSelectorMatchesPythonName___: sel
 					name: aName @env0:asString]])
 		@env0:do: [:sel | aSide @env1:___removeSelector: sel environmentId: 1].
+	"Over a base's ordinary def of the name, the class has entry points that lead
+	an instance's call to its @classmethod or @staticmethod (Behavior >>
+	___grailInstallClassSideForwarders___).  Left behind, they hid the base's def
+	(#2616)."
+	aSide == self ifFalse: [
+		((self @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
+			((self @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Side Forwarders')
+				and: [self @env0:___grailSelectorMatchesPythonName___: sel name: aName @env0:asString]])
+			@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1]].
 	^ true
 
 ]
@@ -15256,18 +15325,34 @@ Object >> ___grailMetaclassGetattr___: aName [
 	"The recorded metaclass's own __getattr__, run for a class receiver whose
 	attribute read missed, as an Association holding its answer -- or nil when
 	the metaclass defines none below type and object, so the miss goes on.
-	The read-side counterpart of ___grailMetaclassSetattr___:value:, and like
-	it only the class-body ``def __getattr__(cls, name)'' form is seen."
+	The read-side counterpart of ___grailMetaclassSetattr___:value:, but it sees
+	one assigned to the metaclass too."
 
-	| meta owner m |
+	| hook |
+	hook := self ___grailMetaclassHook___: #'__getattr__'.
+	^ hook == nil
+		ifTrue: [nil]
+		ifFalse: [#'value' @env0:-> (self ___grailCallMetaclassHook___: hook with: aName @env0:asString)]
+
+]
+
+{ #category : 'Grail-Attribute Lookup' }
+Object >> ___grailMetaclassHook___: aSym [
+	"The __getattr__ or __getattribute__, whichever aSym names, that the metaclass
+	of the receiver, a class, has below type: the value a program assigned, which
+	the walk answers only when no nearer body defines the name, or else the
+	compiled method.  nil when there is none."
+
+	| meta assigned owner sel |
 	meta := self ___grailMetaclass___.
-	(meta @env0:notNil and: [meta @env0:isKindOf: Behavior]) ifFalse: [^ nil].
-	owner := meta @env0:whichClassIncludesSelector: #'__getattr__:' environmentId: 1.
-	(owner @env0:isNil or: [owner == object or: [owner == (Python @env0:at: #type)]])
+	(meta @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	assigned := meta ___dynamicClassAttr___: aSym.
+	assigned == nil ifFalse: [^ assigned].
+	sel := (aSym @env0:asString @env0:, ':') @env0:asSymbol.
+	owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+	(owner == nil or: [owner == object or: [owner == Object or: [owner == type]]])
 		ifTrue: [^ nil].
-	m := owner @env0:compiledMethodAt: #'__getattr__:' environmentId: 1.
-	^ #'value' @env0:-> (self @env0:with: aName @env0:asString performMethod: m)
-
+	^ owner @env0:compiledMethodAt: sel environmentId: 1
 ]
 
 { #category : 'Grail-Metaclass' }
@@ -15607,20 +15692,30 @@ Object >> ___grailMetaGetattribute___: aSym [
 	``type(val).__set_name__'' and must see what such a hook raises (test_typing
 	test_strange_errors_when_accessing_set_name_itself)."
 
-	| meta active pair m owner |
-	meta := self ___grailMetaclass___.
-	(object ___grailMetaclassDefinesGetattribute___: meta) ifFalse: [^ nil].
+	| active pair hook getattr marker result |
+	(object ___grailMetaclassDefinesGetattribute___: self ___grailMetaclass___) ifFalse: [^ nil].
+	hook := self ___grailMetaclassHook___: #'__getattribute__'.
+	hook == nil ifTrue: [^ nil].
 	active := SessionTemps @env0:current @env0:at: #'GrailMetaGetattributeActive'
 		ifAbsentPut: [OrderedCollection @env0:new].
 	(active @env0:anySatisfy: [:p | (p @env0:at: 1) == self
 			and: [(p @env0:at: 2) == aSym]])
 		ifTrue: [^ nil].
-	owner := meta @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1.
-	m := owner @env0:compiledMethodAt: #'__getattribute__:' environmentId: 1.
+	"Its AttributeError goes to the metaclass's __getattr__ if there is one, and
+	travels untouched if not (___pyAttrLoadViaHook___:)."
+	getattr := self ___grailMetaclassHook___: #'__getattr__'.
+	marker := Array @env0:new: 0.
 	pair := Array @env0:with: self with: aSym.
 	active @env0:addLast: pair.
-	^ [Array @env0:with: (self @env0:with: aSym @env0:asString performMethod: m)]
-		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]]
+	result := [getattr == nil
+			ifTrue: [self ___grailCallMetaclassHook___: hook with: aSym @env0:asString]
+			ifFalse: [
+				[self ___grailCallMetaclassHook___: hook with: aSym @env0:asString]
+					@env0:on: AttributeError do: [:ex | ex @env0:return: marker]]]
+		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]].
+	result == marker ifTrue: [
+		result := self ___grailCallMetaclassHook___: getattr with: aSym @env0:asString].
+	^ Array @env0:with: result
 
 ]
 
@@ -15954,6 +16049,17 @@ Object >> ___grailNoteMetaclassStore___: aValue [
 		ifAbsent: [nil].
 	SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true
 
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailNoteMethodRead___: aValue name: aSym [
+	"The full read of my attribute aSym has come to aValue.  PyKnownCall keeps
+	what the next read or call of it on an object of my class needs, if aValue is
+	a method that every such object answers."
+
+	aValue @env0:class == BoundMethod ifTrue: [
+		PyKnownCall @env0:noteLoad: aValue of: self name: aSym].
+	^ aValue
 ]
 
 { #category : 'Grail-Class Namespace' }
@@ -17149,15 +17255,30 @@ Object >> ___grailRemoveProtocolForwarders___: aName [
 	``class C: __eq__ = lambda s, o: True; del __eq__'' made ``C() == C()''
 	raise, where CPython falls back to object's identity comparison; and
 	``del C.p'' left an inherited property p unreachable behind them.  Own
-	methods only, and only those categories."
+	methods only, and only those categories.
 
-	| fam |
+	A hook assigned to an IMPORTED class has its forwarder in a SESSION method,
+	which has no category: it is the marked one (___grailCompileForwarder___:
+	asSessionMethod:) with no ``___grailOrig_'' shadow beside it, which a
+	self-send dispatcher has.  Left behind, hasattr(C, '__set__') stayed true
+	after the ``del'', and a dead instance's __del__ was sent and raised."
+
+	| fam session |
 	(self @env0:isKindOf: Behavior) ifFalse: [^ self].
 	fam := importlib @env0:___pythonNameFamilyOf___: aName @env0:asString @env0:asSymbol.
 	fam @env0:do: [:sel |
 		((self @env0:includesSelector: sel environmentId: 1)
 			and: [#(#'Grail-Protocol Forwarders' #'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows')
 				@env0:includes: (self @env0:categoryOfSelector: sel environmentId: 1)])
+			ifTrue: [
+				[self @env1:___removeSelector: sel environmentId: 1]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+		session := self @env0:transientMethodDictForEnv: 1.
+		(session ~~ nil
+			and: [(session @env0:at: sel otherwise: nil) ~~ nil
+			and: [(session @env0:at: ('___grailOrig_' @env0:, sel @env0:asString) @env0:asSymbol otherwise: nil) == nil
+			and: [(session @env0:at: sel) @env0:pragmas
+				@env0:anySatisfy: [:each | each @env0:keyword == #grailCallForwarder]]]])
 			ifTrue: [
 				[self @env1:___removeSelector: sel environmentId: 1]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
@@ -18159,6 +18280,10 @@ Object >> ___grailWatchForDel___ [
 	object and for one thirteen levels down."
 
 	| watches key watching |
+	watches := System @env0:__sessionStateAt: 29.
+	(watches ~~ nil
+		and: [(watches := (watches @env0:at: 1) @env0:at: #plain otherwise: nil) ~~ nil
+		and: [(watches @env0:at: self @env0:class otherwise: nil) ~~ nil]]) ifTrue: [^ self].
 	(self ___respondsTo___: #'__del__') ifFalse: [^ self].
 	watches := SessionTemps @env0:current @env0:at: #'GrailDelWatches' ifAbsent: [nil].
 	watches == nil ifTrue: [
@@ -18637,6 +18762,16 @@ Object >> ___instanceClassAttrGet___: aValue [
 	-- glob's ``concat_path = operator.add'', Flask's lock attributes -- so that
 	case keeps the unbound read it always had."
 
+	| type |
+	"A number, a str, None and a plain container are nothing of this, and are
+	what a class attribute mostly holds."
+	type := aValue @env0:class.
+	(aValue @env0:isSpecial
+		or: [type == Unicode7
+		or: [aValue == None
+		or: [type == OrderedCollection
+		or: [type == PyDict
+		or: [type == tuple]]]]]) ifTrue: [^ aValue].
 	(self ___grailMayStandInForABuiltin___: aValue)
 		ifTrue: [^ self ___descriptorGet___: aValue].
 	(self ___isDescriptorCallable___: aValue)
@@ -20581,6 +20716,7 @@ Object >> ___pyAttrDelete___: aName [
 		gave the name shows through again (docs/Persistent_Modules_and_Classes.md,
 		D3): it is not one session's to take from a shared class."
 		(self ___classAttrOverlayRemove___: self name: sym) ifTrue: [
+			self ___grailRemoveProtocolForwarders___: sym.
 			importlib @env0:___nameDeleted___: sym from: self wasDef: false.
 			^ self].
 		"Class receiver — remove from ___dynInstVars___ dict (Python user
@@ -20989,12 +21125,12 @@ Object >> ___pyAttrLoad___: aSym [
 
 		AFTER the dynamic-instVar probe, so a later assignment REVIVES the
 		name: a store lands in that slot and is found above, which is why no
-		store hook is needed and none can be forgotten."
+		store hook is needed and none can be forgotten.
+
+		The read then misses as any absent name's does, by the module's own
+		__getattr__ if it has one."
 		(self ___isDeletedGlobal___: aSym @env0:asSymbol) ifTrue: [
-			^ AttributeError ___signal___: 'module ''' @env0:,
-				([self @env1:__name__] @env0:on: AbstractException
-					do: [:ex | ex @env0:return: '?']) @env0:asString @env0:,
-				''' has no attribute ''' @env0:, aSym @env0:asString @env0:, ''''].
+			^ self ___unboundDefAttrLoad___: aSym @env0:asSymbol].
 		"Repeated reads of the same module function answer the SAME object --
 		CPython functions are first-class module attributes with stable
 		identity (g.dispatch(int) is g_int) -- but caching the handle in the
@@ -21188,7 +21324,8 @@ Object >> ___pyAttrLoad___: aSym [
 				hook @env0:___isGrailUnboundDef___ ifTrue: [
 					^ self ___unboundDefAttrLoad___: s]].
 			(hook @env0:isNil
-				and: [self ___respondsTo___: #'__getattr__:'])
+				and: [(self ___respondsTo___: #'__getattr__:')
+				and: [(self ___isDeletedGlobal___: #'__getattr__') @env0:not]])
 					ifTrue: [hook := BoundMethod
 						receiver: self selector: #'__getattr__'].
 			hook @env0:isNil ifTrue: [
@@ -21571,6 +21708,7 @@ Object >> ___pyAttrLoad___: aSym [
 				and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not
 				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]]])
 			ifTrue: [
+				PyKnownCall @env0:noteClassAttribute: aSym of: self in: self.
 				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)
 		].
 		"Class-body data attribute on a Grail class that subclasses a
@@ -21967,6 +22105,7 @@ Object >> ___pyAttrLoad___: aSym [
 			OtherClass.method'' runs ``method(self, ...)'' rather than handing
 			back the raw handle to be called with no receiver (test_userlist
 			test_repr_deep; the general ``greet2 = Base.greet'' idiom)."
+			PyKnownCall @env0:noteClassAttribute: aSym of: self in: self @env0:class.
 			^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)
 		].
 		"@classmethod / @staticmethod live on the metaclass with
@@ -22038,7 +22177,7 @@ Object >> ___pyAttrLoad___: aSym [
 				name that resolved to a class-side method in the first place."
 				(self ___classChainAttrLookup___: aSym)
 					@env0:ifNotNil: [:___cv | ^ ___cv].
-				^ BoundMethod receiver: self @env0:class selector: aSym].
+				^ self ___grailNoteMethodRead___: (BoundMethod receiver: self @env0:class selector: aSym) name: aSym].
 	].
 	"Shim wrapper classes (SrePattern, SreMatch, ...) advertise the
 	subset of their unary methods that should be treated as Python
@@ -22198,7 +22337,7 @@ Object >> ___pyAttrLoad___: aSym [
 					ifFalse: [^ BoundMethod receiver: self @env0:class selector: aSym].
 				(self ___classChainAttrLookup___: aSym)
 					@env0:ifNotNil: [:___cv | ^ ___cv].
-				^ self @env0:class ___pyAttrLoad___: aSym].
+				^ self ___grailNoteMethodRead___: (self @env0:class ___pyAttrLoad___: aSym) name: aSym].
 	].
 	"Other classes (built-in collections, strings, ...): if any class
 	in the receiver's class chain implements a same-named callable
@@ -22243,7 +22382,7 @@ Object >> ___pyAttrLoad___: aSym [
 							or: [(self ___respondsTo___: sym6)
 								or: [self ___respondsTo___: symVA]]]]]]])
 		and: [(self ___isProtocolFallback___: aSym family: family in: self @env0:class) not])
-		ifTrue: [^ BoundMethod ___forAttrRead___: self selector: aSym].
+		ifTrue: [^ self ___grailNoteMethodRead___: (BoundMethod ___forAttrRead___: self selector: aSym) name: aSym].
 	"Unbound class-method lookup: ``Cls.method'' where ``method'' is
 	an instance method defined on Cls itself (env 1).  Python returns
 	a function that, when called with ``(instance, args...)'', runs
@@ -22301,7 +22440,7 @@ Object >> ___pyAttrLoad___: aSym [
 				@classmethod (@contextlib.contextmanager, ...), whose wrapper
 				lives in the class dict while the selector is the raw function.
 				The class is a Behavior, so it cannot re-enter this branch."
-				^ self @env0:class ___pyAttrLoad___: aSym]].
+				^ self ___grailNoteMethodRead___: (self @env0:class ___pyAttrLoad___: aSym) name: aSym]].
 	"NO CALLABLE SELECTOR MATCHED anywhere in the receiver's class chain, so this
 	is the miss.  The __getattr__ fallback and the terminal AttributeError are
 	factored out because the __getattribute__ hook router needs the SAME fallback
@@ -22349,6 +22488,7 @@ Object >> ___pyAttrLoad___: aSym [
 	AttributeError class>>___signalMissing___:on:.  This is the terminal miss for
 	an ordinary attribute read, so it is where the suggestion machinery gets its
 	inputs from."
+	PyKnownCall @env0:noteAbsent: aSym in: self.
 	^ AttributeError @env0:___signalMissing___: s on: self
 
 ]
@@ -22700,6 +22840,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		((object ___grailIsAttributeHookName___: aName)
 			and: [self ___classAttrOverlayApplies___: self])
 				ifTrue: [self ___grailInstallProtocolForwarder___: aName value: aValue asSessionMethods: true].
+		"A metaclass given one takes over the reads of its classes, which ask for it
+		only in a session that has one (___grailMetaReadsFirst___:)."
+		((aName @env0:asString @env0:= '__getattribute__')
+			and: [self @env0:inheritsFrom: type])
+				ifTrue: [SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true].
 		"...and an assigned __getattribute__ its read hook, as SESSION methods for
 		the same reason (the holder branch below installs the committed kind)."
 		((aName @env0:asString @env0:= '__getattribute__')
@@ -22880,6 +23025,7 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	CPython's __new__ whatever __init__ says, and FileIO has no __init__ for a
 	subclass's to call, so it is opened below."
 
+	(self @env0:isKindOf: PythonInstance) ifTrue: [^ self].
 	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
 		and: [self @env0:class ___grailInheritsPythonInit___]) ifTrue: [^ self].
 	(self @env0:isKindOf: OrderedCollection) ifTrue: [
@@ -23467,18 +23613,17 @@ Object >> ___pyMethodToCall___: aSym [
 	and the call of what it answers.  PyKnownCall's comment says what keeps the
 	plan true."
 
-	| table byName plan method |
+	| table byName plan |
 	table := System @env0:__sessionStateAt: 29.
 	table == nil ifFalse: [
 		byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
-				^ PyKnownCall @env0:on: self plan: plan table: table]]].
-	method := self ___pyAttrLoad___: aSym.
-	method @env0:class == BoundMethod ifTrue: [
-		PyKnownCall @env0:noteLoad: method of: self name: aSym].
-	^ method
+				plan @env0:class == Array ifTrue: [
+					^ PyKnownCall @env0:on: self plan: plan table: table].
+				plan @env0:class == BoundMethod ifTrue: [^ plan]]]].
+	^ self ___pyAttrLoad___: aSym
 
 ]
 
@@ -23670,7 +23815,15 @@ Object >> ___pyStoreDynamic___: aSym put: aValue [
 						@env0:or: [(why @env0:indexOfSubCollection: 'Attempt to modify invariant object') @env0:> 0])
 						ifTrue: [
 							AttributeError @env0:___signalNoDict___: aSym on: self]
-						ifFalse: [ex @env0:pass]]]
+						ifFalse: [
+							"A list, dict, str or bytes instance close to a page in
+							size has no room for another attribute until it takes the
+							form of a larger object (#4084)."
+							(why @env0:indexOfSubCollection: 'exceed max small object size') @env0:> 0
+								ifTrue: [
+									self @env0:___storeWithRoom___: aSym put: aValue.
+									aValue]
+								ifFalse: [ex @env0:pass]]]]
 
 ]
 

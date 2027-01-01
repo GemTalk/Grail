@@ -847,14 +847,19 @@ ExecBlockAttrs class >> ___holder___: aHolder namesModule: aModuleName [
 ExecBlockAttrs class >> ___isInstalledDefSite___: aMethod [
 	"Is aMethod's home method -- aMethod itself, or the method aMethod is a
 	block of -- still the one its class has under its selector?  Not once a
-	rebuild has compiled a new one (___deployDefSitesOf___:into:previous:)."
+	rebuild has compiled a new one (___deployDefSitesOf___:into:previous:).
 
-	| home cls |
+	The class's persistent methods are asked too: a def whose name was bound
+	again has this session's dispatcher under its selector (#4044)."
+
+	| home cls installed |
 	home := aMethod homeMethod.
 	cls := home inClass.
 	cls == nil ifTrue: [^ false].
-	^ (cls compiledMethodAt: home selector environmentId: home environmentId otherwise: nil)
-		== home
+	(cls compiledMethodAt: home selector environmentId: home environmentId otherwise: nil)
+		== home ifTrue: [^ true].
+	installed := cls persistentMethodDictForEnv: home environmentId.
+	^ installed ~~ nil and: [(installed at: home selector otherwise: nil) == home]
 
 ]
 

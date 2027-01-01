@@ -1952,6 +1952,22 @@ test.test_tempfile
 test.test_glob
 test.test_shutil
 
+# --- test_file, test_posix, test_tarfile (added 2027-01-01) ---
+#
+# CPython 3.14.8's, vendored verbatim, with test_tarfile's archives.
+# test_posix starts short programs, and ./grail a few times, so test.support
+# lets this module's requires_subprocess() tests run (_MAY_START_PROGRAMS).
+# About 306 of test_tarfile's skips are bz2, lzma and zstd, modules that are
+# out of scope.
+# Measured in CI (Linux x86_64):
+#
+#   test_file      36t 0F 0E   2 skip,  44 s
+#   test_posix    180t 0F 0E  49 skip, 286 s
+#   test_tarfile  760t 0F 0E 330 skip, 372 s
+test.test_file
+test.test_posix
+test.test_tarfile
+
 # --- test_select and test_selectors (added 2026-12-31) ---
 #
 # CPython 3.14.8's, vendored verbatim, over CPython's own selectors.py and a
@@ -1968,3 +1984,24 @@ test.test_selectors
 # CPython 3.14.8's, vendored verbatim: _thread's start_new_thread, locks and
 # thread handles.  Skipped: the two that need os.fork.
 test.test_thread
+
+# --- test_concurrent_futures (added 2026-12-31) ---
+#
+# CPython 3.14.8's, one submodule at a time: threads and futures, verbatim but
+# for the interpreter pool's mixin in util.py, which skips.  Left out, because Grail does not start processes or have
+# sub-interpreters: test_process_pool, test_deadlock and test_interpreter_pool.
+# In the submodules below the classes for those two executors skip themselves.
+test.test_concurrent_futures.test_future
+test.test_concurrent_futures.test_wait
+test.test_concurrent_futures.test_init
+test.test_concurrent_futures.test_as_completed
+test.test_concurrent_futures.test_shutdown
+test.test_concurrent_futures.test_thread_pool
+
+# --- test_threading and test_threading_local (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own threading.py (#3867)
+# and _threading_local.py.  Besides the six on the skip list, test_threading
+# skips what needs os.fork, a child Python, a sub-interpreter or _testcapi.
+test.test_threading
+test.test_threading_local

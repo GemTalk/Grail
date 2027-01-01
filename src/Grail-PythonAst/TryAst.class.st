@@ -48,6 +48,18 @@ TryAst >> ___addScopeAnnotationsTo___: aCollection [
 ]
 
 { #category : 'Grail-codegen helpers' }
+TryAst >> ___catchTargetIsAModuleDef___: aName [
+	"Whether the module being compiled has a top-level def called aName.  Code for
+	exec() stores in the mapping it was given, which has no methods."
+
+	| names |
+	(self ___storesInDoitNames___ or: [self ___storesInDoitGlobals___]) ifTrue: [^ false].
+	names := CallAst moduleFunctionNames.
+	^ names notNil and: [names includes: aName asSymbol]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 	"PEP 3110's implicit ``del NAME'' at the end of an ``except E as NAME'' or
 	``except* E as NAME'' handler, for whichever of the three homes the
@@ -74,6 +86,9 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 	``del e'' of a global does (DeleteAst's removeDynamicInstVar:).  It was
 	left bound, so ``'e' in globals()'' after the handler answered True where
 	CPython answers False.
+	When NAME is also a top-level def of the module, its method would answer the
+	emptied name, so the def came back: ___unbindDeletedDef___: marks it, as the
+	explicit ``del'' does.
 
 	A CLASS-BODY target is a class attribute, and CPython's cleanup (``NAME =
 	None; del NAME'' on the class namespace) removes it from the class:
@@ -88,7 +103,13 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 			nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:removeDynamicInstVar: #''';
 			nextPutAll: (NameAst ___bindingKeyFor___: aName);
-			nextPutAll: '''. '].
+			nextPutAll: '''. '.
+		(self ___catchTargetIsAModuleDef___: aName) ifTrue: [
+			aStream
+				nextPutAll: self ___moduleStoreReceiverExpr___;
+				nextPutAll: ' @env0:___unbindDeletedDef___: #''';
+				nextPutAll: (NameAst ___bindingKeyFor___: aName);
+				nextPutAll: '''. ']].
 	(self ___catchTargetUnbindsAClassBodyName___: aName asSymbol) ifTrue: [
 		aStream
 			nextPutAll: CallAst classBodyRuntimeClass;
@@ -106,6 +127,30 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 ]
 
 { #category : 'Grail-IR Codegen' }
+TryAst >> ___emitIRBlindHandler___: h ex: exLeaf payload: payload on: aBuilder [
+	"What is left of a handler whose clause cannot look at the exception
+	(ExceptHandlerAst >> ___cannotSeeItsException___): its statements, and the
+	traceback only when somebody else may want it."
+
+	(self ___emitIRCatchingCodeOn___: aBuilder) ifNotNil: [:pyCode |
+		aBuilder
+			if: (aBuilder send: #'___isSeen___:' to: (aBuilder globalNamed: #BaseException)
+				with: { aBuilder var: exLeaf } env: 0)
+			then: [aBuilder add: (aBuilder
+				send: #'___pushCatchingFrame___:pos:'
+				to: payload value
+				with: { pyCode. aBuilder nilLit }
+				env: 0)]].
+	"In a block of its own: nothing may follow a return, and something can follow
+	the clause's statements here."
+	aBuilder add: (aBuilder
+		send: #value
+		to: (aBuilder inBlockDo: [h body ___emitIRStatementsOn___: aBuilder])
+		with: { } env: 0)
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 	"The IR twin of ___emitCatchTargetDeleteOf___:on: (see it for each arm):
 	PEP 3110's implicit ``del NAME'', added to the CURRENT builder context --
@@ -119,7 +164,12 @@ TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 		aBuilder add: (aBuilder
 			send: #removeDynamicInstVar:
 			to: (self ___emitIRModuleReceiverOn___: aBuilder)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0)].
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0).
+		(self ___catchTargetIsAModuleDef___: aName) ifTrue: [
+			aBuilder add: (aBuilder
+				send: #'___unbindDeletedDef___:'
+				to: (self ___emitIRModuleReceiverOn___: aBuilder)
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0)]].
 	(self ___catchTargetUnbindsAClassBodyName___: aName asSymbol) ifTrue: [
 		aBuilder add: (aBuilder
 			send: #'___classBodyExceptTargetDelete___:'
@@ -384,6 +434,9 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 			h type isNil ifTrue: [aBuilder add: (aBuilder
 				send: #'___atItsTry___:' to: base
 				with: { aBuilder var: exLeaf } env: 0)].
+			h ___cannotSeeItsException___
+				ifTrue: [self ___emitIRBlindHandler___: h ex: exLeaf payload: payload on: aBuilder]
+				ifFalse: [
 			"The function's frame, or ``<module>'' at module scope (P4.3b): the
 			frame the text names (___emitPushCatchingFrameOn___:target:)."
 			(self ___emitIRCatchingCodeOn___: aBuilder) ifNotNil: [:pyCode |
@@ -438,7 +491,7 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 					"And the binding itself: PEP 3110's implicit ``del NAME''."
 					self ___emitIRCatchTargetDeleteOf___: n on: aBuilder]].
 			aBuilder add: (aBuilder
-				send: #ensure: to: innerBlk with: { ensureBlk } env: 0).
+				send: #ensure: to: innerBlk with: { ensureBlk } env: 0)].
 			answersFalse ifTrue: [aBuilder add: aBuilder falseLit]]
 
 ]
@@ -1528,6 +1581,12 @@ TryAst >> printSmalltalkOn: aStream [
 		exists), so a plain wrapper-less module-level def/method still yields a
 		non-empty traceback.  Only inside a function (module-level try has no
 		___curPos___)."
+		handler ___cannotSeeItsException___ ifTrue: [
+			aStream nextPutAll: '(BaseException @env0:___isSeen___: ___ex) ifTrue: ['.
+			self ___emitPushCatchingFrameOn___: aStream target: nil.
+			aStream nextPutAll: ']. ['; lf.
+			handler body printSmalltalkOn: aStream.
+			aStream lf; nextPutAll: '] @env0:value'] ifFalse: [
 		self ___emitPushCatchingFrameOn___: aStream target: handler name.
 		"Record ___ex as this session's currently-handled exception (CPython
 		sys.exc_info()), restoring the prior value when the handler exits --
@@ -1570,7 +1629,7 @@ TryAst >> printSmalltalkOn: aStream [
 				nextPutAll: '''. '.
 			"And the binding itself: PEP 3110's implicit ``del NAME''."
 			self ___emitCatchTargetDeleteOf___: n on: aStream].
-		aStream nextPut: $].
+		aStream nextPut: $]].
 		"Answer ``false'' so a handler that RAN can never be mistaken for a body
 		that fell through -- otherwise the else would fire off whatever the
 		handler's last statement happened to evaluate to."

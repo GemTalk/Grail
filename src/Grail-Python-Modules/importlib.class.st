@@ -1096,6 +1096,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 	arms too, not inside defs/classes): a zero-argument direct call through one
 	of them must keep load-then-call -- see CallAst>>___receiverIsImportBound___:."
 	CallAst moduleImportNames: (moduleAst body ___importBoundNamesInto___: IdentitySet new).
+	CallAst moduleReboundDefNames: moduleAst ___reboundDefNames___.
 	"``from __future__ import annotations'' for the WHOLE compile, not only the
 	 module body's emit (ModuleAst >> printSmalltalkOn: sets it there): a
 	 top-level def is compiled below, as a method of its own, and a class nested
@@ -1550,12 +1551,14 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		CallAst moduleVariableNames: nil.
 		CallAst moduleClassNames: nil.
 		CallAst moduleImportNames: nil.
+		CallAst moduleReboundDefNames: nil.
 		CallAst futureAnnotations: savedFuture.
 	].
 	self ___removeStaleModuleMethods___: previousMethods
 		from: moduleClass
 		boundBy: moduleAst
 		functions: functionNames.
+	self ___renewDispatchersOf___: moduleClass.
 	^ moduleClass
 
 ]
@@ -11523,6 +11526,7 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 			((aModuleAst body body select: [:s | s isKindOf: ClassDefAst])
 				collect: [:s | s name asSymbol])).
 		CallAst moduleImportNames: (aModuleAst body ___importBoundNamesInto___: IdentitySet new).
+		CallAst moduleReboundDefNames: aModuleAst ___reboundDefNames___.
 		CallAst futureAnnotations: aModuleAst ___hasFutureAnnotations___.
 		aBlock value: before]
 		ensure: [
@@ -14257,9 +14261,13 @@ importlib class >> ___nameDeleted___: aName from: aClass wasDef: aBoolean [
 	through to that.  It is replaced, whatever the bases.
 
 	Ancestors first, which have the shorter MRO: what a class inherits decides
-	what it is given, and what its dispatchers fall through to."
+	what it is given, and what its dispatchers fall through to.
+
+	What reads of the name came to is forgotten first, and again when the classes
+	have been given another base's."
 
 	| temps classes entry lost moved |
+	PyKnownCall forget: aName.
 	temps := SessionTemps current.
 	classes := IdentitySet with: aClass.
 	(temps at: #'GrailMroReachers' otherwise: nil) ifNotNil: [:reached |
@@ -14277,7 +14285,8 @@ importlib class >> ___nameDeleted___: aName from: aClass wasDef: aBoolean [
 	(classes asSortedCollection: [:a :b | (self ___mroOf___: a) size <= (self ___mroOf___: b) size])
 		do: [:each |
 			moved := (self ___remergeName___: aName into: each without: aClass
-				wasDef: aBoolean after: moved) or: [moved]]
+				wasDef: aBoolean after: moved) or: [moved]].
+	PyKnownCall forget: aName
 
 ]
 
@@ -16626,6 +16635,47 @@ importlib class >> ___removeStaleModuleMethods___: previousMethods from: aModule
 					ifFalse: [(stash notNil and: [pyName notNil]) ifTrue: [
 						stash add: { b. sel. meth. pyName asSymbol }]]]]].
 	^ aModuleClass
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___renewDispatchersOf___: aModuleClass [
+	"aModuleClass has been built again into the same class.  A name this session
+	had put dispatchers over -- ``m.f = g'' from outside, a decorated def, or a def
+	the module binds again (module >> ___divertCallsOfDef___:) -- still had them,
+	and they fall through to a copy of the method the last build compiled: after
+	importlib.reload(m), m.f(x) ran the old def.
+
+	So drop them and make them afresh from the methods there are now.  Made, and
+	not left to the next store: a name the new source does not mention keeps the
+	value it was given.
+
+	Only them: a selector whose ``___grailOrig_'' shadow is beside it, and the
+	shadow.  The module object survives the rebuild, and with it the globals this
+	session stored in it (module class >> ___installSessionGlobalReaders___).
+	Without their readers, which are session methods too, pydoc.pager read as the
+	def for ever after one store, a reload and another store."
+
+	| considered names |
+	considered := SessionTemps current
+		at: aModuleClass ___grailSelfSendDispatcherKey___ otherwise: nil.
+	considered isNil ifTrue: [^ self].
+	names := considered at: aModuleClass otherwise: nil.
+	(names isNil or: [names isEmpty]) ifTrue: [^ self].
+	names := names asArray.
+	considered removeKey: aModuleClass ifAbsent: [].
+	{ aModuleClass. aModuleClass class } do: [:c |
+		(c @env1:___dropSessionMethods___) ifNotNil: [:byEnv |
+			byEnv keysAndValuesDo: [:env :methods |
+				methods keysAndValuesDo: [:sel :meth |
+					((sel asString beginsWith: '___grailOrig_')
+						or: [methods includesKey: ('___grailOrig_' , sel asString) asSymbol])
+							ifFalse: [c @env1:___installSessionMethod: meth as: sel environmentId: env]]]]].
+	names do: [:each |
+		[aModuleClass ___grailInstallSelfSendDispatchers___: each]
+			on: AbstractException do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil]]
 
 ]
 

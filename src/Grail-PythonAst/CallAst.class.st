@@ -2070,6 +2070,22 @@ CallAst class >> moduleNameBeingCompiled: aStringOrNil [
 
 ]
 
+{ #category : 'Grail-Accessors' }
+CallAst class >> moduleReboundDefNames [
+	"The module's own defs whose names it binds again (ModuleAst >>
+	___reboundDefNames___), while the module is being compiled."
+
+	^ self ___compileContext___ at: #'moduleReboundDefNames' otherwise: nil
+
+]
+
+{ #category : 'Grail-Accessors' }
+CallAst class >> moduleReboundDefNames: anArrayOrNil [
+
+	self ___compileContext___ at: #'moduleReboundDefNames' put: anArrayOrNil
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> moduleReceiver [
 	"How the code being emitted reaches the module instance it reads its
@@ -2848,14 +2864,12 @@ CallAst >> ___emitIRArgumentsArrayOn___: aBuilder [
 	^ self
 		___emitIRElementsArrayOn___: aBuilder
 		elts: arguments
-		starRuns: [:starred | | operand |
+		starRuns: [:starred | | operand callee |
 			operand := starred value ___emitIRValueOn___: aBuilder.
-			aBuilder atNode: starred.
+			callee := self ___emitIRCalleeOrNilOn___: aBuilder.
+			aBuilder atNode: self.
 			aBuilder
-				send: #'___pyStarArgumentsFor___:'
-				to: operand
-				with: { self ___emitIRCalleeOrNilOn___: aBuilder }
-				env: 0]
+				send: #'___pyStarArgumentsFor___:' to: operand with: { callee } env: 0]
 
 ]
 
@@ -3277,14 +3291,17 @@ CallAst >> ___emitIRKeywordsOn___: aBuilder [
 CallAst >> ___emitIRKwargsSplat___: anExpr on: aBuilder [
 	"printKwargsSplatCheckOn:'s check, send for send: a NAME callee is handed
 	over (___irEligibleValueLocals___: has already required that it be one the
-	IR can load)."
+	IR can load).  The check is placed at the whole call, which is what CPython
+	blames for an operand that is not a mapping."
 
+	| operand callee |
+	operand := anExpr ___emitIRValueOn___: aBuilder.
 	(function isKindOf: NameAst) ifFalse: [
-		^ aBuilder send: #'___pyKwargsSplat___'
-			to: (anExpr ___emitIRValueOn___: aBuilder) with: { } env: 1].
-	^ aBuilder send: #'___pyKwargsSplatFor___:'
-		to: (anExpr ___emitIRValueOn___: aBuilder)
-		with: { function ___emitIRValueOn___: aBuilder } env: 1
+		aBuilder atNode: self.
+		^ aBuilder send: #'___pyKwargsSplat___' to: operand with: { } env: 1].
+	callee := function ___emitIRValueOn___: aBuilder.
+	aBuilder atNode: self.
+	^ aBuilder send: #'___pyKwargsSplatFor___:' to: operand with: { callee } env: 1
 
 ]
 
@@ -3430,9 +3447,9 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	inlined."
 
 	| sel fLeaf instance receiver probeVal cond |
-	sel := isVarargs
+	sel := (self ___moduleSelfSendPrefix___ , (isVarargs
 		ifTrue: [self moduleSelfSendVarargsSelector]
-		ifFalse: [self moduleSelfSendSelector].
+		ifFalse: [self moduleSelfSendSelector]) asString) asSymbol.
 	"THE PROBE GOES IN A TEMP, NOT A BLOCK PARAMETER.  The text writes
 	 ``[:___f___ | ...] value: probe'' and GemStone's SOURCE compiler inlines a
 	 literal-block ``value:'' to no activation at all.  The IR generator cannot:
@@ -5707,6 +5724,26 @@ CallAst >> ___isScopeReadingCall___ [
 
 ]
 
+{ #category : 'Grail-Module Self-Send' }
+CallAst >> ___moduleSelfSendPrefix___ [
+	"What the selector of a send to the module's own def starts with.
+
+	The name has been found still to mean the def, before the arguments are
+	evaluated, as CPython loads the function first.  A def whose name the module
+	binds again has dispatchers over its selectors (module >>
+	___divertReboundDefs___:), which ask the name once more: ``f(rebinds_f())''
+	called the new f.  So send to the def's own copy, under the shadow selector,
+	which also costs no more than any other def's call.  Should the session lack
+	the copy, module >> doesNotUnderstand:args:envId: sends the plain one."
+
+	| names |
+	names := CallAst moduleReboundDefNames.
+	^ (names notNil and: [names includes: function id asString])
+		ifTrue: ['___grailOrig_']
+		ifFalse: ['']
+
+]
+
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___name___: aNameAst isBoundOnEveryPathIn: aScope [
 	"Walk up from aNameAst to aScope.  True when, on the way, the name is the
@@ -7891,7 +7928,7 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	funcName := function id asString.
 	nargs := arguments size.
 	self ___printModuleSendProbeOn___: aStream.
-	aStream nextPutAll: ' '; nextPutAll: funcName.
+	aStream nextPutAll: ' '; nextPutAll: self ___moduleSelfSendPrefix___; nextPutAll: funcName.
 	nargs = 0 ifFalse: [
 		aStream nextPut: $:; space.
 		(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
@@ -7916,7 +7953,9 @@ CallAst >> printModuleSelfSendVarargsOn: aStream selector: aSelector [
 	| funcName |
 	funcName := function id asString.
 	self ___printModuleSendProbeOn___: aStream.
-	aStream nextPutAll: ' _'; nextPutAll: funcName; nextPutAll: ': '.
+	aStream
+		nextPutAll: ' '; nextPutAll: self ___moduleSelfSendPrefix___;
+		nextPut: $_; nextPutAll: funcName; nextPutAll: ': '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.

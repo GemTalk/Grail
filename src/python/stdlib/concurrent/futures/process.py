@@ -11,6 +11,13 @@ road to parallelism -- see threading.py's header -- not a process pool.
 from concurrent.futures import _base
 
 
+def _check_system_limits():
+    """CPython's check, which its tests ask before they use a process pool: it
+    raises NotImplementedError on a system that cannot have one."""
+    raise NotImplementedError(
+        "ProcessPoolExecutor is not supported in Grail (no child processes)")
+
+
 class BrokenProcessPool(_base.BrokenExecutor):
     """Raised when a process in a ProcessPoolExecutor terminated abruptly."""
 

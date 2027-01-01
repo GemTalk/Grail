@@ -275,6 +275,37 @@ AbstractNode >> ___addCompTargetLeafNames___: aTarget into: aCollection [
 
 ]
 
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___addModuleSlotNamesTo___: aSet [
+	"Add to aSet the names that this statement of a module body, or anything in
+	its if / try / for / with / while arms, binds or deletes in the module's slots
+	(ModuleAst >> ___reboundDefNames___).  Not an undecorated top-level def, which
+	compiles to a method and stores nothing.  Does not go into a def, a lambda or
+	a class.  A comprehension's target is added too, which at worst gives a
+	def of the same name dispatchers it does not need."
+
+	| v |
+	(self isKindOf: StatementAst) ifTrue: [
+		((self isKindOf: FunctionDefAst)
+			and: [self isModuleLevelDef
+			and: [self applicableModuleDecorators isEmpty]]) ifTrue: [^ self].
+		self ___boundTargetNames___ do: [:each | aSet add: each asSymbol]].
+	((self isKindOf: FunctionDefAst)
+		or: [(self isKindOf: LambdaAst) or: [self isKindOf: ClassDefAst]])
+			ifTrue: [^ self].
+	2 to: self class instSize do: [:i |
+		v := self instVarAt: i.
+		(v isKindOf: AbstractNode)
+			ifTrue: [v ___addModuleSlotNamesTo___: aSet]
+			ifFalse: [
+				((v isKindOf: SequenceableCollection)
+					and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
+						v do: [:each |
+							(each isKindOf: AbstractNode) ifTrue: [
+								each ___addModuleSlotNamesTo___: aSet]]]]]
+
+]
+
 { #category : 'Grail-Annotations' }
 AbstractNode >> ___addScopeAnnotationsTo___: aCollection [
 	"Add to aCollection, in source order, the annotated names this node gives
@@ -1999,6 +2030,9 @@ AbstractNode >> ___emitIRUnpack___: aTarget from: valueNode holder: holderName o
 	nAfter := hasStar ifTrue: [elts size - starIdx] ifFalse: [0].
 	holderSym := holderName asSymbol.
 	holderLeaf := (aBuilder leafFor: holderSym) ifNil: [aBuilder tempNamed: holderSym].
+	"CPython blames UNPACK_SEQUENCE on the target, a nested one on its own
+	(#2359)."
+	aBuilder atNode: aTarget.
 	coerced := aBuilder
 		send: #'___unpackCheck___:star:after:'
 		to: (aBuilder send: #'___unpackSequence___' to: valueNode with: { })
@@ -5668,7 +5702,7 @@ AbstractNode >> emitUnpackCoercionAndStoresOn: aStream elts: elts holder: holder
 	whole enclosing module down with it.  A nested target is entitled to
 	exactly the semantics of an outer one, so it now runs the same code."
 
-	| starIdx nBefore hasStar nAfter |
+	| starIdx nBefore hasStar nAfter check |
 	starIdx := elts findFirst: [:e | e isKindOf: StarredAst].
 	hasStar := starIdx ~= 0.
 	nBefore := hasStar ifTrue: [starIdx - 1] ifFalse: [elts size].
@@ -5678,10 +5712,17 @@ AbstractNode >> emitUnpackCoercionAndStoresOn: aStream elts: elts holder: holder
 	Perm`) materialize their iteration order as an indexable list --
 	CPython unpacks via __iter__, this codegen indexes.  ___unpackCheck___
 	then enforces CPython's value count (ValueError on too few / too many)."
-	aStream nextPutAll: ' ___unpackSequence___ ___unpackCheck___: ';
-		nextPutAll: nBefore printString;
-		nextPutAll: ' star: '; nextPutAll: (hasStar ifTrue: ['true'] ifFalse: ['false']);
-		nextPutAll: ' after: '; nextPutAll: nAfter printString; nextPutAll: '. '.
+	check := [
+		aStream nextPutAll: ' ___unpackSequence___ ___unpackCheck___: ';
+			nextPutAll: nBefore printString;
+			nextPutAll: ' star: '; nextPutAll: (hasStar ifTrue: ['true'] ifFalse: ['false']);
+			nextPutAll: ' after: '; nextPutAll: nAfter printString].
+	"Recorded against the target, where CPython blames UNPACK_SEQUENCE, a
+	nested one's on its own (#2359)."
+	(elts isEmpty or: [elts first parent isNil])
+		ifTrue: [check value]
+		ifFalse: [elts first parent ___mapOperationOn___: aStream during: check].
+	aStream nextPutAll: '. '.
 	starIdx = 0 ifTrue: [
 		elts doWithIndex: [:elt :i |
 			self

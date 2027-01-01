@@ -652,9 +652,14 @@ UnboundMethod >> ___appliesTo___: anObject [
 	"Is anObject's own type -- not what its __class__ claims -- this
 	descriptor's type or a subtype of it, as PyObject_TypeCheck asks?"
 
-	| functions |
+	| functions owner |
 	functions := builtins @env1:instance.
-	^ (functions @env1:issubclass: (functions @env1:type: anObject) _: self __objclass__)
+	"Behavior holds the methods of Python's type, and a C type is no subclass of
+	it."
+	owner := definingClass == Behavior
+		ifTrue: [functions @env1:___pyAttrLoad___: #'type']
+		ifFalse: [self __objclass__].
+	^ (functions @env1:issubclass: (functions @env1:type: anObject) _: owner)
 		___isTruthy___
 
 ]
@@ -2244,11 +2249,29 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 	"___refusesForeignInstance___: for a receiver that is no Python instance: a
-	built-in slot wrapper refuses it unless isinstance(anObject, the type)."
+	built-in slot wrapper refuses it unless isinstance(anObject, the type).
 
-	| typ |
-	(self @env0:___isSlotWrapper___ and: [self @env0:___isBuiltinTypeMethod___])
-		ifFalse: [^ false].
+	So does a built-in type's method that is no slot wrapper: ``str.upper(b'x')''
+	is ``descriptor 'upper' for 'str' objects doesn't apply to a 'bytes'
+	object''.  It ran on the object instead, and ``float.hex('x')'' ended the
+	process on a MessageNotUnderstood."
+
+	| typ found |
+	"Every string class is a str, and a wide string is not of the class that
+	defines str's methods.  Asked first, since the rest takes 100 us."
+	((anObject @env0:isKindOf: CharacterCollection)
+		and: [definingClass @env0:isSubclassOf: CharacterCollection]) ifTrue: [^ false].
+	"A Python class's own def is a function and checks nothing.  Told without
+	reading the class's __module__, which a metaclass's __getattribute__ sees."
+	(self ___isPythonClass___: definingClass) ifTrue: [
+		found := self ___nearestImplementorOf___: selector
+			family: (self ___selectorFamilyFor___: selector string: selector @env0:asString)
+			in: definingClass.
+		(found @env0:isNil or: [self ___isPythonClass___: found]) ifTrue: [^ false]].
+	(self @env0:___isBuiltinTypeMethod___) ifFalse: [^ false].
+	(self @env0:___isSlotWrapper___) ifFalse: [
+		^ self @env0:___isAboutItsClass___ not
+			and: [(self ___appliesTo___: anObject) not]].
 	typ := (builtins @env0:___instance___) @env1:___pyAttrLoad___:
 		self @env0:___descriptorTypeName___ @env0:asSymbol.
 	(typ @env0:isKindOf: Behavior) ifFalse: [^ false].
@@ -3188,6 +3211,36 @@ UnboundMethod >> value: positional value: kwargs [
 		emitReceiverlessMethodTableOn:className:."
 		^ self ___callReceiverless___: #() kw: kwargs orSignal: nil
 	].
+	"A method of a Python class called before with this many arguments: the
+	method that call ran (PyKnownCall class >> rememberUnbound:...).  No temp of
+	its own, for this method's frame width (below)."
+	rest := System @env0:__sessionStateAt: 29.
+	(rest ~~ nil
+		and: [(rest := rest @env0:at: 2) ~~ nil
+		and: [(rest := rest @env0:at: self otherwise: nil) ~~ nil
+		and: [positional @env0:class == Array
+		and: [(nargs := positional @env0:size) @env0:<= 4
+		and: [(method := rest @env0:at:
+				((kwargs == nil or: [kwargs @env0:isEmpty]) ifTrue: [nargs] ifFalse: [5])) ~~ nil
+		and: [(positional @env0:at: 1) @env0:isKindOf: definingClass]]]]]]) ifTrue: [
+			method == (rest @env0:at: 6) ifTrue: [
+				^ (positional @env0:at: 1)
+					@env0:with: (positional @env0:copyFrom: 2 to: nargs)
+					with: kwargs
+					performMethod: method].
+			nargs @env0:= 1 ifTrue: [^ (positional @env0:at: 1) @env0:performMethod: method].
+			nargs @env0:= 2 ifTrue: [
+				^ (positional @env0:at: 1) @env0:with: (positional @env0:at: 2) performMethod: method].
+			nargs @env0:= 3 ifTrue: [
+				^ (positional @env0:at: 1)
+					@env0:with: (positional @env0:at: 2)
+					with: (positional @env0:at: 3)
+					performMethod: method].
+			^ (positional @env0:at: 1)
+				@env0:with: (positional @env0:at: 2)
+				with: (positional @env0:at: 3)
+				with: (positional @env0:at: 4)
+				performMethod: method].
 	"A receiver that answers this method itself and cannot run its compiled
 	form -- a lone-surrogate str under str's methods -- takes the bound call.
 	A send and no temp, for this method's frame width (below)."
@@ -3270,9 +3323,15 @@ UnboundMethod >> value: positional value: kwargs [
 		(obj @env0:isKindOf: method @env0:inClass) ifTrue: [
 			(method @env0:argsAndTemps @env0:first) == #'___pos___'
 				ifTrue: [^ self ___callKeywordForm___: method on: obj args: rest kw: kwargs].
+			(obj @env0:isKindOf: PythonInstance) ifTrue: [
+				PyKnownCall @env0:rememberUnbound: self of: definingClass on: obj count: nargs
+					keywords: kwOk not method: method packed: true].
 			^ obj @env0:with: rest with: kwargs performMethod: method].
 		^ self ___callPacked___: method onForeign: obj rest: rest kw: kwargs
 	].
+	(obj @env0:isKindOf: PythonInstance) ifTrue: [
+		PyKnownCall @env0:rememberUnbound: self of: definingClass on: obj count: nargs
+			keywords: kwOk not method: method packed: false].
 	nargs @env0:= 0 ifTrue: [^ obj @env0:performMethod: method].
 	nargs @env0:= 1 ifTrue: [
 		^ obj @env0:with: (rest @env0:at: 1) performMethod: method].
