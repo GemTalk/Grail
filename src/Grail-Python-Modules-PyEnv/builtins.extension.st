@@ -10020,7 +10020,8 @@ builtins >> _input: positional kw: kwargs [
 
 	3. The gem's own terminal, GsFile stdin — the linked-topaz case.  The
 	   prompt goes where print() goes, and nil (end of input) raises
-	   EOFError.
+	   EOFError.  Under ./grail with a pipe or a file there instead of a
+	   terminal, the next line of that (PyConsoleInput).
 
 	The previous version sent ``System stdout''/``System stdin'', neither
 	of which exists: every call was a MessageNotUnderstood, measured on
@@ -10083,6 +10084,10 @@ builtins >> _input: positional kw: kwargs [
 		^ self ___inputLine___: answer].
 
 	self ___writePrompt___: promptText.
+	PyConsoleInput @env0:current == nil ifFalse: [
+		line := PyConsoleInput @env0:current @env0:nextLine.
+		^ self ___inputLine___:
+			(line @env0:isEmpty ifTrue: [nil] ifFalse: [line ___bytesDecode___: 'utf-8'])].
 	^ self ___inputLine___:
 		(self ___decodeTerminalLine___: (GsFile @env0:stdin @env0:nextLine))
 

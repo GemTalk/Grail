@@ -227,7 +227,10 @@ PyConsoleStream >> newlines [
 PyConsoleStream >> read [
 	"Everything up to end of file."
 
-	| out line |
+	| out line input |
+	self ___requireReadable___.
+	input := PyConsoleInput @env0:current.
+	input == nil ifFalse: [^ input @env0:upToEnd ___bytesDecode___: 'utf-8'].
 	out := WriteStream @env0:on: String @env0:new.
 	[(line := self readline) @env0:isEmpty] @env0:whileFalse: [out @env0:nextPutAll: line].
 	^ out @env0:contents
@@ -238,8 +241,11 @@ PyConsoleStream >> read [
 PyConsoleStream >> read: size [
 	"At most ``size'' characters; a negative or None size reads to end of file."
 
-	| out line |
+	| out line input |
 	(size == None or: [size @env0:< 0]) ifTrue: [^ self read].
+	self ___requireReadable___.
+	input := PyConsoleInput @env0:current.
+	input == nil ifFalse: [^ (input @env0:nextCharacters: size) ___bytesDecode___: 'utf-8'].
 	out := WriteStream @env0:on: String @env0:new.
 	[out @env0:size @env0:< size and: [(line := self readline: size @env0:- out @env0:size) @env0:notEmpty]]
 		@env0:whileTrue: [out @env0:nextPutAll: line].
@@ -258,10 +264,15 @@ PyConsoleStream >> readline [
 	"One line, WITH its newline, or '' at end of file -- CPython's contract,
 	which ``for line in sys.stdin'' and every read below are built on.  The line
 	comes from the console: the session's stdin provider, else the gem's
-	terminal (builtins >> ___consoleReadLine___, the source input() reads)."
+	terminal (builtins >> ___consoleReadLine___, the source input() reads).
 
-	| pending line |
+	Where descriptor 0 is the program's, it is that one's next line, and the last
+	has a newline only if the input does (PyConsoleInput)."
+
+	| pending line input |
 	self ___requireReadable___.
+	input := PyConsoleInput @env0:current.
+	input == nil ifFalse: [^ input @env0:nextLine ___bytesDecode___: 'utf-8'].
 	pending := self @env0:dynamicInstVarAt: #'_pending'.
 	(pending @env0:notNil and: [pending @env0:notEmpty]) ifTrue: [
 		self @env0:dynamicInstVarAt: #'_pending' put: nil.
@@ -280,9 +291,13 @@ PyConsoleStream >> readline: size [
 	"At most ``size'' characters of the next line; the rest stays for the next
 	read.  A negative or None size reads the whole line."
 
-	| line |
+	| line rest |
 	line := self readline.
 	(size == None or: [size @env0:< 0 or: [line @env0:size @env0:<= size]]) ifTrue: [^ line].
+	PyConsoleInput @env0:current == nil ifFalse: [
+		rest := line @env0:copyFrom: size @env0:+ 1 to: line @env0:size.
+		PyConsoleInput @env0:current @env0:unread: rest @env0:encodeAsUTF8 @env0:asByteArray.
+		^ line @env0:copyFrom: 1 to: size].
 	self @env0:dynamicInstVarAt: #'_pending'
 		put: (line @env0:copyFrom: size @env0:+ 1 to: line @env0:size).
 	^ line @env0:copyFrom: 1 to: size

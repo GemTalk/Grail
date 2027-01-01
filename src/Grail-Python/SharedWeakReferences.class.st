@@ -9,6 +9,12 @@ referent alive; a reused oop is told apart by the reference's own value.
 The session has a second table, ``proxies'', of the weakref.proxy without a
 callback of each object, which CPython shares the same way.
 
+The table holds each reference's HOLDER, and answers the reference the holder
+knows.  The holder is dbTransient: once a reference has been committed and only
+the repository refers to it, a collection drops a holder that nothing in memory
+holds, and the next read brings it back empty, which says ``dead'' of an object
+that is there (#3929).
+
 A reference whose referent died stays until the next sweep, which runs once
 the table has doubled since the last one.
 "
@@ -59,7 +65,7 @@ SharedWeakReferences class >> proxies [
 SharedWeakReferences >> add: aWeakReference on: anObject [
 
 	references size >= sweepSize ifTrue: [self forgetDead].
-	references at: (self keyFor: anObject) put: aWeakReference.
+	references at: (self keyFor: anObject) put: aWeakReference _holder.
 	^ aWeakReference
 
 ]
@@ -106,11 +112,11 @@ SharedWeakReferences >> referenceTo: anObject ifNone: aBlock [
 	 report the overflow twice, and the second escapes the except clause
 	 (#2480)."
 
-	| reference |
+	| holder |
 
-	reference := references at: (self keyFor: anObject) otherwise: nil.
-	^ (reference ~~ nil and: [reference value == anObject])
-		ifTrue: [reference]
+	holder := references at: (self keyFor: anObject) otherwise: nil.
+	^ (holder ~~ nil and: [holder value == anObject])
+		ifTrue: [holder _ephemeron _holderReference]
 		ifFalse: [aBlock value]
 
 ]
