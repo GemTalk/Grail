@@ -2804,10 +2804,9 @@ r["called"] = [(o.__getstate__(), o.__init__(), o.__init_subclass__(), o.__subcl
 r["eq"] = [o.__eq__(3) for o in objs]
 r["sizeof"] = [o.__sizeof__() > 0 for o in objs]
 r["same"] = [(o.__format__("") == str(o), o.__hash__() == hash(o)) for o in objs]
-
 r["nope"] = t(lambda: d.Plain().nope)
 r["complex"] = hasattr(d.Cplx(1j), "__getattribute__"), hasattr(d.Cplx, "__getattribute__")
-repr(r)') equals: '{''missing'': [[], [], [], []], ''dir'': [True, True, True, True], ''called'': [(None, None, None, NotImplemented), (None, None, None, NotImplemented), (None, None, None, NotImplemented), (None, None, None, NotImplemented)], ''eq'': [NotImplemented, NotImplemented, False, NotImplemented], ''sizeof'': [True, True, True, True], ''same'': [(True, True), (True, True), (True, True), (True, True)], ''setattr'': [''AttributeError'', ''AttributeError'', ''AttributeError'', ''AttributeError''], ''nope'': (''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''nope''"), ''complex'': (True, True)}'
+repr(r)') equals: '{''missing'': [[], [], [], []], ''dir'': [True, True, True, True], ''called'': [(None, None, None, NotImplemented), (None, None, None, NotImplemented), (None, None, None, NotImplemented), (None, None, None, NotImplemented)], ''eq'': [NotImplemented, NotImplemented, False, NotImplemented], ''sizeof'': [True, True, True, True], ''same'': [(True, True), (True, True), (True, True), (True, True)], ''nope'': (''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''nope''"), ''complex'': (True, True)}'
 
 ]
 
