@@ -47,6 +47,7 @@ Class {
 		'openExpressions',
 		'specFieldStarts',
 		'fstringNesting',
+		'endsAtSpecColon',
 		'lastCompoundStmt',
 		'numberRefusal',
 		'unclosedBrackets',
@@ -742,6 +743,15 @@ PythonParser >> ___atEvalInputEnd___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___atFieldEnd___ [
+	"At the ``)'' that closes the source of a field with a bare lambda, which
+	Grail wrote: CPython has the field's ``!'', ``:'' or ``}'' there."
+
+	^ endsAtSpecColon == true and: [self peek position = source size]
+
+]
+
 { #category : 'Grail-parsing - compound statements' }
 PythonParser >> ___atWithTargetEnd___ [
 	"Whether a with item's target may end here: CPython's with_item ends it
@@ -956,25 +966,16 @@ PythonParser >> ___checkFeaturesOf___: aFutureImport [
 ]
 
 { #category : 'Grail-parsing - atoms' }
-PythonParser >> ___checkFieldExpressionStart___: anExpressionText token: aTok field: aFieldStart index: anIndex opensSpec: aBoolean [
-	"CPython's refusals for a replacement field whose expression cannot start
+PythonParser >> ___checkFieldExpressionStart___: anExpressionText token: aTok field: aFieldStart index: anIndex [
+	"CPython's refusal for a replacement field whose expression cannot start
 	the way it does (invalid_replacement_field, Grammar/python.gram), raised
 	before the field is parsed -- Grail parses it wrapped in parentheses, where
-	both would be legal or would fail with the parenthesis's own message:
-	  * a lambda opening the expression or one of its comma-separated items
-	    (``{1, lambda: x}''): its ``:'' ends the expression, so CPython asks
-	    for the parentheses that would keep it whole.  Only when there IS that
-	    ``:'' -- which the scan took for the format spec's, aBoolean -- as in
-	    CPython's ``'lambda' [lambda_params] ':''' (python.gram:1256-1257);
-	    ``f'{lambda}''' is no expression at all;
-	  * ``**'': no expression starts with it."
+	it would fail with the parenthesis's own message: no expression starts with
+	``**''."
 
-	(aBoolean and: [self ___hasTopLevelLambda___: anExpressionText]) ifTrue: [
-		^ self ___fstringError___: 'lambda expressions are not allowed without parentheses'
-			token: aTok fieldAt: aFieldStart index: anIndex].
 	(anExpressionText beginsWith: '**') ifTrue: [
 		^ self ___fstringError___: 'expecting a valid expression after ''{'''
-			token: aTok fieldAt: aFieldStart index: anIndex]
+			token: aTok fieldAt: aFieldStart from: anIndex to: anIndex + 2]
 
 ]
 
@@ -1168,6 +1169,26 @@ PythonParser >> ___checkStrayEquals___: anExpr [
 			from: anExpr to: rhs].
 	^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: anExpr)
 		, ' here. Maybe you meant ''=='' instead of ''=''?' node: anExpr
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___checkStrayLambda___: aToken in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart [
+	"A lambda after a name, ``f'{a lambda: 1}''': CPython tries a Python 2
+	statement there (invalid_legacy_expression), whatever the name is, so the
+	lambda's own error comes first.  The source before it is blanked to parse
+	it in place."
+
+	| text parser |
+	text := aWrappedSource copy.
+	2 to: aToken position - 1 do: [:i |
+		(text at: i) == Character lf ifFalse: [text at: i put: Character space]].
+	parser := PythonParser basicNew source: text.
+	parser ___endsAtSpecColon___: true.
+	[parser parseExpression] on: SyntaxError do: [:error |
+		(self ___messageOf___: error) = self ___unparenthesizedLambdaMessage___ ifTrue: [
+			^ self ___signalFieldError___: error in: text token: aTok field: aFieldStart at: anExpressionStart].
+		error return: nil]
 
 ]
 
@@ -2018,6 +2039,16 @@ PythonParser >> ___endParameterBefore___: endOp [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endsAtSpecColon___: aBoolean [
+	"The source is a replacement field's expression in parentheses with the
+	``:'' of its format spec after it, for the lambda that would own it
+	(#parseLambda)."
+
+	endsAtSpecColon := aBoolean
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___endsExpression___: aTok [
 	"Could an expression end at aTok, so that another one after it is two
 	side by side, as CPython's error rules read them?"
@@ -2799,26 +2830,22 @@ PythonParser >> ___funcTypeInput___: aBoolean [
 
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___hasTopLevelLambda___: anExpressionText [
-	"Whether a lambda opens anExpressionText or one of its top-level
-	comma-separated items -- not one inside brackets, ``{(lambda: 1)}'', and
-	not a name that merely starts with it, ``{lambdax}''.  Tokenized
-	parenthesised, as the field is parsed, so a multi-line field has no
-	NEWLINE tokens; text the tokenizer refuses answers false and is left to
-	the parse to report."
+	"Whether anExpressionText, the text of a replacement field up to its
+	format spec, has a lambda outside brackets -- not ``{(lambda: 1)}'', and not
+	a name that merely starts with it, ``{lambdax}''.  Tokenized parenthesised,
+	as the field is parsed, so a multi-line field has no NEWLINE tokens; text
+	the tokenizer refuses answers false and is left to the parse to report."
 
-	| fieldTokens depth previous |
+	| fieldTokens depth |
 	fieldTokens := [PythonTokenizer tokenize: '(' , anExpressionText , ')']
 		on: SyntaxError do: [:ex | ex return: #()].
 	depth := 0.
-	previous := nil.
 	2 to: fieldTokens size do: [:i |
 		| token |
 		token := fieldTokens at: i.
-		((token isKeyword: 'lambda') and: [depth = 0
-			and: [previous isNil or: [previous isOp: ',']]]) ifTrue: [^ true].
+		((token isKeyword: 'lambda') and: [depth = 0]) ifTrue: [^ true].
 		((token isOp: '(') or: [(token isOp: '[') or: [token isOp: '{']]) ifTrue: [depth := depth + 1].
-		((token isOp: ')') or: [(token isOp: ']') or: [token isOp: '}']]) ifTrue: [depth := depth - 1].
-		previous := token].
+		((token isOp: ')') or: [(token isOp: ']') or: [token isOp: '}']]) ifTrue: [depth := depth - 1]].
 	^ false
 
 ]
@@ -3347,6 +3374,21 @@ PythonParser >> ___isLambdaParameterSeparator___: anIndex within: anOpener [
 			(tok isKeyword: 'lambda') ifTrue: [^ true]].
 		index := index - 1].
 	^ false
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isLegacyStatementName___: anIndex in: fieldTokens [
+	"Whether the token at anIndex is a name that an expression starts with, the
+	head of CPython's invalid_legacy_expression: NAME !'(' star_expressions."
+
+	| before |
+	anIndex < 1 ifTrue: [^ false].
+	((fieldTokens at: anIndex) type == #NAME) ifFalse: [^ false].
+	anIndex = 1 ifTrue: [^ true].
+	before := fieldTokens at: anIndex - 1.
+	^ (before isOp: ',') or: [(before isOp: '=') or: [(before isKeyword: 'else')
+		or: [(before isKeyword: 'yield') or: [before isKeyword: 'from']]]]
 
 ]
 
@@ -6933,6 +6975,22 @@ PythonParser >> ___signal___: aClass message: aMessage atDedent: aDedent [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalAfterSpecSets___: anEndIndex in: aText token: aTok field: aFieldStart [
+	"A lambda took the nested fields that open its field's format spec for its
+	body (#___specSetsIn___:from:), up to anEndIndex of aText.  What follows is
+	the spec's next literal part, to the next brace, which is empty before the
+	field's ``}'': no end of the field."
+
+	| stop |
+	stop := anEndIndex + 1.
+	[stop <= aText size and: [(aText at: stop) ~~ $} and: [(aText at: stop) ~~ ${]]]
+		whileTrue: [stop := stop + 1].
+	^ self ___fstringError___: 'expecting ''='', or ''!'', or '':'', or ''}'''
+		token: aTok fieldAt: aFieldStart from: anEndIndex + 1 to: stop
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalAtEndOfInput___: aClass message: aMessage offset: anOffset endOffset: anEndOffset [
 	"Raise aClass at a token the end of the input supplies
 	(___isEndOfInputToken___:).  CPython gives such a token a column of -1,
@@ -7121,6 +7179,9 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 		and: [(message endsWith: 'was never closed')
 			or: [message beginsWith: 'closing parenthesis '')'' does not match']])
 				ifTrue: [^ self ___signalOpenFieldOf___: aTok].
+	message = self ___unparenthesizedLambdaMessage___ ifTrue: [
+		^ self ___resignal___: anError message: aTok fieldErrorPrefix , message
+			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
 	message = 'cannot use starred expression here' ifTrue: [
 		^ self ___resignal___: anError message: 'can''t use starred expression here'
 			in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
@@ -7161,6 +7222,9 @@ PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFie
 	fieldTokens isEmpty ifTrue: [
 		^ self ___fstringError___: 'expecting a valid expression after ''{''' token: aTok
 			fieldAt: aFieldStart index: anExpressionStart].
+	(stray notNil and: [(aWrappedSource endsWith: ':)') and: [(stray isKeyword: 'lambda')
+		and: [self ___isLegacyStatementName___: prefixEnd in: fieldTokens]]]) ifTrue: [
+		self ___checkStrayLambda___: stray in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart].
 	prefixEnd = 0 ifTrue: [
 		^ self ___fstringError___: 'expecting a valid expression after ''{'''
 			token: aTok field: aFieldStart tokenAt: fieldTokens first at: anExpressionStart].
@@ -7819,6 +7883,36 @@ PythonParser >> ___specFieldStartFor: anFString field: aFieldStart at: aBraceInd
 	location := PythonParser ___sourceLocationIn___: source at: sourceOffset.
 	location isNil ifTrue: [^ nil].
 	^ { aSpecSize + 2. sourceOffset. location at: 1 }
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___specSetsIn___: aText from: aStart [
+	"Where the run of nested fields that opens a format spec at aStart ends in
+	aText.  nil: no field opens it (``{{'' is a brace).  0: one of them has a
+	conversion, a spec or a debug ``='' of its own, so it is no set display and
+	the lambda has no body."
+
+	| i size depth quote ch |
+	size := aText size.
+	i := aStart.
+	[i < size and: [(aText at: i) == ${ and: [(aText at: i + 1) ~~ ${]]] whileTrue: [
+		depth := 1.
+		i := i + 1.
+		[depth > 0] whileTrue: [
+			i > size ifTrue: [^ 0].
+			ch := aText at: i.
+			(ch == $' or: [ch == $"]) ifTrue: [
+				quote := ch.
+				i := i + 1.
+				[i <= size and: [(aText at: i) ~~ quote]] whileTrue: [i := i + 1]].
+			(ch == $( or: [ch == $[ or: [ch == ${]]) ifTrue: [depth := depth + 1].
+			(ch == $) or: [ch == $] or: [ch == $}]]) ifTrue: [depth := depth - 1].
+			(depth = 1 and: [ch == $: or: [(ch == $! and: [i < size and: [(aText at: i + 1) ~~ $=]])
+				or: [ch == $= and: [i < size and: [(aText at: i + 1) == $}
+					and: [('=!<>' includes: (aText at: i - 1)) not]]]]]]) ifTrue: [^ 0].
+			i := i + 1]].
+	^ i = aStart ifTrue: [nil] ifFalse: [i - 1]
 
 ]
 
@@ -8757,6 +8851,15 @@ PythonParser >> ___underscoreDeclaredSpelling___ [
 	nonlocalStack last do: [:n |
 		(NameAst ___isUnderscoreBinding___: n) ifTrue: [^ n]].
 	^ nil
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___unparenthesizedLambdaMessage___ [
+	"What CPython says of a lambda whose ``:'' opens a replacement field's
+	format spec, without the prefix that names the kind of string."
+
+	^ 'lambda expressions are not allowed without parentheses'
 
 ]
 
@@ -10743,6 +10846,7 @@ PythonParser >> parseFStringLiteral [
 	| startTok tok value parts pos len ch result converted
 	  innerParser exprAst exprText conversion formatSpec exprStart
 	  specBuf inSpec aTok innerSource debugEq rawExpr lead leadNewlines
+	  lambdaField specSets
 	  wrapped anchor sawT sawF uncommented hadComment
 	  astSpans contentSpan segStart pending addLiteral closeSegment srcOpen srcClose specColon |
 	startTok := self peek.
@@ -11039,8 +11143,24 @@ PythonParser >> parseFStringLiteral [
 				1 to: lead do: [:k |
 					(rawExpr at: k) == Character lf ifTrue: [
 						leadNewlines := leadNewlines + 1]].
-				self ___checkFieldExpressionStart___: innerSource token: tok field: exprStart index: exprStart + lead
-					opensSpec: formatSpec notNil.
+				self ___checkFieldExpressionStart___: innerSource token: tok field: exprStart index: exprStart + lead.
+				"A lambda outside brackets, which no field can have.  CPython's
+				parser reads on past the expression to refuse it, so the child
+				is given what it reads: the debug ``='', or the ``:'' of the
+				format spec, which it takes for the lambda's own (#parseLambda),
+				and the nested fields right after that, which it takes for sets."
+				lambdaField := (debugEq ~~ 0 or: [formatSpec notNil and: [conversion isNil]])
+					and: [self ___hasTopLevelLambda___: innerSource].
+				specSets := nil.
+				lambdaField ifTrue: [
+					debugEq == 0
+						ifTrue: [
+							specSets := self ___specSetsIn___: value from: specColon + 1.
+							specSets == 0 ifFalse: [
+								innerSource := value copyFrom: exprStart + lead to: (specSets ifNil: [specColon])]]
+						ifFalse: [
+							innerSource := value copyFrom: exprStart + lead to: (exprStop ifNil: [
+								exprEnd ifNil: [pos - 1] ifNotNil: [exprEnd - 1]])]].
 				wrapped := innerSource isEmpty not.
 				wrapped ifTrue: [
 					innerSource := '(' , innerSource , ')'].
@@ -11056,6 +11176,7 @@ PythonParser >> parseFStringLiteral [
 					innerParser := PythonParser basicNew source: innerSource.
 					innerParser ___mangleClassStack___: self ___mangleClassStack___ copy.
 					innerParser ___fstringNesting___: self ___fstringNesting___ + 1.
+					lambdaField ifTrue: [innerParser ___endsAtSpecColon___: true].
 					(exprEnd isNil or: [formatSpec notNil]) ifTrue: [innerParser ___noteReads___].
 					innerParser parseExpression]
 						on: SyntaxError
@@ -11075,6 +11196,8 @@ PythonParser >> parseFStringLiteral [
 												token: tok field: exprStart at: exprStart + lead]].
 							self ___signalFieldError___: error in: innerSource
 								token: tok field: exprStart at: exprStart + lead].
+				specSets notNil ifTrue: [
+					^ self ___signalAfterSpecSets___: specSets in: value token: tok field: exprStart].
 				(wrapped and: [self ___isBareGenerator___: exprAst in: innerSource]) ifTrue: [
 					self ___signalFieldStrayIn___: innerSource token: tok field: exprStart at: exprStart + lead].
 				exprEnd isNil ifTrue: [
@@ -11434,7 +11557,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						eqTok := self advance.
 						"CPython's invalid_default: an ``='' with nothing after it
 						before the next parameter or the end, ``def f(a, d=, c)''."
-						((self atOp: ')') or: [self atOp: ',']) ifTrue: [
+						(((self atOp: ')') and: [self ___atFieldEnd___ not]) or: [self atOp: ',']) ifTrue: [
 							^ self ___syntaxError___: 'expected default value expression' at: eqTok].
 						"``default: '=' expression'': no walrus, even in a lambda
 						inside brackets that permit one (#3454)."
@@ -11489,7 +11612,8 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 	posonlyargs isEmpty ifFalse: [
 		self ___requireVersion___: 8 for: 'Positional-only parameters are'].
 	seenNames := IdentitySet new.
-	(posonlyargs, args, kwonlyargs,
+	"In a field whose expression has a bare lambda, the parse is to fail later."
+	endsAtSpecColon == true ifFalse: [(posonlyargs, args, kwonlyargs,
 		(vararg isNil ifTrue: [#()] ifFalse: [{vararg}]),
 		(kwarg isNil ifTrue: [#()] ifFalse: [{kwarg}]))
 		do: [:p |
@@ -11498,7 +11622,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					'duplicate argument ''' , (NameAst ___writtenSpellingOf___: p name) ,
 						''' in function definition'
 					node: p].
-			seenNames add: p name asSymbol].
+			seenNames add: p name asSymbol]].
 
 	^ArgumentsAst new
 		posonlyargs: posonlyargs;
@@ -11775,7 +11899,7 @@ PythonParser >> parseLambda [
 	names as free / global), trip the NameError fallback at call
 	time, and report ``name 'p' is not defined``."
 
-	| tok args body scope |
+	| tok args body scope colon |
 	tok := self advance. "consume 'lambda'"
 	(self atOp: ':') ifTrue: [
 		args := ArgumentsAst new
@@ -11790,7 +11914,14 @@ PythonParser >> parseLambda [
 	] ifFalse: [
 		args := self parseFunctionParametersUntil: ':'.
 	].
-	self expect: #OP value: ':'.
+	colon := self expect: #OP value: ':'.
+	"In a replacement field that colon may be the one that opens the format
+	spec: ``f'{lambda x: 1}''' (invalid_expression's ``'lambda' [lambda_params]
+	':' &FSTRING_MIDDLE''', #3484)."
+	(endsAtSpecColon == true and: [colon endPosition = (source size - 1)]) ifTrue: [
+		^ PythonParser ___signal___: SyntaxError
+			message: self ___unparenthesizedLambdaMessage___
+			in: source from: tok position to: colon endPosition + 1].
 	self pushScope.
 	self ___declareParameters___: args.
 	"The body is ``expression'', NOT ``namedexpr'': a ``:='' after it is the
