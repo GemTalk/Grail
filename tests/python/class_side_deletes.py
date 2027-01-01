@@ -1,4 +1,5 @@
-"""``del C.k'' of a @classmethod or @staticmethod (#2616).  ``RESULTS'' is CPython 3.14's.
+"""``del C.k'' of a @classmethod or @staticmethod (#2616), and a
+__getattribute__ assigned to a metaclass (#4009).  ``RESULTS'' is CPython 3.14's.
 """
 
 
@@ -193,6 +194,47 @@ def abstract():
     return out + [hasattr(A, 'k'), type(A()).__name__]
 
 
+def hook_on_a_metaclass():
+    class Meta(type):
+        pass
+
+    class C(metaclass=Meta):
+        x = 1
+
+        def m(self):
+            return 'C.m'
+
+    class D(C):
+        pass
+    out = [C.x, C().m()]
+    Meta.__getattribute__ = lambda cls, name: 'hook ' + name
+    out += [C.m, C.x, D.x, C.nothing, C().m(), C().x]
+    del Meta.__getattribute__
+    return out + [C.x, D.x, look(lambda: C.nothing)]
+
+
+def hook_that_asks_type():
+    class Meta(type):
+        pass
+
+    class Sub(Meta):
+        pass
+
+    class C(metaclass=Sub):
+        x = 1
+    seen = []
+
+    def hook(cls, name):
+        seen.append(name)
+        return type.__getattribute__(cls, name)
+    Meta.__getattribute__ = hook
+    out = [C.x, look(lambda: C.y)]
+    Sub.__getattr__ = lambda cls, name: 'missing ' + name
+    out.append(C.z)
+    Sub.__getattribute__ = lambda cls, name: 'sub ' + name
+    return out + [C.x, seen]
+
+
 RESULTS = {
     'deleted': [('C', 1), ('s', 2), ('C', 3), ('D', 1), ('s', 4),
                "AttributeError: type object 'C' has no attribute 'k'",
@@ -224,13 +266,18 @@ RESULTS = {
     'abstract': ["TypeError: Can't instantiate abstract class A without an implementation for abstract "
                 "method 'k'",
                 False, 'A'],
+    'hook_on_a_metaclass': [1, 'C.m', 'hook m', 'hook x', 'hook x', 'hook nothing', 'C.m', 1, 1, 1,
+                           "AttributeError: type object 'C' has no attribute 'nothing'"],
+    'hook_that_asks_type': [1, "AttributeError: type object 'C' has no attribute 'y'", 'missing z', 'sub x',
+                           ['x', 'y', 'z']],
 }
 
 
 def actual():
     return {f.__name__: f() for f in (
         deleted, deleted_twice, base_shows_through, handles_keep_theirs, assigned_after,
-        over_a_store, of_two_bases, called_from_inside, abstract)}
+        over_a_store, of_two_bases, called_from_inside, abstract, hook_on_a_metaclass,
+        hook_that_asks_type)}
 
 
 def mismatches():

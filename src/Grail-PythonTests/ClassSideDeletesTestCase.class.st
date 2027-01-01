@@ -1,5 +1,6 @@
 "
-A @classmethod or @staticmethod deleted from its class.
+A @classmethod or @staticmethod deleted from its class, and a __getattribute__
+assigned to a metaclass.
 
 The test loads tests/python/class_side_deletes.py and compares every check with
 CPython's answer.
@@ -13,7 +14,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassSideDeletesTestCase >> fixtureCheckCount [
 
-	^ 9
+	^ 11
 
 ]
 
