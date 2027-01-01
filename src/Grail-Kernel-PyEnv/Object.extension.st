@@ -23204,7 +23204,7 @@ Object >> ___pyMethodToCall___: aSym [
 	| table byName plan method |
 	table := System @env0:__sessionStateAt: 29.
 	table == nil ifFalse: [
-		byName := table @env0:at: self @env0:class otherwise: nil.
+		byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 		byName == nil ifFalse: [
 			plan := byName @env0:at: aSym otherwise: nil.
 			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [

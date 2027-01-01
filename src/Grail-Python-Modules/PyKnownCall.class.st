@@ -8,8 +8,11 @@ BoundMethod, which looks its selectors up again: 5 us for a call whose send
 costs 0.2.  The session keeps, per class, what the last full load of a name came
 to (the plan), and object >> ___pyMethodToCall___: answers one of these from it.
 
-THE TABLE is in session-state slot 29: class -> attribute name -> plan, and
-#names -> the names it has plans for.  A plan is an Array:
+THE TABLE is in session-state slot 29: an Array of one element, a dictionary
+class -> attribute name -> plan, and #names -> the names it has plans for.  The
+Array is what a call holds, and is emptied with the table: a call that is still
+running, ``app.run()'', would otherwise keep every class of the table it was
+loaded from.  A plan is an Array:
 
     1 to 4   the selector for a call with 0 to 3 positional arguments
     5        the ``_m:kw:'' selector, which a call with keywords takes
@@ -52,7 +55,7 @@ PyKnownCall class >> forget: aName [
 	table == nil ifTrue: [^ self].
 	sym := aName asString asSymbol.
 	((sym == #'__bases__' or: [sym == #'__getattribute__'])
-		or: [(table at: #names) includes: sym])
+		or: [((table at: 1) at: #names) includes: sym])
 		ifTrue: [self forgetAll]
 
 ]
@@ -60,7 +63,11 @@ PyKnownCall class >> forget: aName [
 { #category : 'Grail-Known Calls' }
 PyKnownCall class >> forgetAll [
 
-	System __sessionStateAt: 29 put: nil
+	| table |
+	table := System __sessionStateAt: 29.
+	table == nil ifTrue: [^ self].
+	System __sessionStateAt: 29 put: nil.
+	table at: 1 put: nil
 
 ]
 
@@ -74,7 +81,7 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	instance may hold in a slot; or for a method something has been stored
 	over."
 
-	| cls varargs varargsHome unaryHome plan table byName |
+	| cls varargs varargsHome unaryHome plan known byName |
 	(aBoundMethod receiver == anObject
 		and: [aBoundMethod definingClass == nil
 		and: [aBoundMethod selector == aSym]]) ifFalse: [^ self].
@@ -117,16 +124,12 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 		(sel ~~ nil and: [(plan at: i + 5)
 			includesSelector: ('___grailOrig_' , sel asString) asSymbol environmentId: 1])
 				ifTrue: [^ self]].
-	table := System __sessionStateAt: 29.
-	(table == nil or: [table size > 1000]) ifTrue: [
-		table := IdentityKeyValueDictionary new.
-		table at: #names put: IdentitySet new.
-		System __sessionStateAt: 29 put: table].
-	(table at: #names) add: aSym.
-	byName := table at: cls otherwise: nil.
+	known := self tableToFill at: 1.
+	(known at: #names) add: aSym.
+	byName := known at: cls otherwise: nil.
 	byName == nil ifTrue: [
 		byName := IdentityKeyValueDictionary new.
-		table at: cls put: byName].
+		known at: cls put: byName].
 	byName at: aSym put: plan
 
 ]
@@ -135,6 +138,22 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 PyKnownCall class >> on: anObject plan: aPlan table: aTable [
 
 	^ self basicNew _on: anObject plan: aPlan table: aTable
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> tableToFill [
+	"The session's table, or a new one when there is none or it is full."
+
+	| table known |
+	table := System __sessionStateAt: 29.
+	(table ~~ nil and: [(table at: 1) size <= 1000]) ifTrue: [^ table].
+	self forgetAll.
+	known := IdentityKeyValueDictionary new.
+	known at: #names put: IdentitySet new.
+	table := { known }.
+	System __sessionStateAt: 29 put: table.
+	^ table
 
 ]
 
