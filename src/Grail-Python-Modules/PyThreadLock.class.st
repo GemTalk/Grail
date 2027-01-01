@@ -16,6 +16,35 @@ Class {
 }
 
 { #category : 'Grail-Private' }
+PyThreadLock class >> ___hold___: aLock [
+	"aLock, a PyThreadLock or a PyThreadRLock, has just been taken.  Keep a
+	stored one in memory until it is let go: a dbTransient object that nothing
+	in memory refers to is dropped when space runs short, and read back with
+	its slots nil.  A module's lock, taken with acquire(), so stopped being
+	locked while its owner held it, and let a second thread in.
+
+	One that is not stored needs no help, and keeping it here would leak it: a
+	Condition.wait() that times out drops a lock that is still held.  (Left
+	open: a lock that is taken, then committed, then dropped from memory, all
+	before it is let go.)"
+
+	aLock isCommitted ifTrue: [
+		(SessionTemps current at: #GrailHeldLocks ifAbsentPut: [IdentitySet new]) add: aLock]
+
+]
+
+{ #category : 'Grail-Private' }
+PyThreadLock class >> ___letGo___: aLock [
+	"See ___hold___:.  Sent before the lock is signalled, for the thread that is
+	then let in holds it again."
+
+	aLock isCommitted ifTrue: [
+		(SessionTemps current at: #GrailHeldLocks ifAbsentPut: [IdentitySet new])
+			remove: aLock ifAbsent: []]
+
+]
+
+{ #category : 'Grail-Private' }
 PyThreadLock class >> ___yieldIfSliceSpent___ [
 	"After a lock release, give the processor to another ready thread once the
 	running one has had it for sys.getswitchinterval() (5 ms by default).

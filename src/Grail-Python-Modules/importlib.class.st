@@ -6759,7 +6759,10 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes vanishing: cl
 	The scan finds ONE path per object, and another may remain.  So the
 	globals go -- every one the rebuild dropped, and each re-bound one a path
 	named -- the change is committed, and the instances are scanned again.
-	If any is still reachable, the globals are put back and that is committed.
+	One still reachable is taken through the same steps, for as long as its new
+	path qualifies too: threading's main thread was held by threading._MainThread
+	and, once that was gone, by the dict threading._active.  If any path does
+	not qualify, the globals are put back and that is committed.
 	Either way the rebuild itself still runs afterwards, from the source.
 
 	An instance that a vanished class holds itself, as a class attribute, goes
@@ -6768,69 +6771,65 @@ importlib class >> ___grailReleaseInstances___: live heldBy: notes vanishing: cl
 	_Posix held the one _PosixEnviron, and an install refused the module when
 	both went."
 
-	| clear saved again names byClass forgotten |
+	| saved left released forgotten |
 	(notes isNil or: [notes isEmpty]) ifTrue: [^ false].
-	clear := IdentityKeyValueDictionary new.
-	byClass := false.
-	forgotten := #().
-	live do: [:res | | path i m note held |
-		path := Array withAll: res.
-		held := path detect: [:each | classes includesKey: each] ifNone: [nil].
-		held isNil ifFalse: [ | key |
-			key := classes at: held.
-			note := notes at: (key copyFrom: 1 to: (key findLast: [:ch | ch == $.]) - 1) ifAbsent: [nil].
-			note isNil ifTrue: [^ false].
-			byClass := true.
-			clear at: (note at: 1) ifAbsent: [clear at: (note at: 1) put: (IdentitySet withAll: (note at: 2))]]
-		ifTrue: [
-		i := path size - 1.
-		[i >= 1 and: [((path at: i) isKindOf: module) not]] whileTrue: [i := i - 1].
-		i < 1 ifTrue: [^ false].
-		m := path at: i.
-		note := notes detect: [:each | (each at: 1) == m] ifNone: [nil].
-		note isNil ifTrue: [^ false].
-		"The module's next step is a global's value -- or, past 255 globals,
-		the spill holder that keeps the rest (module >> ___storeNewGlobal___:put:)."
-		held := self ___grailGlobalsOf___: m holding: (path at: i + 1).
-		(held isEmpty and: [i + 2 <= path size])
-			ifTrue: [held := self ___grailGlobalsOf___: m holding: (path at: i + 2)].
-		held isEmpty ifTrue: [^ false].
-		(held allSatisfy: [:n | ((note at: 2) includes: n) or: [(note at: 3) includes: n]])
-			ifFalse: [^ false].
-		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held]].
 	saved := OrderedCollection new.
-	module ___withPersistentGlobalStores___: [
-		clear keysAndValuesDo: [:m :drop | | pairs |
-			pairs := m ___storedGlobalPairs___.
-			1 to: pairs size by: 2 do: [:j | | n |
-				n := (pairs at: j) asSymbol.
-				(drop includes: n) ifTrue: [
-					saved add: { m. n. pairs at: j + 1 }.
-					m dynamicInstVarAt: n put: _remoteNil]]]].
-	byClass
-		ifTrue: [forgotten := self ___grailForgetVanishedClasses___: classes]
-		ifFalse: [saved isEmpty ifTrue: [^ false]].
-	System commitTransaction ifFalse: [
-		System abortTransaction.
-		^ false].
-	names := (saved collect: [:each |
-		(notes keys detect: [:k | ((notes at: k) at: 1) == (each at: 1)] ifNone: ['?']) , '.' , (each at: 2)]) asArray.
-	self ___grailScanReport___: 'released ' , names size printString
-		, ' global(s) the refused rebuild drops or re-binds ('
-		, (names inject: '' into: [:acc :n | acc isEmpty ifTrue: [n] ifFalse: [acc , ', ' , n]])
-		, ')' , (byClass ifTrue: [', and the vanished classes'] ifFalse: ['']) , '; scanning again'.
-	again := [self ___grailRefPathScan___: (live collect: [:r | r searchOop]) asArray]
-		on: Error do: [:e | e return: nil].
-	(again notNil and: [again allSatisfy: [:r | r isDead]]) ifTrue: [
+	forgotten := #().
+	left := live.
+	released := false.
+	[ | clear count byClass |
+	clear := self ___grailReplacedGlobalsHolding___: left notes: notes vanishing: classes.
+	count := saved size.
+	byClass := false.
+	clear isNil ifFalse: [
+		byClass := forgotten isEmpty and: [
+			left anySatisfy: [:res | (Array withAll: res) anySatisfy: [:each | classes includesKey: each]]].
+		module ___withPersistentGlobalStores___: [
+			clear keysAndValuesDo: [:m :drop | | pairs |
+				pairs := m ___storedGlobalPairs___.
+				1 to: pairs size by: 2 do: [:j | | n |
+					n := (pairs at: j) asSymbol.
+					((drop includes: n) and: [
+						(saved anySatisfy: [:each | (each at: 1) == m and: [(each at: 2) == n]]) not]) ifTrue: [
+							saved add: { m. n. pairs at: j + 1 }.
+							m dynamicInstVarAt: n put: _remoteNil]]]].
+		byClass ifTrue: [forgotten := self ___grailForgetVanishedClasses___: classes]].
+	"Nothing more to release, and something still holds an instance."
+	(saved size = count and: [byClass not])
+		ifTrue: [false]
+		ifFalse: [
+			System commitTransaction
+				ifFalse: [
+					System abortTransaction.
+					"The abort has put the classes back."
+					byClass ifTrue: [forgotten := #()].
+					false]
+				ifTrue: [ | names |
+					names := ((count + 1 to: saved size) collect: [:k | | each |
+						each := saved at: k.
+						(notes keys detect: [:key | ((notes at: key) at: 1) == (each at: 1)] ifNone: ['?'])
+							, '.' , (each at: 2)]) asArray.
+					self ___grailScanReport___: 'released ' , names size printString
+						, ' global(s) the refused rebuild drops or re-binds ('
+						, (names inject: '' into: [:acc :n | acc isEmpty ifTrue: [n] ifFalse: [acc , ', ' , n]])
+						, ')' , (byClass ifTrue: [', and the vanished classes'] ifFalse: ['']) , '; scanning again'.
+					left := [self ___grailRefPathScan___: (left collect: [:r | r searchOop]) asArray]
+						on: Error do: [:e | e return: nil].
+					left notNil and: [
+						left := left reject: [:r | r isDead].
+						released := left isEmpty.
+						released not]]]] whileTrue.
+	released ifTrue: [
 		self ___grailScanReport___: 'every instance is released'.
 		^ true].
+	(saved isEmpty and: [forgotten isEmpty]) ifTrue: [^ false].
 	module ___withPersistentGlobalStores___: [
 		saved do: [:each | (each at: 1) dynamicInstVarAt: (each at: 2) put: (each at: 3)]].
 	forgotten do: [:restore | restore value].
 	System commitTransaction ifFalse: [System abortTransaction].
 	self ___grailScanReport___: 'an instance is still reachable another way'
-		, (again isNil ifTrue: [''] ifFalse: [
-			', at ' , (self ___grailHolderPathOf___: (again detect: [:r | r isDead not]))])
+		, ((left isNil or: [left isEmpty]) ifTrue: [''] ifFalse: [
+			', at ' , (self ___grailHolderPathOf___: left first)])
 		, ', so what was released is put back'.
 	^ false
 
@@ -6956,6 +6955,44 @@ importlib class >> ___grailRenameCanonicalClass___: aKey to: newName [
 	(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
 		[bag removeAll: (Array with: oldCls)] on: Error do: [:e | e return: nil]].
 	^ result
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailReplacedGlobalsHolding___: live notes: notes vanishing: classes [
+	"The globals to release so that nothing holds the instances in live, by
+	module, or nil when the path to one of them does not qualify (see
+	___grailReleaseInstances___:heldBy:vanishing:, the only caller).  For an
+	instance that a vanished class holds, they are the globals the rebuild of
+	the class's module dropped."
+
+	| clear |
+	clear := IdentityKeyValueDictionary new.
+	live do: [:res | | path i m note held |
+		path := Array withAll: res.
+		held := path detect: [:each | classes includesKey: each] ifNone: [nil].
+		held isNil ifFalse: [ | key |
+			key := classes at: held.
+			note := notes at: (key copyFrom: 1 to: (key findLast: [:ch | ch == $.]) - 1) ifAbsent: [nil].
+			note isNil ifTrue: [^ nil].
+			clear at: (note at: 1) ifAbsent: [clear at: (note at: 1) put: (IdentitySet withAll: (note at: 2))]]
+		ifTrue: [
+		i := path size - 1.
+		[i >= 1 and: [((path at: i) isKindOf: module) not]] whileTrue: [i := i - 1].
+		i < 1 ifTrue: [^ nil].
+		m := path at: i.
+		note := notes detect: [:each | (each at: 1) == m] ifNone: [nil].
+		note isNil ifTrue: [^ nil].
+		"The module's next step is a global's value -- or, past 255 globals,
+		the spill holder that keeps the rest (module >> ___storeNewGlobal___:put:)."
+		held := self ___grailGlobalsOf___: m holding: (path at: i + 1).
+		(held isEmpty and: [i + 2 <= path size])
+			ifTrue: [held := self ___grailGlobalsOf___: m holding: (path at: i + 2)].
+		held isEmpty ifTrue: [^ nil].
+		(held allSatisfy: [:n | ((note at: 2) includes: n) or: [(note at: 3) includes: n]])
+			ifFalse: [^ nil].
+		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held]].
+	^ clear
 
 ]
 

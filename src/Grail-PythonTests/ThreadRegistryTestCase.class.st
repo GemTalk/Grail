@@ -4,26 +4,49 @@ Class {
 	#category : 'Grail-SUnit'
 }
 
+{ #category : 'Grail-Tests - locks' }
+ThreadRegistryTestCase >> testAStoredLockStaysLockedWhileItIsHeld [
+	"A module's lock is a stored object whose state is not stored
+	(#dbTransient).  Nothing in memory refers to it between acquire() and
+	release(), so a mark sweep dropped it, and it was read back unlocked: a
+	second thread could take it.  See PyThreadLock class >> ___hold___:.
+
+	Each eval: ends before the sweep, so no frame refers to the lock either.
+	A lock whose module has not been deployed is not stored, and passes."
+
+	#(#('tempfile' '_once_lock' 'locked()')
+	  #('logging' '_lock' '_is_owned()')) do: [:each | | lock |
+		lock := (each at: 1) , '.' , (each at: 2).
+		self eval: 'import ' , (each at: 1) , '
+' , lock , '.acquire()
+None'.
+		System _generationScavenge_vmMarkSweep.
+		System _vmMarkSweep.
+		self
+			assert: (self eval: 'import ' , (each at: 1) , '
+held = ' , lock , '.' , (each at: 3) , '
+if held: ' , lock , '.release()
+held and not ' , lock , '.' , (each at: 3)) = true
+			description: lock]
+
+]
+
 { #category : 'Grail-Tests - thread registry' }
 ThreadRegistryTestCase >> testAThreadIsCountedFromStartRatherThanFromFirstRun [
-	"Under Grail start() returns before the new GsProcess runs at all -- measured,
-	not assumed -- and a thread in that window is alive.  That window is what
-	CPython's second dict (_limbo) exists for, and here it is wide enough to
-	observe directly, so registering only once a thread is on its feet would
-	undercount every thread between start() and its first slice.
-
-	Grail-specific on purpose, and not a check in the CPython-measured fixture:
-	CPython's own answer is a race, because its start() waits for the thread to
-	be running and a short target may already have finished."
+	"A thread is alive, and counted, from start() until it ends.  It waits here,
+	because start() returns once the thread is running, as CPython's does, and a
+	thread with nothing to do may have ended by then."
 
 	self assert: (self eval:
 'import threading
-worker = threading.Thread(target=lambda: None)
+go = threading.Event()
+worker = threading.Thread(target=go.wait)
 worker.start()
-counted = threading.active_count()
+counted = [threading.active_count(), worker.is_alive()]
+go.set()
 worker.join()
-counted
-') equals: 2
+counted + [threading.active_count(), worker.is_alive()] == [2, True, 1, False]
+') equals: true
 
 ]
 

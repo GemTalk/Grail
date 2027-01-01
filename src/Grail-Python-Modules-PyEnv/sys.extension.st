@@ -1262,6 +1262,22 @@ sys >> _set_asyncgen_hooks: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+sys >> _setprofileallthreads: profilefunc [
+	"Accepted and ignored, as setprofile: is."
+
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+sys >> _settraceallthreads: tracefunc [
+	"Accepted and ignored, as settrace: is."
+
+	^ None
+
+]
+
 { #category : 'Grail-Accessors' }
 sys >> _stdlib_dir [
 	"The directory Grail's standard library is read from, grailDir/src/python/
