@@ -76,6 +76,30 @@ PyThreadLocalValues class >> on: aLocal [
 ]
 
 { #category : 'Grail-Threading' }
+PyThreadLocalValues class >> valueOf: aSym in: aLocal [
+	"What the calling thread stored in aLocal under aSym, or nil when something
+	else has the answer: the thread has not used the local yet, has nothing
+	under the name, or the type comes first (_thread >>
+	_local_getattribute:_:, which is asked then)."
+
+	| registry values dict value cls |
+	registry := SessionTemps current at: #'GrailPyThreadLocals' otherwise: nil.
+	registry == nil ifTrue: [^ nil].
+	values := registry at: aLocal asOop otherwise: nil.
+	(values ~~ nil and: [values owner == aLocal]) ifFalse: [^ nil].
+	dict := values dictFor: _thread ___contextProcess___.
+	dict == nil ifTrue: [^ nil].
+	value := dict at: aSym asString otherwise: nil.
+	value == nil ifTrue: [^ nil].
+	cls := aLocal class.
+	((cls @env1:___grailDataDescriptorNamed___: aSym)
+		or: [(cls @env1:___grailDeclaredSlotNamed___: aSym)
+		or: [aSym == #'__dict__']]) ifTrue: [^ nil].
+	^ value
+
+]
+
+{ #category : 'Grail-Threading' }
 PyThreadLocalValues >> _setOwner: aLocal [
 
 	owner := aLocal.

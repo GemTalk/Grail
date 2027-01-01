@@ -203,6 +203,56 @@ check('init_raises_in_thread', lambda: in_thread(lambda: fails.x), ('ValueError'
 check('init_raises_elsewhere', lambda: fails.x, 1)
 
 
+# ---- a read asks the type's __getattribute__ when it has one of its own
+READS = []
+
+
+class Reads(threading.local):
+    def __getattribute__(self, name):
+        READS.append(name)
+        return super().__getattribute__(name)
+
+
+class ReadsToo(Reads):
+    pass
+
+
+def reads(o):
+    o.x = 1
+    READS.clear()
+    return o.x, getattr(o, 'x'), list(READS)
+
+
+check('own_getattribute', lambda: reads(Reads()), (1, 1, ['x', 'x']))
+check('inherited_getattribute', lambda: reads(ReadsToo()), (1, 1, ['x', 'x']))
+
+
+class Assigned(threading.local):
+    pass
+
+
+assigned = Assigned()
+assigned.x = 1
+check('before_assignment', lambda: assigned.x, 1)
+Assigned.__getattribute__ = lambda self, name: 'assigned ' + name
+check('assigned_getattribute', lambda: (assigned.x, assigned.nope), ('assigned x', 'assigned nope'))
+
+
+class Later(threading.local):
+    pass
+
+
+later = Later()
+later.x = 1
+later.y = None
+later.__dict__['__dict__'] = 'stored'
+check('stored_none', lambda: later.y, None)
+check('stored_dict_name', lambda: sorted(later.__dict__), ['__dict__', 'x', 'y'])
+Later.x = property(lambda self: 'property')
+check('property_assigned_later', lambda: later.x, 'property')
+Later.y = 'class'
+check('value_assigned_later', lambda: later.y, None)
+
 # ---- what keeps a value alive
 class Value:
     pass

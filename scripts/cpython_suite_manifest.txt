@@ -1937,3 +1937,28 @@ test.test_logging
 # needs __del__ to run as the last reference goes, with no gc.collect().
 #
 test.test_tempfile
+
+# --- test_glob, test_shutil (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own glob.py and shutil.py.
+# test_shutil's TestWhich is under requires_subprocess() and starts no program,
+# so test.support lets this module's run (_MAY_START_PROGRAMS).  Its skips on
+# Linux: Windows (34), macOS (7), no extended attributes in CI's container (3),
+# bz2, lzma and zstd (3), and six that depend on the machine.
+# Measured in CI (Linux x86_64):
+#
+#   test_glob     24t 0F 0E  2 skip, 26 s
+#   test_shutil  224t 0F 0E 53 skip, 96 s
+test.test_glob
+test.test_shutil
+
+# --- test_select and test_selectors (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own selectors.py and a
+# select module that asks the operating system (#3873).  test_select reads
+# sys.__stdout__.fileno(), which run_one_cpython_module.gs now provides.
+# Skipped: test_select's "return values" test, which starts a child process,
+# and in test_selectors the classes for a selector this system lacks (epoll on
+# a Mac, kqueue on Linux, /dev/poll on both).
+test.test_select
+test.test_selectors

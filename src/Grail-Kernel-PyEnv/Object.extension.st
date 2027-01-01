@@ -212,9 +212,12 @@ Object class >> ___clsFirstTypeFor___: cls [
 	the first constructor argument (#3845).
 
 	Asked by SuperBoundMethod >> value:value: of the class super() reached, and
-	by BoundMethod class >> ___forAttrRead___:selector: of the class read."
+	by BoundMethod class >> ___forAttrRead___:selector: of the class read.
 
-	^ nil
+	A type Grail's library writes in Python is one when its instances have
+	``___grailFillNew___'' (___grailFilledByNew___)."
+
+	^ self ___grailFilledByNew___
 
 ]
 
@@ -2160,6 +2163,18 @@ Object class >> ___grailFillClassDict___ [
 	(ns @env1:keys) @env0:do: [:k |
 		d @env1:__setitem__: k _: (ns @env1:__getitem__: k)].
 	^ self
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___grailFilledByNew___ [
+	"The class, the receiver or one above it, that is a C type in CPython and a
+	Python class here, and whose instances CPython's __new__ gives their state,
+	or nil.  Such a class defines ``___grailFillNew___(self)'', which does that:
+	collections.deque does (#3854).  A Python __new__ would do it too, but it
+	made deque() eight times slower."
+
+	^ self @env0:whichClassIncludesSelector: #'___grailFillNew___' environmentId: 1
 
 ]
 
@@ -4670,6 +4685,31 @@ Object class >> ___grailOwnClassCellValueForSuper___ [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailOwnModuleAccessor___ [
+	"Give this class, made by type() or the functional Enum API, a __module__ of
+	its own where a built-in base would answer for it.  date, io.BytesIO and
+	functools.partial answer theirs from a class-side method, which every
+	subclass inherits and which is found before the value stored on the class:
+	``type('Y', (date,), {}).__module__'' was 'datetime', whatever was stored
+	(#3944).  A class statement compiles this pair on every class (ClassDefAst);
+	a base that one made has the setter, and passes its getter on rightly."
+
+	| provider |
+	provider := self @env0:class @env0:whichClassIncludesSelector: #'__module__' environmentId: 1.
+	(provider == nil
+		or: [(provider @env0:includesSelector: #'__module__:' environmentId: 1)
+		or: [provider @env0:isMeta @env0:not]]) ifTrue: [^ self].
+	self @env0:class
+		___compileMethod: '__module__
+	^ self ___classAttrOwnOrInherited___: #''__module__'''
+			category: 'Grail-Class Attrs';
+		___compileMethod: '__module__: ___1
+	self ___classHolderAttrStore___: #''__module__'' put: ___1.'
+			category: 'Grail-Class Attrs'
+
+]
+
 { #category : 'Grail-Class Attrs' }
 Object class >> ___grailOwnPropertyNames___ [
 	"No @property declared here.  ClassDefAst compiles a class-side override
@@ -6187,7 +6227,7 @@ Object class >> ___grailTpName___ [
 
 	| typeName moduleName |
 	typeName := (self ___pyAttrLoad___: #'__name__') @env0:asString.
-	self ___grailIsPythonClass___ ifTrue: [^ typeName].
+	(self ___grailIsPythonClass___ and: [self ___grailFilledByNew___ ~~ self]) ifTrue: [^ typeName].
 	moduleName := (self ___pyAttrLoad___: #'__module__') @env0:asString.
 	^ moduleName @env0:= 'builtins'
 		ifTrue: [typeName]
@@ -6526,6 +6566,8 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'os_DirEntry' put: #('DirEntry' 'posix').
 		t @env0:at: #'os_ScandirIterator' put: #('ScandirIterator' 'posix').
 		t @env0:at: #'struct_time' put: #('struct_time' 'time').
+		t @env0:at: #'PyStructPasswd' put: #('struct_passwd' 'pwd').
+		t @env0:at: #'PyStructGroup' put: #('struct_group' 'grp').
 		"os.stat_result -- a structseq CPython defines in posixmodule and publishes
 		from os; pickle saves it by that name."
 		t @env0:at: #'PyStatResult' put: #('stat_result' 'os').
@@ -6535,6 +6577,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
 		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
+		t @env0:at: #'PySchedParam' put: #('sched_param' 'posix').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
 		"struct.  ``error'' and ``Struct'' are too generic to claim as
@@ -7752,12 +7795,17 @@ Object class >> ___refuseUnsafeNewOf___: cls [
 	| type named |
 	type := cls.
 	[type ___grailIsPythonClass___] @env0:whileTrue: [type := type @env0:superclass].
-	(type == PythonInstance or: [type == object]) ifTrue: [^ self].
+	((type == PythonInstance or: [type == object])
+		and: [cls ___grailFilledByNew___ == nil]) ifTrue: [^ self].
 	"The first base CPython did not make with a class statement is the type; the
 	class whose tp_new is that type's own, not a Python __new__, is the one the
 	message says to use.  (An enum's __new__ is always Enum's.)"
 	type := cls.
 	[type ___grailIsPythonClass___] @env0:whileTrue: [
+		type ___grailFilledByNew___ == type ifTrue: [
+			TypeError ___signal___: 'object.__new__(' @env0:, cls ___grailTpName___
+				@env0:, ') is not safe, use '
+				@env0:, (named @env0:ifNil: [type]) ___grailTpName___ @env0:, '.__new__()'].
 		(named == nil and: [(type ___pythonClassDefines: #'__new__') not
 			and: [((importlib @env0:___visibleMroOf___: type) @env0:includesIdentical: Enum) not]])
 			ifTrue: [named := type].
@@ -7977,6 +8025,10 @@ Object class >> ___staticNewOf___: cls [
 	is built on Unicode32, not on str."
 
 	self ___checkStaticNewClass___: cls.
+	self ___grailFilledByNew___ == nil ifFalse: [ | filled |
+		filled := (cls @env0:new) ___grailWatchForDel___.
+		filled ___grailFillNew___.
+		^ filled].
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
 
 ]
@@ -8540,7 +8592,7 @@ Object >> ___allocateInstance___: positional kw: keywords [
 		#new with an UNCATCHABLE ShouldNotImplement/ImproperOperation --
 		resignal as CPython's catchable TypeError.  Watched for __del__ here,
 		where the instance is made (#2755)."
-		^ ([self @env0:new]
+		found := ([self @env0:new]
 			@env0:on: Error
 			do: [:ex |
 				(ex @env0:number == 2007 or: [ex @env0:number == 2014])
@@ -8548,7 +8600,11 @@ Object >> ___allocateInstance___: positional kw: keywords [
 						TypeError ___signal___: ('cannot create '''
 							@env0:, self @env0:name @env0:asString
 							@env0:, ''' instances')]
-					ifFalse: [ex @env0:pass]]) ___grailWatchForDel___].
+					ifFalse: [ex @env0:pass]]) ___grailWatchForDel___.
+		"An __init__ of its own may never call the type's (___grailFilledByNew___)."
+		((found ___respondsTo___: #'___grailFillNew___') and: [self ___grailFilledByNew___ ~~ self])
+			ifTrue: [found ___grailFillNew___].
+		^ found].
 	^ (UnboundMethod definingClass: self selector: #'__new__')
 		value: ({ self } @env0:, positional) value: keywords
 
@@ -21832,7 +21888,8 @@ Object >> ___pyAttrLoad___: aSym [
 				(((Python @env0:at: #Enum otherwise: nil) @env0:notNil)
 					and: [(Enum ___grailRecordFor: self @env0:class) @env0:notNil]) ifTrue: [
 					| mv |
-					mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil].
+					mv := self @env0:dynamicInstVarAt: #'___builtinValue___' ifAbsent: [nil].
+					mv == nil ifTrue: [mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil]].
 					"Delegate ONLY when the value's data type has aSym as a real compiled
 					method (int>>numerator, str>>title) -- a non-throwing check.  An
 					earlier try/``mv ___pyAttrLoad___`` version RAISED+caught an
@@ -22351,6 +22408,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		((object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
 			or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"Whatever the value, a call of the name may now mean something else."
+		PyKnownCall @env0:forget: aName.
 		"...and a PROPERTY over a method of a base, which they leave out."
 		self ___grailShadowRuntimeProperty___: aName value: aValue.
 		"A data descriptor is read ahead of what an instance holds under the name,
@@ -23131,6 +23190,29 @@ Object >> ___pyMetaclass___ [
 	is exactly what it did (ClassMetaclassIdentityTestCase, OperatorSemantics
 	testTypeOfClassIsType).  Both ends move together or neither does."
 	^ type
+
+]
+
+{ #category : 'Grail-Direct Calls' }
+Object >> ___pyMethodToCall___: aSym [
+	"My attribute aSym, about to be called (AttributeAst >> ___loadSelector___).
+	When my class is known to answer the name with a plain method, and I hold no
+	value of my own under it, a PyKnownCall, which costs a tenth of the full load
+	and the call of what it answers.  PyKnownCall's comment says what keeps the
+	plan true."
+
+	| table byName plan method |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifFalse: [
+		byName := table @env0:at: self @env0:class otherwise: nil.
+		byName == nil ifFalse: [
+			plan := byName @env0:at: aSym otherwise: nil.
+			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
+				^ PyKnownCall @env0:on: self plan: plan table: table]]].
+	method := self ___pyAttrLoad___: aSym.
+	method @env0:class == BoundMethod ifTrue: [
+		PyKnownCall @env0:noteLoad: method of: self name: aSym].
+	^ method
 
 ]
 

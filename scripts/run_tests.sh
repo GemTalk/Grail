@@ -647,6 +647,11 @@ timed "unicodedata-deploy" tests/scripts/run_unicodedata_deploy_test.sh || EXIT=
 # the same primitives over their session-only entry points.
 timed "gemdb-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSchemaTest.gs < /dev/null || EXIT=$?
 timed "gemdb-class-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassSchemaTest.gs < /dev/null || EXIT=$?
+# A class that leaves the schema (drop_class, forget, an install's drop of a
+# vanished class) leaves the committed self-send override record too, unless a
+# class that stays inherits from it (#2454). Two sessions and commits, so not
+# SUnit.
+timed "override-record-drop" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runOverrideRecordDropTest.gs < /dev/null || EXIT=$?
 # A deployed module name stands for one source file (Persistent_Modules D10):
 # a different file with different source under it is refused, and
 # gemdb.modules.relocate / forget are the two ways past. Commits, so not SUnit.
