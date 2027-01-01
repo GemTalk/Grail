@@ -91,7 +91,7 @@ Set class >> __new__: a _: b [
 	mis-call ``set(x, y)'' with two values (test_new_or_init:
 	``self.thetype([], 2)'' raises TypeError)."
 
-	(a @env0:isBehavior) ifTrue: [^ a @env1:__new__: b].
+	(a @env0:isBehavior) ifTrue: [^ self ___construct___: a from: b].
 	^ TypeError ___signal___: (self @env0:name @env0:asString
 		@env0:, ' expected at most 1 argument, got 2')
 

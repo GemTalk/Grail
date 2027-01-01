@@ -17270,14 +17270,10 @@ importlib class >> ___selectStorageBase___: rawBases [
 			ifTrue: [^ self ___widenStrBase___: b]
 	].
 	"A DATETIME base is the solid base too -- see ___isDatetimeValueClass___:
-	-- except in an enum, which must stay on Enum's chain: ``class
-	Period(timedelta, Enum)'' builds its members through
-	___grailValueMixinFor:, and rooting it at PyTimedelta took it off that
-	chain (test_enum's 52 date-mixin tests).  Not part of
+	-- in an enum as well, whose members are dates then (#3912).  Not part of
 	___hasBuiltinStorage___:, which 3-arg type() asks as well."
-	(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [
-		bases do: [:b |
-			(self ___isDatetimeValueClass___: b) ifTrue: [^ b]]].
+	bases do: [:b |
+		(self ___isDatetimeValueClass___: b) ifTrue: [^ b]].
 	"A base carrying SLOTS carries storage too -- CPython's ``solid base'',
 	the one whose instance layout the new class must extend -- so it wins
 	over chain depth.  Slots are positions in the Smalltalk class's indexed
