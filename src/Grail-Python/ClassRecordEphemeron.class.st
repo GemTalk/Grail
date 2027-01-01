@@ -238,6 +238,7 @@ ClassRecordEphemeron class >> _registryNames [
 		#'GrailClassReadProperties' #'GrailClearedTypeDescriptors'
 		#'GrailEnumRegistry'
 		#'GrailExposedBuiltinFor' #'GrailGetSetDescriptors'
+		#'GrailMemberDescriptors'
 		#'GrailMetaclassCall' #'GrailMethodAnnotateCache'
 		#'GrailMethodAttrCache' #'GrailMethodCodeTables'
 		#'GrailMethodTypeParamsCache'
