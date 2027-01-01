@@ -3400,34 +3400,6 @@ ClassDefAst >> ___emitTable___: aSelector entries: entries map: aMapStream categ
 
 ]
 
-{ #category : 'Grail-Class Compilation' }
-ClassDefAst >> ___enclosingModuleName___ [
-	"The dotted Python name of the module this class definition textually
-	lives in, read from the enclosing ModuleAst (loadModuleFromPath: stamps
-	``moduleAst name:'' before codegen).  '__main__' when there is no named
-	module (plain eval) — CPython's default for exec'd code.  Used to emit
-	``Cls.__module__'' as a compile-time NAME STRING (CPython semantics:
-	__module__ IS a string).  Storing the module INSTANCE (the old emit)
-	made every committed class drag its defining session's module instance
-	— and that instance's entire globals graph — into any commit that
-	reached the class: exactly the ephemeron/commit-conflict shape the
-	session-state refactor removed, resurfacing through class reachability.
-
-	A DOIT's ``__module__'' does not come from here: its ModuleAst carries the
-	parser's default '__main__', so the stamp reads ``__name__'' at run time
-	instead (___readsModuleNameAtRunTime___, GemTalk/Grail#1170).  The
-	canonical-class registry keys still do."
-
-	| node |
-	node := self.
-	[node notNil] whileTrue: [
-		(node isKindOf: ModuleAst) ifTrue: [
-			^ node name ifNil: ['__main__'] ifNotNil: [:n | n asString]].
-		node := node parent].
-	^ '__main__'
-
-]
-
 { #category : 'Grail-other' }
 ClassDefAst >> ___enclosingScopeIdentifierFor___: aSymbol [
 	"How to NAME aSymbol in the scope this class definition sits in -- used by
@@ -6021,6 +5993,21 @@ ClassDefAst >> ___isMarkedByCompiledAccessor___: aDef [
 		and: [aDef ___wrapsPropertyAccessor___ not]) ifFalse: [^ false].
 	kind == #getter ifTrue: [^ true].
 	^ self ___declaresPropertyGetter___: aDef ___mangledName___ asSymbol before: aDef
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___isModuleScopeGenericClassDef___ [
+	"Is this the class of a PEP 695 ``class C[T]'' at module scope?  The
+	statement is directly in the body of the function PythonParser >>
+	___rewriteTypeParamStatement___ writes for it, so isModuleScopeClassDef
+	answers false.  The class is the module's own when that function is."
+
+	| scope |
+	scope := parent.
+	scope isNil ifTrue: [^ false].
+	scope := scope parent.
+	^ (CallAst ___isTypeParamScope___: scope) and: [scope ___isInModuleScope___]
 
 ]
 
@@ -9700,8 +9687,11 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the indexed part; for a kernel-rooted class they become named instVars, and
 	it filters any the parent already declares so an inherited / re-declared
 	slot reuses the parent's rather than duplicating it."
+	"...and a module-level ``class C[T]'', whose statement is inside the function
+	the parser wrote for it.  GenericClassAst does the rest of what a canonical
+	class needs, where the class is bound (#2509)."
 	e statement: [e assign: self ___stVarName___ from: [
-		self isModuleScopeClassDef
+		(self isModuleScopeClassDef or: [self ___isModuleScopeGenericClassDef___])
 			ifTrue: [
 				"The parent expression becomes the first argument to
 				___canonicalSubclassOf:; the Python dotted module name keys the

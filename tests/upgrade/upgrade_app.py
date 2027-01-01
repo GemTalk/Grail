@@ -280,6 +280,29 @@ class IntStack(Stack[int]):
         return self.top() * 2
 
 
+class Shelf[V]:
+    """PEP 695: the parser puts this statement inside a function it writes, and
+    every rebuild used to make a new class for that reason (#2509)."""
+    def __init__(self, *items):
+        self.items = list(items)
+
+    def first(self):
+        return self.items[0]
+
+
+@dataclasses.dataclass
+class Label[V](Account):
+    text: str = ''
+
+    def shout(self):
+        return self.text.upper()
+
+
+class IntShelf(Shelf[int]):
+    def double(self):
+        return self.first() * 2
+
+
 def make_scaler(k):
     def scale(x):
         return x * k
@@ -354,6 +377,9 @@ def build():
         'table': Table(a=1, b=2),
         'stack': Stack('x', 'y'),
         'int_stack': IntStack(3, 4),
+        'shelf': Shelf('x', 'y'),
+        'label': Label('hi'),
+        'int_shelf': IntShelf(3, 4),
         'built': _make_built('b1'),
         'func': module_func,
         'closure': make_scaler(3),
@@ -422,6 +448,7 @@ def expected_types():
         'pair': Pair, 'span': Span, 'typed_pair_obj': TypedPair, 'built': Built,
         'logger': logging.Logger,
         'table': Table, 'stack': Stack, 'int_stack': IntStack,
+        'shelf': Shelf, 'label': Label, 'int_shelf': IntShelf,
         'queue': queue.Queue, 'event': threading.Event,
         'condition': threading.Condition, 'semaphore': threading.Semaphore,
     }
@@ -494,6 +521,11 @@ def describe(stored):
         'stack': [s['stack'].items, s['stack'].top()],
         'int_stack': [s['int_stack'].items, s['int_stack'].double(),
                       isinstance(s['int_stack'], Stack)],
+        'shelf': [s['shelf'].items, s['shelf'].first()],
+        'label': [s['label'].text, s['label'].shout(), repr(s['label']),
+                  s['label'] == Label('hi'), isinstance(s['label'], Account)],
+        'int_shelf': [s['int_shelf'].items, s['int_shelf'].double(),
+                      isinstance(s['int_shelf'], Shelf)],
         'built': s['built'].kind(),
         'func': s['func'](5),
         'closure': s['closure'](5),
