@@ -3132,12 +3132,20 @@ CPythonShim >> PyDict_Copy: aDictionary [
 CPythonShim >> PyDict_DelItem: aDictionary key: aKey [
 	"An instance's __dict__ is a live VIEW (PyInstanceDict), which has no
 	removeKey: -- pydantic_core's validate_assignment deletes from a model's
-	__dict__ copy, and the MessageNotUnderstood took the assignment down."
+	__dict__ copy, and the MessageNotUnderstood took the assignment down.
+	A missing key is C's KeyError, and an unhashable one its TypeError
+	(___guardCallback:).  removeKey: raised on top of the C frames, so
+	``del x.missing'' on a C type's instance with a dict ran until the memory
+	was gone."
 
-	(aDictionary isKindOf: PyInstanceDict)
-		ifTrue: [aDictionary @env1:__delitem__: aKey]
-		ifFalse: [aDictionary removeKey: aKey].
-	self ___noteIfDict: aDictionary.
+	^ self ___guardCallback: [
+		(aDictionary isKindOf: PyInstanceDict)
+			ifTrue: [aDictionary @env1:__delitem__: aKey]
+			ifFalse: [
+				(aDictionary @env1:___removeStoredKey___: aKey) == aDictionary @env1:___absentMarker___
+					ifTrue: [KeyError @env1:___signal___: aKey]].
+		self ___noteIfDict: aDictionary.
+		nil]
 
 ]
 
@@ -3195,12 +3203,16 @@ CPythonShim >> PyDict_Keys: aDictionary [
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyDict_Merge: aDictionary with: otherDictionary override: aBoolean [
-	otherDictionary keysAndValuesDo: [:k :v |
-		(aBoolean or: [(aDictionary includesKey: k) not]) ifTrue: [
-			aDictionary at: k put: v.
+	"Guarded, as PyDict_SetItem:key:value: is."
+
+	^ self ___guardCallback: [
+		otherDictionary keysAndValuesDo: [:k :v |
+			(aBoolean or: [(aDictionary includesKey: k) not]) ifTrue: [
+				aDictionary at: k put: v.
+			].
 		].
-	].
-	self ___noteIfDict: aDictionary.
+		self ___noteIfDict: aDictionary.
+		nil]
 
 ]
 
@@ -3249,23 +3261,29 @@ CPythonShim >> PyDict_Next: aDictionary pos: posOop [
 CPythonShim >> PyDict_SetDefault: aDictionary key: aKey default: aDefault [
 	"dict.setdefault — return the existing value, or store and return
 	the default. A nil default (C NULL) means Python None; never store
-	Smalltalk nil in a Python dict."
+	Smalltalk nil in a Python dict.  Guarded, as PyDict_SetItem:key:value: is."
 
-	| value |
-	(aDictionary includesKey: aKey) ifTrue: [
-		^ (self wrap: (aDictionary at: aKey)) memoryAddress
-	].
-	value := aDefault ifNil: [ None ].
-	aDictionary at: aKey put: value.
-	self ___noteIfDict: aDictionary.
-	^ (self wrap: value) memoryAddress
+	^ self ___guardCallback: [
+		(aDictionary includesKey: aKey)
+			ifTrue: [(self wrap: (aDictionary at: aKey)) memoryAddress]
+			ifFalse: [
+				| value |
+				value := aDefault ifNil: [ None ].
+				aDictionary at: aKey put: value.
+				self ___noteIfDict: aDictionary.
+				(self wrap: value) memoryAddress]]
 
 ]
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyDict_SetItem: aDictionary key: aKey value: aValue [
-	aDictionary at: aKey put: aValue.
-	self ___noteIfDict: aDictionary.
+	"Guarded: an unhashable key, or a key whose __hash__ or __eq__ raises, is
+	C's pending error -- see ___guardCallback:."
+
+	^ self ___guardCallback: [
+		aDictionary at: aKey put: aValue.
+		self ___noteIfDict: aDictionary.
+		nil]
 
 ]
 

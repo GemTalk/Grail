@@ -1122,6 +1122,18 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         return PyBytes_FromString(s);
     }
     if (IS("dict_contains_string")) return PyBool_FromLong(PyDict_ContainsString(a, PyUnicode_AsUTF8(b)));
+    /* The dict API, which answers -1 (or NULL) with the error pending. */
+    if (IS("dict_del")) { if (PyDict_DelItem(a, b) < 0) return NULL; Py_RETURN_NONE; }
+    if (IS("dict_set")) { if (PyDict_SetItem(a, b, Py_None) < 0) return NULL; Py_RETURN_NONE; }
+    if (IS("dict_setdefault")) return Py_XNewRef(PyDict_SetDefault(a, b, Py_None));
+    if (IS("dict_merge")) { if (PyDict_Merge(a, b, 1) < 0) return NULL; Py_RETURN_NONE; }
+    if (IS("dict_has")) { int r = PyDict_Contains(a, b); return r < 0 ? NULL : PyBool_FromLong(r); }
+    if (IS("dict_pop")) {
+        PyObject *v;
+        int r = PyDict_Pop(a, b, &v);
+        if (r < 0) return NULL;
+        return r == 0 ? PyUnicode_FromString("absent") : v;
+    }
     if (IS("err_formatv")) return capi_formatv(PyExc_ValueError, "x=%d y=%s", 5, "abc");
     if (IS("normalize")) {
         PyObject *t, *v, *tb;

@@ -4636,8 +4636,13 @@ static int foreign_generic_setattr(PyObject *obj, const char *name, PyObject *va
                          t->tp_name, name);
         return -1;
     }
-    if (value == NULL) return PyDict_DelItemString(d, name);
-    return PyDict_SetItemString(d, name, value);
+    if (value != NULL) return PyDict_SetItemString(d, name, value);
+    if (PyDict_DelItemString(d, name) == 0) return 0;
+    if (PyErr_ExceptionMatches(PyExc_KeyError)) {
+        PyErr_Clear();
+        PyErr_Format(PyExc_AttributeError, "'%s' object has no attribute '%s'", t->tp_name, name);
+    }
+    return -1;
 }
 
 /* The same through the type's own tp_setattro when it has one. */

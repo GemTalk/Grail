@@ -288,7 +288,9 @@ extern "C" int PyDict_ContainsString(PyObject *mp, const char *key) {
 extern "C" int PyDict_DelItemString(PyObject *dp, const char *key) {
     PyObject *k = PyUnicode_FromString(key);
     if (k == NULL) return -1;
-    return PyDict_DelItem(dp, k);
+    int r = PyDict_DelItem(dp, k);
+    Py_DECREF(k);
+    return r;
 }
 /* CPython 3.13+ setdefault with a strong reference: 0 when the default was
    inserted, 1 when the key was already present, -1 on error.  *result, when
