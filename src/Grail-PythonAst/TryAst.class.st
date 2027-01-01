@@ -670,26 +670,25 @@ TryAst >> ___emitPushCatchingFrameOn___: aStream target: aTargetName [
 	test_traceback's test_exception_group_wrapped_naked printed a bare
 	``Exception: 42'' where CPython prints it under its own traceback."
 
-	| frameName firstLine |
+	| frame |
 	CallAst functionBeingCompiled
 		ifNil: [
 			"Module scope.  CPython names this frame ``<module>'' and starts its
 			first line at 1; the body declares a ___curPos___ of its own now, so
 			the store this reads is there to read."
 			CallAst moduleBodyBeingCompiled ifFalse: [^ self].
-			frameName := '<module>'.
-			firstLine := 1]
-		ifNotNil: [:___func |
-			frameName := ___func name asString.
-			firstLine := ___func beginLine].
+			frame := { '<module>'. 1. '<module>' }]
+		ifNotNil: [:___func | frame := ___func ___catchingFrame___].
 	aStream
 		nextPutAll: '(BaseException @env0:___payloadOf___: ___ex) @env0:___pushCatchingFrame___: (PyCode @env0:name: ''';
-		nextPutAll: frameName;
+		nextPutAll: (frame at: 1);
+		nextPutAll: ''' qualname: ''';
+		nextPutAll: (frame at: 3);
 		nextPutAll: ''' filename: '.
 	self emitSourceFilenameLiteralOn: aStream.
 	aStream
 		nextPutAll: ' firstlineno: ';
-		print: firstLine;
+		print: (frame at: 2);
 		nextPutAll: ') pos: ___curPos___'.
 	"``except X as e'' BINDS e IN THE CATCHING FRAME, and CPython's f_locals
 	 shows it -- test_traceback's TestColorizedTraceback reads a

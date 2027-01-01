@@ -8447,7 +8447,7 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 	it is unknowable any other way -- co_filename there is compile()'s second
 	argument."
 
-	| filename own |
+	| filename own real |
 	"What the FRAME itself says, asked first, because the catching code is only
 	ever a guess about it.  A module body stamps its own path (and for an
 	exec()/eval() doit that stamp is the only place compile()'s filename
@@ -8471,14 +8471,25 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 		"Dynamic instVars, no accessors -- see ___buildFramesFromCapturedStack___."
 		filename := (catchCode @env0:dynamicInstVarAt: #'co_filename')
 			ifNil: ['<grail>'].
-		"Reuse the catching function's own PyCode when the frame IS that function
-		-- it already carries the right first line.  The name alone is not enough
-		to know that: a same-named function in ANOTHER module would inherit the
-		catcher's file, which is the very confusion this method is fixing, so the
-		file has to agree too."
+		"When the frame IS the catching function, its f_code is that function's
+		__code__, which the code table has (#1771): a def of this name that
+		starts on the line codegen gave the catching code.  A nested def that
+		shares its enclosing function's name starts on another.
+		Without one -- a def no table holds -- the PyCode codegen built where the
+		exception was caught says as much about the function.  The name alone is
+		not enough to know that the frame is the catcher: a same-named function in
+		ANOTHER module would inherit the catcher's file, which is the very
+		confusion this method is fixing, so the file has to agree too."
 		((catchCode @env0:dynamicInstVarAt: #'co_name') @env0:= aName
 			and: [own isNil or: [own @env0:= filename]])
-			ifTrue: [^ catchCode]].
+			ifTrue: [
+				real := BaseException ___realCodeForMethod___: aMethod name: aName.
+				^ (real notNil
+					and: [(real @env0:dynamicInstVarAt: #'co_firstlineno')
+							@env0:= (catchCode @env0:dynamicInstVarAt: #'co_firstlineno')
+					and: [(real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename]])
+						ifTrue: [real]
+						ifFalse: [catchCode]]].
 	own notNil ifTrue: [filename := own].
 	"The function's OWN PyCode when it has one in a code table, so the frame's
 	f_code is its __code__ and co_firstlineno is the def's line, not 0.  pytest
@@ -8486,9 +8497,9 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 	inspect.findsource, and a 0 put its window one line BEFORE the file.  Only
 	when the files agree: a frame whose file was worked out differently keeps
 	the answer it always had."
-	(BaseException ___realCodeForMethod___: aMethod name: aName) ifNotNil: [:real |
-		((real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename)
-			ifTrue: [^ real]].
+	real := BaseException ___realCodeForMethod___: aMethod name: aName.
+	(real notNil and: [(real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename])
+		ifTrue: [^ real].
 	^ PyCode @env0:name: aName filename: filename
 		firstlineno: (BaseException ___firstLineForFrameNamed___: aName method: aMethod)
 

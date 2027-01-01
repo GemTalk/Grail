@@ -115,20 +115,18 @@ WithAst >> ___emitExitTracebackOn___: aStream [
 	body), and __exit__ still gets whatever traceback the exception already
 	has."
 
-	| frameName firstLine |
+	| frame |
 	CallAst functionBeingCompiled
 		ifNil: [
 			CallAst moduleBodyBeingCompiled ifFalse: [
 				^ aStream nextPutAll: '(BaseException @env0:___withExitTraceback___: (BaseException @env0:___payloadOf___: ___ex___) code: nil pos: nil)'].
-			frameName := '<module>'.
-			firstLine := 1]
-		ifNotNil: [:___func |
-			frameName := ___func name asString.
-			firstLine := ___func beginLine].
+			frame := { '<module>'. 1. '<module>' }]
+		ifNotNil: [:___func | frame := ___func ___catchingFrame___].
 	aStream nextPutAll: '(BaseException @env0:___withExitTraceback___: (BaseException @env0:___payloadOf___: ___ex___) code: (PyCode @env0:name: '''.
-	aStream nextPutAll: frameName; nextPutAll: ''' filename: '.
+	aStream nextPutAll: (frame at: 1); nextPutAll: ''' qualname: '''; nextPutAll: (frame at: 3);
+		nextPutAll: ''' filename: '.
 	self emitSourceFilenameLiteralOn: aStream.
-	aStream nextPutAll: ' firstlineno: '; print: firstLine; nextPutAll: ') pos: ___curPos___)'.
+	aStream nextPutAll: ' firstlineno: '; print: (frame at: 2); nextPutAll: ') pos: ___curPos___)'.
 	^ self
 
 ]

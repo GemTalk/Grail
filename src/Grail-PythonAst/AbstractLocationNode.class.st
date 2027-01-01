@@ -61,6 +61,19 @@ AbstractLocationNode >> ___astEndColOffset___ [
 ]
 
 { #category : 'Grail-traceback' }
+AbstractLocationNode >> ___catchingFrame___ [
+	"{ name. first line. qualified name }, for a def or a class: what the code
+	object of its frame says of itself, for the one built where the frame
+	catches an exception.  BaseException >> ___codeForMethod___:name:ip:aCode:
+	then finds the def's own code object by it (#1771)."
+
+	^ { self name asString.
+		self ___decoratedFirstLine___ ifNil: [self beginLine].
+		CallAst ___qualnameFor___: self name: self name asString }
+
+]
+
+{ #category : 'Grail-traceback' }
 AbstractLocationNode >> ___curPosStoreAvailable___ [
 	"Whether the code being emitted has a ``___curPos___'' temp to store into
 	-- the guard the statement emitters apply -- and, for a class built inside
