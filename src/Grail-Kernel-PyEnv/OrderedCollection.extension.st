@@ -151,6 +151,30 @@ OrderedCollection class >> _new: positional kw: kwargs [
 ]
 
 { #category : 'Grail-List Methods' }
+OrderedCollection >> ___add___: item [
+	"Add one element at the end.  An instance of a list subclass keeps its
+	attributes as dynamic instVars, and the VM cannot take an object with two
+	of them over a page in size (#4084).  1500 is below every size where that
+	can happen: a page holds 2034 slots, and 255 attributes take 510."
+
+	| size |
+	size := self @env0:size.
+	(size @env0:> 1500 and: [size @env0:<= 2034
+		and: [self @env0:___attributesBlockGrowthBy___: 1]])
+		ifTrue: [^ self ___insertPastAttributes___: { item } at: size @env0:+ 1].
+	self @env0:add: item
+
+]
+
+{ #category : 'Grail-List Methods' }
+OrderedCollection >> ___addAllPastAttributes___: aCollection [
+	"addAll: with the attributes taken off -- see ___add___:."
+
+	self @env0:___withoutAttributesDo___: [self @env0:addAll: aCollection]
+
+]
+
+{ #category : 'Grail-List Methods' }
 OrderedCollection >> ___consumeSortMutation [
 	"Remove and answer whether the receiver was marked mutated during its sort."
 
@@ -205,6 +229,29 @@ OrderedCollection >> ___delSlice___: aSlice [
 		ifFalse: [1 @env0:to: indicesArray @env0:size do: [:k |
 			self @env0:removeAtIndex: (indicesArray @env0:at: k) @env0:+ 1]].
 	^ None
+
+]
+
+{ #category : 'Grail-List Methods' }
+OrderedCollection >> ___insertAll___: values at: position [
+	"Insert the elements of the sequence values before the 1-based position, as
+	___add___: adds one."
+
+	| size |
+	size := self @env0:size.
+	(size @env0:<= 2034 and: [size @env0:+ values @env0:size @env0:> 1500
+		and: [self @env0:___attributesBlockGrowthBy___: values @env0:size]])
+		ifTrue: [^ self ___insertPastAttributes___: values at: position].
+	self @env0:insertAll: values at: position
+
+]
+
+{ #category : 'Grail-List Methods' }
+OrderedCollection >> ___insertPastAttributes___: values at: position [
+	"The insertion with the attributes taken off.  A method of its own, so that
+	the block costs the common path nothing."
+
+	self @env0:___withoutAttributesDo___: [self @env0:insertAll: values at: position]
 
 ]
 
@@ -269,10 +316,7 @@ OrderedCollection >> ___setSlice___: aSlice _: anIterable [
 		hi @env0:> lo ifTrue: [
 			self @env0:removeFrom: lo @env0:+ 1 to: hi
 		].
-		1 @env0:to: len do: [:i |
-			self @env0:add: (values @env0:at: i)
-				beforeIndex: lo @env0:+ i
-		].
+		len @env0:> 0 ifTrue: [self ___insertAll___: values at: lo @env0:+ 1].
 		^ None
 	].
 	"Extended slice: must match length.  hi is Python-style EXCLUSIVE:
@@ -520,7 +564,7 @@ OrderedCollection >> __imul__: n [
 
 	original := self @env0:copy.
 	(count @env0:- 1) @env0:timesRepeat: [
-		self @env0:addAll: original.
+		self ___insertAll___: original at: self @env0:size @env0:+ 1.
 	].
 	^ self
 
@@ -687,7 +731,7 @@ OrderedCollection >> append: item [
 	"Add item to the end of the list."
 
 	self ___noteSortMutation.
-	self @env0:add: item.
+	self ___add___: item.
 	^ None
 
 ]
@@ -727,7 +771,10 @@ OrderedCollection >> extend: iterable [
 	((iterable isKindOf: Collection)
 		and: [((iterable isKindOf: CharacterCollection) or: [iterable isKindOf: AbstractDictionary]) not
 		and: [iterable ___iterIsPythonDefined___ not]]) ifTrue: [
-		self @env0:addAll: iterable.
+		(self @env0:size @env0:+ iterable @env0:size @env0:> 1500
+			and: [self @env0:___attributesBlockGrowthBy___: iterable @env0:size])
+			ifTrue: [self ___addAllPastAttributes___: iterable]
+			ifFalse: [self @env0:addAll: iterable].
 		^ None].
 	((iterable @env0:class
 		@env0:whichClassIncludesSelector: #'__iter__' environmentId: 1) ~~ nil) ifTrue: [
@@ -739,7 +786,7 @@ OrderedCollection >> extend: iterable [
 		iter := iterable __iter__.
 		done := false.
 		[done] @env0:whileFalse: [
-			[self @env0:add: iter @env0:___nextOrDrained___]
+			[self ___add___: iter @env0:___nextOrDrained___]
 				@env0:on: PythonLoopDrained do: [:ex | done := true]].
 		^ None].
 	TypeError ___signal___: '''' @env0:, iterable @env0:class @env0:name @env0:asString
@@ -771,9 +818,7 @@ OrderedCollection >> insert: index _: item [
 	idx := temp @env0:min: size.
 
 	"Convert to 1-based Smalltalk index (add at position idx+1)"
-	(idx @env0:= 0)
-		ifTrue: [self @env0:addFirst: item]
-		ifFalse: [self @env0:add: item afterIndex: idx].
+	self ___insertAll___: { item } at: idx @env0:+ 1.
 	^ None
 
 ]
@@ -855,11 +900,8 @@ OrderedCollection >> remove: value [
 OrderedCollection >> reverse [
 	"Reverse the list in place."
 
-	| reversed |
 	self ___noteSortMutation.
-	reversed := self @env0:reversed.
-	self @env0:size: 0.
-	self @env0:addAll: reversed.
+	self @env0:replaceFrom: 1 to: self @env0:size with: self @env0:reversed startingAt: 1.
 	^ None
 
 ]

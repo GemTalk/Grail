@@ -412,6 +412,8 @@ Behavior >> ___grailBuiltinTypeRead___: aSym [
 		reads := (temps @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 		reads == nil ifFalse: [
 			known := reads @env0:at: aSym otherwise: nil.
+			known == #classAttribute ifTrue: [
+				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)].
 			known == nil ifFalse: [^ known == false ifTrue: [nil] ifFalse: [known]]]].
 	temps := SessionTemps @env0:current.
 	byType := temps @env0:at: #'GrailBuiltinTypeReads' otherwise: nil.
@@ -1780,7 +1782,7 @@ Behavior >> ___pyMethodToCall___: aSym [
 		reads := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 		reads == nil ifFalse: [
 			known := reads @env0:at: aSym otherwise: nil.
-			(known == nil or: [known == false]) ifFalse: [^ known]]].
+			known @env0:class == UnboundMethod ifTrue: [^ known]]].
 	^ self ___pyAttrLoad___: aSym
 
 ]

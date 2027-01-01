@@ -41,9 +41,21 @@ range_iterator >> ___collection: aCollection [
 { #category : 'Grail-Iterator Protocol' }
 range_iterator >> ___next___: anEndClass [
 	"Return the next item from the range.
-	If there are no further items, raise StopIteration."
+	If there are no further items, raise StopIteration.
+
+	A range's next item is found from its three numbers.  Its size, which the
+	general way below asks for twice, is a division."
 
 	| size item |
+	collection @env0:class == Interval ifTrue: [
+		size := collection @env0:increment.
+		item := collection @env0:begin @env0:+ (position @env0:* size).
+		(size @env0:> 0
+			ifTrue: [item @env0:> collection @env0:end]
+			ifFalse: [item @env0:< collection @env0:end]) ifTrue: [
+				anEndClass @env0:___signalEnd___].
+		position := position @env0:+ 1.
+		^ item].
 	size := collection @env0:size.
 
 	"Check if we've reached the end"

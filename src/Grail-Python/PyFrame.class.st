@@ -92,6 +92,182 @@ PyFrame class >> ___curPosLineFromFrameContents___: aFrameContents [
 
 ]
 
+{ #category : 'Grail-Tracebacks' }
+PyFrame class >> ___findInnermostPythonFrame___ [
+	"The innermost Grail-generated frame on the live stack as
+
+	    { frameContents. receiverName. receiverValue. pythonName }
+
+	or nil when there is none.  ___frameTempsWithoutTransports___: makes the
+	variables of the contents, which costs more than this walk, so it is left to
+	whoever needs them (PyPendingLocals).  ``receiverName'' is the name the PYTHON SOURCE
+	gave that frame's receiver parameter (``self'' by convention) and is nil --
+	with the value nil beside it -- whenever the frame is not a method body's.
+
+	Finds the frame by marker exactly as ___innermostPythonFrameLocals___
+	describes; this is that walk, widened to report the receiver as well as the
+	temporaries.  It is one walk rather than two because both answers come out of
+	the same frame-contents Array, and reading it twice would mean walking the
+	stack twice on every raise that can carry a suggestion.
+
+	WHY THE RECEIVER IS WORTH REPORTING AT ALL.  A Python method's ``self'' is
+	not a temporary in Grail -- it is the Smalltalk RECEIVER -- so it is absent
+	from the names in element 9 and ___isInternalTempName___ drops the spelling
+	besides.  CPython's suggestion logic consults it twice: it offers
+	``self.<name>'' for an undefined bare name that is an attribute of the
+	instance, and it stops hiding underscored candidates when a failed attribute
+	access came from inside the object's own method.  Both read
+	frame.f_locals['self'], so with no receiver both silently declined.
+
+	WHERE THE RECEIVER ACTUALLY IS.  Not in the marked frame.  Codegen emits a
+	method body as ``^ [ ... ] value'', so the frame carrying ___curPos___ is a
+	BLOCK's, and a block frame's element 10 is the ExecBlock itself -- which for a
+	zero-argument block reports hasReceiver=false and answers nil to both
+	``receiver'' and ``selfValue'', because the block does not copy a self it can
+	reach through its home.  So the receiver has to come from the frame running
+	the HOME METHOD, which is the next one outward.  Found by identity against
+	homeMethod rather than by a fixed offset, and searched INSIDE THIS METHOD
+	because _frameContentsAt: numbers levels from its caller's sender: a helper
+	doing the search would renumber every level and read the wrong frames, which
+	is the trap ___tempsFromFrameContents___ was written to design out.
+
+	RAISED IN AN EXCEPT CLAUSE, the frames between the one that runs its handler
+	and the on:do: of its try belong to the exception being handled, and are
+	passed over.  The clause is a block with no marker of its own, so the walk
+	went on into them, and in a recursive function took the variables of the call
+	that had raised for those of the one whose clause this is (#3684).
+
+	One guard around the whole walk, in the sender: a guard for each level was
+	two more frames and a block for every one of them (#1399)."
+
+	| lvl sawCallable limit execMeth outerMeth marked |
+	lvl := 1.
+	"Whether a method is marked never changes, nor whether it is a callable's entry
+	block, and this asks both of every level of every raise (#1399): 1 for the
+	first, 2 for the second."
+	marked := SessionTemps current at: #'GrailFrameMethodKinds' otherwise: nil.
+	marked isNil ifTrue: [
+		marked := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailFrameMethodKinds' put: marked].
+	limit := 64.
+	execMeth := BaseException ___handlerMethods___ at: 1.
+	outerMeth := BaseException ___handlerMethods___ at: 2.
+	sawCallable := false.
+	[lvl <= limit] whileTrue: [
+		| fc meth kind |
+		fc := GsProcess _frameContentsAt: lvl.
+		fc isNil ifFalse: [
+			"AN UNMARKED PYTHON CALLABLE BETWEEN THE RAISE AND THE MARKED FRAME means
+			the marked frame is not the one that raised.  A LAMBDA is the case that
+			matters: codegen emits its body INLINE in the two-argument calling-convention
+			block, with no ___curPos___ of its own, so the marker walk runs straight past
+			it and lands on the enclosing method -- whose receiver CPython does not report
+			for a lambda's frame, because a lambda has no ``self''.  Two arguments is the
+			signature of a Python callable's entry block (:___positional___ :___kwargs___);
+			a comprehension or generator body takes one, and a method body none.
+			Frames nearer the raise are the LOWER levels, so this is set before the marked
+			frame is reached and never by anything outside it.
+			Costing the frame its receiver is the right way to be wrong here: it declines a
+			suggestion, which is what Grail did before it had a receiver at all."
+			meth := fc atOrNil: 1.
+			(meth == execMeth or: [meth == outerMeth]) ifTrue: [
+				| handler onDo onExc try far |
+				"_executeHandler:'s argument is the handler block, and the frame that
+				installed it has the same block as its second."
+				handler := fc atOrNil: 11.
+				onDo := BaseException ___handlerMethods___ at: 3.
+				onExc := BaseException ___handlerMethods___ at: 4.
+				try := nil.
+				far := lvl + 1.
+				[handler notNil and: [try isNil and: [far <= 512]]] whileTrue: [
+					| hfc |
+					hfc := GsProcess _frameContentsAt: far.
+					hfc isNil
+						ifTrue: [far := 512]
+						ifFalse: [
+							(((hfc atOrNil: 1) == onDo or: [(hfc atOrNil: 1) == onExc])
+								and: [(hfc atOrNil: 12) == handler]) ifTrue: [try := far]].
+					far := far + 1].
+				try notNil ifTrue: [
+					limit := limit + (try - lvl).
+					lvl := try]].
+			kind := meth isNil ifTrue: [0] ifFalse: [marked at: meth otherwise: nil].
+			kind isNil ifTrue: [
+				| names |
+				names := fc size >= 9 ifTrue: [fc at: 9] ifFalse: [nil].
+				kind := ((names notNil and: [self ___namesIncludeCodegenMarker___: names])
+						ifTrue: [1] ifFalse: [0])
+					+ ((meth selector isNil
+							and: [([meth numArgs] on: AbstractException do: [:e | e return: 0]) = 2])
+						ifTrue: [2] ifFalse: [0]).
+				marked at: meth put: kind].
+			kind >= 2 ifTrue: [sawCallable := true].
+			(kind == 1 or: [kind == 3])
+				ifTrue: [
+					| home rcvrName rcvr probe |
+					home := [self ___bodyHomeMethodOf___: meth]
+						on: AbstractException do: [:e | e return: nil].
+					rcvrName := (home isNil or: [sawCallable])
+						ifTrue: [nil]
+						ifFalse: [[self ___receiverNameForMethod___: home]
+							on: AbstractException do: [:e | e return: nil]].
+					"A NESTED DEF'S BODY IS A ZERO-ARGUMENT BLOCK TOO, so numArgs alone does
+					not tell it from the method's own body: codegen wraps the def in a
+					two-argument block for the calling convention and puts the BODY in a
+					plain block inside that, and it is the inner one that carries
+					___curPos___ and gets found here.  Its homeMethod is still the
+					enclosing method, so without this the receiver of every nested def
+					would be the instance of the method around it -- which CPython does not
+					report, and which test_traceback would have consulted from a nested def
+					inside a TestCase method several dozen times over.
+					Asked of the LINE, using the same resolver the live-stack walk uses to
+					name such a frame: a line inside a nested def's range belongs to that
+					def, and the method's own statements (the call line included) do not."
+					(rcvrName notNil and: [
+						| line |
+						line := [self ___curPosLineFromFrameContents___: fc]
+							on: AbstractException do: [:e | e return: nil].
+						line notNil and: [
+							([BaseException ___nestedFunctionNameFor___: home line: line]
+								on: AbstractException do: [:e | e return: nil]) notNil]])
+						ifTrue: [rcvrName := nil].
+					rcvr := nil.
+					rcvrName isNil ifFalse: [
+						"From the marked frame outward: level lvl is the body block itself
+						when the body is a block, and IS the home method when the def was
+						compiled to one (a module-level def).  Bounded, because a home that
+						is not there is a reason to report no receiver, not to walk the
+						whole stack looking for one."
+						probe := lvl.
+						[(probe <= (lvl + 8)) and: [rcvr isNil]] whileTrue: [
+							| hfc |
+							hfc := GsProcess _frameContentsAt: probe.
+							(hfc notNil and: [(hfc atOrNil: 1) == home])
+								ifTrue: [rcvr := hfc atOrNil: 10].
+							probe := probe + 1]].
+					"A FOURTH element: the Python function name this frame is running.
+					 Appended rather than woven in, so #558's callers keep reading 1..3
+					 unchanged.
+
+					 It exists to stop a MISLABELLING.  The locals belong to the frame
+					 that raised, and a traceback does not always contain that frame --
+					 a raise inside nested defs caught one function out can produce a
+					 traceback holding only the CATCHING frame.  Attaching the snapshot
+					 to whatever frame happens to be pushed first then reports the
+					 raising frame's variables under the catcher's name, which is a
+					 wrong answer no consumer could detect.  Measured exactly that:
+					 f_locals of {'i': 1} on a frame named 'driver'.  So the push
+					 compares names and declines when they disagree."
+					^ Array
+						with: fc
+						with: (rcvr isNil ifTrue: [nil] ifFalse: [rcvrName])
+						with: rcvr
+						with: (self ___pythonNameForFrameMethod___: meth home: home contents: fc)]].
+		lvl := lvl + 1].
+	^ nil
+
+]
+
 { #category : 'Grail-Live Frames' }
 PyFrame class >> ___frameTempsWithoutTransports___: aFrameContents [
 	"___tempsFromFrameContents___ for ONE frame, with the codegen transport
@@ -354,177 +530,12 @@ PyFrame class >> ___innermostPythonFrameReceiverAndTemps___ [
 
 { #category : 'Grail-Tracebacks' }
 PyFrame class >> ___innermostPythonFrameSnapshot___ [
-	"The innermost Grail-generated frame on the live stack as
+	"What ___findInnermostPythonFrame___ finds, or nil if it cannot look."
 
-	    { frameContents. receiverName. receiverValue. pythonName }
-
-	or nil when there is none.  ___frameTempsWithoutTransports___: makes the
-	variables of the contents, which costs more than this walk, so it is left to
-	whoever needs them (PyPendingLocals).  ``receiverName'' is the name the PYTHON SOURCE
-	gave that frame's receiver parameter (``self'' by convention) and is nil --
-	with the value nil beside it -- whenever the frame is not a method body's.
-
-	Finds the frame by marker exactly as ___innermostPythonFrameLocals___
-	describes; this is that walk, widened to report the receiver as well as the
-	temporaries.  It is one walk rather than two because both answers come out of
-	the same frame-contents Array, and reading it twice would mean walking the
-	stack twice on every raise that can carry a suggestion.
-
-	WHY THE RECEIVER IS WORTH REPORTING AT ALL.  A Python method's ``self'' is
-	not a temporary in Grail -- it is the Smalltalk RECEIVER -- so it is absent
-	from the names in element 9 and ___isInternalTempName___ drops the spelling
-	besides.  CPython's suggestion logic consults it twice: it offers
-	``self.<name>'' for an undefined bare name that is an attribute of the
-	instance, and it stops hiding underscored candidates when a failed attribute
-	access came from inside the object's own method.  Both read
-	frame.f_locals['self'], so with no receiver both silently declined.
-
-	WHERE THE RECEIVER ACTUALLY IS.  Not in the marked frame.  Codegen emits a
-	method body as ``^ [ ... ] value'', so the frame carrying ___curPos___ is a
-	BLOCK's, and a block frame's element 10 is the ExecBlock itself -- which for a
-	zero-argument block reports hasReceiver=false and answers nil to both
-	``receiver'' and ``selfValue'', because the block does not copy a self it can
-	reach through its home.  So the receiver has to come from the frame running
-	the HOME METHOD, which is the next one outward.  Found by identity against
-	homeMethod rather than by a fixed offset, and searched INSIDE THIS METHOD
-	because _frameContentsAt: numbers levels from its caller's sender: a helper
-	doing the search would renumber every level and read the wrong frames, which
-	is the trap ___tempsFromFrameContents___ was written to design out.
-
-	RAISED IN AN EXCEPT CLAUSE, the frames between the one that runs its handler
-	and the on:do: of its try belong to the exception being handled, and are
-	passed over.  The clause is a block with no marker of its own, so the walk
-	went on into them, and in a recursive function took the variables of the call
-	that had raised for those of the one whose clause this is (#3684)."
-
-	| lvl sawCallable limit execMeth outerMeth marked |
-	lvl := 1.
-	"Whether a method is marked never changes, and this asks it of every level of
-	every raise (#1399)."
-	marked := SessionTemps current at: #'GrailMarkedMethodCache' otherwise: nil.
-	marked isNil ifTrue: [
-		marked := IdentityKeyValueDictionary new.
-		SessionTemps current at: #'GrailMarkedMethodCache' put: marked].
-	limit := 64.
-	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
-	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
-	sawCallable := false.
-	[lvl <= limit] whileTrue: [
-		| fc names meth isMarked |
-		fc := [GsProcess _frameContentsAt: lvl]
-			on: Error do: [:e |
+	^ [self ___findInnermostPythonFrame___]
+		on: Error do: [:e |
 			(e isKindOf: AlmostOutOfStackError)
-				ifTrue: [e pass] ifFalse: [e return: nil]].
-		fc isNil ifFalse: [
-			"AN UNMARKED PYTHON CALLABLE BETWEEN THE RAISE AND THE MARKED FRAME means
-			the marked frame is not the one that raised.  A LAMBDA is the case that
-			matters: codegen emits its body INLINE in the two-argument calling-convention
-			block, with no ___curPos___ of its own, so the marker walk runs straight past
-			it and lands on the enclosing method -- whose receiver CPython does not report
-			for a lambda's frame, because a lambda has no ``self''.  Two arguments is the
-			signature of a Python callable's entry block (:___positional___ :___kwargs___);
-			a comprehension or generator body takes one, and a method body none.
-			Frames nearer the raise are the LOWER levels, so this is set before the marked
-			frame is reached and never by anything outside it.
-			Costing the frame its receiver is the right way to be wrong here: it declines a
-			suggestion, which is what Grail did before it had a receiver at all."
-			meth := fc atOrNil: 1.
-			(meth == execMeth or: [meth == outerMeth]) ifTrue: [
-				| handler onDo onExc try far |
-				"_executeHandler:'s argument is the handler block, and the frame that
-				installed it has the same block as its second."
-				handler := fc atOrNil: 11.
-				onDo := ExecBlock compiledMethodAt: #'on:do:'.
-				onExc := ExecBlock compiledMethodAt: #'onException:do:'.
-				try := nil.
-				far := lvl + 1.
-				[handler notNil and: [try isNil and: [far <= 512]]] whileTrue: [
-					| hfc |
-					hfc := [GsProcess _frameContentsAt: far]
-						on: Error do: [:e |
-						(e isKindOf: AlmostOutOfStackError)
-							ifTrue: [e pass] ifFalse: [e return: nil]].
-					hfc isNil
-						ifTrue: [far := 512]
-						ifFalse: [
-							(((hfc atOrNil: 1) == onDo or: [(hfc atOrNil: 1) == onExc])
-								and: [(hfc atOrNil: 12) == handler]) ifTrue: [try := far]].
-					far := far + 1].
-				try notNil ifTrue: [
-					limit := limit + (try - lvl).
-					lvl := try]].
-			(meth notNil and: [meth selector isNil
-				and: [([meth numArgs] on: AbstractException do: [:e | e return: 0]) = 2]])
-					ifTrue: [sawCallable := true].
-			names := fc size >= 9 ifTrue: [fc at: 9] ifFalse: [nil].
-			isMarked := marked at: meth otherwise: nil.
-			isMarked isNil ifTrue: [
-				isMarked := names notNil and: [self ___namesIncludeCodegenMarker___: names].
-				meth isNil ifFalse: [marked at: meth put: isMarked]].
-			isMarked
-				ifTrue: [
-					| home rcvrName rcvr probe |
-					home := [self ___bodyHomeMethodOf___: meth]
-						on: AbstractException do: [:e | e return: nil].
-					rcvrName := (home isNil or: [sawCallable])
-						ifTrue: [nil]
-						ifFalse: [[self ___receiverNameForMethod___: home]
-							on: AbstractException do: [:e | e return: nil]].
-					"A NESTED DEF'S BODY IS A ZERO-ARGUMENT BLOCK TOO, so numArgs alone does
-					not tell it from the method's own body: codegen wraps the def in a
-					two-argument block for the calling convention and puts the BODY in a
-					plain block inside that, and it is the inner one that carries
-					___curPos___ and gets found here.  Its homeMethod is still the
-					enclosing method, so without this the receiver of every nested def
-					would be the instance of the method around it -- which CPython does not
-					report, and which test_traceback would have consulted from a nested def
-					inside a TestCase method several dozen times over.
-					Asked of the LINE, using the same resolver the live-stack walk uses to
-					name such a frame: a line inside a nested def's range belongs to that
-					def, and the method's own statements (the call line included) do not."
-					(rcvrName notNil and: [
-						| line |
-						line := [self ___curPosLineFromFrameContents___: fc]
-							on: AbstractException do: [:e | e return: nil].
-						line notNil and: [
-							([BaseException ___nestedFunctionNameFor___: home line: line]
-								on: AbstractException do: [:e | e return: nil]) notNil]])
-						ifTrue: [rcvrName := nil].
-					rcvr := nil.
-					rcvrName isNil ifFalse: [
-						"From the marked frame outward: level lvl is the body block itself
-						when the body is a block, and IS the home method when the def was
-						compiled to one (a module-level def).  Bounded, because a home that
-						is not there is a reason to report no receiver, not to walk the
-						whole stack looking for one."
-						probe := lvl.
-						[(probe <= (lvl + 8)) and: [rcvr isNil]] whileTrue: [
-							| hfc |
-							hfc := [GsProcess _frameContentsAt: probe]
-								on: AbstractException do: [:e | e return: nil].
-							(hfc notNil and: [(hfc atOrNil: 1) == home])
-								ifTrue: [rcvr := hfc atOrNil: 10].
-							probe := probe + 1]].
-					"A FOURTH element: the Python function name this frame is running.
-					 Appended rather than woven in, so #558's callers keep reading 1..3
-					 unchanged.
-
-					 It exists to stop a MISLABELLING.  The locals belong to the frame
-					 that raised, and a traceback does not always contain that frame --
-					 a raise inside nested defs caught one function out can produce a
-					 traceback holding only the CATCHING frame.  Attaching the snapshot
-					 to whatever frame happens to be pushed first then reports the
-					 raising frame's variables under the catcher's name, which is a
-					 wrong answer no consumer could detect.  Measured exactly that:
-					 f_locals of {'i': 1} on a frame named 'driver'.  So the push
-					 compares names and declines when they disagree."
-					^ Array
-						with: fc
-						with: (rcvr isNil ifTrue: [nil] ifFalse: [rcvrName])
-						with: rcvr
-						with: (self ___pythonNameForFrameMethod___: meth home: home contents: fc)]].
-		lvl := lvl + 1].
-	^ nil
+				ifTrue: [e pass] ifFalse: [e return: nil]]
 
 ]
 

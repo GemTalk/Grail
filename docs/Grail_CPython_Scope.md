@@ -40,11 +40,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 92 | 0 | 1 | 93 |
-| P2 | 34 | 0 | 2 | 36 |
+| P1 | 92 | 1 | 0 | 93 |
+| P2 | 34 | 2 | 0 | 36 |
 | P3 | 75 | 5 | 1 | 81 |
-| P4 | 76 | 3 | 3 | 82 |
-| **In-scope** | **277** | **8** | **7** | **292** |
+| P4 | 76 | 6 | 0 | 82 |
+| **In-scope** | **277** | **14** | **1** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **285 are wired into the harness** (P1 92 · P2 34 · P3 80 · P4 79) and **277 of those score OK**.
+Of the 292 in-scope modules, **291 are wired into the harness** (P1 93 · P2 36 · P3 80 · P4 82) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -256,7 +256,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_listcomps` | List comprehensions (language). |
 | ✅ | `test_long` | Arbitrary-precision int (language). |
 | ✅ | `test_longexp` | Very long expressions (parser stress). |
-|  | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
+| ❗ | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
 | ✅ | `test_metaclass` | Metaclasses (language). |
 | ✅ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
@@ -337,8 +337,8 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
-|  | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
-|  | `test_weakset` | WeakSet — as `test_weakref`. |
+| ❗ | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
+| ❗ | `test_weakset` | WeakSet — as `test_weakref`. |
 
 ### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  81 modules
 
@@ -448,7 +448,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ✅ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ✅ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-|  | `test_concurrent_futures` | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. *(edge — see below)* |
+| ❗ | `test_concurrent_futures` | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. *(edge — see below)* |
 | ✅ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ✅ | `test_ftplib` | ftplib — FTP client (net stack). |
@@ -494,8 +494,8 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
 | ❗ | `test_thread` | _thread — starting threads, and locks. |
-|  | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
-|  | `test_threading_local` | threading.local. |
+| ❗ | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
+| ❗ | `test_threading_local` | threading.local. |
 | ✅ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
 | ✅ | `test_urllib` | urllib (vendored) — web stack. |
 | ✅ | `test_urllib2` | urllib.request — web stack. |
@@ -862,7 +862,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 <!-- not-ok-rows -->
 **0 of the 318 rows on the committed board are not OK.**
 
-Wired, but not on the board until the next nightly measures them: `test_file`, `test_glob`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`.
+Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_memoryview`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`, `test_threading`, `test_threading_local`, `test_weakref`, `test_weakset`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

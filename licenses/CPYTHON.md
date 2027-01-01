@@ -17,8 +17,9 @@ under the Python Software Foundation License Version 2.
 | `_sre/sre_lib.h` | `Modules/_sre/sre_lib.h` | SRE matching engine (unmodified) |
 | `_sre/sre_constants.h` | `Modules/_sre/sre_constants.h` | SRE opcode constants (unmodified) |
 | `_sre/sre_targets.h` | `Modules/_sre/sre_targets.h` | SRE computed goto targets (unmodified) |
+| `shim_getargs.cc` | `Python/getargs.c`, `Python/suggestions.c` | The `PyArg_Parse` family and the "Did you mean" of a keyword, from 3.14.8 |
 
-All files were taken from CPython 3.14 (tag `v3.14.0a4`) and modified
+Unless noted, files were taken from CPython 3.14 (tag `v3.14.0a4`) and modified
 to compile against Grail's `cpython.h` shim instead of `Python.h`.
 Modifications include: replacing internal `pycore_*` API calls with
 public API equivalents, replacing Argument Clinic generated wrappers
@@ -142,7 +143,10 @@ Foundation License Version 2.
 | `src/python/stdlib/test/test_logging.py`, `test/support/logging_helper.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/test/test_select.py`, `test/test_selectors.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/asyncio/`, `src/python/stdlib/test/test_asyncio/` | `Lib/asyncio/`, `Lib/test/test_asyncio/` | Verbatim from 3.14.8, except five files whose edits are marked GRAIL: `base_events.py`, `coroutines.py`, `selector_events.py`, `tasks.py` and `unix_events.py` (#3926, #4052) |
-| `src/python/stdlib/test/test_thread.py` | `Lib/test/test_thread.py` | Verbatim from 3.14.8 |
+| `src/python/stdlib/test/test_thread.py`, `test_threading.py`, `test_threading_local.py` | `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/test/test_memoryview.py`, `test_weakref.py`, `test_weakset.py` | `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/multiprocessing/process.py`, `util.py` | `Lib/multiprocessing/` | Verbatim from 3.14.8. The rest of the package is Grail's own: it has `ThreadPool` and the names that other code imports, and starts no process |
+| `src/python/stdlib/test/test_concurrent_futures/` (`__init__.py`, `executor.py`, `util.py`, and `test_as_completed.py`, `test_future.py`, `test_init.py`, `test_shutdown.py`, `test_thread_pool.py`, `test_wait.py`) | `Lib/test/test_concurrent_futures/` | Verbatim from 3.14.8 but for one `GRAIL ADAPTATION` in `util.py`: `InterpreterPoolMixin` skips its tests instead of naming `futures.InterpreterPoolExecutor`, which Grail does not have. The process-pool, deadlock and interpreter-pool files are not vendored: Grail has no process pool and no sub-interpreters |
 | `src/python/stdlib/tempfile.py`, `src/python/stdlib/test/test_tempfile.py` | `Lib/tempfile.py`, `Lib/test/test_tempfile.py` | Verbatim from 3.14.8. The module replaces Grail's earlier small `tempfile`, which always used `/tmp` (#3596) |
 | `src/python/stdlib/test/test_glob.py`, `test/test_shutil.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/test/test_file.py`, `test/test_posix.py`, `test/test_tarfile.py`, `test/archivetestdata/` (`recursion.tar`, `testtar.tar`, `testtar.tar.xz`) | `Lib/test/` | Verbatim from 3.14.8 |
