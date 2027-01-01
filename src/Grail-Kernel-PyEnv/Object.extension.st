@@ -8400,8 +8400,10 @@ Object class >> value: positional value: kwargs [
 		``super(x=1)'' refusals of ``Object()'' and ``Super()''."
 		(self @env0:class @env0:whichClassIncludesSelector: #'_new:kw:'
 			environmentId: 1) == nil ifTrue: [
-				^ TypeError ___signal___: (self __name__ @env0:asString
-					@env0:, '() takes no keyword arguments')].
+				"weakref.ref's own name is ReferenceType, and its __new__'s ``ref''."
+				^ TypeError ___signal___: ((self == WeakReference
+					ifTrue: ['ref'] ifFalse: [self __name__ @env0:asString])
+						@env0:, '() takes no keyword arguments')].
 		^ self _new: positional kw: kwargs
 	].
 	nargs := positional @env0:size.
@@ -18119,8 +18121,10 @@ Object >> ___grailWeakrefSubclassNew___: positional kw: keywords [
 	CPython's weakref_new builds one (Objects/weakrefobject.c): the referent
 	and an optional callback, positionally."
 
-	(keywords @env0:notNil and: [keywords @env0:notEmpty]) ifTrue: [
-		^ TypeError ___signal___: 'ref() takes no keyword arguments'].
+	(keywords @env0:notNil and: [keywords @env0:notEmpty and: [
+		"__new__ ignores them; it is weakref.ref's own __init__ that refuses."
+		(self ___hasUserInit___) @env0:not]]) ifTrue: [
+			^ TypeError ___signal___: 'ref() takes no keyword arguments'].
 	positional @env0:isEmpty ifTrue: [
 		^ TypeError ___signal___: '__new__ expected at least 1 argument, got 0'].
 	positional @env0:size @env0:> 2 ifTrue: [
