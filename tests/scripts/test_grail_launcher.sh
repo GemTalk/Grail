@@ -575,8 +575,7 @@ if run "missing script exits 2" 2 -- "$TMP/no-such-file.py"; then
     fi
 fi
 
-# python3 -c 'code' args -> sys.argv is ['-c', ...args]; the temp file grail
-# writes the code into must not show up there.
+# python3 -c 'code' args -> sys.argv is ['-c', ...args]; the code is not in it.
 if run "-c runs a string" 0 -- -c 'import sys; print(sys.argv)' a b; then
     if [ "$(cat "$OUT_FILE")" = "['-c', 'a', 'b']" ]; then ok; else
         bad "-c sys.argv" "want: ['-c', 'a', 'b']" "got:  $(cat "$OUT_FILE")"
@@ -588,6 +587,102 @@ fi
 run "-c carries the exit status" 4 -- -c 'import sys; sys.exit(4)' && ok
 
 run "-c with no argument exits 2" 2 -- -c && ok
+
+# out_case NAME WANT -- grail-args...: what it prints is WANT, which is what
+# python3 3.14.10 prints.
+out_case() {
+    local name="$1" want="$2"; shift 3
+    run "$name" 0 -- "$@" || return
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "$name" "want: $want" "got:  $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+    fi
+}
+
+# The code of -c is the file <string>, in the __main__ CPython makes for it.
+out_case "-c's __main__" "__main__ None None False '' <string> BuiltinImporter True" -- -c '
+import sys
+def f(): return sys._getframe()
+print(__name__, __spec__, __package__, "__file__" in globals(), repr(sys.path[0]),
+      f.__code__.co_filename, __loader__.__name__, f().f_globals is globals())'
+out_case "inspect.getsource in -c" "def f(): pass" -- -c 'import inspect
+def f(): pass
+print(inspect.getsource(f), end="")'
+out_case "-c without its common indentation" $'1\n  2' -- -c '
+    x = """1
+      2"""
+    if x:
+        print(x)
+'
+if run "a traceback of -c" 1 -- -c 'def f():
+    return 1 / 0
+f()'; then
+    want='Traceback (most recent call last):
+  File "<string>", line 3, in <module>
+    f()
+    ~^^
+  File "<string>", line 2, in f
+    return 1 / 0
+           ~~^~~
+ZeroDivisionError: division by zero'
+    if [ "$(cat "$ERR_FILE")" = "$want" ]; then ok; else
+        bad "a traceback of -c" "want: $want" "got:  $(cat "$ERR_FILE")"
+    fi
+fi
+
+# The program is the process the caller started (#3990): the same pid, a signal
+# reaches it, a descriptor it was given is its own, a standard one that was
+# closed is closed, and nothing is added to what it writes.
+run "no newline is added" 0 -- -c 'import sys; sys.stdout.write("a")'
+if [ "$(hexof "$OUT_FILE")" = "61" ]; then ok; else
+    bad "no newline is added" "got: $(hexof "$OUT_FILE")"
+fi
+cat > "$TMP/process.py" <<'EOF'
+import os, subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, '-c', 'import os, time; print(os.getpid(), flush=True); time.sleep(60)'],
+    stdout=subprocess.PIPE, text=True)
+pid = int(child.stdout.readline())
+print(pid == child.pid)
+child.terminate()
+child.wait(20)
+try:
+    os.kill(pid, 0)
+    print('still running')
+except ProcessLookupError:
+    print('gone')
+EOF
+out_case "the process is the program" $'True\ngone' -- "$TMP/process.py"
+./grail -c 'import os; print(os.write(7, b"seven"))' >"$OUT_FILE" 2>"$ERR_FILE" 7>"$TMP/seven"
+if [ "$(cat "$OUT_FILE" "$TMP/seven")" = $'5\nseven' ]; then ok; else
+    bad "an inherited descriptor" "got: $(cat "$OUT_FILE" "$TMP/seven" "$ERR_FILE")"
+fi
+# The gem must not get the number for a file of its own, hence the program it starts.
+./grail -c 'import os, subprocess, sys
+print(subprocess.run(["/bin/echo", "x"], capture_output=True).stdout, sys.stdin)
+for f in os.fstat, os.dup, os.close:
+    try: print(f(0))
+    except OSError as e: print(e)
+fd = os.open("/dev/null", os.O_RDONLY)
+print(os.dup2(fd, 0), os.read(0, 1))' >"$OUT_FILE" 2>"$ERR_FILE" <&-
+if [ "$(cat "$OUT_FILE")" = "b'x\n' None
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+0 b''" ]; then ok; else
+    bad "a closed standard input" "got: $(cat "$OUT_FILE" "$ERR_FILE")"
+fi
+./grail -c 'import sys; print("lost"); print(sys.stdout, file=sys.stderr)' >&- 2>"$ERR_FILE"
+if [ "$?$(cat "$ERR_FILE")" = "0None" ]; then ok; else
+    bad "a closed standard output" "got: $(cat "$ERR_FILE")"
+fi
+
+# sys.argv is decoded as os.fsdecode does (#3991).
+out_case "sys.argv is decoded" "['caf\\xe9', '\\u65e5', 'a\\udcffb', ''] ['caf\\xe9', '\\u65e5', 'a\\udcffb', '']" -- \
+    -c 'import sys; print(ascii(sys.argv[1:]), ascii(sys.orig_argv[-4:]))' $'caf\xc3\xa9' $'\xe6\x97\xa5' $'a\xffb' ''
+# ... and a script's own path, which is its __file__ and in its tracebacks.
+mkdir -p "$TMP/"$'caf\xc3\xa9'
+printf 'import sys\nprint(ascii(__file__[-10:]), sys.argv[0] == __file__)\n' > "$TMP/"$'caf\xc3\xa9/\xe6\x97\xa5.py'
+out_case "a script with a non-ASCII path" "'/caf\\xe9/\\u65e5.py' True" -- "$TMP/"$'caf\xc3\xa9/\xe6\x97\xa5.py'
 
 # CPython's own options, before the script, -m or -c (#3985).  What each prints
 # is python3 3.14.10's, but for sys.path's entries.
