@@ -75,6 +75,19 @@ ShimForeignObject >> ___defaultReduction___: aProtocol [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___defaultRepr___ [
+	"object.__repr__ of a C instance whose type has no tp_repr:
+	``<_grail_demo.Plain object at 0x...>''.  A type prints itself as the
+	proxy does."
+
+	self ___isForeignType___ ifTrue: [^ self @env0:printString].
+	^ ('<' @env0:, self ___pyTypeNameForError___ @env0:asString @env0:, ' object at 0x'
+		@env0:, (self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
+		@env0:, '>') @env0:asUnicodeString
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___foreignIsSequence___ [
 	"Whether this wheel object passes CPython's PySequence_Check: its type has
 	sq_item and is not a dict subclass.  nil when C cannot say.
@@ -905,7 +918,7 @@ ShimForeignObject >> __repr__ [
 
 	| r |
 	r := (CPythonShim @env0:current) @env0:foreignStr: cPtr repr: true.
-	r == nil ifTrue: [^ self @env0:printString].
+	r == nil ifTrue: [^ self ___defaultRepr___].
 	^ r
 
 ]
@@ -997,7 +1010,7 @@ ShimForeignObject >> __str__ [
 
 	| r |
 	r := (CPythonShim @env0:current) @env0:foreignStr: cPtr repr: false.
-	r == nil ifTrue: [^ self @env0:printString].
+	r == nil ifTrue: [^ self ___defaultRepr___].
 	^ r
 
 ]

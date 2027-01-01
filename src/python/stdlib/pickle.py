@@ -805,8 +805,8 @@ def _grail_c_reduce_ex(obj, proto):
     say what, cannot be pickled: object_getstate_default's check."""
     if proto >= 2 and not _getnewargs(obj)[2]:
         cls = type(obj)
-        size = object.__basicsize__ + 8 * (bool(cls.__dictoffset__)
-                                           + bool(cls.__weakrefoffset__))
+        # 16 is object's own __basicsize__.
+        size = 16 + 8 * (bool(cls.__dictoffset__) + bool(cls.__weakrefoffset__))
         if cls.__itemsize__ or cls.__basicsize__ > size:
             raise TypeError(f"cannot pickle '{cls.__module__}.{cls.__qualname__}' object")
     return _grail_object_reduce_ex(obj, proto)
