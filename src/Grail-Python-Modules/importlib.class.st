@@ -14261,9 +14261,13 @@ importlib class >> ___nameDeleted___: aName from: aClass wasDef: aBoolean [
 	through to that.  It is replaced, whatever the bases.
 
 	Ancestors first, which have the shorter MRO: what a class inherits decides
-	what it is given, and what its dispatchers fall through to."
+	what it is given, and what its dispatchers fall through to.
+
+	What reads of the name came to is forgotten first, and again when the classes
+	have been given another base's."
 
 	| temps classes entry lost moved |
+	PyKnownCall forget: aName.
 	temps := SessionTemps current.
 	classes := IdentitySet with: aClass.
 	(temps at: #'GrailMroReachers' otherwise: nil) ifNotNil: [:reached |
@@ -14281,7 +14285,8 @@ importlib class >> ___nameDeleted___: aName from: aClass wasDef: aBoolean [
 	(classes asSortedCollection: [:a :b | (self ___mroOf___: a) size <= (self ___mroOf___: b) size])
 		do: [:each |
 			moved := (self ___remergeName___: aName into: each without: aClass
-				wasDef: aBoolean after: moved) or: [moved]]
+				wasDef: aBoolean after: moved) or: [moved]].
+	PyKnownCall forget: aName
 
 ]
 

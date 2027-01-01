@@ -18,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DictKeyComparedOnceTestCase >> fixtureCheckCount [
 
-	^ 31
+	^ 36
 
 ]
 

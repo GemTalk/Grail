@@ -13,9 +13,9 @@ Taking a key out compares once too: ``del d[k]``, ``d.pop(k)``, and a set's
 remove() and discard(), which walked the whole set, comparing with each element
 until one was equal.
 
-Not covered, because Grail still differs: storing under an equal key replaces
-the key object in the table while the order list keeps the original, so a later
-``items()`` or ``values()`` walk compares the two with ``__eq__``.
+The comparison is the stored key's ``__eq__`` with the key that is looked up
+(#2833).  Storing under an equal key keeps the key the dict has, so a later
+``items()`` or ``del`` finds it without comparing (#3123).
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 the Smalltalk test case asserts is empty.
@@ -155,6 +155,104 @@ r['remove by an equal number'] = (
     lambda s: (s.remove(1.0), s.discard(2 + 0j), s))({1, 2, 3})
 r['discard a set'] = (lambda s: (s.discard({1}), s))({frozenset({1})})
 
+
+
+class Named:
+    """Equal to every other, and tells which __eq__ ran with which operand."""
+    log = []
+
+    def __init__(self, name):
+        self.name = name
+
+    def __hash__(self):
+        return 7
+
+    def __eq__(self, other):
+        Named.log.append('%s.__eq__(%s)' % (self.name, getattr(other, 'name', other)))
+        return True
+
+    def __repr__(self):
+        return self.name
+
+
+def order(f):
+    stored, looked_up = Named('stored'), Named('looked up')
+    Named.log = []
+    answer = f(stored, looked_up)
+    return repr(answer), Named.log
+
+
+def stored_again(s, k):
+    d = {0: 1, s: 2}
+    d[k] = 3
+    return d, list(d.items()), list(d.values()), len(Named.log), list(d)[1] is s
+
+
+def stored_and_deleted(s, k):
+    d = {s: 2}
+    d[k] = 3
+    first = len(Named.log)
+    del d[s]
+    return d, len(Named.log) - first
+
+
+r["the stored key's __eq__"] = {
+    name: order(f) for name, f in {
+        'in': lambda s, k: k in {s: 1},
+        'd[k]': lambda s, k: {s: 1}[k],
+        'd.get(k)': lambda s, k: {s: 1}.get(k),
+        'd.pop(k)': lambda s, k: {s: 1}.pop(k),
+        'setdefault': lambda s, k: {s: 1}.setdefault(k, 2),
+        'd == e': lambda s, k: {s: 1} == {k: 1},
+        'update': lambda s, k: {s: 1}.update({k: 2}),
+        'display': lambda s, k: {s: 1, k: 2},
+        'in keys': lambda s, k: k in {s: 1}.keys(),
+        'in items': lambda s, k: (k, 1) in {s: 1}.items(),
+        'in a set': lambda s, k: k in {s},
+        'set.add': lambda s, k: {s}.add(k),
+        'set display': lambda s, k: {s, k},
+        'set.remove': lambda s, k: {s}.remove(k),
+        'in a frozenset': lambda s, k: k in frozenset([s]),
+        'd[k] = v': stored_again,
+        'd[k] = v, del d[s]': stored_and_deleted,
+    }.items()}
+r['a number keeps its first spelling'] = (
+    lambda d: (d.update({1.0: 'b', True: 'c'}), d))({1: 'a'}), {1, 1.0, True}
+
+
+class Text(str):
+    def __eq__(self, other):
+        Named.log.append('Text')
+        return str.__eq__(self, other)
+    __hash__ = str.__hash__
+
+
+def text(f):
+    Named.log = []
+    return f(), len(Named.log)
+
+
+r['a str subclass beside a str'] = (
+    text(lambda: Text('x') in {'x': 1}), text(lambda: 'x' in {Text('x'): 1}),
+    text(lambda: Text('x') in {Text('x'): 1}), text(lambda: Text('y') in {'x': 1}))
+r['an item is a tuple'] = ([1, 2] in {1: 2}.items(), (1, 2) in {1: 2}.items(),
+                           'ab' in {'a': 'b'}.items(), (1, 3) in {1: 2}.items())
+
+
+def moved_by_eq():
+    """An __eq__ that empties the dict while it is stored into."""
+    class K(Named):
+        def __eq__(self, other):
+            d.clear()
+            return True
+        __hash__ = Named.__hash__
+    d = {K('stored'): 1}
+    d[K('looked up')] = 2
+    return d
+
+
+r['a store whose __eq__ clears the dict'] = repr(moved_by_eq())
+
 nan = float('nan')
 r['{nan: 1} == {nan: 1}, one nan'] = {nan: 1} == {nan: 1}
 
@@ -243,6 +341,11 @@ EXPECTED = {
     's.remove(k)': [[0, 1, 2, 4], 1],
     's.remove(k) missing': ['KeyError', 0],
     '{nan: 1} == {nan: 1}, one nan': True,
+    'a number keeps its first spelling': ((None, {1: 'c'}), {1}),
+    'a store whose __eq__ clears the dict': '{looked up: 2}',
+    'a str subclass beside a str': ((True, 1), (True, 1), (True, 1), (False, 0)),
+    'an item is a tuple': (False, True, False, False),
+    "the stored key's __eq__": {'in': ('True', ['stored.__eq__(looked up)']), 'd[k]': ('1', ['stored.__eq__(looked up)']), 'd.get(k)': ('1', ['stored.__eq__(looked up)']), 'd.pop(k)': ('1', ['stored.__eq__(looked up)']), 'setdefault': ('1', ['stored.__eq__(looked up)']), 'd == e': ('True', ['looked up.__eq__(stored)']), 'update': ('None', ['stored.__eq__(looked up)']), 'display': ('{stored: 2}', ['stored.__eq__(looked up)']), 'in keys': ('True', ['stored.__eq__(looked up)']), 'in items': ('True', ['stored.__eq__(looked up)']), 'in a set': ('True', ['stored.__eq__(looked up)']), 'set.add': ('None', ['stored.__eq__(looked up)']), 'set display': ('{stored}', ['stored.__eq__(looked up)']), 'set.remove': ('None', ['stored.__eq__(looked up)']), 'in a frozenset': ('True', ['stored.__eq__(looked up)']), 'd[k] = v': ('({0: 1, stored: 3}, [(0, 1), (stored, 3)], [1, 3], 1, True)', ['stored.__eq__(looked up)']), 'd[k] = v, del d[s]': ('({}, 0)', ['stored.__eq__(looked up)'])},
 }
 
 

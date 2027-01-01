@@ -111,8 +111,7 @@ AttributeError class >> ___signalMissing___: aName on: anObject [
 		ifTrue: ['type object ''' @env0:,
 			(anObject @env0:___pyClassNameForError___) @env0:asString @env0:,
 			''' has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
-		ifFalse: ['''' @env0:, ((((anObject @env0:class @env0:whichClassIncludesSelector:
-						#'___pyDeclaresSlots___' environmentId: 1) @env0:notNil)
+		ifFalse: ['''' @env0:, (((anObject @env1:___pyDeclaresSlots___)
 					and: [anObject @env1:___grailSlotDeclaredBefore___: nil name: aName @env0:asSymbol])
 				ifTrue: [bytes @env1:___pyQualifiedTypeNameOf___: anObject]
 				ifFalse: [anObject @env0:___pyDnuTypeName___]) @env0:asString @env0:,

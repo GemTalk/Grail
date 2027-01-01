@@ -260,12 +260,16 @@ OrderedCollection >> ___noteSortMutation [
 	"Record that the receiver was mutated while a list.sort() is in progress on
 	it, so that sort() raises ``list modified during sort'' afterwards.  Called
 	at the top of every Python-level list mutator; a cheap session-local probe
-	that no-ops in the common case (no sort active)."
+	that no-ops in the common case (no sort active).  The sort empties the
+	list, so a mutator that finds elements shows that something was added;
+	one that finds none has changed nothing yet, and what it may add is there
+	for the next one, or for the sort itself, to see."
 
 	| guarded mutated |
 	guarded := SessionTemps @env0:current @env0:at: #GrailSortGuarded @env0:otherwise: nil.
 	guarded @env0:isNil ifTrue: [^ self].
 	(guarded @env0:includes: self) ifFalse: [^ self].
+	self @env0:size @env0:== 0 ifTrue: [^ self].
 	mutated := SessionTemps @env0:current @env0:at: #GrailSortMutated @env0:otherwise: nil.
 	mutated @env0:isNil ifTrue: [
 		mutated := IdentitySet @env0:new.
@@ -343,34 +347,71 @@ OrderedCollection >> ___setSlice___: aSlice _: anIterable [
 
 { #category : 'Grail-List Methods' }
 OrderedCollection >> ___sortInPlaceKey: keyFn reverse: rev [
-	"Shared in-place sort for sort() and sort(key=,reverse=).  Sorts a SNAPSHOT
-	(via ___stableSortedArray:reverse:, which reads self asArray up front) so a
-	mutating/raising comparator cannot corrupt the sort primitive, and detects
-	mutation of the receiver DURING the sort -- CPython forbids it and raises
+	"Shared in-place sort for sort() and sort(key=,reverse=).  As in CPython
+	the list is EMPTY while Python code can look at it: a key function or an
+	__lt__ reads len() == 0, and what it adds is not sorted in.  Afterwards
+	the list holds its own elements again -- sorted, or in the old order if
+	the key or a comparison raised -- and nothing that was added.  If the
+	list held anything meanwhile, even an append undone by a pop, that is
 	``ValueError: list modified during sort'' (test_sort test_bug453523 /
-	test_undetected_mutation).  Detection mirrors CPython's allocated=-1
-	sentinel: while this list is registered in the session-local guard, every
-	Python-level mutator marks it (___noteSortMutation), so even a net-zero
-	append+pop is caught -- a size-delta check alone would miss it.  A raising
-	comparator propagates its OWN exception (the guard is cleared in ensure:),
-	matching CPython's ``don't already have another error to report''."
+	test_undetected_mutation), unless the sort raised an error of its own.
+	A clear() of the empty list changes nothing and is none.
 
-	| guarded n0 sorted wasMutated |
+	The elements are back BEFORE an exception reaches its handler: a Python
+	``except'' runs on top of the stack, before anything unwinds, so an
+	ensure: block alone would show it an empty list."
+
+	| elements guarded outer sorted modified restore restored |
+	self @env0:size @env0:== 0 ifTrue: [^ None].
+	(keyFn @env0:== nil and: [self ___sortRunsNoPython___]) ifTrue: [
+		sorted := self ___stableSortedArray: nil reverse: rev.
+		self @env0:replaceFrom: 1 to: sorted @env0:size with: sorted startingAt: 1.
+		^ None].
 	guarded := SessionTemps @env0:current @env0:at: #GrailSortGuarded @env0:otherwise: nil.
 	guarded @env0:isNil ifTrue: [
 		guarded := IdentitySet @env0:new.
 		SessionTemps @env0:current @env0:at: #GrailSortGuarded @env0:put: guarded].
+	"The key of one sort can add to the list and sort it again.  This sort
+	reports only what is done during it; that there was something to sort is
+	a change for the outer one, which is told at the end."
+	outer := guarded @env0:includes: self.
+	outer ifTrue: [self ___consumeSortMutation].
+	elements := OrderedCollection @env0:withAll: self.
+	modified := false.
+	restored := false.
+	restore := [
+		restored ifFalse: [
+			restored := true.
+			modified := self ___consumeSortMutation @env0:or: [self @env0:size @env0:> 0].
+			outer ifFalse: [guarded @env0:remove: self @env0:ifAbsent: []].
+			self @env0:size: 0.
+			self ___insertAll___: (sorted @env0:== nil ifTrue: [elements] ifFalse: [sorted]) at: 1.
+			outer ifTrue: [self ___noteSortMutation]]].
 	guarded @env0:add: self.
-	n0 := self @env0:size.
-	wasMutated := false.
-	sorted := [self ___stableSortedArray: keyFn reverse: rev]
-		@env0:ensure: [
-			guarded @env0:remove: self @env0:ifAbsent: [].
-			wasMutated := self ___consumeSortMutation].
-	(wasMutated or: [self @env0:size @env0:~= n0]) ifTrue: [
-		ValueError ___signal___: 'list modified during sort'].
-	self @env0:replaceFrom: 1 to: n0 with: sorted startingAt: 1.
+	self @env0:size: 0.
+	[[sorted := elements ___stableSortedArray: keyFn reverse: rev]
+		@env0:on: AbstractException
+		do: [:ex |
+			"A notification resumes the sort."
+			(ex @env0:isKindOf: Notification) ifFalse: [restore @env0:value].
+			ex @env0:pass]]
+		@env0:ensure: [restore @env0:value].
+	modified ifTrue: [ValueError ___signal___: 'list modified during sort'].
 	^ None
+
+]
+
+{ #category : 'Grail-List Methods' }
+OrderedCollection >> ___sortRunsNoPython___ [
+	"Whether comparing any two elements runs no Python code: every one is an
+	int, a float or a str of the built-in types, whose comparison is Grail's
+	own.  Such a sort cannot be seen from inside."
+
+	1 @env0:to: self @env0:size do: [:i | | cls |
+		cls := (self @env0:at: i) @env0:class.
+		(cls @env0:== SmallInteger or: [cls @env0:== Unicode7 or: [cls @env0:== SmallDouble]])
+			ifFalse: [^ false]].
+	^ true
 
 ]
 
@@ -402,23 +443,22 @@ OrderedCollection >> ___stableSortedArray: keyFn reverse: rev [
 	___NotImplemented___ sentinel to the sort primitive as a non-Boolean
 	(test_sort test_unsafe_object_compare's PointlessComparator).  ___isTruthy___
 	coerces the Python result to a Smalltalk Boolean, as PyObject_RichCompareBool
-	does."
-	sortedArr := dec @env0:sort: [:pa :pb | | sa sb |
-		sa := pa @env0:at: 1.
-		sb := pb @env0:at: 1.
-		rev
-			ifTrue: [
-				(sb ___cmpLt___: sa) ___isTruthy___
-					ifTrue: [true]
-					ifFalse: [(sa ___cmpLt___: sb) ___isTruthy___
-						ifTrue: [false]
-						ifFalse: [(pa @env0:at: 2) @env0:< (pb @env0:at: 2)]]]
+	does.
+
+	ONE comparison per pair, the question CPython starts with: is the later
+	element less than the earlier one?  No leaves them in their order, so
+	equal elements need no second question.  A reversed sort is CPython's too,
+	the list turned round before and after: there the earlier element is the
+	later one."
+	sortedArr := dec @env0:sort: [:pa :pb | | ia ib |
+		ia := pa @env0:at: 2.
+		ib := pb @env0:at: 2.
+		ia @env0:== ib
+			ifTrue: [false]
 			ifFalse: [
-				(sa ___cmpLt___: sb) ___isTruthy___
-					ifTrue: [true]
-					ifFalse: [(sb ___cmpLt___: sa) ___isTruthy___
-						ifTrue: [false]
-						ifFalse: [(pa @env0:at: 2) @env0:< (pb @env0:at: 2)]]]].
+				(ia @env0:> ib) @env0:== rev
+					ifTrue: [((pb @env0:at: 1) ___cmpLt___: (pa @env0:at: 1)) ___isTruthy___ @env0:== rev]
+					ifFalse: [((pa @env0:at: 1) ___cmpLt___: (pb @env0:at: 1)) ___isTruthy___ @env0:~~ rev]]].
 	^ sortedArr @env0:collect: [:p | p @env0:at: 3]
 
 ]

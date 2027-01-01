@@ -619,6 +619,13 @@ BoundMethod >> _setReceiver: aReceiver selector: aSymbol everyCallTo: aVarargsSe
 
 ]
 
+{ #category : 'Grail-Initialization' }
+BoundMethod >> _setReceiverOnly: aReceiver [
+
+	receiver := aReceiver
+
+]
+
 { #category : 'Grail-Private' }
 BoundMethod >> _setStaticExceptionNewOn: aClass [
 	"``Exc.__new__'' for a built-in exception class: reads as ``__new__'' bound
@@ -658,6 +665,15 @@ BoundMethod >> = other [
 
 	^ (other isKindOf: BoundMethod)
 		and: [receiver == (other receiver) and: [selector == (other selector)]]
+
+]
+
+{ #category : 'Grail-Accessing' }
+BoundMethod >> boundTo: aReceiver [
+	"A bound method like me for aReceiver, made without the symbols that
+	_setReceiver:selector: builds.  I have no attributes of my own."
+
+	^ self shallowCopy _setReceiverOnly: aReceiver
 
 ]
 

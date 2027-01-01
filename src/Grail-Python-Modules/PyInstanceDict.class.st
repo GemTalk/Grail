@@ -53,8 +53,11 @@ PyInstanceDict >> ___allPairs___ [
 	order list for a case no test in the corpus depends on -- recorded here rather
 	than approximated."
 
-	| raw over result n hidden |
+	| raw over result n hidden slotted |
 	raw := source @env0:dynamicInstVarPairs.
+	"The name of a declared slot is no entry here: the value stored under it is
+	the slot's own, where the layout gave the slot no position."
+	slotted := source @env1:___pyDeclaresSlots___.
 	over := self ___overflow___.
 	hidden := self ___hiddenStateNames___.
 	result := OrderedCollection @env0:new.
@@ -71,7 +74,8 @@ PyInstanceDict >> ___allPairs___ [
 	[n @env0:< raw @env0:size] @env0:whileTrue: [
 		((raw @env0:at: n) @env0:== self ___overflowSlot___
 			@env0:or: [(hidden @env0:includes: (raw @env0:at: n))
-			@env0:or: [self ___slotPairs___: result name: (raw @env0:at: n)]]) ifFalse: [
+			@env0:or: [(self ___slotPairs___: result name: (raw @env0:at: n))
+			@env0:or: [slotted @env0:and: [self ___isDeclaredSlotName___: (raw @env0:at: n)]]]]) ifFalse: [
 			result @env0:add: (raw @env0:at: n);
 				add: (raw @env0:at: n @env0:+ 1)].
 		n := n @env0:+ 2].
@@ -96,9 +100,19 @@ PyInstanceDict >> ___hiddenStateNames___ [
 ]
 
 { #category : 'Grail-Non-String Keys' }
+PyInstanceDict >> ___isDeclaredSlotName___: aSymbol [
+	"Whether aSymbol names a slot that the source's class, or a base, declares in
+	__slots__.  Asked only of a source whose class has one
+	(___pyDeclaresSlots___)."
+
+	^ source class @env1:___pyDeclaredSlotInChain___: aSymbol
+
+]
+
+{ #category : 'Grail-Non-String Keys' }
 PyInstanceDict >> ___isNamespaceStringKey___: key [
 	"True when key can be a dynamic-instVar name -- i.e. when it is a string,
-	and not the EMPTY one.
+	not the EMPTY one, and not the name of a slot the class declares.
 
 	A str SUBCLASS counts, as it must: CPython treats one as a string
 	everywhere, and Grail's ``asSymbol'' already accepts it.
@@ -108,9 +122,17 @@ PyInstanceDict >> ___isNamespaceStringKey___: key [
 	v)'' and ``globals()[''] = v'' each stopped the program (#2763).  It is
 	legal in CPython -- argparse's Namespace.__contains__ asks ``key in
 	self.__dict__'' with it -- so it is kept with the non-string keys in the
-	overflow dict, where a dict compares it as any dict would."
+	overflow dict, where a dict compares it as any dict would.
 
-	^ (key @env0:isKindOf: CharacterCollection) and: [key @env0:size > 0]
+	So is the name of a declared slot.  ``e.__dict__['a'] = 9'' beside a slot
+	``a'' makes an entry that ``e.a'' does not read, because the slot's
+	descriptor answers first, so the two values need two homes, and the slot
+	has the dynamic instVar of the name (#3716)."
+
+	^ (key @env0:isKindOf: CharacterCollection)
+		and: [key @env0:size > 0
+		and: [(source @env1:___pyDeclaresSlots___) not
+			or: [(self ___isDeclaredSlotName___: key asSymbol) not]]]
 
 ]
 
@@ -129,23 +151,29 @@ PyInstanceDict >> ___overflow___ [
 PyInstanceDict >> ___overflowCreate___ [
 	"The non-string-key dict, made on first non-string write.
 
-	A KeyValueDictionary, which is what Grail's ``dict'' IS -- so a non-string key
-	hashes and compares exactly as it would in any other Python dict, rather than
-	by some rule peculiar to namespaces.
-
-	An instance of a Python class with such a key gets attribute reads that
-	compare against it, as CPython's dict probe does: its class is given them
-	here, the first time (object>>___grailInstallForeignKeyLookup___)."
+	A Python dict, so a non-string key hashes and compares exactly as it would in
+	any other, rather than by some rule peculiar to namespaces.  (A plain
+	KeyValueDictionary, as this was, does not ask a key's __eq__: an object equal
+	to a stored key did not find it.)"
 
 	| d |
 	d := self ___overflow___.
 	d == nil ifTrue: [
-		d := KeyValueDictionary @env0:new.
-		source @env1:___pyStoreDynamic___: self ___overflowSlot___ put: d.
-		(source isKindOf: PythonInstance) ifTrue: [
-			[source class @env1:___grailInstallForeignKeyLookup___]
-				on: AbstractException do: [:ex | ex return: nil]]].
+		d := (Python @env0:at: #dict) @env0:new.
+		source @env1:___pyStoreDynamic___: self ___overflowSlot___ put: d].
 	^ d
+
+]
+
+{ #category : 'Grail-Non-String Keys' }
+PyInstanceDict >> ___overflowKeyFor___: key [
+	"key as the overflow dict holds it.  The name of a declared slot is a str
+	there whatever spelled it, a Symbol included: a Symbol looks like a str to
+	Python and hashes differently."
+
+	^ ((key @env0:isKindOf: CharacterCollection) and: [key @env0:size > 0])
+		ifTrue: [key asSymbol ___pyInterned___]
+		ifFalse: [key]
 
 ]
 
@@ -182,11 +210,11 @@ PyInstanceDict >> ___pythonKeyFor___: key [
 	``isinstance(k, str)'' filter and reads as a name.  CPython's own suggestion
 	machinery sifts a namespace exactly that way."
 
+	"The session's canonical str for the name, so two reads of one key
+	are the same object, and are the object sys.intern answers."
+	((key isKindOf: Symbol) and: [key @env0:size > 0]) ifTrue: [^ key ___pyInterned___].
 	^ (self ___isNamespaceStringKey___: key)
-		ifTrue: [
-			"The session's canonical str for the name, so two reads of one key
-			are the same object, and are the object sys.intern answers."
-			(key isKindOf: Symbol) ifTrue: [key ___pyInterned___] ifFalse: [key asString]]
+		ifTrue: [key asString]
 		ifFalse: [key]
 
 ]
@@ -207,7 +235,7 @@ PyInstanceDict >> ___rawAt___: key [
 		^ self ___slotOrDynamicAt___: sym].
 	^ (self ___overflow___)
 		ifNil: [nil]
-		ifNotNil: [:d | d at: key otherwise: nil]
+		ifNotNil: [:d | d at: (self ___overflowKeyFor___: key) otherwise: nil]
 
 ]
 
@@ -220,7 +248,13 @@ PyInstanceDict >> ___rawAt___: key put: value [
 	"Replacing through a string-EQUAL key keeps the ORIGINAL key, as a dict does."
 	(self ___stringKeyEqualTo___: key) ifNotNil: [:sym |
 		^ self ___slotOrDynamicAt___: sym put: value].
-	^ (self ___overflowCreate___) at: key put: value
+	"An instance of a Python class with a NON-STRING key gets attribute reads
+	that compare against it, as CPython's dict probe does: its class is given
+	them here, the first time (object>>___grailInstallForeignKeyLookup___)."
+	((key isKindOf: CharacterCollection) not and: [source isKindOf: PythonInstance]) ifTrue: [
+		[source class @env1:___grailInstallForeignKeyLookup___]
+			on: AbstractException do: [:ex | ex return: nil]].
+	^ (self ___overflowCreate___) at: (self ___overflowKeyFor___: key) put: value
 
 ]
 
@@ -233,7 +267,8 @@ PyInstanceDict >> ___rawRemoveKey___: key [
 		^ self ___slotOrDynamicRemove___: key asSymbol].
 	(self ___stringKeyEqualTo___: key) ifNotNil: [:sym |
 		^ self ___slotOrDynamicRemove___: sym].
-	(self ___overflow___) ifNotNil: [:d | d removeKey: key ifAbsent: [nil]]
+	(self ___overflow___) ifNotNil: [:d |
+		d removeKey: (self ___overflowKeyFor___: key) ifAbsent: [nil]]
 
 ]
 
@@ -332,8 +367,9 @@ PyInstanceDict >> ___stringKeyEqualTo___: key [
 	compares anything: ``[] in obj.__dict__'' answered False, and
 	``obj.__dict__[[]] = 1'' stored the list as a key.
 
-	The one STRING that reaches here is '' (___isNamespaceStringKey___:), which
-	no stored string key equals, so it skips the scan."
+	The STRINGS that reach here are '' and the names of declared slots
+	(___isNamespaceStringKey___:), which no stored string key equals, so they
+	skip the scan."
 
 	(key isKindOf: CharacterCollection) ifTrue: [^ nil].
 	key @env1:___requireHashableAsDictKey___.
@@ -350,7 +386,8 @@ PyInstanceDict >> ___stringKeysDo___: aBlock [
 	"Every STRING key of this namespace, as its stored Symbol.  Overridden by
 	PyModuleDict, whose string keys are not only dynamic instVars."
 
-	| raw slots |
+	| raw slots slotted |
+	slotted := source @env1:___pyDeclaresSlots___.
 	slots := source @env1:___pyInferredSlotPairs___.
 	1 to: slots size by: 2 do: [:i | aBlock value: (slots at: i)].
 	raw := source dynamicInstVarPairs.
@@ -358,7 +395,9 @@ PyInstanceDict >> ___stringKeysDo___: aBlock [
 	as the slot (see ___allPairs___)."
 	1 to: raw size by: 2 do: [:i |
 		((raw at: i) == self ___overflowSlot___
-			or: [self ___slotPairs___: slots name: (raw at: i)]) ifFalse: [aBlock value: (raw at: i)]]
+			or: [(self ___slotPairs___: slots name: (raw at: i))
+			or: [slotted and: [self ___isDeclaredSlotName___: (raw at: i)]]]) ifFalse: [
+				aBlock value: (raw at: i)]]
 
 ]
 
@@ -372,9 +411,8 @@ PyInstanceDict >> _setSource: anInstance [
 PyInstanceDict >> at: aKey [
 	"Smalltalk-side keyed read.  Raises if absent — match KeyValueDictionary."
 
-	| val sym |
-	sym := aKey asSymbol.
-	val := self ___slotOrDynamicAt___: sym.
+	| val |
+	val := self ___rawAt___: aKey.
 	val == nil ifTrue: [
 		^ source _errorKeyNotFound: aKey
 	].
@@ -386,9 +424,8 @@ PyInstanceDict >> at: aKey [
 PyInstanceDict >> at: aKey ifAbsent: aBlock [
 	"Smalltalk-side keyed read with fallback block."
 
-	| val sym |
-	sym := aKey asSymbol.
-	val := self ___slotOrDynamicAt___: sym.
+	| val |
+	val := self ___rawAt___: aKey.
 	val == nil ifTrue: [^ aBlock value].
 	^ val
 
@@ -399,7 +436,7 @@ PyInstanceDict >> at: aKey put: aValue [
 	"Writes propagate to the source instance's dynamic-instVar storage (or its
 	inferred slot)."
 
-	self ___slotOrDynamicAt___: aKey asSymbol put: aValue.
+	self ___rawAt___: aKey put: aValue.
 	^ aValue
 
 ]
@@ -411,7 +448,8 @@ PyInstanceDict >> includesKey: aKey [
 	true through every one of them."
 
 	(self ___isNamespaceStringKey___: aKey) ifFalse: [
-		^ (self ___overflow___) ifNil: [false] ifNotNil: [:d | d includesKey: aKey]].
+		^ (self ___overflow___) ifNil: [false] ifNotNil: [:d |
+			d includesKey: (self ___overflowKeyFor___: aKey)]].
 	^ (self ___slotOrDynamicAt___: aKey asSymbol) ~~ nil
 
 ]
