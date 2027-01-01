@@ -55,6 +55,7 @@ Class {
 		'furthestRead',
 		'expressionHeadNamed',
 		'primaryEnd',
+		'emptySubscripts',
 		'singleInput',
 		'typeComments',
 		'typeIgnores',
@@ -4118,6 +4119,20 @@ PythonParser >> ___noteComprehensionScopeReadsOf___: aComprehension bound: bound
 		self ___noteScopeReadsIn___: g ifs bound: inner].
 	self ___noteScopeReadsIn___: (self ___comprehensionElementsOf___: aComprehension)
 		bound: inner
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___noteEmptySubscript___ [
+	"Is the ``['' the parser is at, after a primary, an empty subscript's?
+	If so, note it for ___tokenReadPast___:, as the token, which outlives a
+	rewrite of the token array.  All of them: what an error rule reads after
+	``b[]'' in ``b[][]'' is noted too, and the error is at the first."
+
+	(position < tokens size and: [(tokens at: position + 1) isOp: ']']) ifFalse: [^ false].
+	emptySubscripts isNil ifTrue: [emptySubscripts := OrderedCollection new].
+	emptySubscripts add: (tokens at: position).
+	^ true
 
 ]
 
@@ -8988,12 +9003,14 @@ PythonParser >> ___tokenReadPast___: aTok [
 	That is the furthest token CPython's first pass read: _PyPegen_run_parser
 	(Parser/pegen.c) takes it before the second pass, the one with the
 	invalid_ rules, so no hint's lookahead moves it.  The first pass reads
-	past aTok in two places.  One is a bare ``not'' that ended a comparison,
-	where notin_bitwise_or read the token after it looking for ``in''.  So
-	``f(a not)'' is invalid syntax at the ``)'' and ``f(a not -)'' at the
-	``-'' (#3213).  The other is the name after a ``type'' that opens a
-	simple statement, where type_alias read the token after it looking for
-	``['' or ``='' (atTypeAliasStatement): ``type a, b'' is invalid syntax at
+	past aTok in three places.  One is the ``['' of an empty subscript after a
+	primary (emptySubscripts), where it read the ``]'' (#3513).  Another is a
+	bare ``not'' that ended a comparison, where notin_bitwise_or read the token
+	after it looking for ``in''.  So ``f(a not)'' is invalid syntax at the
+	``)'' and ``f(a not -)'' at the ``-'' (#3213).  The last is the name after
+	a ``type'' that opens a simple statement, where type_alias read the token
+	after it looking for ``['' or ``='' (atTypeAliasStatement): ``type a, b''
+	is invalid syntax at
 	the comma (#3535).  That read is made at every statement head, so its
 	note is never dropped.  The note is the name's token, not its index, so
 	it holds in the token array a PEP 695 generic rewrites, which keeps the
@@ -9007,7 +9024,8 @@ PythonParser >> ___tokenReadPast___: aTok [
 	| index |
 	index := tokens indexOf: aTok.
 	(index > 0 and: [index < tokens size
-		and: [bareNotIndex = index or: [aTok == typeNameToken]]])
+		and: [bareNotIndex = index or: [aTok == typeNameToken
+			or: [emptySubscripts notNil and: [emptySubscripts includesIdentical: aTok]]]]])
 			ifFalse: [^ aTok].
 	^ tokens at: index + 1
 
@@ -12997,13 +13015,18 @@ PythonParser >> parsePower [
 
 { #category : 'Grail-parsing - expressions' }
 PythonParser >> parsePrimary [
-	"Parse: atom trailer* where trailer is .name, [subscript], or (args)"
+	"Parse: atom trailer* where trailer is .name, [subscript], or (args)
+
+	An empty ``[]'' is no subscript: CPython's rule fails at the ``]'' and the
+	primary ends before the ``['' (#3513).  What follows is a list, so
+	``f(b[])'' is a missing comma."
 
 	| expr startTok aTok |
 	startTok := self peek.
 	expr := self parseAtom.
 	"Parse trailers"
-	[(aTok := self peek) notNil and: [(aTok isOp: '.') or: [(aTok isOp: '[') or: [aTok isOp: '(']]]] whileTrue: [
+	[(aTok := self peek) notNil and: [(aTok isOp: '.') or: [((aTok isOp: '[')
+		and: [(self ___noteEmptySubscript___) not]) or: [aTok isOp: '(']]]] whileTrue: [
 		(self atOp: '.') ifTrue: [
 			| nameTok |
 			self advance.
