@@ -17114,7 +17114,7 @@ Object >> ___grailRunDel___ [
 				or: [ex @env0:isKindOf: AlmostOutOfStackError])
 					ifTrue: [ex @env0:pass].
 			(sys instance)
-				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				@env1:___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while calling deallocator '
 					@env0:, ([(builtins @env1:instance @env1:repr:
