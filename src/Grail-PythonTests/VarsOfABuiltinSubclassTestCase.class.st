@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 VarsOfABuiltinSubclassTestCase >> fixtureCheckCount [
 
-	^ 158
+	^ 172
 
 ]
 

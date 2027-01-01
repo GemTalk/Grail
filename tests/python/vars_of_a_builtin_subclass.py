@@ -17,6 +17,12 @@ def subclass(base, **ns):
     return type('S', (base,), ns)
 
 
+def stated(base):
+    class S(base):
+        pass
+    return S
+
+
 def one(self=None):
     """The getter's doc."""
     return 1
@@ -52,6 +58,9 @@ for label, base, args in CASES:
         return hasattr(made, 'extra')
 
     r[label + ': a delete through it'] = says(delete)
+    made = stated(base)(*args)
+    made.extra = 7
+    r[label + ': in a class statement'] = says(lambda: (dict(made.__dict__), dict(vars(made)), 'extra' in dir(made)))
     if label != 'Exception':
         plain = base(*args)
         r[label + ': vars of a plain one'] = says(vars, plain)
@@ -119,6 +128,8 @@ EXPECTED = {
         (1, 2),
     'int: a delete through it':
         False,
+    'int: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'int: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'int: __dict__ of a plain one':
@@ -141,6 +152,8 @@ EXPECTED = {
         (1, 2),
     'float: a delete through it':
         False,
+    'float: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'float: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'float: __dict__ of a plain one':
@@ -163,6 +176,8 @@ EXPECTED = {
         (1, 2),
     'str: a delete through it':
         False,
+    'str: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'str: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'str: __dict__ of a plain one':
@@ -185,6 +200,8 @@ EXPECTED = {
         (1, 2),
     'bytes: a delete through it':
         False,
+    'bytes: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'bytes: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'bytes: __dict__ of a plain one':
@@ -207,6 +224,8 @@ EXPECTED = {
         (1, 2),
     'bytearray: a delete through it':
         False,
+    'bytearray: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'bytearray: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'bytearray: __dict__ of a plain one':
@@ -229,6 +248,8 @@ EXPECTED = {
         (1, 2),
     'set: a delete through it':
         False,
+    'set: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'set: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'set: __dict__ of a plain one':
@@ -251,6 +272,8 @@ EXPECTED = {
         (1, 2),
     'frozenset: a delete through it':
         False,
+    'frozenset: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'frozenset: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'frozenset: __dict__ of a plain one':
@@ -273,6 +296,8 @@ EXPECTED = {
         (1, 2),
     'list: a delete through it':
         False,
+    'list: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'list: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'list: __dict__ of a plain one':
@@ -295,6 +320,8 @@ EXPECTED = {
         (1, 2),
     'tuple: a delete through it':
         False,
+    'tuple: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'tuple: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'tuple: __dict__ of a plain one':
@@ -317,6 +344,8 @@ EXPECTED = {
         (1, 2),
     'dict: a delete through it':
         False,
+    'dict: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'dict: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'dict: __dict__ of a plain one':
@@ -339,6 +368,8 @@ EXPECTED = {
         (1, 2),
     'complex: a delete through it':
         False,
+    'complex: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'complex: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'complex: __dict__ of a plain one':
@@ -361,6 +392,8 @@ EXPECTED = {
         (1, 2),
     'Exception: a delete through it':
         False,
+    'Exception: in a class statement':
+        ({'extra': 7}, {'extra': 7}, True),
     'property: empty':
         {'__doc__': None},
     'property: __dict__':
@@ -375,6 +408,8 @@ EXPECTED = {
         (1, 2),
     'property: a delete through it':
         False,
+    'property: in a class statement':
+        ({'__doc__': None, 'extra': 7}, {'__doc__': None, 'extra': 7}, True),
     'property: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'property: __dict__ of a plain one':
@@ -395,6 +430,8 @@ EXPECTED = {
         (1, 2),
     'property with a getter: a delete through it':
         False,
+    'property with a getter: in a class statement':
+        ({'__doc__': "The getter's doc.", 'extra': 7}, {'__doc__': "The getter's doc.", 'extra': 7}, True),
     'property with a getter: vars of a plain one':
         'TypeError: vars() argument must have __dict__ attribute',
     'property with a getter: __dict__ of a plain one':

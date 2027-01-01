@@ -12555,6 +12555,19 @@ builtins >> vars: anObject [
 	such view."
 	(anObject @env0:class ___grailIsPythonClass___) ifTrue: [
 		^ anObject ___pyAttrLoad___: #'__dict__'].
+	"AN INSTANCE OF A BUILT-IN TYPE ITSELF has no __dict__ where only its
+	Python subclasses' instances have one: a list, a dict, a property.  The
+	walk listed the kernel object's own fields (a dict's numElements)."
+	(anObject @env0:class @env0:whichClassIncludesSelector: #'__dict__' environmentId: 1)
+		@env0:ifNotNil: [:owner |
+			((owner @env0:compiledMethodAt: #'__dict__' environmentId: 1) @env0:pragmas
+				@env0:anySatisfy: [:each | each @env0:keyword == #grailSubclassInstanceDict])
+				ifTrue: [ | missing found |
+					missing := false.
+					found := [anObject ___pyAttrLoad___: #'__dict__']
+						@env0:on: AttributeError do: [:ex | missing := true. ex @env0:return: nil].
+					missing ifTrue: [TypeError ___signal___: 'vars() argument must have __dict__ attribute'].
+					^ found]].
 	d := dict ___new___.
 	(anObject isKindOf: SymbolDictionary) ifTrue: [
 		anObject @env0:keysDo: [:k |
