@@ -1353,7 +1353,10 @@ module >> ___mergePublicAttrsFrom___: aModule [
 				"Stored as the parse-time half stores a name, so that ``del'' finds
 				it (#3693)."
 				(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
-					self @env0:dynamicInstVarAt: (NameAst @env0:___bindingKeyFor___: str) put: val]]]
+					self @env0:dynamicInstVarAt: (NameAst @env0:___bindingKeyFor___: str) put: val.
+					"Over one of the module's own defs, for a send too (#4044)."
+					(self @env0:___isOwnTopLevelDef___: str @env0:asSymbol) ifTrue: [
+						self @env0:___divertCallsOfDef___: str @env0:asSymbol]]]]
 
 ]
 

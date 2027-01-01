@@ -775,6 +775,21 @@ module >> ___deleteLeavesMethod___: aSymbol [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+module >> ___divertCallsOfDef___: aSymbol [
+	"Put the self-send dispatchers over my top-level def aSymbol, so that a send
+	of its selector, which is what ``mod.f(x)'' compiles to, calls what the name
+	is bound to.  Once a class and name; a failure leaves the def as it was."
+
+	(self class ___grailSelfSendNameConsidered___: aSymbol) ifTrue: [^ self].
+	[(self ___grailTypeAnswersFor___: aSymbol) ifFalse: [
+		self class ___grailInstallSelfSendDispatchers___: aSymbol]]
+			on: AbstractException do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 module >> ___divertDeletedCalls___: aSymbol [
 	"``del m.f'' has just removed the function aSymbol.  Its METHOD is still
 	there, and ``m.f()'' compiles to a send of it, which went on running it
@@ -800,6 +815,23 @@ module >> ___divertDeletedCalls___: aSymbol [
 	holder := self class ___grailFastOverrideHolderFor___: aSymbol.
 	holder == nil ifFalse: [
 		holder at: #'___grailFastOverride___' put: (GrailUnboundDef named: aSymbol)]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___divertReboundDefs___: someNames [
+	"Sent as the module body begins, with the top-level defs whose names the
+	module's own code goes on to bind again or delete (ModuleAst >>
+	___reboundDefNames___): ``f = deco(f)'', or ``global f; f = g'' in a
+	function.  Such a store writes f's slot, which an attribute read and a bare
+	call in this module ask first, but ``mod.f(x)'' in another module is a send
+	of f's selector and ran the def (#4044).
+
+	Before any of those statements has run, and not at each store: there are as
+	many kinds of store as there are statements that bind a name.  Until one has,
+	the dispatchers find an empty slot and run the def."
+
+	someNames do: [:each | self ___divertCallsOfDef___: each]
 
 ]
 
@@ -1014,6 +1046,21 @@ module >> ___grailSelfSendOverrideFor___: aSymbol [
 	(found == nil and: [self @env1:___isDeletedGlobal___: aSymbol asSymbol])
 		ifTrue: [^ { false. GrailUnboundDef named: aSymbol asSymbol }].
 	^ found
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___grailTypeOverrideFor___: aSymbol [
+	"None for a module built from a file: no Python code can store on its class,
+	as type(m) is ``module'', and a def of its own comes before anything ``module''
+	holds.  Looking took 7 us of a call of any function that has dispatchers, and
+	os.path's do (#4044).
+
+	A Python subclass of ModuleType is asked as any other class is."
+
+	(self class categoryOfSelector: #initialize environmentId: 1) == #'Grail-Module Body'
+		ifTrue: [^ nil].
+	^ super ___grailTypeOverrideFor___: aSymbol
 
 ]
 
@@ -1881,12 +1928,7 @@ module >> ___storeDecoratedDef___: aSymbol value: aValue [
 	considered once per class, and a failure leaves the def as it was."
 
 	self dynamicInstVarAt: aSymbol put: aValue.
-	(self class ___grailSelfSendNameConsidered___: aSymbol) ifFalse: [
-		[(self ___grailTypeAnswersFor___: aSymbol) ifFalse: [
-			self class ___grailInstallSelfSendDispatchers___: aSymbol]]
-				on: AbstractException do: [:ex |
-					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
-					ex return: nil]].
+	self ___divertCallsOfDef___: aSymbol.
 	^ aValue
 
 ]
@@ -2116,6 +2158,13 @@ module >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	with no value) yielded nil rather than MNU."
 
 	| val s sym1 sym2 sym3 symVA cls acc |
+	"The module's own call of a def that has dispatchers, in a session that could
+	not install them: the def is under its plain selector (CallAst >>
+	___moduleSelfSendPrefix___)."
+	s := aSelector asString.
+	(envId == 1 and: [s size > 13 and: [(s copyFrom: 1 to: 13) = '___grailOrig_']]) ifTrue: [
+		^ self perform: (s copyFrom: 14 to: s size) asSymbol env: 1
+			withArguments: (anArray ifNil: [#()])].
 	"GRAIL_ATTR_ACCESSORS (stage 3).  A ``___pyattr_x___'' send is a Python READ
 	of x reaching this module through a receiver codegen could not resolve
 	(``self.module.x''): answer it through the loader -- the tail of this hook

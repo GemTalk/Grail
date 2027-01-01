@@ -36,6 +36,14 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-code generation' }
+ImportFromAst >> ___addModuleSlotNamesTo___: aSet [
+	"Also the names that ``from x import *'' was expanded to."
+
+	names do: [:each | aSet add: (self boundNameFor: each) asSymbol]
+
+]
+
 { #category : 'Grail-Class Body' }
 ImportFromAst >> ___boundTargetNames___ [
 	"Every name this from-import binds -- see StatementAst for the protocol.
