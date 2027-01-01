@@ -161,6 +161,9 @@ complex class >> ___new__: positional kw: kwargs [
 	((cls @env0:isKindOf: Behavior) and: [cls == complex or: [cls @env0:inheritsFrom: complex]]) ifFalse: [
 		"Refuses it, in CPython's words."
 		^ complex ___staticNewOf___: cls].
+	"An enum class's own __new__: looks a member up (#3922)."
+	(positional @env0:size @env0:= 2 and: [kwargs == nil or: [kwargs @env0:isEmpty]])
+		ifTrue: [^ complex ___construct___: cls from: (positional @env0:at: 2)].
 	^ cls _new: (positional @env0:copyFrom: 2 to: positional @env0:size) kw: kwargs
 
 ]
