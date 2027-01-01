@@ -340,21 +340,21 @@ PyDict >> ___removeStored___: aStoredKey [
 	identity, so no key's __eq__ runs: a deletion compares its key once, in
 	___storedKey___:, as CPython's does.  The order list normally holds the
 	same object.  Where it holds an equal one instead,
-	___removeKeyFromOrder___: finds it by comparing.  The newest key needs no
-	search, and takes the deleted entries before it along, so removing keys
-	newest first never searches."
+	___removeKeyFromOrder___: finds it by comparing.
 
-	| o index value |
+	The newest 16 entries are looked at first, as a key is often deleted soon
+	after it was added.  The place stays, holding nil: a reversed iterator of
+	the dict counts on positions, and finds the change by them."
+
+	| o index last value |
 	o := self ___order___.
-	(o size > 0 and: [(o at: o size) == aStoredKey])
-		ifTrue: [
-			o removeLast.
-			[o size > 0 and: [(o at: o size) == nil]] whileTrue: [o removeLast]]
-		ifFalse: [
-			index := o indexOfIdentical: aStoredKey.
-			index = 0
-				ifTrue: [self ___removeKeyFromOrder___: aStoredKey]
-				ifFalse: [o at: index put: nil]].
+	index := o size.
+	last := index - 16 max: 0.
+	[index > last and: [(o at: index) ~~ aStoredKey]] whileTrue: [index := index - 1].
+	index = last ifTrue: [index := o indexOfIdentical: aStoredKey].
+	index = 0
+		ifTrue: [self ___removeKeyFromOrder___: aStoredKey]
+		ifFalse: [o at: index put: nil].
 	value := super removeKey: aStoredKey otherwise: nil.
 	self ___bumpVersion___.
 	^ value
