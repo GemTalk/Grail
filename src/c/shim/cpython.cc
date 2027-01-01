@@ -31,7 +31,22 @@ extern "C" {
 #include <stdarg.h>
 #include <dlfcn.h>
 #include <ctype.h>
+#include <fenv.h>
 #include "grail_case_tables.h"   /* generated simple Unicode case tables */
+
+/* A call into Smalltalk leaves the floating-point exception flags as it found
+   them.  numpy clears them, runs a cast's loop and reads them: what the VM
+   itself had raised while answering the loop's callbacks was reported as
+   "RuntimeWarning: invalid value encountered in cast" for
+   np.array(['2020-01-01'], 'M8[D]').astype(str) (#2697). */
+struct KeepFloatFlags {
+    int before;
+    KeepFloatFlags() : before(fetestexcept(FE_ALL_EXCEPT)) {}
+    ~KeepFloatFlags() {
+        int raised = fetestexcept(FE_ALL_EXCEPT) & ~before;
+        if (raised) feclearexcept(raised);
+    }
+};
 
 /* GRAIL_SHIM_PROFILE=1: count every GciPerform the shim makes, by selector,
    and print the table at exit -- each one is a crossing into Smalltalk, which
@@ -61,6 +76,7 @@ static OopType grail_counted_perform(OopType r, const char *sel, const OopType *
         if (i == g_prof_count && g_prof_count < 256) { g_prof[i].sel = sel; g_prof[i].n = 0; g_prof_count++; }
         if (i < 256) g_prof[i].n++;
     }
+    KeepFloatFlags keep;
     return GciPerform(r, sel, a, n);
 }
 #define GciPerform(r, s, a, n) grail_counted_perform((r), (s), (a), (n))
@@ -608,6 +624,22 @@ static int grail_mp_ass_subscript(PyObject *obj, PyObject *key, PyObject *value)
 static PyMappingMethods grail_builtin_as_mapping = {
     PyObject_Length, grail_mp_subscript, grail_mp_ass_subscript };
 
+/* T.__new__ of int, bool, list, dict and tuple, which C calls through the type
+   (``PyLong_Type.tp_new(&PyLong_Type, args, NULL)''): it was NULL, a jump to 0.
+   A C subtype's own instances are not made here, as before. */
+static PyObject *builtin_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    if (type != &PyLong_Type && type != &PyBool_Type && type != &PyList_Type
+            && type != &PyDict_Type && type != &PyTuple_Type) {
+        PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", type->tp_name);
+        return NULL;
+    }
+    /* list's and dict's tp_init is what reads the arguments. */
+    if (type == &PyList_Type) return PyList_New(0);
+    if (type == &PyDict_Type) return PyDict_New();
+    PyObject *r = grail_static_type_call(type, args, kwds);
+    return r == NULL ? NULL : type == &PyTuple_Type ? real_layout_arg(r, 0) : r;
+}
+
 static void init_types(void) {
     init_type(&PyType_Type, "type", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_TYPE_SUBCLASS);
@@ -736,6 +768,9 @@ static void init_types(void) {
     register_shim_type(&PySlice_Type);
     register_shim_type(&PyByteArray_Type);
 
+    PyTypeObject *const made_by_grail[] = {
+        &PyLong_Type, &PyBool_Type, &PyList_Type, &PyDict_Type, &PyTuple_Type };
+    for (PyTypeObject *t : made_by_grail) t->tp_new = builtin_tp_new;
     init_exception_types();
     install_value_type_slots();
 }
@@ -6366,13 +6401,29 @@ extern "C" PyObject *PyLong_FromUnsignedLong(unsigned long v) {
     return PyLong_FromUnsignedLongLong((unsigned long long)v);
 }
 
+/* As numpy.random reads a uint64 key: 2**63 and up were refused (#2693). */
+extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj);
+extern "C" int _PyLong_Sign(PyObject *obj);      /* shim_cffi.cc */
 extern "C" unsigned long PyLong_AsUnsignedLong(PyObject *obj) {
-    if (obj == NULL) return 0;
-    return (unsigned long)oopToLongWithIndex(int_conv_oop(obj));
+    unsigned long v = (unsigned long)PyLong_AsUnsignedLongLong(obj);
+    if (v == (unsigned long)-1 && PyErr_Occurred() &&
+        PyErr_ExceptionMatches(PyExc_OverflowError)) {
+        /* The same refusals, in this function's own words. */
+        PyErr_Clear();
+        PyErr_SetString(PyExc_OverflowError, _PyLong_Sign(obj) < 0
+            ? "can't convert negative value to unsigned int"
+            : "Python int too large to convert to C unsigned long");
+    }
+    return v;
 }
 
+/* Whether the object's type has an nb_index, as CPython asks: a class with an
+   __index__ and a C extension's integer have one.  It answered for an int
+   only. */
 extern "C" int PyIndex_Check(PyObject *obj) {
-    return PyLong_Check(obj);
+    if (PyLong_Check(obj)) return 1;
+    PyNumberMethods *nb = Py_TYPE(obj)->tp_as_number;
+    return nb != NULL && nb->nb_index != NULL;
 }
 
 /* int(o), float(o) and operator.index(o).  A Grail object goes to the
@@ -6401,21 +6452,47 @@ extern "C" PyObject *PyNumber_Index(PyObject *obj) {
                  Py_TYPE(obj)->tp_name);
     return NULL;
 }
+/* int(o) and float(o) for an object of a C type: its number slot, then the
+   text of a str or bytes -- numpy casts an array of strings by converting each
+   numpy.str_ -- and otherwise CPython's refusal.  Both read the slot's answer
+   through a C integer or double, so text failed and a wide int overflowed. */
+extern "C" PyObject *PyLong_FromUnicodeObject(PyObject *u, int base);   /* shim_numpy.cc */
+extern "C" PyObject *PyFloat_FromString(PyObject *v);
+extern "C" PyObject *PyNumber_Float(PyObject *o);
+static PyObject *foreign_to_number(PyObject *o, int want_float) {
+    PyTypeObject *t = Py_TYPE(o);
+    PyNumberMethods *nb = t->tp_as_number;
+    unaryfunc first = nb == NULL ? NULL : want_float ? nb->nb_float : nb->nb_int;
+    if (first != NULL) return first(o);
+    if (nb != NULL && nb->nb_index != NULL) {
+        PyObject *i = nb->nb_index(o);
+        if (i == NULL || !want_float) return i;
+        PyObject *f = PyNumber_Float(i);
+        Py_DECREF(i);
+        return f;
+    }
+    if (is_text_subtype(t) || PyObject_CheckBuffer(o))
+        return want_float ? PyFloat_FromString(o) : PyLong_FromUnicodeObject(o, 10);
+    PyErr_Format(PyExc_TypeError, want_float
+                     ? "float() argument must be a string or a real number, not '%.200s'"
+                     : "int() argument must be a string, a bytes-like object or a real number, not '%.200s'",
+                 t->tp_name);
+    return NULL;
+}
 extern "C" PyObject *PyNumber_Long(PyObject *o) {
     if (o == NULL) return NULL;
-    if (PyLong_Check(o)) { Py_INCREF(o); return o; }
+    if (PyLong_CheckExact(o)) { Py_INCREF(o); return o; }
     if (!is_foreign(o)) return number_op("int", 1, o, NULL, NULL);
-    Py_ssize_t v = PyLong_AsSsize_t(o);
-    if (v == -1 && PyErr_Occurred()) return NULL;
-    return PyLong_FromSsize_t(v);
+    return foreign_to_number(o, 0);
 }
 extern "C" PyObject *PyNumber_Float(PyObject *o) {
     if (o == NULL) return NULL;
-    if (PyFloat_Check(o)) { Py_INCREF(o); return o; }
+    if (PyFloat_CheckExact(o)) { Py_INCREF(o); return o; }
     if (!is_foreign(o)) return number_op("float", 1, o, NULL, NULL);
-    double v = PyFloat_AsDouble(o);
-    if (v == -1.0 && PyErr_Occurred()) return NULL;
-    return PyFloat_FromDouble(v);
+    /* float(x) of a float subtype's instance is its value, a plain float. */
+    if (Py_TYPE(o)->tp_as_number == NULL || Py_TYPE(o)->tp_as_number->nb_float == NULL)
+        if (PyFloat_Check(o)) return PyFloat_FromDouble(PyFloat_AsDouble(o));
+    return foreign_to_number(o, 1);
 }
 
 extern "C" PyObject *PyLong_FromSize_t(size_t v) {
@@ -6954,6 +7031,7 @@ extern "C" PyObject *PyNumber_Invert(PyObject *a)   { return number_op("invert",
    'int' and 'int'" from SeedSequence when they were NULL.  Each is the
    shim's PyNumber_* function, which asks the server and never a slot. */
 static PyNumberMethods grail_value_number_methods;
+static PyNumberMethods grail_float_number_methods;    /* a float is no index */
 static void install_value_type_slots(void) {
     PyNumberMethods *m = &grail_value_number_methods;
     m->nb_add = PyNumber_Add;           m->nb_subtract = PyNumber_Subtract;
@@ -6984,7 +7062,9 @@ static void install_value_type_slots(void) {
     m->nb_inplace_matrix_multiply = PyNumber_InPlaceMatrixMultiply;
     PyLong_Type.tp_as_number = m;
     PyBool_Type.tp_as_number = m;
-    PyFloat_Type.tp_as_number = m;
+    grail_float_number_methods = *m;
+    grail_float_number_methods.nb_index = NULL;
+    PyFloat_Type.tp_as_number = &grail_float_number_methods;
     PyLong_Type.tp_repr = number_tp_repr;
     PyBool_Type.tp_repr = number_tp_repr;
     PyFloat_Type.tp_repr = number_tp_repr;
@@ -7857,8 +7937,6 @@ static OopType shimCall(OopType modOop, OopType methOop,
  * METH_VARARGS|METH_KEYWORDS methods get a dict instead.
  * ==================================================================== */
 
-#define SHIM_KW_MAX_ARGS 16
-
 static OopType shimCallKw(OopType modOop, OopType methOop,
                           OopType posArrOop, OopType kwNamesOop,
                           OopType kwValsOop)
@@ -7884,13 +7962,13 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
 
     Py_ssize_t npos = (Py_ssize_t)GciFetchSize_(posArrOop);
     Py_ssize_t nkw = (Py_ssize_t)GciFetchSize_(kwNamesOop);
-    if (npos + nkw > SHIM_KW_MAX_ARGS) {
-        raise_error("shimCallKw: too many arguments");
-        return OOP_NIL;
-    }
 
-    /* args = positionals followed by keyword values */
-    PyObject *args[SHIM_KW_MAX_ARGS];
+    /* args = positionals followed by keyword values, and the same again for
+       release_arg_copy.  On the heap past a few: np.result_type takes any
+       number, and there was a limit of 16. */
+    PyObject *few[32], **args = few;
+    if (npos + nkw > 16) args = (PyObject **)malloc(sizeof(PyObject *) * 2 * (size_t)(npos + nkw));
+    PyObject **given = args + npos + nkw;
     for (Py_ssize_t i = 0; i < npos; i++) {
         OopType idxOop = GciI64ToOop(i + 1);
         OopType addrOop = GciFetchOop(posArrOop, GciOopToI64(idxOop));
@@ -7898,6 +7976,7 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
     }
     PyObject *kwnames = PyTuple_New(nkw);
     if (!kwnames) {
+        if (args != few) free(args);
         raise_error("shimCallKw: could not allocate kwnames");
         return OOP_NIL;
     }
@@ -7914,7 +7993,6 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
         args[npos + i] = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);
     }
 
-    PyObject *given[SHIM_KW_MAX_ARGS];
     memcpy(given, args, sizeof(PyObject *) * (size_t)(npos + nkw));
     if (is_wheel_module(modName))
         for (Py_ssize_t i = 0; i < npos + nkw; i++) args[i] = real_layout_arg(args[i], 0);
@@ -7927,9 +8005,10 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
 
     buffer_cache_clear();
     for (Py_ssize_t i = 0; i < npos + nkw; i++) release_arg_copy(args[i], given[i]);
+    if (args != few) free(args);
     Py_DECREF(kwnames);
     check_and_raise_error();
-    
+
     if (!result) return OOP_NIL;
     OopType res = take_result(result);
     check_and_raise_error();
@@ -11089,16 +11168,26 @@ extern "C" PyObject *PyLong_FromUnsignedLongLong(unsigned long long v) {
     return addr_to_pyobj(r);
 }
 
+/* Each refuses what is no int before asking for its parts, as CPython's does:
+   the server took a str's apart without end. */
 extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj) {
     unsigned long long v;
     if (obj == NULL) return (unsigned long long)-1;
+    if (!PyLong_Check(obj)) {
+        PyErr_SetString(PyExc_TypeError, "an integer is required");
+        return (unsigned long long)-1;
+    }
     return u64_parts(obj, 0, &v) < 0 ? (unsigned long long)-1 : v;
 }
 
 extern "C" unsigned long long PyLong_AsUnsignedLongLongMask_impl(PyObject *obj) {
     unsigned long long v;
     if (obj == NULL) return (unsigned long long)-1;
-    return u64_parts(obj, 1, &v) < 0 ? (unsigned long long)-1 : v;
+    PyObject *i = PyNumber_Index(obj);      /* the int itself, or an __index__ */
+    if (i == NULL) return (unsigned long long)-1;
+    int rc = u64_parts(i, 1, &v);
+    Py_DECREF(i);
+    return rc < 0 ? (unsigned long long)-1 : v;
 }
 
 extern "C" unsigned long PyLong_AsUnsignedLongMask(PyObject *obj) {
@@ -11106,12 +11195,19 @@ extern "C" unsigned long PyLong_AsUnsignedLongMask(PyObject *obj) {
 }
 
 extern "C" PyObject *PyLong_FromDouble(double v) {
-    return PyLong_FromSsize_t((Py_ssize_t)v);  /* truncates toward zero */
+    if (v > -9e18 && v < 9e18) return PyLong_FromSsize_t((Py_ssize_t)v);  /* truncates toward zero */
+    return number_op("int", 1, PyFloat_FromDouble(v), NULL, NULL);  /* a wide one; inf and nan raise */
 }
 
 extern "C" double PyLong_AsDouble(PyObject *obj) {
     if (obj == NULL) return -1.0;
-    return (double)oopToLongWithIndex(int_conv_oop(obj));
+    if (!PyLong_Check(obj)) { PyErr_SetString(PyExc_TypeError, "an integer is required"); return -1.0; }
+    /* float(obj), for an int wider than 64 bits as well. */
+    PyObject *f = PyNumber_Float(obj);
+    if (f == NULL) return -1.0;
+    double v = PyFloat_AsDouble(f);
+    Py_DECREF(f);
+    return v;
 }
 
 /* --- Object protocol: PyObject* attribute names --- */
