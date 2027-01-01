@@ -2070,6 +2070,22 @@ CallAst class >> moduleNameBeingCompiled: aStringOrNil [
 
 ]
 
+{ #category : 'Grail-Accessors' }
+CallAst class >> moduleReboundDefNames [
+	"The module's own defs whose names it binds again (ModuleAst >>
+	___reboundDefNames___), while the module is being compiled."
+
+	^ self ___compileContext___ at: #'moduleReboundDefNames' otherwise: nil
+
+]
+
+{ #category : 'Grail-Accessors' }
+CallAst class >> moduleReboundDefNames: anArrayOrNil [
+
+	self ___compileContext___ at: #'moduleReboundDefNames' put: anArrayOrNil
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> moduleReceiver [
 	"How the code being emitted reaches the module instance it reads its
@@ -3430,9 +3446,9 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	inlined."
 
 	| sel fLeaf instance receiver probeVal cond |
-	sel := isVarargs
+	sel := (self ___moduleSelfSendPrefix___ , (isVarargs
 		ifTrue: [self moduleSelfSendVarargsSelector]
-		ifFalse: [self moduleSelfSendSelector].
+		ifFalse: [self moduleSelfSendSelector]) asString) asSymbol.
 	"THE PROBE GOES IN A TEMP, NOT A BLOCK PARAMETER.  The text writes
 	 ``[:___f___ | ...] value: probe'' and GemStone's SOURCE compiler inlines a
 	 literal-block ``value:'' to no activation at all.  The IR generator cannot:
@@ -5707,6 +5723,26 @@ CallAst >> ___isScopeReadingCall___ [
 
 ]
 
+{ #category : 'Grail-Module Self-Send' }
+CallAst >> ___moduleSelfSendPrefix___ [
+	"What the selector of a send to the module's own def starts with.
+
+	The name has been found still to mean the def, before the arguments are
+	evaluated, as CPython loads the function first.  A def whose name the module
+	binds again has dispatchers over its selectors (module >>
+	___divertReboundDefs___:), which ask the name once more: ``f(rebinds_f())''
+	called the new f.  So send to the def's own copy, under the shadow selector,
+	which also costs no more than any other def's call.  Should the session lack
+	the copy, module >> doesNotUnderstand:args:envId: sends the plain one."
+
+	| names |
+	names := CallAst moduleReboundDefNames.
+	^ (names notNil and: [names includes: function id asString])
+		ifTrue: ['___grailOrig_']
+		ifFalse: ['']
+
+]
+
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___name___: aNameAst isBoundOnEveryPathIn: aScope [
 	"Walk up from aNameAst to aScope.  True when, on the way, the name is the
@@ -7891,7 +7927,7 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	funcName := function id asString.
 	nargs := arguments size.
 	self ___printModuleSendProbeOn___: aStream.
-	aStream nextPutAll: ' '; nextPutAll: funcName.
+	aStream nextPutAll: ' '; nextPutAll: self ___moduleSelfSendPrefix___; nextPutAll: funcName.
 	nargs = 0 ifFalse: [
 		aStream nextPut: $:; space.
 		(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
@@ -7916,7 +7952,9 @@ CallAst >> printModuleSelfSendVarargsOn: aStream selector: aSelector [
 	| funcName |
 	funcName := function id asString.
 	self ___printModuleSendProbeOn___: aStream.
-	aStream nextPutAll: ' _'; nextPutAll: funcName; nextPutAll: ': '.
+	aStream
+		nextPutAll: ' '; nextPutAll: self ___moduleSelfSendPrefix___;
+		nextPut: $_; nextPutAll: funcName; nextPutAll: ': '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.

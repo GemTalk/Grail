@@ -412,7 +412,10 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	is committed, and it is the one any module built against this one holds,
 	so ``os.path.exists is genericpath.exists'' holds in every session, not
 	only the one that built them (#3033).  The record is only peeked, so the
-	miss still writes nothing but SessionTemps."
+	miss still writes nothing but SessionTemps.
+
+	A @staticmethod that a class inherits reads as its definer's handle, which is
+	kept under the definer alone: the class may be given other bases."
 
 	| tbl per inst |
 	tbl := SessionTemps @env0:current
@@ -421,9 +424,11 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	per := tbl @env0:at: aReceiver ifAbsentPut: [KeyValueDictionary @env0:new].
 	inst := per @env0:at: aSymbol otherwise: nil.
 	inst == nil ifFalse: [^ inst].
-	inst := (aReceiver @env0:isKindOf: Behavior)
-		ifTrue: [self ___staticHandleOf___: aReceiver selector: aSymbol]
-		ifFalse: [importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
+	(aReceiver @env0:isKindOf: Behavior)
+		ifTrue: [
+			inst := self ___staticHandleOf___: aReceiver selector: aSymbol.
+			inst == nil ifFalse: [^ inst]]
+		ifFalse: [inst := importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
 	inst == nil ifTrue: [
 		inst := self @env0:new.
 		inst @env0:_setReceiver: aReceiver selector: aSymbol.
@@ -3023,7 +3028,8 @@ BoundMethod >> value: positional value: kwargs [
 
 	| actualReceiver actualArgs nargs fixedSel rcvrClass fixedClass varargsClass
 	  pinnedVarargs arityMsg |
-	"A module's function, called before with this many arguments: what that call
+	"A module's function, or a @classmethod or @staticmethod of a Python class,
+	called before with this many arguments: what that call
 	came to (PyKnownCall class >> rememberHandle:count:selector:home:).  No temp of its
 	own, for a recursion may go through here."
 	actualArgs := System @env0:__sessionStateAt: 29.
@@ -3126,7 +3132,9 @@ BoundMethod >> value: positional value: kwargs [
 										@env0:, nargs @env0:printString
 										@env0:, ((nargs @env0:= 1) ifTrue: [' was given'] ifFalse: [' were given'])])].
 						(fixedSel == (self @env0:_selectorForArgCount: nargs)
-							and: [receiver @env0:isKindOf: module]) ifTrue: [
+							and: [(receiver @env0:isKindOf: module)
+							or: [(receiver @env0:isKindOf: Behavior)
+							and: [receiver @env0:inheritsFrom: PythonInstance]]]) ifTrue: [
 								PyKnownCall @env0:rememberHandle: self count: nargs
 									selector: fixedSel home: fixedClass].
 						^ actualReceiver
@@ -3210,7 +3218,9 @@ BoundMethod >> value: positional value: kwargs [
 				@env0:, ' given)')].
 	((kwargs == nil or: [kwargs @env0:isEmpty])
 		and: [pinnedVarargs == selVarargs
-		and: [receiver @env0:isKindOf: module]]) ifTrue: [
+		and: [(receiver @env0:isKindOf: module)
+		or: [(receiver @env0:isKindOf: Behavior)
+		and: [receiver @env0:inheritsFrom: PythonInstance]]]]) ifTrue: [
 			PyKnownCall @env0:rememberHandle: self count: actualArgs @env0:size selector: selVarargs
 				home: (receiver @env0:class @env0:whichClassIncludesSelector: selVarargs environmentId: 1)].
 	^ actualReceiver

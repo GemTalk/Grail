@@ -4,6 +4,9 @@ Extension { #name : 'PyConsoleBufferedReader' }
 PyConsoleBufferedReader >> ___keep___: someBytes [
 	"Hold back the bytes a read did not take, for the next read to answer first."
 
+	| input |
+	input := PyConsoleInput @env0:current.
+	input == nil ifFalse: [^ input @env0:unread: someBytes].
 	someBytes @env0:isEmpty ifFalse: [
 		self @env0:dynamicInstVarAt: #'_pending' put: someBytes]
 
@@ -14,9 +17,14 @@ PyConsoleBufferedReader >> ___nextChunk___ [
 	"The bytes an earlier read held back, else the console's next line --
 	newline included -- encoded as UTF-8, or empty bytes at end of input.  The
 	line comes from the text stream's readline, so input arrives from the same
-	source sys.stdin and input() read."
+	source sys.stdin and input() read.
 
-	| pending |
+	Where descriptor 0 is the program's, they are what one read of it gives, line
+	or no line (PyConsoleInput)."
+
+	| pending input |
+	input := PyConsoleInput @env0:current.
+	input == nil ifFalse: [^ input @env0:nextBytes].
 	pending := self @env0:dynamicInstVarAt: #'_pending'.
 	(pending @env0:notNil and: [pending @env0:notEmpty]) ifTrue: [
 		self @env0:dynamicInstVarAt: #'_pending' put: nil.

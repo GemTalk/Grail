@@ -2490,16 +2490,21 @@ ModuleAst >> ___emitUnboundDefMarksOn___: aStream [
 	runs (#2166) -- module >> ___markDefsUnbound___: and GrailUnboundDef say
 	how.  ModuleBodySeam >> installDispatcher sends the same from the IR
 	dispatcher.  Nothing for a body with no top-level def, nor for an exec()
-	or eval() body, which is no module class's."
+	or eval() body, which is no module class's.
+
+	Then module >> ___divertReboundDefs___:, for a body that has such a def."
 
 	| names |
 	names := self ___unboundDefMarkNames___.
 	names isEmpty ifTrue: [^ self].
-	aStream nextPutAll: 'self @env0:___markDefsUnbound___: #('.
-	names
-		do: [:each | aStream nextPut: $#; nextPut: $'; nextPutAll: each; nextPut: $']
-		separatedBy: [aStream space].
-	aStream nextPutAll: ').'; lf
+	{ { '___markDefsUnbound___'. names }.
+		{ '___divertReboundDefs___'. self ___reboundDefNames___ } } do: [:each |
+			(each at: 2) isEmpty ifFalse: [
+				aStream nextPutAll: 'self @env0:'; nextPutAll: (each at: 1); nextPutAll: ': #('.
+				(each at: 2)
+					do: [:name | aStream nextPut: $#; nextPut: $'; nextPutAll: name; nextPut: $']
+					separatedBy: [aStream space].
+				aStream nextPutAll: ').'; lf]]
 
 ]
 
@@ -3104,6 +3109,38 @@ ModuleAst >> ___rebindsName___ [
 		(stmt isKindOf: AssignAst) and: [
 			stmt targets anySatisfy: [:target |
 				(target isKindOf: NameAst) and: [target id asString = '__name__']]]]
+
+]
+
+{ #category : 'Grail-code generation' }
+ModuleAst >> ___reboundDefNames___ [
+	"The top-level defs whose names the module also binds some other way: in a
+	statement of the body after the def, or in any function that declares the name
+	global.  A decorated def's own store is not one: it says so itself (module >>
+	___storeDecoratedDef___:value:).
+
+	One pass backwards over the body, without going into a function.
+
+	Not a name that starts with three underscores: the compiler's own, such as the
+	def that ``class C[T: int]'' makes for T's bound and deletes."
+
+	| names stored out |
+	names := IdentitySet new.
+	self ___unboundDefMarkNames___ do: [:each |
+		(each size >= 3 and: [(each copyFrom: 1 to: 3) = '___'])
+			ifFalse: [names add: each asSymbol]].
+	names isEmpty ifTrue: [^ #()].
+	stored := IdentitySet new.
+	ModuleAst collectGlobalNamesFrom: body into: stored withTypeParamScopes: false.
+	out := OrderedCollection new.
+	body body reverseDo: [:stmt | | name |
+		name := (stmt isKindOf: FunctionDefAst) ifTrue: [stmt name asSymbol] ifFalse: [nil].
+		(name ~~ nil and: [names includes: name]) ifTrue: [
+			"The last def of the name, which is the method."
+			names remove: name.
+			(stored includes: name) ifTrue: [out addFirst: name asString]].
+		stmt ___addModuleSlotNamesTo___: stored].
+	^ out asArray
 
 ]
 

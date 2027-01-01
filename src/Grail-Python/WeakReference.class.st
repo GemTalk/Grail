@@ -152,6 +152,13 @@ WeakReference >> _ephemeron [
 ]
 
 { #category : 'Grail-Weak-private' }
+WeakReference >> _holder [
+
+	^ holder
+
+]
+
+{ #category : 'Grail-Weak-private' }
 WeakReference >> _setHolder: aHolder hashCache: aHash [
 
 	holder := aHolder.

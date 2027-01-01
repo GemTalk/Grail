@@ -109,6 +109,29 @@ UserGlobals at: #'Grail_commit_test_weakref' put:
 System commit.
 out cr; nextPutAll: 'session1: committed live WeakReference (with weakref_basic loaded) under #Grail_commit_test_weakref'; cr.
 %
+! A committed reference stays alive in the session that committed it (#3929).
+! Only the repository refers to it now, so a collection drops the copies in
+! memory, and a dbTransient holder nothing in memory holds came back empty.
+! The pair is made in a run of its own: a doit's temporaries hold their values.
+run
+UserGlobals at: #'Grail_commit_test_shared_weakref' put: ([ | referent |
+  referent := OrderedCollection with: 'shared-weakref-target'.
+  Array with: (WeakReference sharedOn: referent) with: referent] value).
+System commit
+%
+run
+3 timesRepeat: [WeakReference perform: #'___collectUnreachable___' env: 1].
+true
+%
+run
+| pair |
+pair := UserGlobals at: #'Grail_commit_test_shared_weakref'.
+((pair at: 1) value == (pair at: 2))
+  ifFalse: [^ self error: 'a committed weak reference died at a collection in the same session'].
+((WeakReference sharedOn: (pair at: 2)) value == (pair at: 2))
+  ifFalse: [^ self error: 'a new reference to a committed object is dead'].
+GsFile stdout nextPutAll: 'session1: a committed WeakReference outlived three collections'; cr.
+%
 logout
 
 ! ===========================================================================
@@ -181,6 +204,7 @@ unwinds — leaving the repository pristine in every case."
     (UserGlobals at: #'Grail_weakref_snap' ifAbsent: [importlib ___canonicalRegistrySnapshot___]).
   UserGlobals removeKey: #'Grail_weakref_snap' ifAbsent: [].
   UserGlobals removeKey: #'Grail_commit_test_weakref' ifAbsent: [].
+  UserGlobals removeKey: #'Grail_commit_test_shared_weakref' ifAbsent: [].
   System commit
 ].
 

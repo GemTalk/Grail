@@ -265,6 +265,16 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 						any module: a run that dies of it leaves no summary at all."
 						peak := peak max: System _tempObjSpacePercentUsed]]].
 	 rebuilt > before and: [pass < 5]] whileTrue.
+	"A module that failed in its own turn may since have been rebuilt as a
+	dependency: it is current, no later pass visits it, and it did not fail.
+	Measured: asyncio.events cannot be the first of its package to run (its
+	import of a sibling starts the package, whose base_events reads the events
+	module that has only begun), and the next pass rebuilt it with asyncio."
+	SessionTemps current removeKey: #'GrailModuleCurrency' ifAbsent: [].
+	(failures keys asSortedCollection: [:a :b | a <= b]) do: [:nm |
+		(importlib ___isCurrentModule___: nm) ifTrue: [
+			out nextPutAll: 'redeployModules: rebuilt ' , (app ifNil: ['']) , ' ' , nm
+				, ' with a module that imports it, after: ' , (failures removeKey: nm); cr]].
 	(failures keys asSortedCollection: [:a :b | a <= b]) do: [:nm |
 		failed := failed + 1.
 		out nextPutAll: 'redeployModules: FAILED ' , (app ifNil: ['']) , ' ' , nm , ': '

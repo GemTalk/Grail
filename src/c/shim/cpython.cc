@@ -2087,8 +2087,12 @@ extern "C" double PyFloat_AsDouble(PyObject *obj) {
     /* Foreign numpy scalar: take its own nb_float (or nb_index for ints). */
     if (is_foreign(obj)) {
         OopType fo = foreign_number_oop(obj, 1);
-        if (fo == OOP_NIL) fo = foreign_number_oop(obj, 0);
-        if (fo == OOP_NIL) { PyErr_BadArgument(); return -1.0; }
+        if (fo == OOP_NIL && !PyErr_Occurred()) fo = foreign_number_oop(obj, 0);
+        if (fo == OOP_NIL) {
+            if (!PyErr_Occurred())
+                PyErr_Format(PyExc_TypeError, "must be real number, not %.50s", Py_TYPE(obj)->tp_name);
+            return -1.0;
+        }
         return GCI_OOP_IS_SMALL_INT(fo) ? (double)GciOopToI64(fo) : GciOopToFlt(fo);
     }
     OopType oop = pyobj_oop(obj);
@@ -2163,38 +2167,37 @@ extern "C" PyObject *PyLong_FromLong(long v) {
  * PyLong_AsSsize_t / PyLong_AsUnsignedLong as if the OOP were
  * always a plain SmallInteger. */
 static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
+    if (oop == OOP_NIL) return -1;      /* int_conv_oop refused it, and said why */
     if (GCI_OOP_IS_SMALL_INT(oop)) {
         return GciOopToI64(oop);
     }
+    if (oop == OOP_TRUE || oop == OOP_FALSE) return oop == OOP_TRUE;
     /* A STR is not an integer, and asking it is not free: CPython's
        PyLong_AsLong raises TypeError for one, and PyO3 extracts with exactly
        that to tell an int from anything else -- pydantic_core's literal
        serializer tries ``item.extract::<i64>()'' on every expected value
-       before trying it as a str.  The probe below DNU'd on each, which is
-       noisy and, under a deep stack, was where the gem ran out of it. */
+       before trying it as a str. */
     if (GciIsKindOfClass(oop, OOP_CLASS_CHARACTER_COLLECTION)) {
         PyErr_SetString(PyExc_TypeError, "'str' object cannot be interpreted as an integer");
         return -1;
     }
-    KeepFloatFlags keep;
-    OopType indexed = GciPerform_(oop, "__index__", NULL, 0, 1);
-    /* Same shape as the encodeAsUTF8 probes: "no __index__" is an expected
-       answer for this send, but __index__ EXISTING AND RAISING is not.
-       Without the split, a raising __index__ fell through to GciOopToI64(nil),
-       which fails in turn and REPLACES the pending error -- so the caller was
-       told "Argument to GciOopToLong ... is not an Integer" instead of
-       whatever __index__ actually raised.  -1 is the CPython convention for
-       these conversions (PyLong_AsLong and friends) and every caller here
-       reaches one of them. */
-    if (probe_failed_for_real("__index__")) return -1;
-    /* No __index__ at all -- the expected DNU, which probe_failed_for_real
-       lets through -- is CPython's TypeError.  It used to fall through to
-       GciOopToI64(nil), which answered 0 with no Python error set, so PyO3
-       read the object as the integer 0: pydantic_core counted a str literal
-       as ``Literal[0]''. */
-    if (indexed == OOP_NIL) {
-        PyErr_SetString(PyExc_TypeError, "object cannot be interpreted as an integer");
-        return -1;
+    OopType indexed = oop;
+    if (!GciIsKindOfClass(oop, OOP_CLASS_INTEGER)) {
+        /* operator.index through the GUARDED server method, which answers
+           every error as a pending Python one.  This sent __index__ itself,
+           from C: an object without it, or with one that raised, signalled an
+           error whose handler -- ./grail has one around the whole program --
+           lies below this C frame.  The VM refuses to unwind past the frame,
+           the refusal is an error the same handler takes, and that went on
+           until the gem was out of memory: PyLong_AsLong of a float ended the
+           process. */
+        OopType args[5] = { GciNewString("index"), oop, OOP_NIL, OOP_NIL, GciI64ToOop(1) };
+        OopType r = GciPerform(server, "PyNumber_Op:a:b:c:n:", args, 5);
+        if (check_gci_error()) return -1;
+        PyObject *i = new_ref_from(r);
+        if (i == NULL) return -1;
+        indexed = pyobj_oop(i);
+        Py_DECREF(i);
     }
     if (GCI_OOP_IS_SMALL_INT(indexed)) return GciOopToI64(indexed);
     /* An int too big for 64 bits is CPython's OverflowError.  The failed
@@ -2203,7 +2206,10 @@ static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
     GciErrSType e;
     int64 v = GciOopToI64(indexed);
     if (!GciErr(&e)) return v;
-    PyErr_Format(PyExc_OverflowError, "Python int too large to convert to C %s", ctype);
+    if (ctype == NULL)                  /* PyLong_AsLongLong's own words */
+        PyErr_SetString(PyExc_OverflowError, "int too big to convert");
+    else
+        PyErr_Format(PyExc_OverflowError, "Python int too large to convert to C %s", ctype);
     return -1;
 }
 
@@ -2222,8 +2228,7 @@ static OopType foreign_number_oop(PyObject *obj, int want_float) {
     if (want_float) {
         if (nb->nb_float) r = nb->nb_float(obj);
     } else {
-        if (nb->nb_index)     r = nb->nb_index(obj);
-        else if (nb->nb_int)  r = nb->nb_int(obj);
+        if (nb->nb_index) r = nb->nb_index(obj);     /* not nb_int: int(1.5) is no index */
     }
     /* r must be Grail-backed (the slot built it via our PyLong_/PyFloat_ ctors);
        guard against NULL or a still-foreign result to avoid bad reads. */
@@ -2231,10 +2236,17 @@ static OopType foreign_number_oop(PyObject *obj, int want_float) {
     return pyobj_oop(r);
 }
 
-/* OOP to feed an integer conversion: a foreign object goes through its nb_*
-   slot, everything else through the normal wrapper. */
-static inline OopType int_conv_oop(PyObject *obj) {
-    return is_foreign(obj) ? foreign_number_oop(obj, 0) : pyobj_oop(obj);
+/* OOP to feed an integer conversion: a foreign object goes through its
+   nb_index slot, everything else through the normal wrapper.  OOP_NIL, with
+   an exception set, for a foreign object that is no integer: its caller used
+   to go on with the nil, and named UndefinedObject in the error. */
+static OopType int_conv_oop(PyObject *obj) {
+    if (!is_foreign(obj)) return pyobj_oop(obj);
+    OopType oop = foreign_number_oop(obj, 0);
+    if (oop == OOP_NIL && !PyErr_Occurred())
+        PyErr_Format(PyExc_TypeError, "'%.200s' object cannot be interpreted as an integer",
+                     Py_TYPE(obj)->tp_name);
+    return oop;
 }
 
 extern "C" Py_ssize_t PyLong_AsSsize_t(PyObject *obj) {
@@ -2447,6 +2459,13 @@ static const char *grail_utf8(PyObject *obj, Py_ssize_t *size) {
     OopType oop = foreign_str_value_oop(obj);
     if (oop == OOP_ILLEGAL) oop = pyobj_oop(obj);
     if (refuse_unusable_oop(oop, "PyUnicode_AsUTF8", obj)) return NULL;
+    /* CPython refuses what is not a str.  This answered "", so numpy read the
+       unit of datetime_as_string(d, unit=5) as an empty one. */
+    if (!PyUnicode_Check(obj)) {
+        PyErr_BadArgument();
+        if (size) *size = -1;
+        return NULL;
+    }
     return grail_wrapper_buffer("PyUnicode_UTF8Buffer:", oop, size, NULL);
 }
 
@@ -5490,7 +5509,8 @@ static int overrides_value_method(PyTypeObject *t, PyTypeObject *value_base) {
         PyObject *keys = c->tp_dict ? PyDict_Keys(c->tp_dict) : NULL;
         for (Py_ssize_t i = 0; keys != NULL && i < PyList_Size(keys); i++) {
             const char *k = PyUnicode_AsUTF8(PyList_GetItem(keys, i));
-            if (k != NULL && GRAIL_OVERRIDES(k)) { Py_DECREF(keys); return 1; }
+            if (k == NULL) PyErr_Clear();       /* a key that is no str names nothing */
+            else if (GRAIL_OVERRIDES(k)) { Py_DECREF(keys); return 1; }
         }
         Py_XDECREF(keys);
     }
@@ -5548,7 +5568,8 @@ static void foreign_type_own_names(PyTypeObject *t, PyObject *into) {
         PyObject *keys = PyDict_Keys(t->tp_dict);
         for (Py_ssize_t i = 0; keys != NULL && i < PyList_Size(keys); i++) {
             const char *k = PyUnicode_AsUTF8(PyList_GetItem(keys, i));
-            if (k != NULL) GRAIL_ADD_NAME(k);
+            if (k == NULL) { PyErr_Clear(); continue; }
+            GRAIL_ADD_NAME(k);
         }
         Py_XDECREF(keys);
     }
@@ -5616,7 +5637,7 @@ static PyObject *foreign_type_dict(PyTypeObject *t) {
     for (Py_ssize_t i = 0; i < PyList_Size(names); i++) {
         PyObject *n = PyList_GetItem(names, i);
         const char *k = PyUnicode_AsUTF8(n);
-        if (k == NULL) continue;
+        if (k == NULL) { PyErr_Clear(); continue; }
         PyObject *v = foreign_type_own_value(t, k);
         if (v == NULL) { PyErr_Clear(); continue; }
         PyDict_SetItem(d, n, v);
@@ -6165,10 +6186,17 @@ extern "C" int PyArg_UnpackTuple(PyObject *args, const char *name,
      * METH_VARARGS extensions do. We implement it for tuple args.
      */
     Py_ssize_t nargs = PyTuple_Size(args);
+    if (nargs < 0) return 0;
     if (nargs < min || nargs > max) {
-        PyErr_Format(PyExc_TypeError,
-            "%s expected %zd to %zd arguments, got %zd",
-            name, min, max, nargs);
+        Py_ssize_t bound = nargs < min ? min : max;
+        const char *most = min == max ? "" : nargs < min ? "at least " : "at most ";
+        const char *plural = bound == 1 ? "" : "s";
+        if (name != NULL)
+            PyErr_Format(PyExc_TypeError, "%.200s expected %s%zd argument%s, got %zd",
+                         name, most, bound, plural, nargs);
+        else
+            PyErr_Format(PyExc_TypeError, "unpacked tuple should have %s%zd element%s, but has %zd",
+                         most, bound, plural, nargs);
         return 0;
     }
     va_list vargs;
@@ -7497,690 +7525,7 @@ extern "C" PyObject *PyDict_GetItemWithError(PyObject *dict, PyObject *key) {
  * CPython API — Argument parsing
  * ==================================================================== */
 
-/* Convert a single argument per one format unit.  *pf points at the unit's
-   base char; on success it is advanced to the unit's LAST char (a modifier
-   like '!','&','#','*' if present) and the caller advances past it.  Mirrors
-   the conversion cases of PyArg_ParseTuple; shared by the keyword parser. */
-static int parse_paren_unit(PyObject *item, const char **pf, va_list *va,
-                            const char *fname, Py_ssize_t argnum);
-static int parse_one_unit(PyObject *item, const char **pf, va_list *va,
-                          const char *fname, Py_ssize_t argnum) {
-    const char *f = *pf;
-    switch (*f) {
-        case '(':
-            if (!parse_paren_unit(item, &f, va, fname, argnum)) return 0;
-            break;
-        case 'U': {
-            /* a str object (numpy's scalar __format__: "U:__format__") */
-            if (!PyUnicode_Check(item)) {
-                PyErr_Format(PyExc_TypeError, "%s argument %zd must be str, not %s", fname, argnum,
-                             Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                return 0;
-            }
-            PyObject **o = va_arg(*va, PyObject **);
-            *o = item;
-            break;
-        }
-        case 'O': {
-            if (f[1] == '!') {
-                PyTypeObject *expected = va_arg(*va, PyTypeObject *);
-                PyObject **out = va_arg(*va, PyObject **);
-                /* PyObject_TypeCheck: any subtype, not only a direct one --
-                   numpy's __setstate__ takes "O!" &PyArrayDescr_Type, and a
-                   dtype is an instance of a DType class beneath it. */
-                if (Py_TYPE(item) != expected &&
-                    !(Py_TYPE(item) && expected &&
-                      PyType_IsSubtype(Py_TYPE(item), expected))) {
-                    PyErr_Format(PyExc_TypeError,
-                        "%s argument %zd must be %s, not %s", fname, argnum,
-                        expected->tp_name,
-                        Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                    return 0;
-                }
-                *out = item; f++;
-            } else if (f[1] == '&') {
-                typedef int (*converter_t)(PyObject *, void *);
-                converter_t conv = va_arg(*va, converter_t);
-                void *out = va_arg(*va, void *);
-                if (!conv(item, out)) {
-                    if (!PyErr_Occurred())
-                        PyErr_Format(PyExc_TypeError,
-                            "%s argument %zd conversion failed", fname, argnum);
-                    return 0;
-                }
-                f++;
-            } else {
-                PyObject **out = va_arg(*va, PyObject **);
-                *out = item;
-            }
-            break;
-        }
-        case 'n': { Py_ssize_t *o = va_arg(*va, Py_ssize_t *); *o = PyLong_AsSsize_t(item); break; }
-        case 'i': { int *o = va_arg(*va, int *); *o = (int)PyLong_AsLong(item); break; }
-        case 'b': { unsigned char *o = va_arg(*va, unsigned char *); *o = (unsigned char)PyLong_AsLong(item); break; }
-        case 'h': { short *o = va_arg(*va, short *); *o = (short)PyLong_AsLong(item); break; }
-        case 'l': { long *o = va_arg(*va, long *); *o = PyLong_AsLong(item); break; }
-        case 'k': { unsigned long *o = va_arg(*va, unsigned long *); *o = PyLong_AsUnsignedLong(item); break; }
-        case 'L': { long long *o = va_arg(*va, long long *); *o = PyLong_AsLongLong(item); break; }
-        case 'K': { unsigned long long *o = va_arg(*va, unsigned long long *); *o = PyLong_AsUnsignedLongLong(item); break; }
-        case 'I': { unsigned int *o = va_arg(*va, unsigned int *); *o = (unsigned int)PyLong_AsUnsignedLong(item); break; }
-        case 'd': { double *o = va_arg(*va, double *); *o = PyFloat_AsDouble(item); break; }
-        case 'f': { float *o = va_arg(*va, float *); *o = (float)PyFloat_AsDouble(item); break; }
-        case 'p': { int *o = va_arg(*va, int *); *o = PyObject_IsTrue(item); break; }
-        case 'c': {
-            char *o = va_arg(*va, char *);
-            const char *s = PyUnicode_AsUTF8(item);
-            if (!s || strlen(s) != 1) {
-                PyErr_Format(PyExc_TypeError,
-                    "%s argument %zd must be a 1-character string", fname, argnum);
-                return 0;
-            }
-            *o = s[0];
-            break;
-        }
-        case 'z':
-        case 's': {
-            if (*f == 'z' && item == Py_None) {
-                const char **o = va_arg(*va, const char **);
-                *o = NULL;
-                if (f[1] == '#') { Py_ssize_t *len = va_arg(*va, Py_ssize_t *); *len = 0; f++; }
-                break;
-            }
-            if (!PyUnicode_Check(item)) {
-                PyErr_Format(PyExc_TypeError,
-                    "%s argument %zd must be str, not %s", fname, argnum,
-                    Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                return 0;
-            }
-            if (f[1] == '#') {
-                const char **o = va_arg(*va, const char **);
-                Py_ssize_t *len = va_arg(*va, Py_ssize_t *);
-                *o = PyUnicode_AsUTF8AndSize(item, len); f++;
-            } else {
-                const char **o = va_arg(*va, const char **);
-                *o = PyUnicode_AsUTF8(item);
-            }
-            break;
-        }
-        case 'y': {
-            /* 'y*' takes any buffer, a bytearray included; 'y' and 'y#' bytes. */
-            if (f[1] == '*' ? !PyObject_CheckBuffer(item) : !PyBytes_Check(item)) {
-                PyErr_Format(PyExc_TypeError,
-                    "%s argument %zd must be %s, not %s", fname, argnum,
-                    f[1] == '*' ? "a bytes-like object" : "bytes",
-                    Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                return 0;
-            }
-            if (f[1] == '*') {
-                Py_buffer *view = va_arg(*va, Py_buffer *);
-                if (PyObject_GetBuffer(item, view, PyBUF_SIMPLE) < 0) return 0;
-                f++;
-            } else if (f[1] == '#') {
-                const char **o = va_arg(*va, const char **);
-                Py_ssize_t *len = va_arg(*va, Py_ssize_t *);
-                *o = grail_buffer_of(item); *len = PyBytes_Size(item); f++;
-            } else {
-                const char **o = va_arg(*va, const char **);
-                *o = grail_buffer_of(item);
-            }
-            break;
-        }
-        default:
-            PyErr_Format(PyExc_RuntimeError,
-                "PyArg parsing: unsupported format char '%c'", *f);
-            return 0;
-    }
-    *pf = f;
-    return 1;
-}
-
-/* ``(units)'': item is a sequence of exactly as many items, each converted
-   by its unit -- CPython's converttuple.  numpy's ndarray.__setstate__
-   parses its state with "(iO!O!iO)", so an unpickled array raised
-   ``unsupported format char '(' ''.  *pf points at the '(' and is left at
-   the matching ')'. */
-static int parse_paren_unit(PyObject *item, const char **pf, va_list *va,
-                            const char *fname, Py_ssize_t argnum) {
-    const char *f = *pf + 1;
-    Py_ssize_t n = PySequence_Size(item);
-    if (n < 0) {
-        PyErr_Clear();
-        PyErr_Format(PyExc_TypeError, "%s argument %zd must be a sequence, not %s",
-                     fname, argnum, Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-        return 0;
-    }
-    Py_ssize_t k = 0;
-    while (*f && *f != ')') {
-        if (k >= n) {
-            PyErr_Format(PyExc_TypeError, "%s argument %zd must be a longer sequence, not of length %zd",
-                         fname, argnum, n);
-            return 0;
-        }
-        /* Borrowed, as the conversions hand out for 'O': the sequence keeps
-           its items alive for the call. */
-        PyObject *sub = PyTuple_Check(item) ? PyTuple_GetItem(item, k) : PySequence_GetItem(item, k);
-        if (sub == NULL) return 0;
-        if (!parse_one_unit(sub, &f, va, fname, argnum)) return 0;
-        f++;
-        k++;
-    }
-    if (k != n) {
-        PyErr_Format(PyExc_TypeError, "%s argument %zd must be sequence of length %zd, not %zd",
-                     fname, argnum, k, n);
-        return 0;
-    }
-    *pf = f;
-    return 1;
-}
-
-/* Consume the va_arg pointer(s) for one format unit WITHOUT converting —
-   used when an optional keyword argument is absent, to keep the caller's
-   va_list aligned with the remaining (present) units.  Advances *pf over
-   any modifier, matching parse_one_unit's count of va_args. */
-static void skip_one_unit(const char **pf, va_list *va) {
-    const char *f = *pf;
-    int n = 1;                              /* va_args to consume */
-    switch (*f) {
-        case 'O':
-            if (f[1] == '!' || f[1] == '&') { n = 2; f++; }
-            break;
-        case 's': case 'z':
-            if (f[1] == '#') { n = 2; f++; }
-            break;
-        case 'y':
-            if (f[1] == '#') { n = 2; f++; }
-            else if (f[1] == '*') { n = 1; f++; }
-            break;
-        default: break;                     /* all scalar units: 1 pointer */
-    }
-    for (int j = 0; j < n; j++) (void)va_arg(*va, void *);
-    *pf = f;
-}
-
-/* The keyword closest to `key' among kwlist[pos..len), as a TypeError's "Did
-   you mean" names it, or NULL: CPython's _Py_CalculateSuggestions (Python/
-   suggestions.c), over C strings. */
-static size_t kw_edit_cost(char a, char b) {
-    if ((a & 31) != (b & 31)) return 2;     /* not the same, not a case flip */
-    if (a == b) return 0;
-    if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
-    if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
-    return a == b ? 1 : 2;
-}
-static size_t kw_distance(const char *a, size_t na, const char *b, size_t nb, size_t max) {
-    size_t row[40];
-    while (na && nb && a[0] == b[0]) { a++; na--; b++; nb--; }
-    while (na && nb && a[na - 1] == b[nb - 1]) { na--; nb--; }
-    if (na == 0 || nb == 0) return (na + nb) * 2;
-    if (na > 40 || nb > 40) return max + 1;
-    if (nb < na) { const char *t = a; a = b; b = t; size_t n = na; na = nb; nb = n; }
-    if ((nb - na) * 2 > max) return max + 1;
-    for (size_t i = 0; i < na; i++) row[i] = (i + 1) * 2;
-    size_t result = 0;
-    for (size_t j = 0; j < nb; j++) {
-        size_t distance = result = j * 2, minimum = (size_t)-1;
-        for (size_t i = 0; i < na; i++) {
-            size_t substitute = distance + kw_edit_cost(b[j], a[i]);
-            distance = row[i];
-            size_t insert_delete = (result < distance ? result : distance) + 2;
-            result = insert_delete < substitute ? insert_delete : substitute;
-            row[i] = result;
-            if (result < minimum) minimum = result;
-        }
-        if (minimum > max) return max + 1;
-    }
-    return result;
-}
-static const char *kw_suggestion(const char *key, char **kwlist, int pos, int len) {
-    const char *best = NULL;
-    size_t best_distance = (size_t)-1, nkey = strlen(key);
-    for (int i = pos; i < len; i++) {
-        size_t n = strlen(kwlist[i]);
-        size_t max = (nkey + n + 3) * 2 / 6;
-        if (best_distance - 1 < max) max = best_distance - 1;
-        size_t d = kw_distance(key, nkey, kwlist[i], n, max);
-        if (d <= max && (best == NULL || d < best_distance)) { best = kwlist[i]; best_distance = d; }
-    }
-    return best;
-}
-
-/* PyArg_ParseTupleAndKeywords: CPython's vgetargskeywords (Python/getargs.c),
-   its checks and its messages.  It accepted whatever it was given: an unknown
-   keyword, an argument given both by position and by name, and positional
-   arguments past the last one were all ignored, so
-   np.frombuffer(b'abcd', dtype='u1', nope=1) answered an array.  Leading ""
-   names in kwlist are positional-only, and '$' starts the keyword-only ones. */
-static int vparse_kw(PyObject *args, PyObject *kwds, const char *format,
-                     char **kwlist, va_list *va) {
-    if (format == NULL || kwlist == NULL) {
-        PyErr_SetString(PyExc_SystemError, "bad argument to internal function");
-        return 0;
-    }
-    const char *named = strchr(format, ':');
-    named = named ? named + 1 : NULL;
-    /* The name this parser has always put in a conversion error's text. */
-    const char *semi = strchr(format, ';');
-    const char *uname = named ? named : semi ? semi + 1 : "function";
-    /* Messages of its own, as CPython words them: "f()", else "function". */
-    const char *fn = named ? named : "function", *fp = named ? "()" : "";
-    const char *tfn = named ? named : "this function";
-
-    int pos, len, i;
-    for (pos = 0; kwlist[pos] && !*kwlist[pos]; pos++) {}
-    for (len = pos; kwlist[len]; len++)
-        if (!*kwlist[len]) {
-            PyErr_SetString(PyExc_SystemError, "Empty keyword parameter name");
-            return 0;
-        }
-    Py_ssize_t nargs = args ? PyTuple_Size(args) : 0;
-    Py_ssize_t nkwargs = kwds ? PyDict_Size(kwds) : 0;
-    if (nkwargs < 0) return 0;
-    if (nargs + nkwargs > len) {
-        PyErr_Format(PyExc_TypeError, "%.200s%s takes at most %d %sargument%s (%zd given)",
-                     fn, fp, len, nargs == 0 ? "keyword " : "", len == 1 ? "" : "s",
-                     nargs + nkwargs);
-        return 0;
-    }
-    const char *f = format;
-    int min = INT32_MAX, max = INT32_MAX, skip = 0;
-    for (i = 0; i < len; i++) {
-        while (*f == ' ') f++;
-        if (*f == '|') { min = i; f++; }
-        if (*f == '$') {
-            max = i;
-            f++;
-            if (skip) break;    /* the message below knows the bounds now */
-            if (max < nargs) {
-                if (max == 0)
-                    PyErr_Format(PyExc_TypeError, "%.200s%s takes no positional arguments", fn, fp);
-                else
-                    PyErr_Format(PyExc_TypeError,
-                                 "%.200s%s takes %s %d positional argument%s (%zd given)",
-                                 fn, fp, min != INT32_MAX ? "at most" : "exactly", max,
-                                 max == 1 ? "" : "s", nargs);
-                return 0;
-            }
-        }
-        if (*f == '\0' || *f == ':' || *f == ';') {
-            PyErr_Format(PyExc_SystemError,
-                         "More keyword list entries (%d) than format specifiers (%d)", len, i);
-            return 0;
-        }
-        if (!skip) {
-            PyObject *item = NULL;
-            if (i < nargs) {
-                item = PyTuple_GetItem(args, i);
-                Py_XINCREF(item);
-            } else if (nkwargs && i >= pos) {
-                if (PyDict_GetItemStringRef(kwds, kwlist[i], &item) < 0) return 0;
-                if (item != NULL) nkwargs--;
-            }
-            if (item != NULL) {
-                int ok = parse_one_unit(item, &f, va, uname, i + 1);
-                Py_DECREF(item);
-                if (!ok) return 0;
-                f++;
-                continue;
-            }
-            if (i < min) {
-                if (i < pos) {
-                    skip = 1;   /* a positional-only one is missing: say how many */
-                } else {
-                    PyErr_Format(PyExc_TypeError, "%.200s%s missing required argument '%s' (pos %d)",
-                                 fn, fp, kwlist[i], i + 1);
-                    return 0;
-                }
-            }
-            if (!nkwargs && !skip) return 1;
-        }
-        skip_one_unit(&f, va);
-        f++;
-    }
-    if (skip) {
-        int least = pos < min ? pos : min;
-        PyErr_Format(PyExc_TypeError, "%.200s%s takes %s %d positional argument%s (%zd given)",
-                     fn, fp, least < i ? "at least" : "exactly", least, least == 1 ? "" : "s",
-                     nargs);
-        return 0;
-    }
-    while (*f == ' ') f++;
-    if (*f != '\0' && *f != ':' && *f != ';' && *f != '|' && *f != '$') {
-        PyErr_Format(PyExc_SystemError,
-                     "more argument specifiers than keyword list entries (remaining format:'%s')", f);
-        return 0;
-    }
-    if (nkwargs > 0) {
-        /* Given by name and by position. */
-        for (i = pos; i < nargs; i++) {
-            PyObject *both = NULL;
-            if (PyDict_GetItemStringRef(kwds, kwlist[i], &both) < 0) return 0;
-            if (both != NULL) {
-                Py_DECREF(both);
-                PyErr_Format(PyExc_TypeError,
-                             "argument for %.200s%s given by name ('%s') and position (%d)",
-                             fn, fp, kwlist[i], i + 1);
-                return 0;
-            }
-        }
-        /* A name it does not take. */
-        Py_ssize_t j = 0;
-        PyObject *key;
-        while (PyDict_Next(kwds, &j, &key, NULL)) {
-            if (!PyUnicode_Check(key)) {
-                PyErr_SetString(PyExc_TypeError, "keywords must be strings");
-                return 0;
-            }
-            const char *name = PyUnicode_AsUTF8(key);
-            if (name == NULL) return 0;
-            int match = 0;
-            for (i = pos; i < len && !match; i++) match = strcmp(name, kwlist[i]) == 0;
-            if (match) continue;
-            const char *near = kw_suggestion(name, kwlist, pos, len);
-            if (near != NULL)
-                PyErr_Format(PyExc_TypeError,
-                             "%.200s%s got an unexpected keyword argument '%s'. Did you mean '%s'?",
-                             tfn, fp, name, near);
-            else
-                PyErr_Format(PyExc_TypeError, "%.200s%s got an unexpected keyword argument '%s'",
-                             tfn, fp, name);
-            return 0;
-        }
-        PyErr_Format(PyExc_TypeError, "invalid keyword argument for %.200s%s", tfn, fp);
-        return 0;
-    }
-    return 1;
-}
-
-extern "C" int PyArg_ParseTuple(PyObject *args, const char *format, ...) {
-    /* Covers the format units used by typical extension modules:
-       O, O!, O&, n, i, b, h, l, k, K, L, I, d, f, p, c, s, s#, z, y, y#,
-       plus '|' (optional), '$' (keyword-only — treated like '|'),
-       and ':'/';' function-name suffixes. */
-    Py_ssize_t nargs = PyTuple_Size(args);
-    va_list vargs;
-    va_start(vargs, format);
-
-    const char *f = format;
-    const char *fname = strchr(format, ':');
-    if (!fname) fname = strchr(format, ';');
-    fname = fname ? fname + 1 : "function";
-
-    Py_ssize_t i = 0;
-    int required = 1;
-
-    while (*f) {
-        if (*f == '|' || *f == '$') { required = 0; f++; continue; }
-        if (*f == ':' || *f == ';') break;  /* end of format */
-        if (*f == ' ') { f++; continue; }
-
-        if (i >= nargs) {
-            if (required) {
-                va_end(vargs);
-                PyErr_Format(PyExc_TypeError,
-                    "%s expected at least %zd arguments, got %zd",
-                    fname, i + 1, nargs);
-                return 0;
-            }
-            break;
-        }
-
-        PyObject *item = PyTuple_GetItem(args, i);
-        if (item == NULL) {
-          va_end(vargs);
-          PyErr_Format(PyExc_RuntimeError, "PyArg_ParseTuple: item == NULL");
-          return 0;
-        }
-        switch (*f) {
-            case 'O': {
-                if (f[1] == '!') {
-                    PyTypeObject *expected = va_arg(vargs, PyTypeObject *);
-                    PyObject **out = va_arg(vargs, PyObject **);
-                    if (Py_TYPE(item) != expected &&
-                        !(Py_TYPE(item) && expected &&
-                          PyType_IsSubtype(Py_TYPE(item), expected))) {
-                        va_end(vargs);
-                        PyErr_Format(PyExc_TypeError,
-                            "%s argument %zd must be %s, not %s",
-                            fname, i + 1, expected->tp_name,
-                            Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                        return 0;
-                    }
-                    *out = item;
-                    f++;  /* consume '!' */
-                    break;
-                }
-                if (f[1] == '&') {
-                    typedef int (*converter_t)(PyObject *, void *);
-                    converter_t conv = va_arg(vargs, converter_t);
-                    void *out = va_arg(vargs, void *);
-                    if (!conv(item, out)) {
-                        va_end(vargs);
-                        if (!PyErr_Occurred())
-                            PyErr_Format(PyExc_TypeError,
-                                "%s argument %zd conversion failed", fname, i + 1);
-                        return 0;
-                    }
-                    f++;  /* consume '&' */
-                    break;
-                }
-                PyObject **out = va_arg(vargs, PyObject **);
-                *out = item;
-                break;
-            }
-            case 'n': {
-                Py_ssize_t *out = va_arg(vargs, Py_ssize_t *);
-                *out = PyLong_AsSsize_t(item);
-                break;
-            }
-            case 'i': {
-                int *out = va_arg(vargs, int *);
-                *out = (int)PyLong_AsLong(item);
-                break;
-            }
-            case 'b': {
-                unsigned char *out = va_arg(vargs, unsigned char *);
-                *out = (unsigned char)PyLong_AsLong(item);
-                break;
-            }
-            case 'h': {
-                short *out = va_arg(vargs, short *);
-                *out = (short)PyLong_AsLong(item);
-                break;
-            }
-            case 'l': {
-                long *out = va_arg(vargs, long *);
-                *out = PyLong_AsLong(item);
-                break;
-            }
-            case 'k': {
-                unsigned long *out = va_arg(vargs, unsigned long *);
-                *out = PyLong_AsUnsignedLong(item);
-                break;
-            }
-            case 'L': {
-                long long *out = va_arg(vargs, long long *);
-                *out = PyLong_AsLongLong(item);
-                break;
-            }
-            case 'K': {
-                unsigned long long *out = va_arg(vargs, unsigned long long *);
-                *out = PyLong_AsUnsignedLongLong(item);
-                break;
-            }
-            case 'I': {
-                unsigned int *out = va_arg(vargs, unsigned int *);
-                *out = (unsigned int)PyLong_AsUnsignedLong(item);
-                break;
-            }
-            case 'd': {
-                double *out = va_arg(vargs, double *);
-                *out = PyFloat_AsDouble(item);
-                break;
-            }
-            case 'f': {
-                float *out = va_arg(vargs, float *);
-                *out = (float)PyFloat_AsDouble(item);
-                break;
-            }
-            case 'p': {
-                int *out = va_arg(vargs, int *);
-                *out = PyObject_IsTrue(item);
-                break;
-            }
-            case 'c': {
-                char *out = va_arg(vargs, char *);
-                const char *s = PyUnicode_AsUTF8(item);
-                if (!s || strlen(s) != 1) {
-                    va_end(vargs);
-                    PyErr_Format(PyExc_TypeError,
-                        "%s argument %zd must be a 1-character string",
-                        fname, i + 1);
-                    return 0;
-                }
-                *out = s[0];
-                break;
-            }
-            case 'z':   /* string or None */
-            case 's': {
-                if (*f == 'z' && item == Py_None) {
-                    if (f[1] == '#') {
-                        const char **out = va_arg(vargs, const char **);
-                        Py_ssize_t *len = va_arg(vargs, Py_ssize_t *);
-                        *out = NULL; *len = 0;
-                        f++;
-                    } else {
-                        const char **out = va_arg(vargs, const char **);
-                        *out = NULL;
-                    }
-                    break;
-                }
-                if (!PyUnicode_Check(item)) {
-                    va_end(vargs);
-                    PyErr_Format(PyExc_TypeError,
-                        "%s argument %zd must be str, not %s",
-                        fname, i + 1,
-                        Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                    return 0;
-                }
-                if (f[1] == '#') {
-                    const char **out = va_arg(vargs, const char **);
-                    Py_ssize_t *len = va_arg(vargs, Py_ssize_t *);
-                    *out = PyUnicode_AsUTF8AndSize(item, len);
-                    f++;  /* consume '#' */
-                } else {
-                    const char **out = va_arg(vargs, const char **);
-                    *out = PyUnicode_AsUTF8(item);
-                }
-                break;
-            }
-            case 'y': {
-                /* 'y*' takes any buffer, a bytearray included; 'y' and 'y#' bytes. */
-                if (f[1] == '*' ? !PyObject_CheckBuffer(item) : !PyBytes_Check(item)) {
-                    va_end(vargs);
-                    PyErr_Format(PyExc_TypeError,
-                        "%s argument %zd must be %s, not %s",
-                        fname, i + 1,
-                        f[1] == '*' ? "a bytes-like object" : "bytes",
-                        Py_TYPE(item) ? Py_TYPE(item)->tp_name : "?");
-                    return 0;
-                }
-                if (f[1] == '#' || f[1] == '*') {
-                    /* 'y#' fills ptr+len; 'y*' fills a Py_buffer. */
-                    if (f[1] == '*') {
-                        Py_buffer *view = va_arg(vargs, Py_buffer *);
-                        if (PyObject_GetBuffer(item, view, PyBUF_SIMPLE) < 0) {
-                            va_end(vargs);
-                            return 0;
-                        }
-                    } else {
-                        const char **out = va_arg(vargs, const char **);
-                        Py_ssize_t *len = va_arg(vargs, Py_ssize_t *);
-                        *out = grail_buffer_of(item);
-                        *len = PyBytes_Size(item);
-                    }
-                    f++;  /* consume '#' or '*' */
-                } else {
-                    const char **out = va_arg(vargs, const char **);
-                    *out = grail_buffer_of(item);
-                }
-                break;
-            }
-            case '(':
-            case 'U':
-                if (!parse_one_unit(item, &f, &vargs, fname, i + 1)) {
-                    va_end(vargs);
-                    return 0;
-                }
-                break;
-            default:
-                va_end(vargs);
-                PyErr_Format(PyExc_RuntimeError,
-                    "PyArg_ParseTuple: unsupported format char '%c'", *f);
-                return 0;
-        }
-        f++;
-        i++;
-    }
-
-    va_end(vargs);
-
-    /* Too many args? Count remaining required format units. */
-    if (i < nargs && *f != ':' && *f != ';' && *f != '\0') {
-        /* leftover format units exist but we ran out — already handled */
-    }
-    if (i < nargs && (*f == '\0' || *f == ':' || *f == ';')) {
-        PyErr_Format(PyExc_TypeError,
-            "%s expected at most %zd arguments, got %zd", fname, i, nargs);
-        return 0;
-    }
-    return 1;
-}
-
-extern "C" int PyArg_VaParseTupleAndKeywords(PyObject *args, PyObject *kwds,
-                                             const char *format,
-                                             char **kwlist, va_list va) {
-    /* Copy the va_list — vparse_kw consumes it. */
-    va_list copy;
-    va_copy(copy, va);
-    int r = vparse_kw(args, kwds, format, kwlist, &copy);
-    va_end(copy);
-    return r;
-}
-
-extern "C" int PyArg_ParseTupleAndKeywords(PyObject *args, PyObject *kwds,
-                                           const char *format,
-                                           char **kwlist, ...) {
-    va_list va;
-    va_start(va, kwlist);
-    int r = vparse_kw(args, kwds, format, kwlist, &va);
-    va_end(va);
-    return r;
-}
-
-extern "C" int PyArg_Parse(PyObject *arg, const char *format, ...) {
-    /* Minimal: parse a single value */
-    va_list vargs;
-    va_start(vargs, format);
-    const char *f = format;
-    while (*f) {
-        switch (*f) {
-            case 'n': {
-                Py_ssize_t *out = va_arg(vargs, Py_ssize_t *);
-                *out = PyLong_AsSsize_t(arg);
-                break;
-            }
-            case 'O': {
-                PyObject **out = va_arg(vargs, PyObject **);
-                *out = arg;
-                break;
-            }
-            default: break;
-        }
-        f++;
-    }
-    va_end(vargs);
-    return 1;
-}
+/* PyArg_Parse and its relatives: shim_getargs.cc. */
 
 /* ====================================================================
  * CPython API — Warning
@@ -12037,7 +11382,7 @@ extern "C" PyObject *PyLong_FromLongLong(long long v) {
 
 extern "C" long long PyLong_AsLongLong(PyObject *obj) {
     if (obj == NULL) return -1;
-    return (long long)oopToLongWithIndex(int_conv_oop(obj));
+    return (long long)oopToLongWithIndex(int_conv_oop(obj), NULL);
 }
 
 /* Unsigned 64-bit values, which GemStone holds as LargeIntegers from 2^60
@@ -12049,6 +11394,7 @@ extern "C" long long PyLong_AsLongLong(PyObject *obj) {
    fit (docs/Support_Pydantic.md, Phase 6). */
 static int u64_parts(PyObject *obj, int mask, unsigned long long *out) {
     OopType args[2] = { int_conv_oop(obj), mask ? OOP_TRUE : OOP_FALSE };
+    if (args[0] == OOP_NIL) return -1;
     OopType r = GciPerform(server, "PyLong_U64Parts:mask:", args, 2);
     if (check_gci_error()) return -1;
     if (r == OOP_NIL) return -1;
