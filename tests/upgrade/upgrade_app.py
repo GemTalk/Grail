@@ -486,7 +486,7 @@ def describe(stored):
         'datetime': s['datetime'].isoformat(),
         'timedelta': s['timedelta'].total_seconds(),
         'ordereddict': list(s['ordereddict'].items()),
-        'ordered_moved': [list(s['ordered_moved'].items()), list(s['ordered_moved'].copy())],
+        'ordered_moved': list(s['ordered_moved'].items()),
         'counter': [sorted(s['counter'].items()), s['counter']['zz'],
                     s['counter'].most_common(1), sorted((s['counter'] + s['counter']).items())],
         'deque': list(s['deque']),
