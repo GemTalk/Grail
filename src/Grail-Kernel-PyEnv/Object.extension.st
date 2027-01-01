@@ -13860,6 +13860,30 @@ Object >> ___grailGetSetDescriptor___: aName doc: aDoc [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailHasReplaceableDict___ [
+	"Does ``obj.__dict__ = d'' replace the receiver's attributes?  For an instance
+	of a Python class that has a __dict__, whatever built-in the class is built
+	on, and for an exception.  One of a class over list, dict, str, int, ... was
+	left out, and the assignment was lost without a word.
+
+	A function, a module and the built-ins have __dict__ handling of their own
+	(function_attr_writes.py pins ``f.__dict__ = {...}'' on a function; a module's
+	refusal is in ___pyAttrStore___:put:).  A slotted instance without a dict has
+	none to replace: the ordinary store and delete refuse the name, as CPython
+	does."
+
+	(self isKindOf: Behavior) ifTrue: [^ false].
+	(self isKindOf: BaseException) ifTrue: [^ true].
+	(self isKindOf: module) ifTrue: [^ false].
+	((self ___respondsTo___: #'___pySlotsStrict___') and: [self ___pySlotsStrict___])
+		ifTrue: [^ false].
+	^ (self isKindOf: PythonInstance)
+		ifTrue: [self @env0:class @env0:___grailInstancesHaveNoDict___ not]
+		ifFalse: [self @env0:class ___grailIsPythonClass___]
+
+]
+
 { #category : 'Grail-Class Construction' }
 Object >> ___grailHeaderBases___ [
 	"The bases this class's STATEMENT wrote, as a tuple, consumed once -- or nil
@@ -20381,9 +20405,7 @@ Object >> ___pyAttrDelete___: aName [
 	(sym == #'__dict__') ifTrue: [
 		(self isKindOf: BaseException) ifTrue: [
 			^ TypeError ___signal___: 'cannot delete __dict__'].
-		((self isKindOf: PythonInstance)
-			and: [(((self ___respondsTo___: #'___pySlotsStrict___') and: [self ___pySlotsStrict___])
-				or: [self @env0:class @env0:___grailInstancesHaveNoDict___]) @env0:not]) ifTrue: [
+		self ___grailHasReplaceableDict___ ifTrue: [
 			self ___grailReplaceInstanceDict___: KeyValueDictionary @env0:new.
 			^ self]].
 	"Enum MEMBERS are immutable: ``del member.name`` / ``del member.value``
@@ -22234,15 +22256,15 @@ Object >> ___pyAttrStore___: aName put: aValue [
 	"``obj.__dict__ = d'' on an INSTANCE replaces its attributes -- see
 	___grailReplaceInstanceDict___:.  Here as well as in __setattr__:_: because
 	the class-side ``object.__setattr__(inst, name, value)'' forms come
-	straight to this store.  Instances of Python classes and exceptions -- see
-	__setattr__:_:.  The size test keeps the hot path one compare.
+	straight to this store.  Which instances: ___grailHasReplaceableDict___.
+	The size test keeps the hot path one compare.
 
 	A MODULE's __dict__ is a read-only member in CPython: ``m.__dict__ = {}''
 	and ``del m.__dict__'' are ``AttributeError: readonly attribute'', for a
 	ModuleType subclass too (test_descr test_set_dict).  Grail stored an
 	attribute NAMED __dict__, which then shadowed the module's namespace."
 	(aName @env0:size == 8 and: [aName @env0:asString @env0:= '__dict__']) ifTrue: [
-		((self isKindOf: PythonInstance) or: [self isKindOf: BaseException]) ifTrue: [
+		self ___grailHasReplaceableDict___ ifTrue: [
 			self ___grailReplaceInstanceDict___: aValue.
 			^ aValue].
 		(self isKindOf: module) ifTrue: [
@@ -26131,12 +26153,7 @@ Object >> __setattr__: name _: value [
 	fields (force_setattr), so every BaseModel instance came out empty
 	(docs/Support_Pydantic.md, Phase 5).  The copy is the approximation: a
 	later write to the ORIGINAL dict is not seen through the instance."
-	"Instances of Python classes and exceptions only: a function, a module and
-	the builtins have __dict__ handling of their own (function_attr_writes.py
-	pins ``f.__dict__ = {...}'' on a function; a module's refusal is in
-	___pyAttrStore___:put:).  An exception's __dict__ is replaceable in CPython
-	(test_descr test_set_dict), and the store left ``e.a'' unset."
-	(sym == #'__dict__' and: [(self isKindOf: PythonInstance) or: [self isKindOf: BaseException]]) ifTrue: [
+	(sym == #'__dict__' and: [self ___grailHasReplaceableDict___]) ifTrue: [
 		self ___grailReplaceInstanceDict___: value.
 		^ None].
 	"A CANONICAL CLASS IS NOT SHORT-CIRCUITED to its accessor setter.  Every
