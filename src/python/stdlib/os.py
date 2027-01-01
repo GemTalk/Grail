@@ -878,7 +878,10 @@ fsencode, fsdecode = _fscodec()
 del _fscodec
 
 # Supply spawn*() (probably only for Unix)
-if _exists("fork") and not _exists("spawnv") and _exists("execv"):
+# GRAIL ADAPTATION: posix_spawn starts the program, where CPython forks and execs:
+# a database session can do neither to itself.  A start that fails still gives a
+# child that exits with 127, as CPython's child does when its exec fails.
+if _exists("posix_spawn") and not _exists("spawnv"):
 
     P_WAIT = 0
     P_NOWAIT = P_NOWAITO = 1
@@ -889,32 +892,46 @@ if _exists("fork") and not _exists("spawnv") and _exists("execv"):
     # and close the std I/O streams.  Also, P_OVERLAY is the same
     # as execv*()?
 
-    def _spawnvef(mode, file, args, env, func):
-        # Internal helper; func is the exec*() function to use
+    def _spawnfile(file, args, env, search):
+        # Start file, or with search the first of its name along $PATH, as
+        # _execvpe looks for it.
+        if not search or path.dirname(file):
+            return posix_spawn(file, args, env)
+        saved_exc = None
+        file = fsencode(file)
+        for dir in map(fsencode, get_exec_path(env)):
+            try:
+                return posix_spawn(path.join(dir, file), args, env)
+            except (FileNotFoundError, NotADirectoryError) as e:
+                last_exc = e
+            except OSError as e:
+                last_exc = e
+                if saved_exc is None:
+                    saved_exc = e
+        raise saved_exc or last_exc
+
+    def _spawnvef(mode, file, args, env, search):
+        # Internal helper; search says whether to look for file along $PATH
         if not isinstance(args, (tuple, list)):
             raise TypeError('argv must be a tuple or a list')
         if not args or not args[0]:
             raise ValueError('argv first element cannot be empty')
-        pid = fork()
-        if not pid:
-            # Child
-            try:
-                if env is None:
-                    func(file, args)
-                else:
-                    func(file, args, env)
-            except:
-                _exit(127)
-        else:
-            # Parent
-            if mode == P_NOWAIT:
-                return pid # Caller is responsible for waiting!
-            while 1:
-                wpid, sts = waitpid(pid, 0)
-                if WIFSTOPPED(sts):
-                    continue
+        if env is not None and not search and isinstance(file, int):
+            # os.execve takes one on some systems, and posix_spawn does not.
+            raise NotImplementedError(
+                'spawnve: an open file descriptor for file is not supported')
+        try:
+            pid = _spawnfile(file, args, env, search)
+        except Exception:
+            pid = posix_spawn('/bin/sh', ['/bin/sh', '-c', 'exit 127'], {})
+        if mode == P_NOWAIT:
+            return pid # Caller is responsible for waiting!
+        while 1:
+            wpid, sts = waitpid(pid, 0)
+            if WIFSTOPPED(sts):
+                continue
 
-                return waitstatus_to_exitcode(sts)
+            return waitstatus_to_exitcode(sts)
 
     def spawnv(mode, file, args):
         """spawnv(mode, file, args) -> integer
@@ -923,7 +940,7 @@ Execute file with arguments from args in a subprocess.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, None, execv)
+        return _spawnvef(mode, file, args, None, False)
 
     def spawnve(mode, file, args, env):
         """spawnve(mode, file, args, env) -> integer
@@ -933,7 +950,7 @@ specified environment.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, env, execve)
+        return _spawnvef(mode, file, args, env, False)
 
     # Note: spawnvp[e] isn't currently supported on Windows
 
@@ -945,7 +962,7 @@ args in a subprocess.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, None, execvp)
+        return _spawnvef(mode, file, args, None, True)
 
     def spawnvpe(mode, file, args, env):
         """spawnvpe(mode, file, args, env) -> integer
@@ -955,7 +972,7 @@ args in a subprocess with the supplied environment.
 If mode == P_NOWAIT return the pid of the process.
 If mode == P_WAIT return the process's exit code if it exits normally;
 otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, env, execvpe)
+        return _spawnvef(mode, file, args, env, True)
 
 
     __all__.extend(["spawnv", "spawnve", "spawnvp", "spawnvpe"])
@@ -1195,80 +1212,27 @@ else:
 # place of the ones above.
 #
 # The environment first.  A module Grail has deployed is committed, and its body
-# does not run again in the next session.  The mapping built above copies the
-# environment, so every later session would read the one that installed Grail.
-# posix.environ holds nothing: each read asks this process.
+# does not run again in the next session.  environ and environb hold the
+# environment of the session that ran it, so they are made to ask posix for the
+# running session's.
 #
 # Then Grail's ports of functions called in loops, which answer what the ones
 # above answer: walk is five times as fast and fsencode ten.  The sentinel is
 # the one posix's walk knows.
 import posix as _posix
 
-environ = _posix.environ
-_Environ = _posix._Environ
+
+class _SessionEnviron:
+    """_Environ._data, for one that has none of its own."""
+
+    def __get__(self, instance, owner=None):
+        from posix import environ
+        return environ
 
 
-class _BytesEnviron(MutableMapping):
-    """os.environb: environ, with its names and values as bytes."""
-
-    def _name(self, key):
-        if not isinstance(key, bytes):
-            raise TypeError("bytes expected, not %s" % type(key).__name__)
-        return fsdecode(key)
-
-    def __getitem__(self, key):
-        try:
-            return fsencode(environ[self._name(key)])
-        except KeyError:
-            raise KeyError(key) from None
-
-    def __setitem__(self, key, value):
-        environ[self._name(key)] = self._name(value)
-
-    def __delitem__(self, key):
-        try:
-            del environ[self._name(key)]
-        except KeyError:
-            raise KeyError(key) from None
-
-    def __iter__(self):
-        for key in list(environ):
-            yield fsencode(key)
-
-    def __len__(self):
-        return len(environ)
-
-    def __repr__(self):
-        items = ", ".join(f"{key!r}: {value!r}" for key, value in self.items())
-        return f"environ({{{items}}})"
-
-    def copy(self):
-        return dict(self)
-
-    def __or__(self, other):
-        if not isinstance(other, Mapping):
-            return NotImplemented
-        return dict(self) | dict(other)
-
-    def __ror__(self, other):
-        if not isinstance(other, Mapping):
-            return NotImplemented
-        return dict(other) | dict(self)
-
-    def __ior__(self, other):
-        self.update(other)
-        return self
-
-
-environb = _BytesEnviron()
-
-
-def reload_environ():
-    """Bring environ up to date with changes made outside of it.  There is
-    nothing to do: it reads the process's environment each time."""
-
-
-__all__.append("reload_environ")
+del environ._data, environb._data
+_Environ._data = _SessionEnviron()
+del _SessionEnviron
 
 fsencode = _posix.fsencode
 fsdecode = _posix.fsdecode

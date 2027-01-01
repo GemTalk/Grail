@@ -680,13 +680,7 @@ def _proxy_referent(obj):
 
 
 def _grail_new(cls, args=(), kwargs=None, newobj_ex=False):
-    """``cls.__new__(cls, *args, **kwargs)'', for NEWOBJ and friends.
-
-    GRAIL: a list/dict/set subclass cannot be allocated that way -- the
-    builtin's own __new__ takes the initial CONTENTS rather than the class, so
-    ``list.__new__(L)'' iterates the class and raises.  With no arguments the
-    answer CPython gives is an EMPTY instance, which object.__new__ provides;
-    the items arrive afterwards through APPENDS / SETITEMS / ADDITEMS."""
+    """``cls.__new__(cls, *args, **kwargs)'', for NEWOBJ and friends."""
     if not isinstance(cls, type):
         raise TypeError(f"object.__new__(X): X is not a type object "
                         f"({type(cls).__name__})")
@@ -703,8 +697,6 @@ def _grail_new(cls, args=(), kwargs=None, newobj_ex=False):
     if not kwargs:
         kwargs = None
     if kwargs is None:
-        if not args and issubclass(cls, (list, dict, set)):
-            return object.__new__(cls)
         if cls in _VALUE_TYPES:
             return cls(*args)
         return cls.__new__(cls, *args)

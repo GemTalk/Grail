@@ -73,9 +73,8 @@ either faithful CPython vendor copies or intentional Grail stubs:
   callable immediately into a synchronous `Future`.  asgiref builds a
   `ThreadPoolExecutor(max_workers=1)` in a class body at import time
   but only *uses* it from inside an event loop, which never runs.
-* `zoneinfo` — **stub.**  No IANA tz database ships; `ZoneInfo("UTC")`
-  works, anything else raises `ZoneInfoNotFoundError`.  Only reached
-  with `USE_TZ=True`.
+* `zoneinfo` — **vendor** (CPython 3.14.8's).  It reads the host's tz
+  database, or the one that ships with GemStone where the host has none.
 * `gettext` — **stub.**  Null-translations passthrough (translations
   were stripped from the vendored packages); only reached with
   `USE_I18N=True`.

@@ -505,9 +505,9 @@ PythonCallSitePositionsTestCase >> test_ir_slice_trailer_is_cut_by_position_not_
 { #category : 'Grail-Tests-CallSitePositions' }
 PythonCallSitePositionsTestCase >> test_one_python_call_is_one_span_not_one_node_range [
 	"Which Python call a send is comes from its position's PEP 657 span.  On the
-	text path ``iter(self._dict())'' sends _dict: twice -- the global-shadow
-	probe prints a builtin call's arguments once per branch -- from two
-	different node ranges, with one span.  ``self._dict().update(self._dict())''
+	text path ``eval(self._dict())'' sends _dict: twice -- the rewrite of eval()
+	prints its arguments once more for a global that hides the builtin -- from
+	two different node ranges, with one span.  ``self._dict().update(self._dict())''
 	is two calls, with two spans.  pythonSendSitesIn:selector:'s comment tells
 	consumers to key on the span; this holds it to that, on both paths.
 

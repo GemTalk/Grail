@@ -36,8 +36,8 @@ GlobalsShadowBuiltinTestCase >> setUp [
 { #category : 'Grail-Tests' }
 GlobalsShadowBuiltinTestCase >> testALocalBindingStillWinsOverBoth [
 	"LEGB order: a real local shadows the global, which shadows the builtin.
-	The probe must not reach past a local -- ___moduleGlobalShadowName___
-	declines when ___localBindingShadows___: answers true."
+	The lookup must not reach past a local -- NameAst >>
+	___builtinMayBeShadowed___ answers false when one binds the name."
 
 	self assertMatchesCPythonAt: 'local_shadow'.
 

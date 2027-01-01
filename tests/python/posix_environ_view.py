@@ -2,12 +2,10 @@
 
 CPython's ``_os`` there is the posix module, and its ``environ`` is a dict
 with bytes keys and bytes values that os.environ stores into, so a change to
-os.environ shows in it.  Grail has no posix module and bound ``_os`` to os,
+os.environ shows in it.  Grail had no posix module and bound ``_os`` to os,
 so ``_os.environ`` was os.environ itself, which refuses a bytes key (#3375):
 test_importlib's CASEOKTestBase.caseok_env_changed asks it for both
-b'PYTHONCASEOK' and 'PYTHONCASEOK' and raised TypeError.  ``_os`` is now a
-stand-in whose environ reads through to os.environ with bytes keys, and
-whose other names are os's.
+b'PYTHONCASEOK' and 'PYTHONCASEOK' and raised TypeError.  ``_os`` is posix now.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

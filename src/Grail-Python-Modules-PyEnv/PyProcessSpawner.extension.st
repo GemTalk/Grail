@@ -1,0 +1,341 @@
+Extension { #name : 'PyProcessSpawner' }
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___attributes___: options into: buffer [
+	"Set the posix_spawnattr_t in buffer from options: setpgroup, resetids,
+	setsid, setsigmask and setsigdef, in that order.  A nil one was not given.
+
+	The mask and the defaults are set in any case.  A child starts with its
+	parent's mask and with the signals its parent ignores, and the gem blocks
+	SIGTERM, SIGHUP, SIGQUIT and SIGUSR1 and ignores SIGINT and SIGIO for itself:
+	a child could not be terminated or interrupted.  In CPython, whose own
+	mask is empty, it can."
+
+	| flags defaults |
+	flags := 0.
+	((options @env0:at: 1) == None) ifFalse: [
+		self ___call___: #'posix_spawnattr_setpgroup'
+			with: { buffer. (os instance) ___asCInt: (options @env0:at: 1) }.
+		flags := flags @env0:bitOr: 2].
+	(options @env0:at: 2) ___isTruthy___ ifTrue: [flags := flags @env0:bitOr: 1].
+	(options @env0:at: 3) ___isTruthy___ ifTrue: [
+		flags := flags @env0:bitOr: (os ___isDarwin ifTrue: [16r400] ifFalse: [16r80])].
+	self ___call___: #'posix_spawnattr_setsigmask'
+		with: { buffer. self ___signals___: ((options @env0:at: 4) @env0:ifNil: [#()]) }.
+	defaults := self ___signals___: ((options @env0:at: 5) @env0:ifNil: [#()]).
+	self ___gemsOwnSignals___ @env0:do: [:n |
+		(self ___callouts___ @env0:at: #sigaddset) @env0:callWith: { defaults. n }].
+	self ___call___: #'posix_spawnattr_setsigdefault' with: { buffer. defaults }.
+	flags := flags @env0:bitOr: 12.
+	self ___call___: #'posix_spawnattr_setflags' with: { buffer. flags }
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___call___: aName with: anArray [
+	"Call one of ___callouts___.  They answer an errno, and it is raised here."
+
+	| error |
+	error := (self ___callouts___ @env0:at: aName) @env0:callWith: anArray.
+	error == 0 ifFalse: [(os instance) ___signalErrno: error].
+	^ error
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___callouts___ [
+	"The functions of <spawn.h>.  A CCallout wraps per-process C state, so the
+	table lives in SessionTemps, as os's do."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_spawn_callouts'
+		ifAbsentPut: [ | lib d |
+			lib := CLibrary @env0:named: os ___libcName.
+			d := SymbolKeyValueDictionary @env0:new.
+			#(
+				#('posix_spawn' #(#ptr #ptr #ptr #ptr #ptr #ptr))
+				#('posix_spawnp' #(#ptr #ptr #ptr #ptr #ptr #ptr))
+				#('posix_spawn_file_actions_init' #(#ptr))
+				#('posix_spawn_file_actions_destroy' #(#ptr))
+				#('posix_spawn_file_actions_addopen' #(#ptr #int32 #ptr #int32 #uint32))
+				#('posix_spawn_file_actions_addclose' #(#ptr #int32))
+				#('posix_spawn_file_actions_adddup2' #(#ptr #int32 #int32))
+				#('posix_spawnattr_init' #(#ptr))
+				#('posix_spawnattr_destroy' #(#ptr))
+				#('posix_spawnattr_setflags' #(#ptr #int16))
+				#('posix_spawnattr_setpgroup' #(#ptr #int32))
+				#('posix_spawnattr_setsigmask' #(#ptr #ptr))
+				#('posix_spawnattr_setsigdefault' #(#ptr #ptr))
+				#('sigemptyset' #(#ptr))
+				#('sigaddset' #(#ptr #int32))) @env0:do: [:each |
+					d @env0:at: (each @env0:at: 1) @env0:asSymbol
+						put: (CCallout @env0:library: lib name: (each @env0:at: 1)
+							result: #'int32' args: (each @env0:at: 2))].
+			"glibc's since 2.34, and not Darwin's."
+			os ___isDarwin ifFalse: [
+				[d @env0:at: #'posix_spawn_file_actions_addclosefrom_np' put: (CCallout
+					@env0:library: lib name: 'posix_spawn_file_actions_addclosefrom_np'
+					result: #'int32' args: #(#ptr #int32))]
+						@env0:on: Error do: [:ex | ex @env0:return: nil]].
+			d]
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___cString___: anObject [
+	"anObject as CPython's filesystem converter gives it to C: a str encoded as
+	os.fsencode encodes it, bytes or a path, and no NUL in it."
+
+	^ PyProcessEnvironment @env0:___envCString___: ((os instance) fsencode: anObject)
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___environment___: env for: aName [
+	"The ``name=value'' strings of the mapping env, as C strings."
+
+	| names values result |
+	names := list __new__: ((env ___pyAttrLoad___: #keys) @env1:value: #() value: nil).
+	values := list __new__: ((env ___pyAttrLoad___: #values) @env1:value: #() value: nil).
+	result := OrderedCollection @env0:new.
+	1 @env0:to: names @env0:size do: [:i | | name value |
+		name := (os instance) fsencode: (names @env0:at: i).
+		value := (os instance) fsencode: (values @env0:at: i).
+		(name @env0:isEmpty or: [(name @env0:copyFrom: 2 to: name @env0:size) @env0:includes: 61]) ifTrue: [
+			^ ValueError ___signal___: 'illegal environment variable name'].
+		result @env0:add: (PyProcessEnvironment @env0:___envCString___:
+			((name @env0:, #[61]) @env0:, value))].
+	^ result
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___fileActions___: actions into: buffer keeping: strings [
+	"Add each of actions, a sequence of tuples that begin with one of
+	os.POSIX_SPAWN_OPEN, CLOSE, DUP2 and CLOSEFROM, to the
+	posix_spawn_file_actions_t in buffer.  strings keeps the paths until the
+	call: old versions of glibc do not copy them."
+
+	([list __new__: actions] @env0:on: TypeError do: [:ex |
+		TypeError ___signal___: 'file_actions must be a sequence or None'])
+			@env0:do: [:action | | tag |
+		((action isKindOf: tuple) and: [action @env0:notEmpty]) ifFalse: [
+			TypeError ___signal___: 'Each file_actions element must be a non-empty tuple'].
+		tag := action @env0:at: 1.
+		(tag @env0:isKindOf: Integer) ifFalse: [tag := tag ___asIndex___].
+		tag @env0:= 0 ifTrue: [ | path |
+			self ___size___: action is: 5 for: 'A open'.
+			path := self ___cString___: (action @env0:at: 3).
+			strings @env0:add: path.
+			self ___call___: #'posix_spawn_file_actions_addopen' with: {
+				buffer. self ___int___: (action @env0:at: 2). path.
+				self ___int___: (action @env0:at: 4).
+				(action @env0:at: 5) ___asIndex___ @env0:bitAnd: 16rFFFFFFFF }]
+		ifFalse: [tag @env0:= 1 ifTrue: [
+			self ___size___: action is: 2 for: 'A close'.
+			self ___call___: #'posix_spawn_file_actions_addclose' with: {
+				buffer. self ___int___: (action @env0:at: 2) }]
+		ifFalse: [tag @env0:= 2 ifTrue: [
+			self ___size___: action is: 3 for: 'A dup2'.
+			self ___call___: #'posix_spawn_file_actions_adddup2' with: {
+				buffer. self ___int___: (action @env0:at: 2). self ___int___: (action @env0:at: 3) }]
+		ifFalse: [(tag @env0:= 3 and: [self ___callouts___
+				@env0:includesKey: #'posix_spawn_file_actions_addclosefrom_np']) ifTrue: [
+			self ___size___: action is: 2 for: 'A closefrom'.
+			self ___call___: #'posix_spawn_file_actions_addclosefrom_np' with: {
+				buffer. self ___int___: (action @env0:at: 2) }]
+		ifFalse: [TypeError ___signal___: 'Unknown file_actions identifier']]]]]
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___gemsOwnSignals___ [
+	"The signals a child is given their default action for: all but the ones
+	CPython ignores itself, SIGPIPE and SIGXFSZ, and the ones the program ignores
+	with signal.signal.  A child gets its parent's ignored signals, so CPython's
+	ignores those too."
+
+	| last ignored |
+	last := os ___isDarwin ifTrue: [31] ifFalse: [64].
+	ignored := IdentitySet @env0:withAll: #(9 13 25).
+	ignored @env0:add: (os ___isDarwin ifTrue: [17] ifFalse: [19]).
+	((gemstone instance) sessionDict: '_signal._handlers') @env0:keysAndValuesDo: [:n :handler |
+		handler = 1 ifTrue: [ignored @env0:add: n ___asIndex___]].
+	^ (1 @env0:to: last) @env0:reject: [:n | ignored @env0:includes: n]
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___int___: anObject [
+	"anObject as a C int, with the words of CPython's PyArg_ParseTuple for one
+	that does not fit."
+
+	| integer |
+	integer := anObject ___asIndex___.
+	integer @env0:> 2147483647 ifTrue: [
+		^ OverflowError ___signal___: 'signed integer is greater than maximum'].
+	integer @env0:< -2147483648 ifTrue: [
+		^ OverflowError ___signal___: 'signed integer is less than minimum'].
+	^ integer
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___keepFromChildren___ [
+	"Mark the gem's own descriptors to be closed when a program starts, so that a
+	child does not hold the session's connection to the database open.  CPython
+	makes every descriptor so (PEP 446), and the gem does not.  The ones os
+	opened are marked already, or are inheritable because Python said so, as is
+	any that os.set_inheritable has made so."
+
+	| ours |
+	ours := os ___inheritableFds___ @env0:select: [:each |
+		((os instance) ___fd: each ifNone: [nil]) @env0:notNil].
+	((os instance) listdir: '/dev/fd') @env0:do: [:name | | n |
+		n := Integer @env0:fromString: name.
+		(n @env0:> 2 and: [((os ___openFds @env0:includes: n) or: [ours @env0:includes: n]) not])
+			ifTrue: [
+				"The listing's own descriptor is among them, and closed by now."
+				(os instance) ___libc: #fcntl with: { n. 2. #'int32'. 1 } ifFail: [:errno | nil]]]
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___pointers___: strings [
+	"A C array of pointers to some C strings, with a null one at the end.  The
+	caller keeps the strings: the array does not."
+
+	| array |
+	array := CByteArray @env0:gcMalloc: (strings @env0:size @env0:+ 1) @env0:* 8.
+	1 @env0:to: strings @env0:size do: [:i |
+		array @env0:uint64At: (i @env0:- 1) @env0:* 8
+			put: (strings @env0:at: i) @env0:memoryAddress].
+	array @env0:uint64At: strings @env0:size @env0:* 8 put: 0.
+	^ array
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___signals___: anIterable [
+	"The sigset_t of some signal numbers.  128 bytes is glibc's, and Darwin's is
+	4.  A number the C library keeps for itself is left out with a warning."
+
+	| set last |
+	last := os ___isDarwin ifTrue: [31] ifFalse: [64].
+	set := CByteArray @env0:gcMalloc: 128.
+	(self ___callouts___ @env0:at: #sigemptyset) @env0:callWith: { set }.
+	(list __new__: anIterable) @env0:do: [:each | | n |
+		n := each ___asIndex___.
+		"CPython reads each into a C long, and a longer one is -1."
+		(n @env0:abs @env0:>= (1 @env0:bitShift: 63)) ifTrue: [n := -1].
+		(n @env0:between: 1 and: last) ifFalse: [
+			ValueError ___signal___: ((('signal number ' @env0:, n @env0:printString)
+				@env0:, ' out of range [1; ') @env0:, last @env0:printString) @env0:, ']'].
+		((self ___callouts___ @env0:at: #sigaddset) @env0:callWith: { set. n }) @env0:= 0
+			ifFalse: [
+				warnings instance
+					___warn___: ('invalid signal number ' @env0:, n @env0:printString)
+						@env0:, ', please use valid_signals()'
+					category: RuntimeWarning
+					stacklevel: 1]].
+	^ set
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___size___: action is: count for: what [
+	action @env0:size @env0:= count ifFalse: [
+		TypeError ___signal___: ((what @env0:, ' file_action tuple must have ')
+			@env0:, count @env0:printString) @env0:, ' elements']
+
+]
+
+{ #category : 'Grail-Spawning' }
+PyProcessSpawner class >> ___spawn___: aName path: aPath argv: argv env: env actions: actions options: options scheduler: scheduler [
+	"os.posix_spawn or os.posix_spawnp, whichever aName is: start the program
+	and answer its process id.  The checks come in the order of CPython's
+	py_posix_spawn (Modules/posixmodule.c)."
+
+	| path strings arguments environment fileActions attributes pid error made |
+	path := (os instance) ___pathBytes___: ((os instance)
+		___fsPathChecked___: aPath for: aName arg: 'path').
+	(path @env0:includes: 0) ifTrue: [
+		^ ValueError ___signal___: aName @env0:, ': embedded null character in path'].
+	path := CByteArray @env0:withAll: path nullTerminate: true.
+	((argv isKindOf: list) or: [argv isKindOf: tuple]) ifFalse: [
+		^ TypeError ___signal___: aName @env0:, ': argv must be a tuple or list'].
+	argv @env0:isEmpty ifTrue: [
+		^ ValueError ___signal___: aName @env0:, ': argv must not be empty'].
+	(env == None or: [env ___grailIsPyMapping___ or: [env isKindOf: list]]) ifFalse: [
+		^ TypeError ___signal___: aName @env0:, ': environment must be a mapping object or None'].
+	(scheduler == None or: [scheduler isKindOf: tuple]) ifFalse: [
+		^ TypeError ___signal___: aName @env0:, ': scheduler must be a tuple or None'].
+	strings := OrderedCollection @env0:new.
+	argv @env0:do: [:each | strings @env0:add: (self ___cString___: each)].
+	"A C string of nothing but its NUL."
+	(strings @env0:at: 1) @env0:size @env0:= 1 ifTrue: [
+		^ ValueError ___signal___: aName @env0:, ': argv first element cannot be empty'].
+	arguments := self ___pointers___: strings.
+	environment := env == None
+		ifTrue: [CPointer @env0:forAddress: PyProcessEnvironment @env0:___blockAddress___]
+		ifFalse: [ | block |
+			block := self ___environment___: env for: aName.
+			strings @env0:addAll: block.
+			self ___pointers___: block].
+	made := OrderedCollection @env0:new.
+	[
+		"512 bytes hold either type of either system: glibc's are 80 and 336, and
+		Darwin's are pointers."
+		(actions == nil or: [actions == None]) ifFalse: [
+			fileActions := CByteArray @env0:gcMalloc: 512.
+			self ___call___: #'posix_spawn_file_actions_init' with: { fileActions }.
+			made @env0:add: { #'posix_spawn_file_actions_destroy'. fileActions }.
+			self ___fileActions___: actions into: fileActions keeping: strings].
+		attributes := CByteArray @env0:gcMalloc: 512.
+		self ___call___: #'posix_spawnattr_init' with: { attributes }.
+		made @env0:add: { #'posix_spawnattr_destroy'. attributes }.
+		self ___attributes___: options into: attributes.
+		scheduler == None ifFalse: [
+			NotImplementedError ___signal___: 'The scheduler option is not supported in this system.'].
+		self ___keepFromChildren___.
+		pid := CByteArray @env0:gcMalloc: 4.
+		error := (self ___callouts___ @env0:at: aName @env0:asSymbol)
+			@env0:callWith: { pid. path. fileActions. attributes. arguments. environment }
+	] @env0:ensure: [
+		made @env0:do: [:each |
+			(self ___callouts___ @env0:at: (each @env0:at: 1)) @env0:callWith: { each @env0:at: 2 }]].
+	"strings is still wanted here, by the arrays that point into it."
+	strings @env0:size.
+	error @env0:= 0 ifFalse: [
+		^ (os instance) ___signalErrno: error filename: aPath].
+	pid := pid @env0:int32At: 0.
+	PyHostProcess ___children___ @env0:add: (self @env0:forPid: pid).
+	^ pid
+
+]
+
+{ #category : 'Grail-Children' }
+PyProcessSpawner >> ___pid___ [
+	^ pid
+
+]
+
+{ #category : 'Grail-Children' }
+PyProcessSpawner >> ___waitStatus___: options [
+	"What os.waitpid(pid, options) reports of this child now, or nil.  One that
+	has ended is then forgotten (PyHostProcess >> ___waitStatus___:)."
+
+	| answer status |
+	[answer := (os instance) ___waitOtherChild___: pid options: options]
+		@env0:on: OSError
+		do: [:ex |
+			PyHostProcess ___children___ @env0:remove: self ifAbsent: [].
+			ex @env0:pass].
+	answer == nil ifTrue: [^ nil].
+	status := answer @env0:at: 2.
+	((os instance) WIFSTOPPED: status) ifTrue: [^ status].
+	((os instance) WIFCONTINUED: status) ifTrue: [^ status].
+	PyHostProcess ___children___ @env0:remove: self ifAbsent: [].
+	^ status
+
+]

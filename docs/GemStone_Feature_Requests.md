@@ -1055,7 +1055,7 @@ scored one failure worse than in CI, where a container `PATH` is short. A
 stable local-vs-CI delta of exactly the shape this document elsewhere warns is
 usually native code (§8) — and was not. Grail now keeps values the C
 environment refuses in a session-local overlay
-(`src/smalltalk/Python/os.gs`, `os_Environ class >> ___envRawPut___:value:`),
+(`PyProcessEnvironment class >> ___envRawPut___:value:`),
 which restores the CPython-visible contract but cannot make such a value
 visible to a child process that inherits the gem's environment: it physically
 is not there.

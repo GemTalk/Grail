@@ -247,6 +247,12 @@ module that registers a reducer at import time, and pickling those types breaks
 silently in the next session. The fix, when it is needed, is the third instance of
 the pattern above: record what the body registered and replay it on bind.
 
+`atexit.register()` is a registration that does: `logging` gives it its
+`shutdown()`. The callbacks are recorded in `GrailCanonicalExitCallbacks`
+(`___noteExitCallback___:`) and registered again on bind
+(`___replayExitCallbacksOf___:`), those of the modules the bound one imports
+included, whether or not the session goes on to bind them.
+
 **Class-attribute stores are the first registration that does this.** A body's
 store on an already-canonical class (its own class after the class statement,
 or another module's) goes to the session overlay by D3, and so it was lost on
