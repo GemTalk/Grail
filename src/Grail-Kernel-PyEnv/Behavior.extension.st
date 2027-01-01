@@ -1228,6 +1228,8 @@ Behavior >> ___grailPythonClassRead___: aSym [
 	known := self ___pyAttrLoad___: aSym.
 	known @env0:class == UnboundMethod ifTrue: [
 		PyKnownCall @env0:noteRead: known of: self name: aSym in: table].
+	known @env0:class == BoundMethod ifTrue: [
+		PyKnownCall @env0:noteClassSideRead: known of: self name: aSym in: table].
 	^ known
 
 ]
@@ -1782,7 +1784,8 @@ Behavior >> ___pyMethodToCall___: aSym [
 		reads := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 		reads == nil ifFalse: [
 			known := reads @env0:at: aSym otherwise: nil.
-			known @env0:class == UnboundMethod ifTrue: [^ known]]].
+			known @env0:class == UnboundMethod ifTrue: [^ known].
+			known @env0:class == BoundMethod ifTrue: [^ known]]].
 	^ self ___pyAttrLoad___: aSym
 
 ]

@@ -34,7 +34,9 @@ instance (#3999).
 
 A METHOD READ OFF A PYTHON CLASS, ``Base.m'', is in the table too, under the
 metaclass, which no plan above is made for: the UnboundMethod the full load
-answered, or false for a name that came to something else (#2809).
+answered, or false for a name that came to something else (#2809).  A
+@classmethod or @staticmethod read off its class, ``C.make'', is there as the
+BoundMethod that each read of it answers.
 
 So is WHERE ANOTHER NAME'S READ ENDS.  #classAttribute says that the class body's
 ``x = v'' has it, which a read asks for the value each time: for an instance's
@@ -161,6 +163,20 @@ PyKnownCall class >> markReadOf: aClass name: aSym [
 ]
 
 { #category : 'Grail-Known Calls' }
+PyKnownCall class >> metaclassOf: aClass leaves: aSym [
+	"Does the metaclass of aClass leave a read of its attribute aSym to the class?"
+
+	| meta |
+	meta := aClass @env1:___grailMetaclass___.
+	^ meta == nil
+		or: [(object @env1:___grailMetaclassDefinesGetattribute___: meta) not
+			and: [(aClass @env1:___grailMetaclassPropertyEntry___: aSym) == nil
+			and: [(meta @env1:___classChainRawLookup___: aSym) == nil
+			and: [(meta @env1:___grailMetaclassClassAttr___: aSym) == nil]]]]
+
+]
+
+{ #category : 'Grail-Known Calls' }
 PyKnownCall class >> noteAbsent: aSym in: anObject [
 	"The full read of anObject's attribute aSym has found nothing, and its class
 	has no __getattr__.
@@ -218,6 +234,37 @@ PyKnownCall class >> noteClassSideLoad: aBoundMethod of: anObject name: aSym [
 	(owner ~~ nil and: [(owner thisClass @env1:___grailIsPythonClass___) == true])
 		ifFalse: [^ self].
 	self putPlan: aBoundMethod for: cls name: aSym
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteClassSideRead: aHandle of: aClass name: aSym in: aTable [
+	"The full read of aClass's attribute aSym, which began with aTable in place,
+	has answered the BoundMethod aHandle.  Remember it when it is a @classmethod
+	or @staticmethod that a Python class defines with a def, which every read
+	answers with this one handle; noteRead:of:name:in: says what is left out, and
+	why.  Nor a dunder, some of which the full read makes up."
+
+	| sel owner |
+	(System __sessionStateAt: 29) == aTable ifFalse: [^ self].
+	(aClass @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
+	(aHandle selector == aSym
+		and: [aHandle receiver == aClass
+			or: [(aHandle receiver isKindOf: Behavior)
+				and: [aClass inheritsFrom: aHandle receiver]]]) ifFalse: [^ self].
+	(aSym size > 2 and: [(aSym at: 1) == $_ and: [(aSym at: 2) == $_]]) ifTrue: [^ self].
+	(aClass class whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == Object
+		ifFalse: [^ self].
+	((aClass @env1:___classChainRawLookup___: aSym) == nil
+		and: [(aClass @env1:___classAttrOverlayLookup___: aClass name: aSym) == nil])
+			ifFalse: [^ self].
+	sel := ('_' , aSym asString , ':kw:') asSymbol.
+	owner := aClass class whichClassIncludesSelector: sel environmentId: 1.
+	(owner ~~ nil and: [(owner thisClass @env1:___grailIsPythonClass___) == true])
+		ifFalse: [^ self].
+	(self metaclassOf: aClass leaves: aSym) ifFalse: [^ self].
+	((aTable at: 1) at: #names) add: aSym.
+	((aTable at: 1) at: aClass class) at: aSym put: aHandle
 
 ]
 
@@ -348,7 +395,7 @@ PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 	it, as ABCMeta does to find what is abstract, before the class has all that
 	its body gives it."
 
-	| owner meta |
+	| owner |
 	(System __sessionStateAt: 29) == aTable ifFalse: [^ self].
 	(aClass @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
 	(aHandle selector == aSym
@@ -361,13 +408,7 @@ PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 	(owner ~~ nil and: [object @env1:___grailIsClassAttrAccessorCategory___:
 			(owner categoryOfSelector: aSym environmentId: 1)])
 		ifTrue: [^ self].
-	meta := aClass @env1:___grailMetaclass___.
-	(meta == nil
-		or: [(object @env1:___grailMetaclassDefinesGetattribute___: meta) not
-			and: [(aClass @env1:___grailMetaclassPropertyEntry___: aSym) == nil
-			and: [(meta @env1:___classChainRawLookup___: aSym) == nil
-			and: [(meta @env1:___grailMetaclassClassAttr___: aSym) == nil]]]])
-				ifFalse: [^ self].
+	(self metaclassOf: aClass leaves: aSym) ifFalse: [^ self].
 	((aTable at: 1) at: #names) add: aSym.
 	((aTable at: 1) at: aClass class) at: aSym put: aHandle
 

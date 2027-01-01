@@ -675,6 +675,382 @@ check('wrong_arguments', wrong_arguments, [
     ('AttributeError', "type object 'Sub' has no attribute 'nope'")])
 
 
+# A @classmethod or @staticmethod read off its class is remembered too.
+
+def make_side():
+    class Base:
+        @classmethod
+        def c(cls):
+            return ('Base.c', cls.__name__)
+        @classmethod
+        def d(cls, x=1):
+            return ('Base.d', cls.__name__, x)
+        @staticmethod
+        def s():
+            return 'Base.s'
+    class Mid(Base):
+        pass
+    class Sub(Mid):
+        pass
+    return Base, Mid, Sub
+
+
+def side_reads(cls):
+    """Calls without arguments and with keywords, and a call of the value."""
+    f, g = cls.c, cls.s
+    return cls.c(), cls.d(), cls.d(x=2), cls.s(), f(), g()
+
+
+def side_old(name):
+    c = ('Base.c', name)
+    return c, ('Base.d', name, 1), ('Base.d', name, 2), 'Base.s', c, 'Base.s'
+
+
+def side_new(name):
+    c = ('new c', name)
+    return c, ('new d', name, 1), ('new d', name, 2), 'new s', c, 'new s'
+
+
+def put_side(where):
+    where.c = classmethod(lambda cls: ('new c', cls.__name__))
+    where.d = classmethod(lambda cls, x=1: ('new d', cls.__name__, x))
+    where.s = staticmethod(lambda: 'new s')
+
+
+def after_side(change):
+    classes = make_side()
+    warm = [[side_reads(c) for c in classes] for _ in range(3)]
+    change(*classes)
+    return (warm == [[side_old(c.__name__) for c in classes]] * 3,
+            [side_reads(c) for c in classes])
+
+
+O, N = side_old, side_new
+check('side_unchanged', lambda: after_side(lambda b, m, s: None),
+      (True, [O('Base'), O('Mid'), O('Sub')]))
+check('side_stored_on_base', lambda: after_side(lambda b, m, s: put_side(b)),
+      (True, [N('Base'), N('Mid'), N('Sub')]))
+check('side_stored_on_mid', lambda: after_side(lambda b, m, s: put_side(m)),
+      (True, [O('Base'), N('Mid'), N('Sub')]))
+check('side_stored_on_sub', lambda: after_side(lambda b, m, s: put_side(s)),
+      (True, [O('Base'), O('Mid'), N('Sub')]))
+
+
+def put_and_drop_side(where):
+    put_side(where)
+    side_reads(where)
+    del where.c, where.d, where.s
+
+
+check('side_dropped_from_mid', lambda: after_side(lambda b, m, s: put_and_drop_side(m)),
+      (True, [O('Base'), O('Mid'), O('Sub')]))
+
+
+def side_becomes():
+    """Other things stored under the name of a classmethod."""
+    base, mid, sub = make_side()
+    got = [sub.c() for _ in range(3)]
+    mid.c = 5
+    got.append(sub.c)
+    mid.c = lambda *a: ('function', len(a))
+    got.append(sub.c())
+    got.append(sub().c())
+    mid.c = staticmethod(lambda *a: ('static', len(a)))
+    got.append(sub.c())
+    mid.c = property(lambda self: 'value')
+    got.append(type(sub.c).__name__)
+    del mid.c
+    got.append(sub.c())
+    del base.c
+    got.append(hasattr(sub, 'c'))
+    return got
+
+
+check('side_becomes', side_becomes, [('Base.c', 'Sub')] * 3 + [
+    5, ('function', 0), ('function', 1), ('static', 0), 'property', ('Base.c', 'Sub'), False])
+
+
+def side_captured():
+    """What was read before a store goes on meaning what it meant."""
+    base, mid, sub = make_side()
+    for _ in range(3):
+        c, s = sub.c, sub.s
+    put_side(base)
+    return c(), s(), sub.c(), sub.s()
+
+
+check('side_captured', side_captured, (('Base.c', 'Sub'), 'Base.s', ('new c', 'Sub'), 'new s'))
+
+
+def side_overridden():
+    class A:
+        @classmethod
+        def make(cls):
+            return ['A', cls.__name__]
+    class B(A):
+        @classmethod
+        def make(cls):
+            return ['B'] + super().make()
+    class C(B):
+        def make(self):
+            return 'instance'
+    class D(C):
+        pass
+    got = [(A.make(), B.make(), type(C.make).__name__, D().make()) for _ in range(3)]
+    return got == [got[0]] * 3, got[0]
+
+
+check('side_overridden', side_overridden,
+      (True, (['A', 'A'], ['B', 'A', 'B'], 'function', 'instance')))
+
+
+def side_two_bases():
+    class X:
+        @classmethod
+        def c(cls):
+            return 'X.c', cls.__name__
+    class Y:
+        @classmethod
+        def c(cls):
+            return 'Y.c', cls.__name__
+        @classmethod
+        def k(cls):
+            return 'Y.k', cls.__name__
+    class Z(X, Y):
+        pass
+    got = [(Z.c(), Z.k()) for _ in range(3)]
+    Y.k = classmethod(lambda cls: ('new k', cls.__name__))
+    Y.c = classmethod(lambda cls: ('new c', cls.__name__))
+    return got[2], Z.c(), Z.k(), Y.c()
+
+
+check('side_two_bases', side_two_bases, (
+    (('X.c', 'Z'), ('Y.k', 'Z')), ('X.c', 'Z'), ('new k', 'Z'), ('new c', 'Y')))
+
+
+def side_bases_changed():
+    class X:
+        @classmethod
+        def c(cls):
+            return 'X'
+    class Y:
+        @classmethod
+        def c(cls):
+            return 'Y'
+    class P(X):
+        pass
+    class Q(P):
+        pass
+    got = [Q.c() for _ in range(3)]
+    P.__bases__ = (Y,)
+    return got, Q.c(), P.c()
+
+
+check('side_bases_changed', side_bases_changed, (['X'] * 3, 'Y', 'Y'))
+
+
+def side_metaclass():
+    """A metaclass's own method gives way to the class's; its property does not."""
+    class Meta(type):
+        def c(cls):
+            return 'Meta.c'
+        def only(cls):
+            return 'Meta.only', cls.__name__
+    class C(metaclass=Meta):
+        @classmethod
+        def c(cls):
+            return 'C.c'
+    class D(C):
+        pass
+    got = [(D.c(), D.only()) for _ in range(3)]
+    Meta.c = property(lambda cls: 'Meta property')
+    got.append((D.c, D.only()))
+    del Meta.c
+    got.append((D.c(), D.only()))
+    return got
+
+
+check('side_metaclass', side_metaclass, [('C.c', ('Meta.only', 'D'))] * 3 + [
+    ('Meta property', ('Meta.only', 'D')), ('C.c', ('Meta.only', 'D'))])
+
+
+def side_metaclass_getattribute():
+    log = []
+    class Meta(type):
+        def __getattribute__(cls, name):
+            log.append(name)
+            return super().__getattribute__(name)
+    class C(metaclass=Meta):
+        @classmethod
+        def c(cls):
+            return 'C.c'
+    log.clear()
+    got = [C.c() for _ in range(3)]
+    return got, log
+
+
+check('side_metaclass_getattribute', side_metaclass_getattribute, (['C.c'] * 3, ['c'] * 3))
+
+
+def side_another_metaclass():
+    class M1(type):
+        pass
+    class M2(M1):
+        @property
+        def c(cls):
+            return 'M2 property'
+    class C(metaclass=M1):
+        @classmethod
+        def c(cls):
+            return 'C.c'
+    got = [C.c() for _ in range(3)]
+    C.__class__ = M2
+    return got, C.c
+
+
+check('side_another_metaclass', side_another_metaclass, (['C.c'] * 3, 'M2 property'))
+
+
+def side_while_building():
+    """Calls made before the class statement has finished."""
+    seen = []
+    class Root:
+        @classmethod
+        def c(cls):
+            return 'Root.c'
+        def __init_subclass__(cls):
+            for _ in range(3):
+                seen.append(cls.c())
+            cls.c = classmethod(lambda cls: 'from hook')
+            seen.append(cls.c())
+    class Named:
+        def __set_name__(self, owner, name):
+            seen.append(owner.c())
+            setattr(owner, name, classmethod(lambda cls: 'named'))
+    class Leaf(Root):
+        @classmethod
+        def c(cls):
+            return 'Leaf.c'
+        q = Named()
+    return seen, Leaf.c(), Leaf.q(), Root.c()
+
+
+check('side_while_building', side_while_building, (
+    ['Leaf.c', 'Leaf.c', 'Leaf.c', 'Leaf.c', 'from hook'], 'from hook', 'named', 'Root.c'))
+
+
+def side_decorated():
+    """A decorator above or below @classmethod, and a descriptor of its own."""
+    def deco(f):
+        def inner(*a):
+            return ('deco', f(*a))
+        return inner
+    class Turns:
+        count = 0
+        def __get__(self, obj, owner):
+            Turns.count += 1
+            return A.c if Turns.count < 4 else Turns.count
+    class A:
+        @classmethod
+        @deco
+        def below(cls):
+            return cls.__name__
+        @classmethod
+        def c(cls):
+            return 'A.c'
+        alias = c
+    class B(A):
+        c = Turns()
+    got = [(B.below(), B.alias()) for _ in range(3)]
+    return got, [B.c() for _ in range(3)], B.c, B.c
+
+
+check('side_decorated', side_decorated,
+      ([(('deco', 'B'), 'A.c')] * 3, ['A.c'] * 3, 4, 5))
+
+
+def side_library_classes():
+    class E(enum.Enum):
+        ONE = 1
+        @classmethod
+        def first(cls):
+            return cls(1).name
+        @staticmethod
+        def fixed():
+            return 'fixed'
+    class A(abc.ABC):
+        @classmethod
+        @abc.abstractmethod
+        def make(cls):
+            return cls.__name__
+    class B(A):
+        @classmethod
+        def make(cls):
+            return 'B+' + super().make()
+    @dataclasses.dataclass
+    class D:
+        a: int = 1
+        @classmethod
+        def two(cls):
+            return cls(a=2)
+    class L(list):
+        @classmethod
+        def pair(cls):
+            return cls((1, 2))
+    class M(dict):
+        @classmethod
+        def fromkeys(cls, keys=(), value=None):
+            return 'M.fromkeys', len(keys)
+    got = [(E.first(), E.fixed(), A.make(), B.make(), D.two().a, type(L.pair()).__name__,
+            len(L.pair()), M.fromkeys(), M.fromkeys(keys='ab')) for _ in range(3)]
+    return got == [got[0]] * 3, got[0]
+
+
+check('side_library_classes', side_library_classes, (True, (
+    'ONE', 'fixed', 'A', 'B+B', 2, 'L', 2, ('M.fromkeys', 0), ('M.fromkeys', 2))))
+
+
+def side_classes_are_freed():
+    class A:
+        @classmethod
+        def c(cls):
+            return cls.__name__
+    def child():
+        class B(A):
+            @staticmethod
+            def s():
+                return 's'
+        for _ in range(3):
+            B.c(), B.s(), B.c
+        return weakref.ref(B)
+    ref = child()
+    gc.collect()
+    return ref(), A.__subclasses__()
+
+
+check('side_classes_are_freed', side_classes_are_freed, (None, []))
+
+
+def side_wrong_arguments():
+    base, mid, sub = make_side()
+    out = []
+    for call in (lambda: sub.c(1), lambda: sub.d(y=1), lambda: sub.s(1), lambda: sub.s(x=1)):
+        for _ in range(3):
+            try:
+                out.append(call())
+            except TypeError as e:
+                last = str(e).replace('make_side.<locals>.', '')
+        out.append(last)
+    return out
+
+
+check('side_wrong_arguments', side_wrong_arguments, [
+    'Base.c() takes 1 positional argument but 2 were given',
+    "Base.d() got an unexpected keyword argument 'y'",
+    'Base.s() takes 0 positional arguments but 1 was given',
+    "Base.s() got an unexpected keyword argument 'x'"])
+
+
 def mismatches():
     return ['%s: %r, not %r' % (k, RESULTS[k], EXPECTED[k])
             for k in RESULTS if RESULTS[k] != EXPECTED[k]]
