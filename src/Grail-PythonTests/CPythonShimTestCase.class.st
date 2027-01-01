@@ -950,7 +950,7 @@ CPythonShimTestCase >> testAnErrorSetAsATypeAndAValueIsAnInstance [
 	soPath := importlib grailDir , '/lib/_grail_demo.so'.
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
 	self assert: (self eval: 'import _grail_demo as d, copy
-try: d.raise_as(''object'', None, ''x'')
+try: d.error_as(''object'', None, ''x'')
 except Exception as e: C = type(e)
 P = d.PlainError
 class Sub(C): pass
@@ -968,7 +968,7 @@ def made(f):
     except Exception as x: return (type(x).__name__, str(x))
     return (type(e).__name__, e.args, str(e), repr(e), getattr(e, ''code'', None), e.__dict__)
 def t(how, c, v):
-    try: d.raise_as(how, c, v)
+    try: d.error_as(how, c, v)
     except BaseException as e:
         return (how, type(e).__name__, type(e) is (c if c not in (None, True) else P if c else C), isinstance(e, ValueError), e.args, str(e), getattr(e, ''code'', None), getattr(e, ''b'', None), repr(e.__cause__))
 def rows():
@@ -979,7 +979,7 @@ def rows():
     r.append(t(''object'', None, ''refused'')); r.append(t(''string'', None, ''refused'')); r.append(t(''object'', None, C(''given''))); r.append(t(''object'', Mine, Mine(1, 2)))
     r += [made(lambda: C(''a'')), made(lambda: C(''a'', 5)), made(lambda: C(''refused'')), made(lambda: Sub()), made(lambda: Quiet(''q'')), made(lambda: New(''n'')), made(lambda: copy.copy(Sub(''s'', 1))), made(lambda: P(''p'', 1))]
     r.append((''__repr__'' in C.__dict__, ''__str__'' in C.__dict__))
-    try: d.raise_as(''object'', None, ''text'')
+    try: d.error_as(''object'', None, ''text'')
     except C as e: r.append(''caught'')
     return r
 repr(rows())') equals: '[(''object'', ''CodedError'', True, True, (''text'',), ''text'', 43, None, ''None''), (''object'', ''CodedError'', True, True, (''a'', 5), "(''a'', 5)", 44, None, ''None''), (''object'', ''CodedError'', True, True, (), '''', 42, None, ''None''), (''object'', ''CodedError'', True, True, (3,), ''3'', 43, None, ''None''), (''none'', ''CodedError'', True, True, (), '''', 42, None, ''None''), (''string'', ''CodedError'', True, True, (''text'',), ''text'', 43, None, ''None''), (''format'', ''CodedError'', True, True, (''x and 7'',), ''x and 7'', 43, None, ''None''), (''restore'', ''CodedError'', True, True, (''back'',), ''back'', 43, None, ''None''), (''cause'', ''CodedError'', True, True, (''c'',), ''c'', 43, None, "KeyError(''why'')"), (''object'', ''PlainError'', True, True, (''text'',), "plain (''text'',)", None, None, ''None''), (''object'', ''PlainError'', True, True, (''a'', 5), "plain (''a'', 5)", None, None, ''None''), (''object'', ''PlainError'', True, True, (), ''plain ()'', None, None, ''None''), (''object'', ''PlainError'', True, True, (3,), ''plain (3,)'', None, None, ''None''), (''none'', ''PlainError'', True, True, (), ''plain ()'', None, None, ''None''), (''string'', ''PlainError'', True, True, (''text'',), "plain (''text'',)", None, None, ''None''), (''format'', ''PlainError'', True, True, (''x and 7'',), "plain (''x and 7'',)", None, None, ''None''), (''restore'', ''PlainError'', True, True, (''back'',), "plain (''back'',)", None, None, ''None''), (''cause'', ''PlainError'', True, True, (''c'',), "plain (''c'',)", None, None, "KeyError(''why'')"), (''object'', ''Sub'', True, True, (''text'',), ''text'', 43, None, ''None''), (''object'', ''Sub'', True, True, (''a'', 5), "(''a'', 5)", 44, None, ''None''), (''object'', ''Sub'', True, True, (), '''', 42, None, ''None''), (''object'', ''Sub'', True, True, (3,), ''3'', 43, None, ''None''), (''none'', ''Sub'', True, True, (), '''', 42, None, ''None''), (''string'', ''Sub'', True, True, (''text'',), ''text'', 43, None, ''None''), (''format'', ''Sub'', True, True, (''x and 7'',), ''x and 7'', 43, None, ''None''), (''restore'', ''Sub'', True, True, (''back'',), ''back'', 43, None, ''None''), (''cause'', ''Sub'', True, True, (''c'',), ''c'', 43, None, "KeyError(''why'')"), (''object'', ''Mine'', True, True, (''text'',), ''text'', None, None, ''None''), (''object'', ''Mine'', True, True, (''a'', 5), "(''a'', 5)", None, None, ''None''), (''object'', ''Mine'', True, True, (), '''', None, None, ''None''), (''object'', ''Mine'', True, True, (3,), ''3'', None, None, ''None''), (''none'', ''Mine'', True, True, (), '''', None, None, ''None''), (''string'', ''Mine'', True, True, (''text'',), ''text'', None, None, ''None''), (''format'', ''Mine'', True, True, (''x and 7'',), ''x and 7'', None, None, ''None''), (''restore'', ''Mine'', True, True, (''back'',), ''back'', None, None, ''None''), (''cause'', ''Mine'', True, True, (''c'',), ''c'', None, None, "KeyError(''why'')"), (''object'', ''Init'', True, False, (''text'',), "Init ''text'' 2", None, 2, ''None''), (''object'', ''Init'', True, False, (''a'',), "Init ''a'' 5", None, 5, ''None''), (''object'', ''TypeError'', False, False, ("Init.__init__() missing 1 required positional argument: ''a''",), "Init.__init__() missing 1 required positional argument: ''a''", None, None, ''None''), (''object'', ''Init'', True, False, (3,), ''Init 3 2'', None, 2, ''None''), (''none'', ''TypeError'', False, False, ("Init.__init__() missing 1 required positional argument: ''a''",), "Init.__init__() missing 1 required positional argument: ''a''", None, None, ''None''), (''string'', ''Init'', True, False, (''text'',), "Init ''text'' 2", None, 2, ''None''), (''format'', ''Init'', True, False, (''x and 7'',), "Init ''x and 7'' 2", None, 2, ''None''), (''restore'', ''Init'', True, False, (''back'',), "Init ''back'' 2", None, 2, ''None''), (''cause'', ''Init'', True, False, (''c'',), "Init ''c'' 2", None, 2, "KeyError(''why'')"), (''object'', ''KeyError'', True, False, (''text'',), "''text''", None, None, ''None''), (''object'', ''KeyError'', True, False, (''a'', 5), "(''a'', 5)", None, None, ''None''), (''object'', ''KeyError'', True, False, (), '''', None, None, ''None''), (''object'', ''KeyError'', True, False, (3,), ''3'', None, None, ''None''), (''none'', ''KeyError'', True, False, (), '''', None, None, ''None''), (''string'', ''KeyError'', True, False, (''text'',), "''text''", None, None, ''None''), (''format'', ''KeyError'', True, False, (''x and 7'',), "''x and 7''", None, None, ''None''), (''restore'', ''KeyError'', True, False, (''back'',), "''back''", None, None, ''None''), (''cause'', ''KeyError'', True, False, (''c'',), "''c''", None, None, "KeyError(''why'')"), (''object'', ''LookupError'', False, False, (''no such CodedError'',), ''no such CodedError'', None, None, ''None''), (''string'', ''LookupError'', False, False, (''no such CodedError'',), ''no such CodedError'', None, None, ''None''), (''object'', ''CodedError'', True, True, (''given'',), ''given'', 43, None, ''None''), (''object'', ''Mine'', True, True, (1, 2), ''(1, 2)'', None, None, ''None''), (''CodedError'', (''a'',), ''a'', "<coded 43 (''a'',)>", 43, {}), (''CodedError'', (''a'', 5), "(''a'', 5)", "<coded 44 (''a'', 5)>", 44, {}), (''LookupError'', ''no such CodedError''), (''Sub'', (), '''', ''<coded 42 ()>'', 42, {}), (''Quiet'', (''q'',), ''q'', "<coded 42 (''q'',)>", 42, {''a'': ''q''}), (''New'', (''n'',), ''n'', "<coded 43 (''n'',)>", 43, {}), (''Sub'', (''s'', 1), "(''s'', 1)", "<coded 44 (''s'', 1)>", 44, {}), (''PlainError'', (''p'', 1), "plain (''p'', 1)", "PlainError(''p'', 1)", None, {}), (True, False), ''caught'']'
@@ -3441,11 +3441,11 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 	self assert: (methodNames isKindOf: Array).
 	self assert: methodNames asSortedCollection asArray
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
-			'dict_values_inline' 'dot_product' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
+			'dict_values_inline' 'dot_product' 'error_as' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
 			'inherits_init' 'instance_in_c' 'interp_matches' 'is_cell' 'iter_check' 'keep' 'kept' 'kw_conv'
-			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'match_kw' 'metaclass_in_c' 'optional_attr'
-			'raise_as' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons' 'sum_inline'
-			'unicode_compare').
+			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'match_kw' 'metaclass_in_c'
+			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
+			'sum_inline' 'unicode_compare').
 
 ]
 

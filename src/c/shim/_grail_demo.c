@@ -1833,14 +1833,14 @@ static PyTypeObject PlainError_Type = {
     .tp_str = plain_str,
 };
 
-/* raise_as(how, type, value): raise type from C each way C can.  None is
+/* error_as(how, type, value): raise type from C each way C can.  None is
    CodedError, and True PlainError. */
 static PyObject *
 grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
 {
     (void)module;
     if (nargs != 3) {
-        PyErr_SetString(PyExc_TypeError, "raise_as() takes 3 arguments");
+        PyErr_SetString(PyExc_TypeError, "error_as() takes 3 arguments");
         return NULL;
     }
     PyObject *t = args[1] == Py_None ? (PyObject *)&CodedError_Type
@@ -2651,7 +2651,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"same_object", (PyCFunction)(void *)grail_same_object,
      METH_FASTCALL, "Whether two arguments are one C object."},
     {"metaclass_in_c", (PyCFunction)(void *)grail_metaclass_in_c, METH_FASTCALL, NULL},
-    {"raise_as", (PyCFunction)(void *)grail_raise_as, METH_FASTCALL, NULL},
+    {"error_as", (PyCFunction)(void *)grail_raise_as, METH_FASTCALL, NULL},
     {"iter_check", (PyCFunction)grail_iter_check, METH_O, NULL},
     {"instance_in_c", (PyCFunction)(void *)grail_instance_in_c, METH_FASTCALL, NULL},
     {"make_box", (PyCFunction)(void *)grail_make_box,
