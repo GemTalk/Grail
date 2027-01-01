@@ -74,9 +74,25 @@ for base in (object, int, str, tuple, list, dict, set, float, bytes, frozenset,
     class BelowDecorated(Decorated):
         pass
 
+    class TwoBelow(BelowDecorated):
+        pass
+
+    class TextOverDecorated(Decorated):
+        __doc__ = 'text'
+
+    class PropertyOverDecorated(Decorated):
+        __dict__ = a_dict
+        __doc__ = a_doc
+
+    class DecoratedAgain(BelowDecorated):
+        @property
+        def __doc__(self):
+            return 'again'
+
     Made = type('Made', (Methods,), {'__dict__': a_dict, '__doc__': a_doc})
     for cls in (Property, Below, Redocumented, Descriptor, Plain, Text, BelowText,
-                Decorated, BelowDecorated, Made):
+                Decorated, BelowDecorated, TwoBelow, TextOverDecorated,
+                PropertyOverDecorated, DecoratedAgain, Made):
         answers = reads(cls())
         if cls in (Text, BelowText):
             answers = [dict(a) for a in answers[:5]] + answers[5:]
@@ -109,6 +125,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'object BelowDecorated':
         ({'x': 1}, None),
+    'object TwoBelow':
+        ({'x': 1}, None),
+    'object TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'object PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'object DecoratedAgain':
+        ({'x': 1}, 'again'),
     'object Made':
         ({'a': 3}, 'doc'),
     'object itself':
@@ -133,6 +157,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'int BelowDecorated':
         ({'x': 1}, None),
+    'int TwoBelow':
+        ({'x': 1}, None),
+    'int TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'int PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'int DecoratedAgain':
+        ({'x': 1}, 'again'),
     'int Made':
         ({'a': 3}, 'doc'),
     'int itself':
@@ -157,6 +189,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'str BelowDecorated':
         ({'x': 1}, None),
+    'str TwoBelow':
+        ({'x': 1}, None),
+    'str TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'str PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'str DecoratedAgain':
+        ({'x': 1}, 'again'),
     'str Made':
         ({'a': 3}, 'doc'),
     'str itself':
@@ -181,6 +221,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'tuple BelowDecorated':
         ({'x': 1}, None),
+    'tuple TwoBelow':
+        ({'x': 1}, None),
+    'tuple TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'tuple PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'tuple DecoratedAgain':
+        ({'x': 1}, 'again'),
     'tuple Made':
         ({'a': 3}, 'doc'),
     'tuple itself':
@@ -205,6 +253,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'list BelowDecorated':
         ({'x': 1}, None),
+    'list TwoBelow':
+        ({'x': 1}, None),
+    'list TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'list PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'list DecoratedAgain':
+        ({'x': 1}, 'again'),
     'list Made':
         ({'a': 3}, 'doc'),
     'list itself':
@@ -229,6 +285,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'dict BelowDecorated':
         ({'x': 1}, None),
+    'dict TwoBelow':
+        ({'x': 1}, None),
+    'dict TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'dict PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'dict DecoratedAgain':
+        ({'x': 1}, 'again'),
     'dict Made':
         ({'a': 3}, 'doc'),
     'dict itself':
@@ -253,6 +317,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'set BelowDecorated':
         ({'x': 1}, None),
+    'set TwoBelow':
+        ({'x': 1}, None),
+    'set TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'set PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'set DecoratedAgain':
+        ({'x': 1}, 'again'),
     'set Made':
         ({'a': 3}, 'doc'),
     'set itself':
@@ -277,6 +349,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'float BelowDecorated':
         ({'x': 1}, None),
+    'float TwoBelow':
+        ({'x': 1}, None),
+    'float TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'float PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'float DecoratedAgain':
+        ({'x': 1}, 'again'),
     'float Made':
         ({'a': 3}, 'doc'),
     'float itself':
@@ -301,6 +381,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'bytes BelowDecorated':
         ({'x': 1}, None),
+    'bytes TwoBelow':
+        ({'x': 1}, None),
+    'bytes TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'bytes PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'bytes DecoratedAgain':
+        ({'x': 1}, 'again'),
     'bytes Made':
         ({'a': 3}, 'doc'),
     'bytes itself':
@@ -325,6 +413,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'frozenset BelowDecorated':
         ({'x': 1}, None),
+    'frozenset TwoBelow':
+        ({'x': 1}, None),
+    'frozenset TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'frozenset PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'frozenset DecoratedAgain':
+        ({'x': 1}, 'again'),
     'frozenset Made':
         ({'a': 3}, 'doc'),
     'frozenset itself':
@@ -349,6 +445,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'Exception BelowDecorated':
         ({'x': 1}, None),
+    'Exception TwoBelow':
+        ({'x': 1}, None),
+    'Exception TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'Exception PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'Exception DecoratedAgain':
+        ({'x': 1}, 'again'),
     'Exception Made':
         ({'a': 3}, 'doc'),
     'Exception itself':
@@ -373,6 +477,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'bytearray BelowDecorated':
         ({'x': 1}, None),
+    'bytearray TwoBelow':
+        ({'x': 1}, None),
+    'bytearray TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'bytearray PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'bytearray DecoratedAgain':
+        ({'x': 1}, 'again'),
     'bytearray Made':
         ({'a': 3}, 'doc'),
     'bytearray itself':
@@ -397,6 +509,14 @@ EXPECTED = {
         ({'x': 1}, 'decorated'),
     'complex BelowDecorated':
         ({'x': 1}, None),
+    'complex TwoBelow':
+        ({'x': 1}, None),
+    'complex TextOverDecorated':
+        ({'x': 1}, 'text'),
+    'complex PropertyOverDecorated':
+        ({'a': 3}, 'doc'),
+    'complex DecoratedAgain':
+        ({'x': 1}, 'again'),
     'complex Made':
         ({'a': 3}, 'doc'),
     'complex itself':

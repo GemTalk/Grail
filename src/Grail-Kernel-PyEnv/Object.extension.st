@@ -2819,6 +2819,7 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 	when that value is a callable -- one that binds self, or one already bound."
 
 	| sup ownDict pending inherited walker md |
+	self ___grailStopInheritedDocProperty___.
 	attrNames == nil ifTrue: [^ self].
 	sup := self @env0:superclass.
 	sup == nil ifTrue: [^ self].
@@ -6172,6 +6173,28 @@ Object class >> ___grailSnapshotNamespace___: ns [
 		@env0:at: #'GrailPendingNamespaceSnapshot'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: snap
+
+]
+
+{ #category : 'Grail-Initialization' }
+Object class >> ___grailStopInheritedDocProperty___ [
+	"Every class has a __doc__ of its own in CPython, None when its body gives
+	none, so a base's ``@property def __doc__(self)'' is not inherited.  It
+	compiles to a method, which is: where one is, this class gets a __doc__ that
+	asks the instance's class, as Object >> __doc__ does."
+
+	| sup owner |
+	sup := self @env0:superclass.
+	sup == nil ifTrue: [^ self].
+	(self @env0:includesSelector: #'__doc__' environmentId: 1) ifTrue: [^ self].
+	owner := sup @env0:whichClassIncludesSelector: #'__doc__' environmentId: 1.
+	(owner == nil or: [owner ___grailIsPythonClass___ not]) ifTrue: [^ self].
+	(owner @env0:categoryOfSelector: #'__doc__' environmentId: 1) == #'Grail-Attr Method Shadows'
+		ifTrue: [^ self].
+	self
+		___compileMethod: ('__doc__' @env0:, (String @env0:with: Character @env0:lf)
+			@env0:, '	^ self ___docstringOfClass___: self @env0:class')
+		category: 'Grail-Attr Method Shadows'
 
 ]
 

@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 AssignedDictAndDocTestCase >> fixtureCheckCount [
 
-	^ 156
+	^ 208
 
 ]
 
