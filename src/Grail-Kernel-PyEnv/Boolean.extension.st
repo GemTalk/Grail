@@ -32,6 +32,14 @@ Boolean class >> ___checkedLen___: result [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+Boolean class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ``bool.__new__(3)'' was True."
+
+	^ Boolean
+
+]
+
 { #category : 'Grail-Initialization' }
 Boolean class >> ___defaultTruthOf___: obj [
 	"The built-in types' truth when neither __bool__ nor __len__ answered."
@@ -69,6 +77,14 @@ Boolean class >> ___grailPythonDictNames___ [
 
 	^ #('__and__' '__doc__' '__invert__' '__new__' '__or__' '__rand__' '__repr__'
 		'__ror__' '__rxor__' '__xor__')
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Boolean class >> ___newOf___: cls args: args kw: kwargs [
+	"cls is bool, which has no subtype: what ``bool(*args, **kwargs)'' answers."
+
+	^ self _new: args kw: kwargs
 
 ]
 

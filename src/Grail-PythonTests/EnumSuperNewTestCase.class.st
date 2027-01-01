@@ -8,7 +8,7 @@ Class {
 { #category : 'Grail-Fixture' }
 EnumSuperNewTestCase >> fixtureCheckCount [
 
-	^ 15
+	^ 19
 
 ]
 

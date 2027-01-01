@@ -27,6 +27,34 @@ PyDate class >> ___callClass___: cls with: fields kw: keywords [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+PyDate class >> ___checkStaticNewClass___: cls [
+	"date's __new__ would build a datetime without its time, so CPython refuses
+	it and names the nearest class whose __new__ is no Python def
+	(tp_new_wrapper, Objects/typeobject.c)."
+
+	| base |
+	super ___checkStaticNewClass___: cls.
+	(self == PyDate and: [cls == PyDateTime
+		or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: PyDateTime]])
+			ifFalse: [^ self].
+	base := cls.
+	[base ~~ PyDateTime and: [base ___pythonClassDefines: #'__new__']]
+		@env0:whileTrue: [base := base @env0:superclass].
+	^ TypeError ___signal___: 'datetime.date.__new__(' @env0:, cls ___grailTpName___
+		@env0:, ') is not safe, use ' @env0:, base ___grailTpName___ @env0:, '.__new__()'
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyDate class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyDate
+
+]
+
 { #category : 'Grail-Private' }
 PyDate class >> ___findIsoDatetimeSeparator___: str [
 	"Port of CPython's _find_isoformat_datetime_separator: locates the
@@ -166,6 +194,24 @@ PyDate class >> ___isPickleState___: obj width: n monthAt: i mask: maskFold [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+PyDate class >> ___newOf___: cls args: args kw: kwargs [
+	"An enum with a date or datetime base, ``class E(date, Enum)'', is no heir of
+	PyDate in Smalltalk, so it lacks the methods that fill one.  Its fields are all
+	dynamic instVars: fill one of the type's own and move them over, as
+	PyTimedelta >> ___new__:kw: does."
+
+	| filled inst |
+	(cls == self or: [cls @env0:inheritsFrom: self])
+		ifTrue: [^ super ___newOf___: cls args: args kw: kwargs].
+	filled := super ___newOf___: self args: args kw: kwargs.
+	inst := cls @env0:new.
+	filled @env0:dynamicInstanceVariables @env0:do: [:each |
+		inst @env0:dynamicInstVarAt: each put: (filled @env0:dynamicInstVarAt: each)].
+	^ inst
+
+]
+
 { #category : 'Grail-Error Messages' }
 PyDate class >> ___notAnIntegerMessageFor: aValue [
 	^ '''' @env0:, aValue ___pyTypeNameForError___ @env0:asString
@@ -280,6 +326,19 @@ PyDate class >> ___requireIntegers___: fields [
 		(f @env0:isKindOf: Integer) ifFalse: [
 			^ TypeError @env1:___signal___: 'an integer is required']].
 	^ nil
+
+]
+
+{ #category : 'Grail-Private' }
+PyDate class >> ___requireYear___: y month: m day: d [
+	"date() and datetime() name the first of these that the call left out
+	(nil)."
+
+	| missing |
+	missing := y == nil ifTrue: ['''year'' (pos 1)'] ifFalse: [
+		m == nil ifTrue: ['''month'' (pos 2)'] ifFalse: [
+			d == nil ifTrue: ['''day'' (pos 3)'] ifFalse: [^ self]]].
+	^ TypeError @env1:___signal___: 'function missing required argument ' @env0:, missing
 
 ]
 
@@ -478,6 +537,7 @@ PyDate class >> value: positional value: kwargs [
 		d := kwargs @env0:at: 'day' ifAbsent: [d]].
 	(m @env0:isNil and: [PyDate ___isPickleState___: y width: 4 monthAt: 3 mask: false])
 		ifTrue: [^ self ___fromDateState___: y].
+	PyDate ___requireYear___: y month: m day: d.
 	y := PyDate ___integerFieldOf___: y.
 	m := PyDate ___integerFieldOf___: m.
 	d := PyDate ___integerFieldOf___: d.
@@ -562,6 +622,7 @@ PyDate >> ___new__: positional kw: kwargs [
 	date unpickles too (test_backdoor_resistance runs over subclasses)."
 	(m @env0:isNil and: [PyDate ___isPickleState___: y width: 4 monthAt: 3 mask: false])
 		ifTrue: [^ self ___fromDateState___: y].
+	PyDate ___requireYear___: y month: m day: d.
 	y := PyDate ___integerFieldOf___: y.
 	m := PyDate ___integerFieldOf___: m.
 	d := PyDate ___integerFieldOf___: d.

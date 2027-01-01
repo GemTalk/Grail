@@ -1,5 +1,14 @@
 Extension { #name : 'PyStaticMethod' }
 
+{ #category : 'Grail-Instance Creation' }
+PyStaticMethod class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyStaticMethod
+
+]
+
 { #category : 'Grail-Instantiation' }
 PyStaticMethod class >> ___pyCallValue___: positional kw: kwargs [
 	"The indirect protocol, which is how a class-body decorator reaches the
