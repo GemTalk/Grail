@@ -77,9 +77,21 @@ def raises_value_error():
     raise ValueError('boom')
 
 
+def fails(key):
+    raise KeyError(key)
+
+
 def raises_key_error():
     steps.append('KeyError: before')
-    raise KeyError('k')
+    fails('k')
+
+
+def frames(tb):
+    names = []
+    while tb is not None:
+        names.append((tb.tb_frame.f_code.co_name, tb.tb_lineno - tb.tb_frame.f_code.co_firstlineno))
+        tb = tb.tb_next
+    return names
 
 
 def run_in_thread(function, reports):
@@ -116,6 +128,8 @@ t('err_msg names the thread function', lambda: [
 t('object is None', lambda: [u.object for u in hooked])
 t('exc_value is an instance of exc_type', lambda: [
     isinstance(u.exc_value, u.exc_type) for u in hooked])
+t('the traceback starts at the thread function', lambda: [frames(u.exc_traceback) for u in hooked])
+t('it is the exception\'s own', lambda: [u.exc_value.__traceback__ is u.exc_traceback for u in hooked])
 t('the main thread carries on', lambda: 'yes')
 
 EXPECTED = {
@@ -132,6 +146,8 @@ EXPECTED = {
     'err_msg names the thread function': '[True, True]',
     'object is None': '[None, None]',
     'exc_value is an instance of exc_type': '[True, True]',
+    'the traceback starts at the thread function': "[[('raises_value_error', 2)], [('raises_key_error', 2), ('fails', 1)]]",
+    "it is the exception's own": '[True, True]',
     'the main thread carries on': "'yes'",
 }
 
