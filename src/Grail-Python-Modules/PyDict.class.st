@@ -463,9 +463,10 @@ PyDict >> compareKey: aKey with: hashKey [
 	Recomputed rather than stored: CPython keeps me_hash per entry, which this
 	table has nowhere to put.
 
-	IT GUARDS ONLY THE TWO CUSTOM BRANCHES.  Answering truthy for an unrelated
-	object takes a user-written __eq__, so a built-in/built-in pair cannot
-	exhibit the bug and the path below is left exactly as it was.
+	IT GUARDS ONLY KEYS OF A PYTHON CLASS, a subclass of str or int among them.
+	Answering truthy for an unrelated object takes a user-written __eq__, so a
+	built-in/built-in pair cannot exhibit the bug and the path below is left
+	exactly as it was.
 
 	Frames here are not free, and hashFunction: says why: an extra send per probe
 	was enough to turn test.test_copy's test_deepcopy_reflexive_dict into
@@ -477,7 +478,10 @@ PyDict >> compareKey: aKey with: hashKey [
 	"THE STORED KEY'S __eq__ IS ASKED FIRST, as CPython's lookup asks it
 	(PyObject_RichCompare(startkey, key)); the probe's own is the reflected one
 	(#2833).  A raising __eq__ propagates (test_bad_key)."
-	((aKey isKindOf: PythonInstance) or: [hashKey isKindOf: PythonInstance]) ifTrue: [
+	(aKey class == SmallInteger and: [hashKey class == SmallInteger]) ifTrue: [^ false].
+	((aKey isKindOf: PythonInstance) or: [(hashKey isKindOf: PythonInstance)
+		or: [aKey class @env1:___grailIsPythonClass___ or: [hashKey class @env1:___grailIsPythonClass___]]])
+			ifTrue: [
 		(self ___pythonHashOf___: aKey) = (self ___pythonHashOf___: hashKey)
 			ifFalse: [^ false]].
 	"Python equality, not the kernel Smalltalk ``='', whose Boolean/Number
