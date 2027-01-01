@@ -22408,6 +22408,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		((object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
 			or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"Whatever the value, a call of the name may now mean something else."
+		PyKnownCall @env0:forget: aName.
 		"...and a PROPERTY over a method of a base, which they leave out."
 		self ___grailShadowRuntimeProperty___: aName value: aValue.
 		"A data descriptor is read ahead of what an instance holds under the name,
@@ -23188,6 +23190,29 @@ Object >> ___pyMetaclass___ [
 	is exactly what it did (ClassMetaclassIdentityTestCase, OperatorSemantics
 	testTypeOfClassIsType).  Both ends move together or neither does."
 	^ type
+
+]
+
+{ #category : 'Grail-Direct Calls' }
+Object >> ___pyMethodToCall___: aSym [
+	"My attribute aSym, about to be called (AttributeAst >> ___loadSelector___).
+	When my class is known to answer the name with a plain method, and I hold no
+	value of my own under it, a PyKnownCall, which costs a tenth of the full load
+	and the call of what it answers.  PyKnownCall's comment says what keeps the
+	plan true."
+
+	| table byName plan method |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifFalse: [
+		byName := table @env0:at: self @env0:class otherwise: nil.
+		byName == nil ifFalse: [
+			plan := byName @env0:at: aSym otherwise: nil.
+			(plan ~~ nil and: [(self @env0:dynamicInstVarAt: aSym) == nil]) ifTrue: [
+				^ PyKnownCall @env0:on: self plan: plan table: table]]].
+	method := self ___pyAttrLoad___: aSym.
+	method @env0:class == BoundMethod ifTrue: [
+		PyKnownCall @env0:noteLoad: method of: self name: aSym].
+	^ method
 
 ]
 
