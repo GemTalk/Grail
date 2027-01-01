@@ -1395,10 +1395,15 @@ static void err_set_text(PyObject *type, const char *message) {
 static int is_foreign_type(PyObject *obj);
 extern "C" const char *_grail_static_exc_name(PyObject *t);
 extern "C" PyObject *_grail_call_in_grail(PyObject *callable, PyObject *args);
+/* A wheel's own exception type, or a Python class. */
+static int exc_type_of_its_own(PyObject *type) {
+    return is_type_mirror(type)
+        || (_grail_static_exc_name(type) == NULL && is_foreign_type(type));
+}
 static int err_set_made(PyObject *type, PyObject *value) {
     if (type == NULL || is_dyn_exception(type)) return 0;
     int no_value = value == NULL || value == Py_None;
-    if (!is_foreign_type(type) && !is_type_mirror(type)
+    if (!exc_type_of_its_own(type)
             && (no_value || PyUnicode_Check(value) || type->ob_type != &PyType_Type))
         return 0;
     if (!PyType_IsSubtype((PyTypeObject *)type, (PyTypeObject *)PyExc_BaseException)) return 0;
@@ -1423,7 +1428,7 @@ static int err_set_made(PyObject *type, PyObject *value) {
 }
 
 extern "C" void PyErr_SetString(PyObject *type, const char *message) {
-    if (type != NULL && (is_type_mirror(type) || is_foreign_type(type))) {
+    if (type != NULL && exc_type_of_its_own(type)) {
         PyObject *text = PyUnicode_FromString(message);
         int made = err_set_made(type, text);
         Py_XDECREF(text);
@@ -1987,9 +1992,9 @@ static int check_gci_error(void) {
             }
             fflush(stderr);
         }
-        PyErr_Format(PyExc_RuntimeError, "%s", msg);
+        err_set_text(PyExc_RuntimeError, msg);
 
-        /* AFTER PyErr_Format, which clears any previous save.  `msg' above is
+        /* AFTER err_set_text, which clears any previous save.  `msg' above is
            EMPTY whenever the exception came from a callback, so ask Smalltalk
            what it actually was -- GciErr() has already CLEARED the error
            state, which is what makes a perform legal here (the same ordering
