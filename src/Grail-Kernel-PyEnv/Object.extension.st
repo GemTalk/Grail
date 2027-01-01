@@ -23562,8 +23562,8 @@ Object >> ___pyStoreDynamic___: aSym put: aValue [
 							form of a larger object (#4084)."
 							(why @env0:indexOfSubCollection: 'exceed max small object size') @env0:> 0
 								ifTrue: [
-									self @env0:___makeRoomForAttributes___.
-									ex @env0:return: (self @env0:dynamicInstVarAt: aSym put: aValue)]
+									self @env0:___storeWithRoom___: aSym put: aValue.
+									aValue]
 								ifFalse: [ex @env0:pass]]]]
 
 ]

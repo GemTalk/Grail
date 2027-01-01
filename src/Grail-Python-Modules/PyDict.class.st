@@ -90,15 +90,6 @@ PyDict >> ___clear___ [
 ]
 
 { #category : 'Grail-Order' }
-PyDict >> ___makeRoomForAttributes___ [
-	"As object >> ___makeRoomForAttributes___, by a larger table: the slots of
-	a dict are its hash table, so their number is not ours to change."
-
-	self rebuildTable: 1021
-
-]
-
-{ #category : 'Grail-Order' }
 PyDict >> ___order___ [
 	"The insertion-order key list.  One never made -- every allocation path
 	(new / basicNew / a committed instance whose slot was nil) starts that
@@ -291,6 +282,16 @@ PyDict >> ___storedKey___: aKey [
 		(index := bucket searchForKey: aKey) == nil ifTrue: [^ nil].
 		^ bucket keyAt: index].
 	^ (self compareKey: aKey with: stored) ifTrue: [stored] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Order' }
+PyDict >> ___storeWithRoom___: aSymbol put: aValue [
+	"As object >> ___storeWithRoom___:put:, by a larger table: the slots of a
+	dict are its hash table, so their number is not ours to change."
+
+	self rebuildTable: 1021.
+	self dynamicInstVarAt: aSymbol put: aValue
 
 ]
 

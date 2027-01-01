@@ -2773,15 +2773,6 @@ Object >> ___isTransientAttr___: aSymbol [
 
 ]
 
-{ #category : 'Grail-Attribute Room' }
-Object >> ___makeRoomForAttributes___ [
-	"Put the receiver in the form that has room for dynamic instVars, after the
-	VM refused one with ``size would exceed max small object size''."
-
-	self ___withoutAttributesDo___: []
-
-]
-
 { #category : 'Grail-Iterator Protocol' }
 Object >> ___nextOrDrained___ [
 	"The next item of this iterator, for a loop: the step of a ``for'', a
@@ -3397,6 +3388,23 @@ Object >> ___storeAttributes___: names values: values [
 	1 to: names size do: [:i | self dynamicInstVarAt: (names at: i) put: (values at: i)].
 	own < room ifTrue: [
 		isString ifTrue: [self size: own] ifFalse: [self _basicSize: own]]
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___storeWithRoom___: aSymbol put: aValue [
+	"Store one more dynamic instVar after the VM refused it with ``size would
+	exceed max small object size''.  It goes in with the others while the
+	receiver is larger than a page: an object whose variables just fit takes
+	the small form again when it returns to its own size, and would refuse the
+	same one."
+
+	| names values |
+	names := self dynamicInstanceVariables.
+	values := names collect: [:each | self dynamicInstVarAt: each].
+	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
+	self ___storeAttributes___: (names copyWith: aSymbol)
+		values: (values copyWith: aValue)
 
 ]
 
