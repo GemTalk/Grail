@@ -70,6 +70,15 @@ PyStruct >> ___init__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyStruct >> ___pyHiddenStateNames___ [
+	"The Struct's format, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #_format )
+
+]
+
 { #category : 'Grail-Initialization' }
 PyStruct >> __init__: fmt [
 	"Struct.__init__ is RE-CALLABLE: CPython lets ``s.__init__('>hh')''

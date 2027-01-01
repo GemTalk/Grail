@@ -725,15 +725,10 @@ PythonParser >> ___argumentsReadComprehensionAt___: anIndex [
 	for'', ``class C(x=b for'', ``f(*b for''.  A tuple, a with's items and a
 	def's parameters read none (``(a, b for'')."
 
-	| opener |
 	(anIndex <= tokens size
 		and: [((tokens at: anIndex) isKeyword: 'for')
 			or: [(tokens at: anIndex) isKeyword: 'async']]) ifFalse: [^ false].
-	opener := self ___innermostOpenerAt___: anIndex - 1.
-	(opener notNil and: [(tokens at: opener) isOp: '(']) ifFalse: [^ false].
-	(opener > 1 and: [self ___endsExpression___: (tokens at: opener - 1)])
-		ifFalse: [^ false].
-	(self ___bracketOpensNameList___: opener) ifTrue: [^ false].
+	(self ___isDirectlyInArgumentsAt___: anIndex) ifFalse: [^ false].
 	^ self ___comprehensionClausesReadToTheEndAt___: anIndex
 
 ]
@@ -828,10 +823,12 @@ PythonParser >> ___bitwiseOrReadsToTheEndFrom___: anIndex [
 	a bitwise_or, with the error rules on, read to the end of the input?  As
 	what follows the ``='' in invalid_named_expression (``if x = 1 (''): no
 	rule of its own parses the expression beside it, but one after a primary
-	still reads past a ``{'' (___readsPastBraceAt___:, ``if x = 1 {'')."
+	still reads past a ``{'' (___readsPastBraceAt___:, ``if x = 1 {'').  A
+	``not'' or a ``lambda'' is no bitwise_or, and nothing is read past it
+	(``(x = not b'', #3502)."
 
 	| stop |
-	stop := self ___endOfExpressionFrom___: anIndex.
+	stop := self ___endOfParseBy___: #parseBitwiseOr from: anIndex withErrorRules: true.
 	furthestRead >= tokens size ifTrue: [^ true].
 	^ stop notNil and: [self ___readsPastBraceAt___: stop]
 
@@ -2086,6 +2083,9 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 		and: [anIndex < tokens size and: [(tokens at: anIndex + 1) isOp: '=']])
 			ifTrue: [
 				(self ___bitwiseOrReadsToTheEndFrom___: anIndex + 2) ifTrue: [^ true].
+				"Only a call's rules parse an expression there, and a comprehension
+				after it: ``(x=1 or ('' reads no further than the 1 (#3502)."
+				(self ___isDirectlyInArgumentsAt___: anIndex) ifFalse: [^ false].
 				other := self ___endOfExpressionFrom___: anIndex + 2.
 				^ other notNil and: [self ___argumentsReadComprehensionAt___: other]].
 	own := (#('invalid syntax' 'expected '':''' 'expected ''(''') includes: aString) not.
@@ -2143,7 +2143,10 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 	  items after a comma (___legacyOperandReadsToTheEndFrom___:memoized:);
 	- invalid_named_expression parses what follows an ``='' where a named
 	  expression stands, as the head records (expressionHeadNamed): ``if x =
-	  ('' is the bracket, and ``assert x = 1 ('' invalid syntax;
+	  ('' is the bracket, and ``assert x = 1 ('' invalid syntax.  Only after
+	  a head that rule takes, a bitwise_or that opens with none of the atoms
+	  it excludes: ``if True = ('' and ``if not x = ('' are invalid syntax
+	  (#3502);
 	  assignment_expression what follows a ``:='', with the error rules on
 	  (``x := 1 {''), and invalid_named_expression after any other target,
 	  but only where CPython reads a walrus at all, as parseExpression
@@ -2170,7 +2173,9 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 		ifTrue: [^ self ___readsToTheEndFrom___: next + 1 withErrorRules: true].
 	(next >= anIndex and: [next <= tokens size]) ifFalse: [^ false].
 	(expressionHeadNamed == true and: [(tokens at: next) isOp: '=']) ifTrue: [
-		^ self ___bitwiseOrReadsToTheEndFrom___: next + 1].
+		^ (self ___isBitwiseOrLevel___: expressionHeadNode)
+			and: [(self ___startsWithExcludedAtomAt___: head first) not
+			and: [self ___bitwiseOrReadsToTheEndFrom___: next + 1]]].
 	((tokens at: next) isOp: ':=') ifTrue: [
 		^ walrusReadPast = next
 			and: [self ___readsToTheEndFrom___: next + 1 withErrorRules: true]].
@@ -3335,6 +3340,21 @@ PythonParser >> ___isDictionaryError___: anError [
 		'cannot use a starred expression in a dictionary value'
 		''':'' expected after dictionary key')
 			includes: (self ___messageOf___: anError)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isDirectlyInArgumentsAt___: anIndex [
+	"Is the token at anIndex directly in a call's or a class's argument list,
+	in no other bracket inside it?"
+
+	| opener |
+	opener := self ___innermostOpenerAt___: anIndex - 1.
+	^ opener notNil
+		and: [((tokens at: opener) isOp: '(')
+		and: [opener > 1
+		and: [(self ___endsExpression___: (tokens at: opener - 1))
+		and: [(self ___bracketOpensNameList___: opener) not]]]]
 
 ]
 
@@ -8400,9 +8420,18 @@ PythonParser >> ___startsWithExcludedAtom___: aNode [
 	"CPython's ``!(list|tuple|genexp|'True'|'None'|'False')'' lookahead: does
 	the source at aNode begin with one of those?"
 
-	| tok i close |
-	i := self ___tokenIndexAt___: aNode position.
-	i = 0 ifTrue: [^ false].
+	| index |
+	index := self ___tokenIndexAt___: aNode position.
+	^ index > 0 and: [self ___startsWithExcludedAtomAt___: index]
+
+]
+
+{ #category : 'Grail-target validation' }
+PythonParser >> ___startsWithExcludedAtomAt___: i [
+	"___startsWithExcludedAtom___:, for the expression that begins with the
+	token at i."
+
+	| tok close |
 	tok := tokens at: i.
 	((tok isKeyword: 'None') or: [(tok isKeyword: 'True') or: [tok isKeyword: 'False']])
 		ifTrue: [^ true].
@@ -8412,10 +8441,10 @@ PythonParser >> ___startsWithExcludedAtom___: aNode [
 	(tok isOp: '[') ifTrue: [
 		"a list display, not a list comprehension"
 		^ ((i + 1 to: close - 1) anySatisfy: [:k | (tokens at: k) isKeyword: 'for']) not].
-	"a tuple or a generator expression, not a plain group"
-	^ (self ___segmentsFrom: i + 1 to: close - 1) size > 1
+	"a tuple, the empty one too, or a generator expression, not a plain group"
+	^ close = (i + 1) or: [(self ___segmentsFrom: i + 1 to: close - 1) size > 1
 		or: [((tokens at: close - 1) isOp: ',')
-		or: [(i + 1 to: close - 1) anySatisfy: [:k | (tokens at: k) isKeyword: 'for']]]
+		or: [(i + 1 to: close - 1) anySatisfy: [:k | (tokens at: k) isKeyword: 'for']]]]
 
 ]
 
@@ -10947,6 +10976,9 @@ PythonParser >> parseExpression [
 	expr := inner == mode
 		ifTrue: [parse value]
 		ifFalse: [self ___withWalrus___: inner do: parse].
+	"A call's argument is no named_expression, though one may stand inside it
+	(#name), so invalid_named_expression reads nothing after its ``='' (#3502)."
+	mode == #name ifTrue: [expressionHeadNamed := false].
 	tok := self peek.
 	(tok notNil and: [tok isOp: ':=']) ifTrue: [
 		^ self ___walrusAfter___: expr from: startTok at: tok mode: mode].

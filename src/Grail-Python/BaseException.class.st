@@ -232,6 +232,19 @@ BaseException class >> ___captureHandlerState___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___captureOf___: anException [
+	"anException's ``_gsStack'', with every method in it the method itself, its
+	ips as the VM left them.  A caller that reads one capture often, or wants
+	portable ips, asks ___portableCaptureOf___:."
+
+	| st |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ st].
+	^ self ___withRealMethods___: st
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___captureThreadState___ [
 	"This thread's whole exception bookkeeping, for a generator to keep across
@@ -4114,7 +4127,7 @@ BaseException class >> ___liveFrameStack___ [
 	Error reach any outer handler -- notably not a Python ``except''."
 	probe := [Error @env0:new @env0:signal: 'grail live-frame probe']
 		@env0:on: Error do: [:ex | ex @env0:return: ex].
-	st := [probe @env0:_gsStack] @env0:on: Error do: [:ex | ex @env0:return: nil].
+	st := [self ___captureOf___: probe] @env0:on: Error do: [:ex | ex @env0:return: nil].
 	st isNil ifTrue: [^ nil].
 	"Same currency problem as ___walkableStack___, and for the same reason: this
 	is a _gsStack capture, so its ips are NATIVE offsets whenever the gem
@@ -4992,6 +5005,30 @@ BaseException class >> ___payloadOf___: anException [
 		@env0:and: [anException @env0:_gsStack @env0:size @env0:> 0]]) @env0:ifTrue: [
 			payload @env0:_gsStack: anException @env0:_gsStack].
 	^ payload
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___portableCaptureOf___: anException [
+	"anException's ``_gsStack'' as a traceback walk reads it: every method the
+	method itself (___withRealMethods___:), and portable ips
+	(___toPortableIps___:).
+
+	A capture past slot 2033 is made ready once and kept on the exception, until
+	___releaseCapturedStack___ drops both or the exception is raised afresh.
+	A runaway recursion that handles its error on every level reads one capture
+	of 35,000 frames thousands of times, and on a native gem each of those reads
+	converted every ip again."
+
+	| st memo ready |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ self ___toPortableIps___: st].
+	memo := anException dynamicInstVarAt: #'___deepCapture___'.
+	(memo notNil and: [(memo at: 1) == st]) ifTrue: [^ memo at: 2].
+	ready := self ___toPortableIps___: (self ___withRealMethods___: st).
+	anException isCommitted ifFalse: [
+		anException dynamicInstVarAt: #'___deepCapture___' put: { st. ready }].
+	^ ready
 
 ]
 
@@ -5996,7 +6033,10 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anEx
 	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
 	reasons, except that where a finally's try is gets noted on a deep stack too
 	(___saveUnwound___:in:capture:).  Not for a committed exception, which this
-	would dirty."
+	would dirty.
+
+	The VM's own array will do, without ___captureOf___:.  Its methods are read
+	only on a stack of 512 frames at most, which ends before slot 2033."
 
 	| payload st |
 	(aBlock isNil and: [System stackDepth > 512]) ifTrue: [^ self].
@@ -6400,7 +6440,7 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	traceback instead.  The consumer's half is still captured."
 
 	| st levels level unwound |
-	st := anException _gsStack.
+	st := self ___captureOf___: anException.
 	st isNil ifTrue: [^ self].
 	levels := self ___generatorStackFor___: anException.
 	levels isNil ifTrue: [levels := OrderedCollection new].
@@ -6977,6 +7017,31 @@ BaseException class >> ___withExitTraceback___: anException code: aCode pos: pos
 	(anException isKindOf: BaseException) ifFalse: [^ None].
 	aCode isNil ifFalse: [anException ___pushCatchingFrame___: aCode pos: posArray].
 	^ anException @env1:__traceback__
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___withRealMethods___: st [
+	"The capture st with every method in it the method itself: a copy of st when
+	one had to be replaced.  st is the VM's, and is not written to.
+
+	Past slot 2033, where the array outgrows one page, the VM puts in something
+	else: an object with the method's oop, class and answers that is not
+	identical to it (measured on 4.0.0.a11, in plain Smalltalk, and reported in
+	#3902).  The walks know a block's method by ``homeMethod ==''.  So beyond
+	some 677 Smalltalk frames a function whose frame has a block lost its
+	entry, every one after it on the text arm, and a module's statement was
+	named for its helper."
+
+	| out |
+	out := st.
+	2033 to: (self ___endOfCapture___: st) - 1 by: 3 do: [:i | | meth own |
+		meth := st at: i.
+		own := Object _objectForOop: meth asOop.
+		own == meth ifFalse: [
+			out == st ifTrue: [out := st copy].
+			out at: i put: own]].
+	^ out
 
 ]
 
@@ -8265,7 +8330,7 @@ BaseException >> ___catchIndexIn___: walkable outside: aCount [
 	boundary := walkable at: 2.
 	(boundary isNil or: [boundary isEmpty]) ifTrue: [
 		^ BaseException ___catchingHandlerIndexIn___: (walkable at: 1) for: self outside: aCount].
-	idx := BaseException ___catchingHandlerIndexIn___: self _gsStack for: self outside: aCount.
+	idx := BaseException ___catchingHandlerIndexIn___: (BaseException ___portableCaptureOf___: self) for: self outside: aCount.
 	^ idx isNil ifTrue: [nil] ifFalse: [idx - 2 + boundary last]
 
 ]
@@ -8712,11 +8777,7 @@ BaseException >> ___noteCatcherPosition___: pushedFrames capture: st code: aCode
 		o := part @env0:at: 1.
 		(o notNil and: [o @env0:> ord]) ifTrue: [ord := o. meth := part @env0:at: 2]].
 	(ord @env0:= 0 or: [meth isNil]) ifTrue: [^ self].
-	n := 0.
-	2 to: st @env0:size by: 3 do: [:i |
-		(st @env0:at: i) isNil ifTrue: [
-			^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth].
-		n := n @env0:+ 1].
+	n := ((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3.
 	^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth
 
 ]
@@ -9093,6 +9154,8 @@ BaseException >> ___releaseCapturedStack___ [
 	propagating, so the capture is spent."
 
 	self _gsStack: nil.
+	(self dynamicInstVarAt: #'___deepCapture___') isNil
+		ifFalse: [self dynamicInstVarAt: #'___deepCapture___' put: _remoteNil].
 	^ self
 
 ]
@@ -9300,7 +9363,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
 	(levels isNil or: [levels size <= skipped]) ifTrue: [
-		^ { BaseException ___toPortableIps___: self _gsStack. nil. nil.
+		^ { BaseException ___portableCaptureOf___: self. nil. nil.
 			levels isNil ifTrue: [0] ifFalse: [levels size]. nil }].
 	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
@@ -9308,7 +9371,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	"Which generator each stashed level ran, read off its own frames: the
 	flush at its boundary names a generator expression by it (#2394)."
 	gens := levels collect: [:each | BaseException ___generatorOwningStack___: each].
-	sections add: (BaseException ___trimCapturedStack___: self _gsStack).
+	sections add: (BaseException ___trimCapturedStack___: (BaseException ___captureOf___: self)).
 	combined := OrderedCollection new.
 	combined add: 0.
 	boundaries := OrderedCollection new.

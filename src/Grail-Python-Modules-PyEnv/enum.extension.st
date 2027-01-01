@@ -56,7 +56,7 @@ enum >> ___grailMissingBitsOf: aMember against: namedValues [
 	one; a non-integer value has no bits to check."
 
 	| v missed |
-	v := aMember @env0:dynamicInstVarAt: #value.
+	v := aMember @env0:dynamicInstVarAt: #'_value_'.
 	((v isKindOf: Integer) and: [v @env0:>= 0]) ifFalse: [^ 0].
 	missed := 0.
 	[v @env0:> 0] @env0:whileTrue: [ | b |
@@ -139,7 +139,7 @@ enum >> _continuous: cls [
 	isFlag := enumClass ___grailIsFlagClass: cls.
 	values := Set @env0:new.
 	(enumClass ___grailMembers: cls) @env0:do: [:m |
-		values @env0:add: (m @env0:dynamicInstVarAt: #value)].
+		values @env0:add: (m @env0:dynamicInstVarAt: #'_value_')].
 	(values @env0:size @env0:< 2) ifTrue: [^ cls].
 	(values @env0:anySatisfy: [:v | (v isKindOf: Integer) @env0:not]) ifTrue: [^ cls].
 	sorted := values @env0:asSortedCollection.
@@ -314,7 +314,7 @@ enum >> _named_flags: cls [
 	(enumClass ___grailIsFlagClass: cls) ifFalse: [^ cls].
 	named := enumClass ___grailMembers: cls.
 	namedValues := Set @env0:new.
-	named @env0:do: [:m | namedValues @env0:add: (m @env0:dynamicInstVarAt: #value)].
+	named @env0:do: [:m | namedValues @env0:add: (m @env0:dynamicInstVarAt: #'_value_')].
 	offenders := OrderedCollection @env0:new.
 	missingValue := 0.
 	namedNames := named @env0:collect: [:m | (m @env0:dynamicInstVarAt: #name) @env0:asString].
@@ -640,7 +640,7 @@ enum >> show_flag_values: aValue [
 	| num out |
 	num := aValue.
 	(num isKindOf: (Python @env0:at: #Enum)) ifTrue: [
-		num := num @env0:dynamicInstVarAt: #value].
+		num := num @env0:dynamicInstVarAt: #'_value_'].
 	((num isKindOf: Integer) and: [num @env0:< 0]) ifTrue: [
 		^ ValueError ___signal___: ((Python @env0:at: #Enum) ___grailValueRepr: aValue)
 			@env0:, ' is not a positive integer'].

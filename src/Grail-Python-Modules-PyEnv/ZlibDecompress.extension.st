@@ -62,6 +62,14 @@ ZlibDecompress class >> wbits: wbits dictionary: aDictionary [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+ZlibDecompress >> __dict__ [
+	"CPython's zlib.Decompress is a built-in type without a __dict__."
+
+	^ AttributeError @env0:___signalMissing___: '__dict__' on: self
+
+]
+
 { #category : 'Grail-Decompression' }
 ZlibDecompress >> _decompress: positional kw: kwargs [
 	"decompress(data, /, max_length=0), bound as Argument Clinic binds it:

@@ -727,7 +727,7 @@ class _array:
 
     def __buffer__(self, flags):
         view = memoryview(self._b).cast(self._d[3])
-        _grail._export_while_reachable(view)
+        _grail._export_while_reachable(view, self)
         return view
 
     def __release_buffer__(self, view):

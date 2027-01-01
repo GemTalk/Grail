@@ -426,6 +426,12 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 	    identity-keyed MI registry has no order, so where such a class falls
 	    among the others is the one place this departs from CPython.
 
+	A class that @dataclass(slots=True) has replaced with a slotted copy (sys >>
+	_clear_type_descriptors:) is left out.  CPython frees it; here the copy's
+	methods, compiled for the original, keep it, and a program would see two
+	classes of one name.  The cost: one that the program itself still holds is
+	left out too, and CPython lists that.
+
 	A METACLASS, EnumType, has no kernel scan: a Smalltalk metaclass does not
 	answer ``subclasses'', which was an uncatchable MessageNotUnderstood out of
 	``EnumType.__subclasses__()'' (pydoc asks it of every class it documents),
@@ -433,8 +439,10 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 	Flag class and the rest, which are no Python classes.  A Python subclass of
 	it is still found in the registries."
 
-	| out mi il reg |
+	| out mi il reg replaced |
 	out := OrderedCollection @env0:new.
+	replaced := (SessionTemps @env0:current
+		@env0:at: #GrailClearedTypeDescriptors otherwise: nil) @env0:ifNil: [#()].
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
 	aClass @env0:isMeta ifFalse: [
 		(il @env0:___kernelSubclassesOf___: aClass) @env0:do: [:s |
@@ -442,14 +450,16 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 	out := self ___sortByPyName___: out.
 	(il @env0:___registeredSubclassesOf___: aClass) @env0:do: [:s |
 		((out @env0:includesIdentical: s) @env0:not
-			and: [(self ___pyModuleOf___: s) @env0:notNil])
+			and: [(replaced @env0:includesIdentical: s) @env0:not
+			and: [(self ___pyModuleOf___: s) @env0:notNil]])
 				ifTrue: [out @env0:add: s]].
 	mi := OrderedCollection @env0:new.
 	reg := il @env0:___miRegistry___.
 	reg @env0:keysAndValuesDo: [:sub :entry |
 		(((entry @env0:at: 1) @env0:includesIdentical: aClass)
 			and: [(out @env0:includesIdentical: sub) @env0:not
-			and: [(self ___pyModuleOf___: sub) @env0:notNil]])
+			and: [(replaced @env0:includesIdentical: sub) @env0:not
+			and: [(self ___pyModuleOf___: sub) @env0:notNil]]])
 				ifTrue: [mi @env0:add: sub]].
 	out @env0:addAll: (self ___sortByPyName___: mi).
 	^ out

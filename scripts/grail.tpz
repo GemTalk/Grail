@@ -438,11 +438,12 @@ SessionTemps current at: #'GrailConsoleErr'
             ].
         ].
     ].
-    " The program has ended: run its atexit callbacks, as CPython does after
-      the report of an uncaught exception.  They cannot change the status, and
-      atexit reports one that fails.  Here and not after the ensure:, because
-      what they print needs the console.  os._exit() never gets here. "
-    [ importlib ___runExitFunctions___ ] on: Error, BaseException do:[:ex |
+    " The program has ended: wait for its threads (#3851), then run its atexit
+      callbacks, as CPython does after the report of an uncaught exception.
+      Neither can change the status, and each reports what fails in it.  Here
+      and not after the ensure:, because what they print needs the console.
+      os._exit() never gets here. "
+    [ importlib ___waitForThreadsAtExit___; ___runExitFunctions___ ] on: Error, BaseException do:[:ex |
         (ex isKindOf: ExitClientError) ifTrue:[ ex pass ].
         GsFile stdout flush .
         writeStderr value: (describeException value: ex) , (String with: Character lf) .
