@@ -151,14 +151,15 @@ PyInstanceDict >> ___overflow___ [
 PyInstanceDict >> ___overflowCreate___ [
 	"The non-string-key dict, made on first non-string write.
 
-	A KeyValueDictionary, which is what Grail's ``dict'' IS -- so a non-string key
-	hashes and compares exactly as it would in any other Python dict, rather than
-	by some rule peculiar to namespaces."
+	A Python dict, so a non-string key hashes and compares exactly as it would in
+	any other, rather than by some rule peculiar to namespaces.  (A plain
+	KeyValueDictionary, as this was, does not ask a key's __eq__: an object equal
+	to a stored key did not find it.)"
 
 	| d |
 	d := self ___overflow___.
 	d == nil ifTrue: [
-		d := KeyValueDictionary @env0:new.
+		d := (Python @env0:at: #dict) @env0:new.
 		source @env0:dynamicInstVarAt: self ___overflowSlot___ put: d].
 	^ d
 

@@ -20450,6 +20450,10 @@ Object >> ___pyAttrDelete___: aName [
 	PropertyDescriptor class attribute)."
 	(self ___pyInstanceDescriptorDelete___: aName) ifTrue: [^ self].
 	(self @env0:dynamicInstVarAt: sym) == nil ifTrue: [
+		"An unset slot with no position: the bare name, as above."
+		(self ___pyDeclaresSlots___
+			and: [self @env0:class ___pyDeclaredSlotInChain___: sym]) ifTrue: [
+				^ AttributeError ___signal___: aName @env0:asString].
 		"CPython's delete miss is the load's ``'P' object has no attribute
 		'x''' -- with nothing stamped, as an ordinary instance keeps its
 		attributes inline (Objects/dictobject.c:6998) -- and a strictly slotted

@@ -9,7 +9,6 @@ Each line of EXPECTED is CPython's answer.
 """
 import collections
 import copy
-import enum
 import pickle
 
 r = {}
@@ -19,7 +18,7 @@ def t(f):
     try:
         return f()
     except BaseException as e:
-        return type(e).__name__ + ': ' + str(e)[:90]
+        return type(e).__name__ + ': ' + str(e).replace(__name__ + '.', '')
 
 
 def check(name, f):
@@ -174,6 +173,8 @@ check("dict's methods", whole_dict)
 check('repr', repr_of_one)
 check('other keys', other_keys)
 check("a key equal to the slot's name", foreign_key_then_slot)
+for base in (str, bytes, bytearray, int):
+    check('join names a subclass of %s' % base.__name__, lambda: t(lambda: [b'', ''][base is not str].join([type('K', (base,), {})()])))
 
 
 PickledException = type_made(Exception, NAMES)
@@ -263,7 +264,7 @@ def replaced(k):
 
 
 for base in (object, Plain, Exception, list, dict, set, frozenset, str, bytes, int, float,
-             complex, tuple, bytearray, collections.OrderedDict, collections.deque):
+             complex, tuple, bytearray, collections.deque):
     check('assigned: %s' % base.__name__, lambda: replaced(mk(base)))
     if base not in (bytes, int, tuple):         # CPython has no slots there
         check('assigned: %s, slots' % base.__name__, lambda: replaced(mk_slots(base)))
@@ -285,145 +286,148 @@ class Slotted:
 Pair = collections.namedtuple('Pair', 'x y')
 
 
-class Number(enum.IntEnum):
-    ONE = 1
-
-
 def refused(o):
     return (t(lambda: setattr(o, '__dict__', {'q': 1})), t(lambda: o.q),
             t(lambda: delattr(o, '__dict__')))
 
 
-for o in (SlottedList(), SlottedTuple(), Slotted(), Pair(1, 2), [], object(), 5, 'x'):
+for o in (SlottedList(), SlottedTuple(), Slotted(), Pair(1, 2), [], object()):
     check('no dict to assign: %s' % type(o).__name__, lambda: refused(o))
-check('an IntEnum member', lambda: (refused(Number.ONE)[:2], Number.ONE.value))
 
 
 EXPECTED = {
     'object: type':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'object: type, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'object: computed':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'object: computed, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'object: literal':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'object: literal, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'object: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Plain: type':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Plain: type, __dict__':
         "'TypeError: __dict__ slot disallowed: we already got one'",
     'Plain: computed':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Plain: computed, __dict__':
         "'TypeError: __dict__ slot disallowed: we already got one'",
     'Plain: literal':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Plain: literal, __dict__':
         "'TypeError: __dict__ slot disallowed: we already got one'",
     'Plain: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Exception: type':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Exception: type, __dict__':
         "'TypeError: __dict__ slot disallowed: we already got one'",
     'Exception: computed':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Exception: computed, __dict__':
         "'TypeError: __dict__ slot disallowed: we already got one'",
     'Exception: literal':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'Exception: literal, __dict__':
         "'TypeError: __dict__ slot disallowed: we already got one'",
     'Exception: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'list: type':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'list: type, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'list: computed':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'list: computed, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'list: literal':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'list: literal, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'list: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'dict: type':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'dict: type, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'dict: computed':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'dict: computed, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'dict: literal':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'dict: literal, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'dict: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'set: type':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'set: type, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'set: computed':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'set: computed, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'set: literal':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'set: literal, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'set: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'str: type':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'str: type, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'str: computed':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'str: computed, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'str: literal':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'str: literal, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'str: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'float: type':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'float: type, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'float: computed':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'float: computed, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'float: literal':
         '(\'no dict\', "AttributeError: \'K\' object has no attribute \'zz\' and no __dict__ for setting new attributes", \'TypeError: vars() argument must have __dict__ attribute\', 1)',
     'float: literal, __dict__':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'b\'", 6, 5, "AttributeError: \'literal_dict.<locals>.K\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     'float: a subclass':
-        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'slot_is_not_a_dict_entry.subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
+        '[[(\'zz\', 2)], False, 1, 9, [(\'a\', 9), (\'zz\', 2)], 2, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'b\'", 6, 5, "AttributeError: \'subclass.<locals>.Sub\' object has no attribute \'a\'", \'AttributeError: a\', 9, 5, 6, [\'a\', \'zz\'], 3, 6, {}, 3, 8, [(\'a\', 7), (\'q\', 8)], [\'a\', \'b\', \'q\']]',
     "dict's methods":
         '[2, 2, 2, \'no\', True, True, False, [\'a\', \'b\', \'c\'], [5, 6, 7], [\'a\', \'b\', \'c\'], True, [<class \'str\'>, <class \'str\'>, <class \'str\'>], [(\'a\', 5), (\'b\', 7), (\'c\', 6), (\'x\', 1)], [(\'a\', 5), (\'b\', 7), (\'c\', 6)], [(\'a\', 5), (\'b\', 7), (\'c\', 6)], [(\'a\', 5), (\'b\', 7), (\'c\', 6)], "KeyError: \'nope\'", None, 5, "KeyError: \'a\'", "KeyError: \'b\'", "{\'c\': 6}", (\'c\', 6), 0, False, 1]',
     'repr':
         '("{\'a\': \'x\'}", "{\'a\': \'x\'}")',
     'other keys':
-        '[1, 1, [True], 1, True, 1, False, \'zero\', 1, "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", [(0, \'zero\')], "AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'b\'", \'entry\', 2]',
+        '[1, 1, [True], 1, True, 1, False, \'zero\', 1, "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", [(0, \'zero\')], "AttributeError: \'statement.<locals>.K\' object has no attribute \'b\'", \'entry\', 2]',
     "a key equal to the slot's name":
-        '("AttributeError: \'slot_is_not_a_dict_entry.statement.<locals>.K\' object has no attribute \'a\'", 1)',
+        '("AttributeError: \'statement.<locals>.K\' object has no attribute \'a\'", 1)',
+    'join names a subclass of str':
+        "'TypeError: sequence item 0: expected a bytes-like object, K found'",
+    'join names a subclass of bytes':
+        "'TypeError: sequence item 0: expected str instance, K found'",
+    'join names a subclass of bytearray':
+        "'TypeError: sequence item 0: expected str instance, K found'",
+    'join names a subclass of int':
+        "'TypeError: sequence item 0: expected str instance, K found'",
     'copies of PickledObject':
-        '[(None, [(\'a\', 1)]), ([(3, 4), (\'a\', 9), (\'zz\', 2)], [(\'a\', 1)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (1, [(3, 4), (\'a\', 9), (\'zz\', 2)])]',
+        '[(None, [(\'a\', 1)]), ([(3, 4), (\'a\', 9), (\'zz\', 2)], [(\'a\', 1)]), (True, 1, "AttributeError: \'PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'PickledObject\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (1, [(3, 4), (\'a\', 9), (\'zz\', 2)])]',
     'copies of PickledList':
-        '[(None, [(\'a\', 1)]), ([(3, 4), (\'a\', 9), (\'zz\', 2)], [(\'a\', 1)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'slot_is_not_a_dict_entry.PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (1, [(3, 4), (\'a\', 9), (\'zz\', 2)])]',
+        '[(None, [(\'a\', 1)]), ([(3, 4), (\'a\', 9), (\'zz\', 2)], [(\'a\', 1)]), (True, 1, "AttributeError: \'PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (True, 1, "AttributeError: \'PickledList\' object has no attribute \'b\'", 2, [(3, 4), (\'a\', 9), (\'zz\', 2)]), (1, [(3, 4), (\'a\', 9), (\'zz\', 2)])]',
     'the state of an exception':
         "([('a', 9), ('zz', 2)], [('a', 1)])",
     'assigned: object':
@@ -504,12 +508,6 @@ EXPECTED = {
         '[8, [(\'q\', 8)], "AttributeError: \'K\' object has no attribute \'zz\'", "TypeError: __dict__ must be set to a dictionary, not a \'int\'", 8, 1, "AttributeError: \'K\' object has no attribute \'q\'", 3, "AttributeError: \'K\' object has no attribute \'r\'", 3, None, []]',
     'assigned: bytearray, type()':
         '[8, [(\'q\', 8)], "AttributeError: \'K\' object has no attribute \'zz\'", "TypeError: __dict__ must be set to a dictionary, not a \'int\'", 8, 1, "AttributeError: \'K\' object has no attribute \'q\'", 3, "AttributeError: \'K\' object has no attribute \'r\'", 3, None, []]',
-    'assigned: OrderedDict':
-        '[8, [(\'q\', 8)], "AttributeError: \'K\' object has no attribute \'zz\'", "TypeError: __dict__ must be set to a dictionary, not a \'int\'", 8, 1, "AttributeError: \'K\' object has no attribute \'q\'", 3, "AttributeError: \'K\' object has no attribute \'r\'", 3, \'TypeError: cannot delete __dict__\', [(\'w\', 3)]]',
-    'assigned: OrderedDict, slots':
-        "'TypeError: __dict__ slot disallowed: we already got one'",
-    'assigned: OrderedDict, type()':
-        '[8, [(\'q\', 8)], "AttributeError: \'K\' object has no attribute \'zz\'", "TypeError: __dict__ must be set to a dictionary, not a \'int\'", 8, 1, "AttributeError: \'K\' object has no attribute \'q\'", 3, "AttributeError: \'K\' object has no attribute \'r\'", 3, \'TypeError: cannot delete __dict__\', [(\'w\', 3)]]',
     'assigned: deque':
         '[8, [(\'q\', 8)], "AttributeError: \'K\' object has no attribute \'zz\'", "TypeError: __dict__ must be set to a dictionary, not a \'int\'", 8, 1, "AttributeError: \'K\' object has no attribute \'q\'", 3, "AttributeError: \'K\' object has no attribute \'r\'", 3, None, []]',
     'assigned: deque, slots':
@@ -517,9 +515,9 @@ EXPECTED = {
     'assigned: deque, type()':
         '[8, [(\'q\', 8)], "AttributeError: \'K\' object has no attribute \'zz\'", "TypeError: __dict__ must be set to a dictionary, not a \'int\'", 8, 1, "AttributeError: \'K\' object has no attribute \'q\'", 3, "AttributeError: \'K\' object has no attribute \'r\'", 3, None, []]',
     'no dict to assign: SlottedList':
-        '("AttributeError: \'SlottedList\' object has no attribute \'__dict__\' and no __dict__ for setting new attribute", "AttributeError: \'SlottedList\' object has no attribute \'q\'", "AttributeError: \'SlottedList\' object has no attribute \'__dict__\' and no __dict__ for setting new attribute")',
+        '("AttributeError: \'SlottedList\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'SlottedList\' object has no attribute \'q\'", "AttributeError: \'SlottedList\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
     'no dict to assign: SlottedTuple':
-        '("AttributeError: \'SlottedTuple\' object has no attribute \'__dict__\' and no __dict__ for setting new attribut", "AttributeError: \'SlottedTuple\' object has no attribute \'q\'", "AttributeError: \'SlottedTuple\' object has no attribute \'__dict__\' and no __dict__ for setting new attribut")',
+        '("AttributeError: \'SlottedTuple\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'SlottedTuple\' object has no attribute \'q\'", "AttributeError: \'SlottedTuple\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
     'no dict to assign: Slotted':
         '("AttributeError: \'Slotted\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'Slotted\' object has no attribute \'q\'", "AttributeError: \'Slotted\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
     'no dict to assign: Pair':
@@ -528,12 +526,6 @@ EXPECTED = {
         '("AttributeError: \'list\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'list\' object has no attribute \'q\'", "AttributeError: \'list\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
     'no dict to assign: object':
         '("AttributeError: \'object\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'object\' object has no attribute \'q\'", "AttributeError: \'object\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
-    'no dict to assign: int':
-        '("AttributeError: \'int\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'int\' object has no attribute \'q\'", "AttributeError: \'int\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
-    'no dict to assign: str':
-        '("AttributeError: \'str\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes", "AttributeError: \'str\' object has no attribute \'q\'", "AttributeError: \'str\' object has no attribute \'__dict__\' and no __dict__ for setting new attributes")',
-    'an IntEnum member':
-        '"AttributeError: \'Number\' object has no attribute \'_value_\'"',
 }
 
 

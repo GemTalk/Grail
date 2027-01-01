@@ -281,10 +281,16 @@ ByteArray class >> ___pyTypeNameOf___: value [
 	"CPython-facing type name for error messages: a few kernel-backed
 	builtins carry a Smalltalk class name (Float, Integer, Unicode7, ...) that
 	does not match their Python name, so map those; everything else (complex,
-	tuple, user classes) already reports the right __name__."
+	tuple, user classes) already reports the right __name__.
+
+	An instance of a Python class over str, bytes or bytearray is one of the
+	user classes: ``b''.join([S()])'' names S."
 
 	(value @env0:== None) ifTrue: [^ 'NoneType'].
 	value @env0:___foreignProxy___ @env0:notNil ifTrue: [^ value ___pyTypeNameForError___].
+	((value @env0:isKindOf: CharacterCollection) or: [value @env0:isKindOf: ByteArray]) ifTrue: [
+		(value @env0:class ___grailIsPythonClass___) ifTrue: [
+			^ value @env1:__class__ ___pyTpName___]].
 	(value isKindOf: Float) ifTrue: [^ 'float'].
 	(value isKindOf: Boolean) ifTrue: [^ 'bool'].
 	(value isKindOf: Integer) ifTrue: [^ 'int'].
