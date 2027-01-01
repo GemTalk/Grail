@@ -2245,20 +2245,17 @@ PythonParser >> ___expectColon___: aHeaderName header: aHeaderTok forced: aBoole
 
 { #category : 'Grail-parsing' }
 PythonParser >> ___expectDictColonAfter___: aKey [
-	"The ``:'' after a dictionary key, or CPython's invalid_kvpair: ``':'
-	expected after dictionary key'', placed on the key's last character with
-	an end_offset of 0, as CPython places it."
+	"The ``:'' after a dictionary key, or CPython's invalid_kvpair, whatever
+	else follows the key (#3272).  After a statement's walrus (headWalrus) only
+	the error pass reads the dictionary, so an error of its own that follows
+	the key comes first: ``a := {1: 2, a b}'' is the missing comma."
 
-	| tok |
-	tok := self peek.
-	(tok notNil and: [tok isOp: ':']) ifTrue: [^ self advance].
-	"Or at a ``:='', where no rule nested in the key has an error of its own
-	to raise first: ``{1: 2, x := 3: 4}'' (#3454)."
-	(tok notNil and: [(tok isOp: '}') or: [(tok isOp: ',') or: [tok isOp: ':=']]]) ifFalse: [
-		^ self ___invalidSyntaxAt___: tok].
-	^ PythonParser ___signalLocated___: SyntaxError
-		message: ''':'' expected after dictionary key'
-		in: source at: aKey endPosition endOffset: 0
+	(self atOp: ':') ifTrue: [^ self advance].
+	headWalrus isNil ifFalse: [
+		[self ___invalidSyntaxAt___: self peek] on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: nil]].
+	^ self ___signalDictKeyWithoutColon___: aKey endPosition
 
 ]
 
@@ -4556,9 +4553,31 @@ PythonParser >> ___parseDictKey___ [
 	"A dictionary key after the first: CPython's ``expression'', so no walrus
 	stands in it.  A ``:='' after it is left for ___expectDictColonAfter___:,
 	which is CPython's invalid_kvpair there: ``{1: 2, x := 3: 4}'' is '':''
-	expected after dictionary key, on the x (#3454)."
+	expected after dictionary key, on the x (#3454).
 
-	^ self ___withWalrus___: #leave do: [self parseExpression]
+	CPython reads the key for that rule with its error rules off, so an error
+	they would raise in it is not the one reported: the key is then the longest
+	expression there, the ``a'' of ``{1: 2, a b: 3}'' and the ``f'' of ``{1: 2,
+	f(x y): 3}'' (#3272).  How far the error rules read does not count either."
+
+	| start read |
+	start := position.
+	read := furthestRead.
+	^ [self ___withWalrus___: #leave do: [self parseExpression]] on: SyntaxError do: [:ex |
+		| last next furthest |
+		((self ___isRaisedWithoutErrorRules___: ex) or: [headWalrus notNil
+			and: [(self ___messageOf___: ex) ~= 'invalid syntax']]) ifTrue: [ex pass].
+		furthest := furthestRead.
+		furthestRead := read.
+		self ___endOfExpressionFrom___: start withErrorRules: false.
+		read := furthestRead.
+		furthestRead := furthest.
+		last := self ___lastTokenOfExpressionFrom___: start.
+		last isNil ifTrue: [ex pass].
+		next := (tokens indexOf: last) + 1.
+		((tokens at: next) isOp: ':') ifTrue: [ex pass].
+		read isNil ifFalse: [furthestRead := read max: next].
+		self ___signalDictKeyWithoutColon___: last endPosition]
 
 ]
 
@@ -6709,6 +6728,11 @@ PythonParser >> ___resignal___: anError message: aMessage in: aWrappedSource tok
 		in: aWrappedSource at: anExpressionStart.
 	start isNil ifTrue: [^ self ___fieldSyntaxError___: aMessage token: aTok fieldAt: aFieldStart
 		from: anExpressionStart to: nil].
+	"An end_offset of 0 is no place, but CPython's own (#___signalDictKeyWithoutColon___:)."
+	((anError dynamicInstVarAt: #'end_offset') = 0
+		and: [(self ___fieldOffset___: aFieldStart of: aTok) notNil]) ifTrue: [
+			^ PythonParser ___signalLocated___: SyntaxError message: aMessage in: source
+				at: start + (self ___fieldOffset___: aFieldStart of: aTok) endOffset: 0].
 	end := self ___fieldIndexOf___: anError line: #'end_lineno' offset: #'end_offset'
 		in: aWrappedSource at: anExpressionStart.
 	^ self ___fieldSyntaxError___: aMessage token: aTok fieldAt: aFieldStart
@@ -7402,6 +7426,17 @@ PythonParser >> ___signalDictionaryErrorBefore___: aTok [
 				(self ___isDictionaryError___: ex) ifTrue: [named := ex].
 				ex return: nil]].
 	named isNil ifFalse: [self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalDictKeyWithoutColon___: anEndPosition [
+	"CPython's invalid_kvpair: ``':' expected after dictionary key'', placed on
+	the key's last character with an end_offset of 0, as CPython places it."
+
+	^ PythonParser ___signalLocated___: SyntaxError
+		message: ''':'' expected after dictionary key'
+		in: source at: anEndPosition endOffset: 0
 
 ]
 
@@ -9191,6 +9226,9 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	lineno := aSyntaxError dynamicInstVarAt: #'lineno'.
 	(lineno isKindOf: Integer) ifTrue: [line := line max: lineno].
 	line > (innermost at: 3) ifTrue: [^ true].
+	"A dictionary's own error is raised as soon as it is met."
+	(self ___isDictionaryError___: aSyntaxError) ifTrue: [
+		^ self ___readALaterLineThan___: innermost].
 	index := self ___tokenIndexOf___: aSyntaxError.
 	index isNil ifTrue: [^ true].
 	"Placed past a bare ``not'' or a type statement's name
