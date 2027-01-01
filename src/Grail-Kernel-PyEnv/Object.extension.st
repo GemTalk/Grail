@@ -10400,6 +10400,22 @@ Object >> ___classBodyOpenBindingRecord___ [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___classBodyOwnRead___: aSym [
+	"A class-body read of a name the body binds and somewhere deletes: the
+	receiver class's own value, by the accessor pair while the class has one and
+	by its holder otherwise, or nil -- the caller then reads the globals, as
+	CPython's LOAD_NAME does (#2392)."
+
+	| meta |
+	meta := self @env0:class.
+	((meta @env0:whichClassIncludesSelector: aSym environmentId: 1) == meta
+		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifTrue: [^ self @env0:perform: aSym env: 1].
+	^ self ___classBodyDynamicRead___: aSym
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object >> ___classBodyRestoreModule___: aModuleName [
 	"The receiver class's body has run and may have left ``__module__''
