@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ThreadLocalTestCase >> fixtureCheckCount [
 
-	^ 43
+	^ 51
 
 ]
 

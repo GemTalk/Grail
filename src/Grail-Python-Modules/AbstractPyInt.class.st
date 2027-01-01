@@ -11,7 +11,8 @@ coercion (``Number>>_retry:coercing:`` -> ``_generality`` + ``_coerce:``)
 lets a Number subclass behave as a plain integer in mixed arithmetic.
 
 # How it behaves like an int
-The wrapped value lives in dynamic instVar ``#value``.  ``_generality``
+The wrapped value lives in dynamic instVar ``#___builtinValue___``, or in
+``#value`` for an enum member (see ``value``).  ``_generality``
 returns 10 — below SmallInteger's 20 — so any mixed arithmetic coerces
 the wrapper DOWN to its plain ``value`` (via ``truncated``) in both
 operand orders, yielding a plain SmallInteger (arithmetic intentionally
@@ -325,6 +326,13 @@ AbstractPyInt >> value [
 	"The underlying SmallInteger.  Read by the numeric protocol below
 	and by the CPython shim (PyLong_As* -> __index__) at the C boundary.
 
+	It has a slot of its own.  It was kept in #value, which is also where a
+	Python attribute named ``value'' goes, so ``self.value = 6'' in a subclass's
+	__init__ changed the number to 6 (#3943).  #value is still read when that
+	slot is empty: an enum member built without a data type's __new__ has only
+	its enum value, and an instance committed before this change has its number
+	there.
+
 	Unwrapped to a PLAIN Integer, because the slot can legitimately hold
 	another wrapper.  CPython's EnumType.__new__ sets a member's canonical
 	value to member_type(*args), and for a user int subclass that IS an
@@ -335,11 +343,11 @@ AbstractPyInt >> value [
 	non-int (type NamedInt)''), and the C shim.  A one-level read handed them
 	the wrapper instead."
 
-	| v |
-	v := self dynamicInstVarAt: #value.
-	[(v @env0:isKindOf: AbstractPyInt)
-		and: [(v @env0:dynamicInstVarAt: #value) @env0:notNil]] whileTrue: [
-			v := v @env0:dynamicInstVarAt: #value].
+	| v inner |
+	v := (self dynamicInstVarAt: #'___builtinValue___') ifNil: [self dynamicInstVarAt: #value].
+	(v @env0:isKindOf: AbstractPyInt) ifTrue: [
+		inner := v @env0:value.
+		inner == nil ifFalse: [^ inner]].
 	^ v
 
 ]

@@ -70,6 +70,7 @@ _local_setattr = _thread._local_setattr
 _local_delattr = _thread._local_delattr
 _main_thread_handle = _thread._main_thread_handle
 _at_thread_end = _thread._at_thread_end
+_local_reads_directly = _thread._local_reads_directly
 del _thread
 
 # Each method below runs for EVERY attribute read, store or delete, a
@@ -99,6 +100,10 @@ class local:
 
     def __dir__(self):
         return [*{*object.__dir__(self), *self.__dict__}]
+
+# A read looks in the thread's dict first, and calls __getattribute__ for what
+# is not there.
+_local_reads_directly(local)
 
 # Support for profile and trace hooks
 
