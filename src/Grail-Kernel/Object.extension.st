@@ -3045,6 +3045,25 @@ Object >> ___pythonOnlyBase___ [
 
 ]
 
+{ #category : 'Grail-Python Support' }
+Object >> ___reboundGlobalAt___: aSymbol [
+	"What a program has bound the name of my own def aSymbol to -- I am a module
+	-- or nil while the name still means the def: my slot is empty, or holds the
+	handle a read of the def as a value left there.  Each call of a module's own
+	function asks this (CallAst >> ___emitIRModuleSelfSendOn___:varargs:).
+
+	It asked for the slot alone, and took the handle for a rebound name: one
+	``g = f'' made every later call of f cost 8 times as much and take 6 times
+	the stack (#3933).  The test is here and not at the call, where it made a
+	call-heavy def 60% larger."
+
+	| value |
+	value := self dynamicInstVarAt: aSymbol.
+	value == nil ifTrue: [^ nil].
+	^ (value ___isHandleOf___: aSymbol in: self) ifTrue: [nil] ifFalse: [value]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___refuseReadonlyAttribute___: aName [
 	"Refuse a store or a delete of one of the receiver's read-only attributes,
