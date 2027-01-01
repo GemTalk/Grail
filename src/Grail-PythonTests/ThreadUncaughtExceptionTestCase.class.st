@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ThreadUncaughtExceptionTestCase >> fixtureCheckCount [
 
-	^ 14
+	^ 16
 
 ]
 

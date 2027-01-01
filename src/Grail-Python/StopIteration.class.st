@@ -37,8 +37,12 @@ StopIteration class >> ___signalEnd___ [
 	"An iterator is spent.  A native iterator's ___next___: is told which class
 	reports that: this one for a __next__ call, whose caller may read the
 	exception's traceback, or PythonLoopDrained for a loop, which only needs to
-	stop and so should not pay to capture the stack (#3644)."
+	stop and so should not pay to capture the stack (#3644).
 
-	^ self signal
+	Signalled as every other exception the runtime raises is.  A bare #signal
+	left out what CPython gives this one too: the exception being handled as
+	its __context__, and a traceback when it is the session's first."
+
+	^ self @env1:___signalReturn___: None
 
 ]

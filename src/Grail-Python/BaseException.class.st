@@ -232,6 +232,19 @@ BaseException class >> ___captureHandlerState___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___captureOf___: anException [
+	"anException's ``_gsStack'', with every method in it the method itself, its
+	ips as the VM left them.  A caller that reads one capture often, or wants
+	portable ips, asks ___portableCaptureOf___:."
+
+	| st |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ st].
+	^ self ___withRealMethods___: st
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___captureThreadState___ [
 	"This thread's whole exception bookkeeping, for a generator to keep across
@@ -1015,62 +1028,31 @@ BaseException class >> ___doitNamespacesFor___: aMethod [
 	belongs to a DOIT: what its f_globals answers, and what its f_locals
 	answers at module level.
 
-	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED, when it was
-	handed one and has returned (#3449).  CPython's f_globals is that very
-	object: ``exec(src, g)'' then ``g['f']()'' has ``sys._getframe().f_globals
-	is g'', and the function's ``__globals__'' is g in both.  Answering the
-	view of the scope instead gave a dict with g's keys that was not g, and a
-	store through it reached the scope and never g.  A traceback frame
-	answered None (___noteDoitGlobalsOf___:).  So the mapping is answered as
-	``f.__globals__'' answers it, brought up to date with what the scope has
-	bound since it was seeded (builtins >> ___doitGlobalsCurrent___:).  A
-	module's ``__dict__'' handed to exec() is answered as itself.
-
-	WHILE AN EXEC INTO THE SCOPE RUNS, the view of the scope, which is what
-	globals() answers there (builtins >> ___execRunsIn___:): a store through
-	it has to reach the names the source binds, and a store into the dict
-	reaches them only at the next exec into it (#2622).
+	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED (#3449), and the
+	module-level locals are the locals mapping, when it was handed one of its own.
+	Both are up to date at any time (PyExecNamespace, PyDoitNames).  CPython's
+	f_globals is that very object: ``exec(src, g)'' then ``g['f']()'' has
+	``sys._getframe().f_globals is g'', and the function's ``__globals__'' is g in
+	both.
 
 	A doit no mapping was handed to -- the REPL, an embedder's
 	evaluateSource: -- has its scope as its globals, served by PyModuleDict
-	as it serves a module (see its ___isDoitScope___).
+	as it serves a module (see its ___isDoitScope___)."
 
-	``globals()'' inside the doit answers the same mapping (builtins >>
-	___doitGlobalsView___:), and so does a module-level f_locals, as
-	``locals()'' does there -- except for a three-argument exec, whose
-	locals() is the locals mapping and whose module-level f_locals is the
-	merged view of the scope, as before.
-
-	Decided when the frame is built, not on each read: a frame taken while
-	the exec ran keeps the view after it has returned."
-
-	| scope view given |
+	| scope names given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			BaseException ___passStackOverflow___: ex.
+			ex @env0:return: nil].
 	scope @env0:isNil ifTrue: [^ self ___doitNamespacesForMethodOfClass___: aMethod].
-	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+	given := scope @env0:dynamicInstVarAt: #'___grailExecGlobals___'.
+	given @env0:== nil ifTrue: [
+		given := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		given @env0:== nil ifTrue: [^ nil]].
+	names := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitNamesFor___: aMethod]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	view @env0:isNil ifTrue: [^ nil].
-	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	given @env0:isNil ifTrue: [^ { view. view }].
-	"A dict the source ran in is a live view of its scope at any time, and so is
-	the ``__dict__'' of a module made by hand."
-	(((given @env0:isKindOf: (Python @env0:at: #'PyExecGlobals'))
-		@env0:or: [(given @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
-			@env0:and: [given @env0:source @env0:isKindOf: (Python @env0:at: #'PyExecModule')]])
-		@env0:and: [(scope @env0:includesKey: #'___pyGlobalsView___') @env0:not])
-			ifTrue: [^ { given. given }].
-	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
-		@env0:and: [[((Python @env0:at: #builtins) @env0:___instance___)
-				@env1:___execRunsIn___: scope]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: false]])
-				ifTrue: [^ { view. view }].
-	given := [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___doitGlobalsCurrent___: given]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
-	^ { given.
-		(scope @env0:includesKey: #'___pyGlobalsView___') ifTrue: [view] ifFalse: [given] }
+	^ { given. names @env0:== nil ifTrue: [given] ifFalse: [names @env0:locals] }
 
 ]
 
@@ -1084,12 +1066,9 @@ BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
 	it was made (builtins >> ___doitGlobalsMapping___:), which is what
 	``C.m.__globals__'' answers.  Read from that class's own holder, with no
 	walk of its bases: the class that compiles the method is the one whose
-	globals it has, and every frame of every method asks this.
+	globals it has, and every frame of every method asks this."
 
-	While an exec into the mapping still runs, the view of its scope, as for
-	a function the exec defined."
-
-	| cls holder given link |
+	| cls holder given |
 	cls := aMethod @env0:inClass.
 	cls @env0:isNil ifTrue: [^ nil].
 	(cls @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1) ifFalse: [
@@ -1102,19 +1081,6 @@ BaseException class >> ___doitNamespacesForMethodOfClass___: aMethod [
 	holder @env0:isNil ifTrue: [^ nil].
 	given := holder @env0:dynamicInstVarAt: #'___grailDoitGlobals___'.
 	given @env0:isNil ifTrue: [^ nil].
-	link := [given @env0:dynamicInstVarAt: #'___grailExecScope___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	((link @env0:isKindOf: Array)
-		@env0:and: [link @env0:size @env0:>= 2
-		@env0:and: [(link @env0:at: 1) @env0:== given
-		@env0:and: [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___execRunsIn___: (link @env0:at: 2)]]]) ifTrue: [
-				| view |
-				view := (Python @env0:at: #'PyModuleDict') @env0:on: (link @env0:at: 2).
-				^ { view. view }].
-	given := [((Python @env0:at: #builtins) @env0:___instance___)
-			@env1:___doitGlobalsCurrent___: given]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
 	^ { given. given }
 
 ]
@@ -1208,11 +1174,28 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	ensure: is still what covers the other exits -- normal completion and the
 	control-flow signals (PythonReturn / PythonBreak / PythonContinue), none of
 	which are BaseException -- with ``ranFinally'' keeping the two paths from
-	both firing."
+	both firing.
 
-	| ranFinally propExc result payload |
+	What the finally raises on one of those other exits is raised again here,
+	with the try off the stack: see ___runCleanup___:raised:."
+
+	| box result |
+	box := { nil }.
+	result := self ___ensureFinally___: protectedBlock finally: finallyBlock raised: box.
+	^ (box at: 1) == nil
+		ifTrue: [result]
+		ifFalse: [self ___signalFromTry___: (box at: 1)]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock raised: box [
+	"___ensureFinally___:finally:, but for an exception that leaves the try,
+	which is put in box for that method to signal once this one is done for."
+
+	| ranFinally done |
 	ranFinally := false.
-	propExc := nil.
+	done := false.
 	"``. nil'': the ensure: holds the protected block's value while the
 	finally runs, and that value is the try body's last statement -- one
 	Python has already discarded.  Held, an unawaited coroutine stays
@@ -1220,7 +1203,8 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	it and its RuntimeWarning never came.  No caller reads the answer: a
 	try statement has no value, and a return or a break leaves through the
 	handler below, not through result."
-	result := [ [protectedBlock value. nil]
+	^ [ | result |
+		result := [protectedBlock value. nil]
 			on: self ___catchAll___
 			do: [:ex |
 				self ___atItsTry___: ex.
@@ -1241,7 +1225,7 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 					ifFalse: [
 						self ___saveFramesUnwoundTo___: [ranFinally] in: nil by: ex.
 						self ___runFinally___: finallyBlock during: ex].
-				propExc := ex.
+				box at: 1 put: ex.
 				"RETURN from the handler rather than ``pass'', then re-signal
 				below.  Both keep the exception propagating, but an exception
 				that was passed retains a handler frame, and the VM refuses to
@@ -1253,26 +1237,20 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 				a generator whose ``finally'' yields suspends mid-propagation,
 				and test_close_and_throw_yield asserts the exception coming
 				back out of the resuming next() ``is'' the one thrown."
-				ex return: nil] ]
-		ensure: [
-			ranFinally ifFalse: [finallyBlock value]].
-	propExc isNil ifTrue: [^ result].
-	"Returning from the handler is not always enough to make the exception
-	signallable again: one a ``with'' statement PASSED further in keeps a stale
-	handler frame (see ___resignalable___:).  A Python exception then goes on
-	in a CARRIER, as PyGeneratorBase >> ___raiseThrown___: sends it, so the
-	object Python holds is the one that arrives: a COPY here lost identity for
-	``with cm: return f()'' inside any try/finally -- contextvars'
-	Context.run, so every sync FastAPI endpoint -- and the exception an
-	``except'' then logged ``is'' not the one raised.  Anything else keeps the
-	copy, whose named instance variables a Smalltalk handler may read --
-	including a PythonReturn, which is a BaseException too, and whose carrier
-	would arrive without the value being returned."
-	payload := self ___payloadOf___: propExc.
-	((payload @env0:isKindOf: BaseException)
-		@env0:and: [(self ___isControlFlowSignal___: propExc) @env0:not])
-			ifTrue: [^ self ___signalOnward___: payload].
-	^ (self ___resignalable___: propExc) @env0:signal
+				ex return: nil].
+		done := true.
+		result]
+			ensure: [
+				ranFinally ifFalse: [
+					done
+						ifTrue: [finallyBlock value]
+						ifFalse: [
+							"A ``return'', ``break'' or ``continue'' is leaving.  Do not note
+							it in ranFinally: nothing reads that again here, and a durable
+							workflow that parked in the try runs this method twice over one
+							set of variables, and would skip its finally on the resume."
+							(self ___runCleanup___: finallyBlock raised: box)
+								ifTrue: [^ nil]]]]
 
 ]
 
@@ -1469,7 +1447,7 @@ BaseException class >> ___forgetMethodCaches___ [
 	of KB.  Measured on importlib.reload of _strptime: ~1 MB of every reload
 	stayed live, every old ``initialize'' source survived code compaction,
 	and the session died near reload 25 of a 37 MB temp space.  Dropping
-	these six after the rebuild kept one copy and live memory flat.
+	the six there were after the rebuild kept one copy and live memory flat.
 
 	They are pure memo tables -- each answer is re-derived from the method on
 	the next miss -- so dropping them whole is always safe and costs only
@@ -1479,8 +1457,21 @@ BaseException class >> ___forgetMethodCaches___ [
 	| st |
 	st := SessionTemps current.
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
-	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___')
+	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
+	  #'GrailFrameNameCache' #'GrailMarkedMethodCache')
 		do: [:k | st removeKey: k otherwise: nil]
+
+]
+
+{ #category : 'Grail-Exception handling' }
+BaseException class >> ___forgetMiSecondaryBasesOf___: aClass [
+	"Take back every ___registerMiSecondaryBase___:for: of aClass: a rebuild
+	keeps the class and is about to give it its bases again.  Writes only where
+	aClass is recorded, as this is committed state."
+
+	MiSecondaryBases == nil ifTrue: [^ self].
+	MiSecondaryBases keysAndValuesDo: [:base :subs |
+		(subs includesIdentical: aClass) ifTrue: [subs remove: aClass]]
 
 ]
 
@@ -2059,7 +2050,16 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 	Parsed in one pass without collecting the map, because the ip-keyed caller
 	runs while a traceback is being built and asks about one offset.  A caller
 	asking about many offsets of one method (pythonSendSitesIn:selector:) pays
-	this per offset; maps are short next to the sources they describe."
+	this per offset; maps are short next to the sources they describe.
+
+	A POSITION OTHER THAN THE TWO OFFSETS MAY BE ``nil'', which both writers
+	print for a position the node does not have: the columns of a node whose
+	tree compile() renumbered (AbstractLocationNode >> ___remapLines___:), whose
+	columns are the unparse's and not the tree's.  It reads as nil, as the
+	text's ___curPos___ literal for the same node reads, so the entry still
+	gives the node's LINE.  This used to end the parse, which lost the map of
+	a renumbered tree's IR doit, whose lines come from nowhere else (plan
+	P5.3)."
 
 	| k n best bestWidth |
 	"Six numbers per entry, whitespace separated, to the closing quote."
@@ -2079,6 +2079,13 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 				any := true.
 				digits := digits * 10 + (src at: k) digitValue.
 				k := k + 1].
+			(any not and: [j > 2
+				and: [k + 2 <= src size
+				and: [(src at: k) == $n and: [(src at: k + 1) == $i and: [(src at: k + 2) == $l]]]]])
+					ifTrue: [
+						any := true.
+						digits := nil.
+						k := k + 3].
 			any
 				ifTrue: [n at: j put: digits]
 				ifFalse: [good := false]].
@@ -2408,7 +2415,11 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 	Element 5 is the RAW source line, indentation included, because the columns
 	are absolute and traceback.FrameSummary does its own stripping.  An IR
 	method's attached source is the UNPADDED def slice, so the absolute line is
-	rebased by the slice's first module line (___irSliceFirstLineIn___:)."
+	rebased by the slice's first module line (___irSliceFirstLineIn___:).
+	There is none when the entry has no columns: its node's line was renumbered
+	(a tree compile() was handed, plan P5.3), so it does not number a line of
+	the attached text, the unparse, and no line is better than the wrong one,
+	as AbstractLocationNode >> sourceLineNumbered: has it for the text."
 
 	| line map src |
 	line := self ___irPythonLineForMethod___: aMethod ip: anIp.
@@ -2425,7 +2436,9 @@ BaseException class >> ___irPythonSpanForMethod___: aMethod ip: anIp [
 		map @env0:at: 2.
 		map @env0:at: 3.
 		map @env0:at: 4.
-		self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src }
+		(map @env0:at: 2) isNil
+			ifTrue: [nil]
+			ifFalse: [self ___sourceLine___: line - ((self ___irSliceFirstLineIn___: src) ifNil: [1]) + 1 of: src] }
 
 ]
 
@@ -2975,6 +2988,40 @@ BaseException class >> ___isRetryBlock___: anObject [
 
 	^ (anObject isKindOf: ExecBlock) and: [
 		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:')]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___leaveWith___: aBlock exit: exitBlock [
+	"Evaluate aBlock, a with statement's body and handlers, and then exitBlock,
+	which calls the manager's __exit__ unless a handler has, however aBlock is
+	left.  Only IR-built code sends this: its ``return'' is a non-local one."
+
+	| box result |
+	box := { nil }.
+	result := self ___leaveWith___: aBlock exit: exitBlock raised: box.
+	^ (box at: 1) == nil
+		ifTrue: [result]
+		ifFalse: [self ___signalFromTry___: (box at: 1)]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___leaveWith___: aBlock exit: exitBlock raised: box [
+	"___leaveWith___:exit:, but for an exception that __exit__ raised, which is
+	put in box for that method to signal once this one is done for."
+
+	| done |
+	done := false.
+	^ [ | result |
+		result := aBlock value.
+		done := true.
+		result]
+			ensure: [
+				done
+					ifTrue: [exitBlock value]
+					ifFalse: [
+						(self ___runCleanup___: exitBlock raised: box) ifTrue: [^ nil]]]
 
 ]
 
@@ -4126,7 +4173,7 @@ BaseException class >> ___liveFrameStack___ [
 	Error reach any outer handler -- notably not a Python ``except''."
 	probe := [Error @env0:new @env0:signal: 'grail live-frame probe']
 		@env0:on: Error do: [:ex | ex @env0:return: ex].
-	st := [probe @env0:_gsStack] @env0:on: Error do: [:ex | ex @env0:return: nil].
+	st := [self ___captureOf___: probe] @env0:on: Error do: [:ex | ex @env0:return: nil].
 	st isNil ifTrue: [^ nil].
 	"Same currency problem as ___walkableStack___, and for the same reason: this
 	is a _gsStack capture, so its ips are NATIVE offsets whenever the gem
@@ -5007,6 +5054,30 @@ BaseException class >> ___payloadOf___: anException [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___portableCaptureOf___: anException [
+	"anException's ``_gsStack'' as a traceback walk reads it: every method the
+	method itself (___withRealMethods___:), and portable ips
+	(___toPortableIps___:).
+
+	A capture past slot 2033 is made ready once and kept on the exception, until
+	___releaseCapturedStack___ drops both or the exception is raised afresh.
+	A runaway recursion that handles its error on every level reads one capture
+	of 35,000 frames thousands of times, and on a native gem each of those reads
+	converted every ip again."
+
+	| st memo ready |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ self ___toPortableIps___: st].
+	memo := anException dynamicInstVarAt: #'___deepCapture___'.
+	(memo notNil and: [(memo at: 1) == st]) ifTrue: [^ memo at: 2].
+	ready := self ___toPortableIps___: (self ___withRealMethods___: st).
+	anException isCommitted ifFalse: [
+		anException dynamicInstVarAt: #'___deepCapture___' put: { st. ready }].
+	^ ready
+
+]
+
 { #category : 'Grail-Python Positions' }
 BaseException class >> ___positionIn___: src kind: kind at: anInteger marker: marker stores: stores [
 	"Private to the position API: pythonPositionForMethod:atSourceIndex: with
@@ -5064,16 +5135,18 @@ BaseException class >> ___positionMapMarkerIn___: src [
 	So walk back over what the map is MADE of instead -- trailing whitespace, the
 	closing quote, then a run of digits and spaces -- and require the marker
 	immediately before it.  A method with no map fails on its last character and
-	pays nothing."
+	pays nothing.  The letters of ``nil'' are part of what it is made of: a
+	position a node does not have is written so (___innermostMapEntryIn___:...)."
 
-	| k marker |
+	| k marker c |
 	src isNil ifTrue: [^ nil].
 	k := src size.
 	[k >= 1 and: [(src at: k) isSeparator]] whileTrue: [k := k - 1].
 	(k >= 1 and: [(src at: k) == $"]) ifFalse: [^ nil].
 	k := k - 1.
-	[k >= 1 and: [(src at: k) isDigit or: [(src at: k) == $ ]]]
-		whileTrue: [k := k - 1].
+	[k >= 1 and: [(c := src at: k) isDigit
+		or: [c == $  or: [c == $n or: [c == $i or: [c == $l]]]]]]
+			whileTrue: [k := k - 1].
 	marker := k - 14.
 	(marker >= 1 and: [(src copyFrom: marker to: k) = '"___GRAILPOS___'])
 		ifFalse: [^ nil].
@@ -5355,49 +5428,21 @@ BaseException class >> ___pythonFrameNameFor___: aSelector of: aMethod [
 
 { #category : 'Grail-Tracebacks' }
 BaseException class >> ___pythonFrameNameForMethod___: aMethod [
-	"The Python name to report for a generated method's frame.
+	"___uncachedPythonFrameNameForMethod___:'s answer, kept for the session: a
+	traceback asks it of every method between the raise and the catch, and it
+	never changes for a method (#1399).  0 stands for not known yet, as nil is an
+	answer.  On the terms of ___pythonLineForMethod___:ip:."
 
-	Everything routes through ___pythonFrameNameFor___: on the selector, except
-	the MODULE BODY, which the selector alone cannot name: codegen compiles it
-	as an env-1 ``initialize'' (importlib class >> ___defineModuleClass___) and
-	CPython calls that frame ``<module>''.
-
-	Told apart by CATEGORY rather than by the selector, because a module may
-	legitimately contain ``def initialize()'' -- module >> ___pyDir___ makes the
-	same distinction for the same reason, and a Python def compiles into
-	'Grail-Methods', never into 'Grail-Module Body'.  The category probe is
-	behind the cheap selector test, so it costs nothing for the frames that are
-	not candidates."
-
-	| sel cls cat |
-	sel := aMethod @env0:selector.
-	"A METHOD-LOCAL CLASS BODY's helper, whose selector
-	ClassDefAst>>___irHelperSelector___: spells
-	``___irClassDef_<offset>_<Name>___'' (with an optional ``:setters:'').
-	CPython gives a class body a frame of its own NAMED FOR THE CLASS, and this
-	is that frame -- the IR path is the only one that has it as a separate
-	method, the text having inlined the same statements into the enclosing def.
-
-	Named here rather than left nil because nil is what SKIPS a frame: without
-	it an exception raised while the class body ran reported no line for the
-	body at all, and the innermost entry was the enclosing method suspended at
-	its ``class C:'' statement."
-	(self ___classBodyHelperClassNameFor___: sel) ifNotNil: [:nm | ^ nm].
-	"A MODULE BODY'S STATEMENT HELPER (ModuleBodySeam, P4.1) is the module's
-	``<module>'' frame, and the seam's ``initialize'' that called it is no frame
-	at all: nil is what skips it, so the body still counts once."
-	(self ___isModuleStatementHelper___: aMethod) ifTrue: [^ '<module>'].
-	sel == #'initialize' ifTrue: [
-		(self ___isModuleSeamDispatcher___: aMethod) ifTrue: [^ nil].
-		cls := [aMethod @env0:inClass] @env0:on: Error do: [:ex |
-			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-			ex @env0:return: nil].
-		cls notNil ifTrue: [
-			cat := [cls @env0:categoryOfSelector: sel environmentId: 1] @env0:on: Error do: [:ex |
-				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-				ex @env0:return: nil].
-			cat == #'Grail-Module Body' ifTrue: [^ '<module>']]].
-	^ self ___pythonFrameNameFor___: sel of: aMethod
+	| cache known |
+	cache := SessionTemps current at: #'GrailFrameNameCache' otherwise: nil.
+	cache isNil ifTrue: [
+		cache := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailFrameNameCache' put: cache].
+	known := cache at: aMethod otherwise: 0.
+	known == 0 ifTrue: [
+		known := self ___uncachedPythonFrameNameForMethod___: aMethod.
+		cache at: aMethod put: known].
+	^ known
 
 ]
 
@@ -5966,6 +6011,34 @@ BaseException class >> ___restoreThreadState___: anArray [
 
 ]
 
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___runCleanup___: aBlock raised: box [
+	"Run aBlock, a finally or a manager's __exit__, which a ``return'' (or a
+	``break'' or ``continue'') is passing on its way out of the try.  Answer
+	whether it raised, with the exception in box.
+
+	In IR-built code a return is a non-local one, and the VM runs an ensure:
+	block on top of the stack that it is about to cut.  So the handlers inside
+	the try, which Python has left, are still there to be found.  The try's own
+	ran the finally a second time, its except clause took the finally's
+	exception, and a handler that returned into an ensure: whose block the VM was
+	running ended the session (primitive 1004, #3995).
+
+	So the exception goes no further than here.  The caller returns from its own
+	method, which cuts all of that, and signals the exception from there.  That
+	gives up the return, as Python does: the exception takes its place."
+
+	[aBlock value]
+		on: self ___catchAll___
+		do: [:ex |
+			(self ___isControlFlowSignal___: ex)
+				ifFalse: [self ___saveFramesUnwoundTo___: [box] in: nil by: ex].
+			box at: 1 put: ex.
+			ex return: nil].
+	^ (box at: 1) ~~ nil
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___runFinally___: finallyBlock during: anException [
 	"Run a ``finally'' body while anException is the session's current
@@ -5999,6 +6072,30 @@ BaseException class >> ___runFinally___: finallyBlock during: anException [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+BaseException class >> ___runsExceptionInit___ [
+	"Whether I am a built-in exception whose __init__ is the one of Exception or
+	BaseException, which sets args and nothing else.  ___hasUserInit___ cannot
+	say it: Grail's Exception defines __init__ too, so it answers true for every
+	built-in exception.
+
+	false for every class a program made, defining an __init__ or not: it can be
+	given one later, by assignment."
+
+	| c |
+	c := self.
+	[c == BaseException] whileFalse: [ | md |
+		(c isNil or: [c @env1:___grailIsPythonClass___]) ifTrue: [^ false].
+		md := c methodDictForEnv: 1.
+		((md includesKey: #'__init__')
+			or: [(md includesKey: #'__init__:')
+			or: [md includesKey: #'___init__:kw:']])
+				ifTrue: [^ c == (Python at: #'Exception')].
+		c := c superclass].
+	^ true
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anException [
 	"The frames anException left are about to unwind: from the raise to the try
@@ -6010,7 +6107,10 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anEx
 	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
 	reasons, except that where a finally's try is gets noted on a deep stack too
 	(___saveUnwound___:in:capture:).  Not for a committed exception, which this
-	would dirty."
+	would dirty.
+
+	The VM's own array will do, without ___captureOf___:.  Its methods are read
+	only on a stack of 512 frames at most, which ends before slot 2033."
 
 	| payload st |
 	(aBlock isNil and: [System stackDepth > 512]) ifTrue: [^ self].
@@ -6144,6 +6244,30 @@ BaseException class >> ___signalFromHandler___: payload [
 
 	self ___enterHandler___.
 	^ [self ___signalCarrying___: payload] ensure: [self ___exitHandler___]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___signalFromTry___: anException [
+	"Signal anException again, from a try the stack has just been cut back to."
+
+	| payload |
+	"Returning from the handler is not always enough to make the exception
+	signallable again: one a ``with'' statement PASSED further in keeps a stale
+	handler frame (see ___resignalable___:).  A Python exception then goes on
+	in a CARRIER, as PyGeneratorBase >> ___raiseThrown___: sends it, so the
+	object Python holds is the one that arrives: a COPY here lost identity for
+	``with cm: return f()'' inside any try/finally -- contextvars'
+	Context.run, so every sync FastAPI endpoint -- and the exception an
+	``except'' then logged ``is'' not the one raised.  Anything else keeps the
+	copy, whose named instance variables a Smalltalk handler may read --
+	including a PythonReturn, which is a BaseException too, and whose carrier
+	would arrive without the value being returned."
+	payload := self ___payloadOf___: anException.
+	((payload @env0:isKindOf: BaseException)
+		@env0:and: [(self ___isControlFlowSignal___: anException) @env0:not])
+			ifTrue: [^ self ___signalOnward___: payload].
+	^ (self ___resignalable___: anException) @env0:signal
 
 ]
 
@@ -6414,7 +6538,7 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	traceback instead.  The consumer's half is still captured."
 
 	| st levels level unwound |
-	st := anException _gsStack.
+	st := self ___captureOf___: anException.
 	st isNil ifTrue: [^ self].
 	levels := self ___generatorStackFor___: anException.
 	levels isNil ifTrue: [levels := OrderedCollection new].
@@ -6597,45 +6721,52 @@ BaseException class >> ___tracebackLineForMethod___: aMethod ip: anIp [
 	emits no send). Letting the map answer alone would make such frames appear
 	and disappear on a property unrelated to being Python."
 
-	| cache key |
+	| cache lines known line |
 	cache := SessionTemps current at: #'GrailIpTbLineCache' otherwise: nil.
 	cache isNil ifTrue: [
-		cache := KeyValueDictionary new.
+		cache := IdentityKeyValueDictionary new.
 		SessionTemps current at: #'GrailIpTbLineCache' put: cache].
 	"Cached on the same terms as ___pythonLineForMethod___:ip: and for the same
 	reason -- a traceback revisits the same sites constantly, and the map lookup
 	this adds is the expensive half (a backwards walk over the map text, then a
 	parse of it).  Keyed on the METHOD OBJECT, never its asOop: a bare OOP keeps
 	nothing alive, so a collected method's OOP can be reused and a
-	session-lifetime entry would answer for an unrelated one."
-	key := { aMethod. anIp }.
-	^ cache @env0:at: key ifAbsent: [
-		| line |
-		line := self ___pythonLineForMethod___: aMethod ip: anIp.
-		"THE MAP ANSWERS ON ITS OWN when the scan found nothing, which is not a
-		relaxation of the ``is this a Python frame'' test but the same test read
-		off a better source.  Only codegen writes a ___GRAILPOS___ map, exactly
-		as only codegen writes ``___curPos___ := N'', so a method carrying one
-		is generated Python by the same argument.
+	session-lifetime entry would answer for an unrelated one.
 
-		THE FRAME THIS EXISTS FOR is a method-local class BODY.  The IR path
-		compiles it into a helper method of its own (ClassDefAst >>
-		___irHelperSelector___:) and the class emit stamps no ___curPos___
-		inside it -- the enclosing statement's stamp is the enclosing method's
-		-- so the scan answered nil, the capture walk read that as ``not a
-		Python frame'' and skipped it, and an exception raised while the body
-		ran lost its line.  Measured against CPython, which gives a class body
-		a frame of its own named for the class:
+	A dictionary of lines for each method, both by identity: one keyed on
+	{ method. ip } hashed and compared an Array for every frame of every catch
+	(#1399).  0 stands for not known yet, as nil is an answer."
+	lines := cache at: aMethod otherwise: nil.
+	lines isNil ifTrue: [
+		lines := IdentityKeyValueDictionary new.
+		cache at: aMethod put: lines].
+	known := lines at: anIp otherwise: 0.
+	known == 0 ifFalse: [^ known].
+	line := self ___pythonLineForMethod___: aMethod ip: anIp.
+	"THE MAP ANSWERS ON ITS OWN when the scan found nothing, which is not a
+	relaxation of the ``is this a Python frame'' test but the same test read
+	off a better source.  Only codegen writes a ___GRAILPOS___ map, exactly
+	as only codegen writes ``___curPos___ := N'', so a method carrying one
+	is generated Python by the same argument.
 
-		    CPython     make @ 9 ``class C:''  +  C @ 11 ``b = 1 // 0''
-		    Grail IR    make @ 9 ``class C:''     (the line was GONE)
+	THE FRAME THIS EXISTS FOR is a method-local class BODY.  The IR path
+	compiles it into a helper method of its own (ClassDefAst >>
+	___irHelperSelector___:) and the class emit stamps no ___curPos___
+	inside it -- the enclosing statement's stamp is the enclosing method's
+	-- so the scan answered nil, the capture walk read that as ``not a
+	Python frame'' and skipped it, and an exception raised while the body
+	ran lost its line.  Measured against CPython, which gives a class body
+	a frame of its own named for the class:
 
-		The text path never needed this: it inlines the class build into the
-		enclosing def, whose own stamps and map cover it."
-		(self ___mapSpanForMethod___: aMethod ip: anIp)
-			ifNotNil: [:map | line := map @env0:at: 1].
-		cache @env0:at: key put: line.
-		line]
+	    CPython     make @ 9 ``class C:''  +  C @ 11 ``b = 1 // 0''
+	    Grail IR    make @ 9 ``class C:''     (the line was GONE)
+
+	The text path never needed this: it inlines the class build into the
+	enclosing def, whose own stamps and map cover it."
+	(self ___mapSpanForMethod___: aMethod ip: anIp)
+		ifNotNil: [:map | line := map @env0:at: 1].
+	lines at: anIp put: line.
+	^ line
 
 ]
 
@@ -6760,6 +6891,54 @@ BaseException class >> ___tryOfHandlerAt___: i in: triples [
 						@env0:on: Error do: [:e | e @env0:return: nil])
 							@env0:== home]]].
 	^ k
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___uncachedPythonFrameNameForMethod___: aMethod [
+	"The Python name to report for a generated method's frame.
+
+	Everything routes through ___pythonFrameNameFor___: on the selector, except
+	the MODULE BODY, which the selector alone cannot name: codegen compiles it
+	as an env-1 ``initialize'' (importlib class >> ___defineModuleClass___) and
+	CPython calls that frame ``<module>''.
+
+	Told apart by CATEGORY rather than by the selector, because a module may
+	legitimately contain ``def initialize()'' -- module >> ___pyDir___ makes the
+	same distinction for the same reason, and a Python def compiles into
+	'Grail-Methods', never into 'Grail-Module Body'.  The category probe is
+	behind the cheap selector test, so it costs nothing for the frames that are
+	not candidates."
+
+	| sel cls cat |
+	sel := aMethod @env0:selector.
+	"A METHOD-LOCAL CLASS BODY's helper, whose selector
+	ClassDefAst>>___irHelperSelector___: spells
+	``___irClassDef_<offset>_<Name>___'' (with an optional ``:setters:'').
+	CPython gives a class body a frame of its own NAMED FOR THE CLASS, and this
+	is that frame -- the IR path is the only one that has it as a separate
+	method, the text having inlined the same statements into the enclosing def.
+
+	Named here rather than left nil because nil is what SKIPS a frame: without
+	it an exception raised while the class body ran reported no line for the
+	body at all, and the innermost entry was the enclosing method suspended at
+	its ``class C:'' statement."
+	(self ___classBodyHelperClassNameFor___: sel) ifNotNil: [:nm | ^ nm].
+	"A MODULE BODY'S STATEMENT HELPER (ModuleBodySeam, P4.1) is the module's
+	``<module>'' frame, and the seam's ``initialize'' that called it is no frame
+	at all: nil is what skips it, so the body still counts once."
+	(self ___isModuleStatementHelper___: aMethod) ifTrue: [^ '<module>'].
+	sel == #'initialize' ifTrue: [
+		(self ___isModuleSeamDispatcher___: aMethod) ifTrue: [^ nil].
+		cls := [aMethod @env0:inClass] @env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+		cls notNil ifTrue: [
+			cat := [cls @env0:categoryOfSelector: sel environmentId: 1] @env0:on: Error do: [:ex |
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
+			cat == #'Grail-Module Body' ifTrue: [^ '<module>']]].
+	^ self ___pythonFrameNameFor___: sel of: aMethod
 
 ]
 
@@ -6936,6 +7115,31 @@ BaseException class >> ___withExitTraceback___: anException code: aCode pos: pos
 	(anException isKindOf: BaseException) ifFalse: [^ None].
 	aCode isNil ifFalse: [anException ___pushCatchingFrame___: aCode pos: posArray].
 	^ anException @env1:__traceback__
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___withRealMethods___: st [
+	"The capture st with every method in it the method itself: a copy of st when
+	one had to be replaced.  st is the VM's, and is not written to.
+
+	Past slot 2033, where the array outgrows one page, the VM puts in something
+	else: an object with the method's oop, class and answers that is not
+	identical to it (measured on 4.0.0.a11, in plain Smalltalk, and reported in
+	#3902).  The walks know a block's method by ``homeMethod ==''.  So beyond
+	some 677 Smalltalk frames a function whose frame has a block lost its
+	entry, every one after it on the text arm, and a module's statement was
+	named for its helper."
+
+	| out |
+	out := st.
+	2033 to: (self ___endOfCapture___: st) - 1 by: 3 do: [:i | | meth own |
+		meth := st at: i.
+		own := Object _objectForOop: meth asOop.
+		own == meth ifFalse: [
+			out == st ifTrue: [out := st copy].
+			out at: i put: own]].
+	^ out
 
 ]
 
@@ -7311,7 +7515,7 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: walkable [
 	The innermost frame already carries f_locals, from the raise-time snapshot.
 	That is added to, not replaced."
 
-	| st maxOrd outermost levels offset budget anchor1 anchor2 count outer unwound sections boundary section |
+	| st maxOrd outermost levels wanted offset budget anchor1 anchor2 count outer unwound sections boundary section |
 	(pushedFrames isNil or: [pushedFrames @env0:isEmpty]) ifTrue: [^ self].
 	st := walkable @env0:at: 1.
 	(st isNil or: [st @env0:size @env0:< 2]) ifTrue: [^ self].
@@ -7338,15 +7542,28 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: walkable [
 	again.  512 is the ceiling the sweep has always had."
 	budget := maxOrd @env0:+ (64 @env0:max: outer @env0:+ 1).
 	budget @env0:> 512 ifTrue: [budget := 512].
-	levels := PyFrame @env0:___liveFrameContentsByLevel___: budget.
-	(levels isNil or: [levels @env0:isEmpty]) ifTrue: [^ self].
-	offset := nil.
 	"Right when the outermost frame on this traceback is where it says.  The two
 	innermost methods cannot tell: a finally the exception passed has unwound
 	them, and in a recursive function the search then found another call's
-	(#3685)."
-	(BaseException ___liveFrameContentsFor___: outermost
-		at: maxOrd in: levels offset: outer) notNil ifTrue: [offset := outer].
+	(#3685).  It nearly always is, so only the levels of these frames are read:
+	the sweep read at least 64, for a traceback of one or two (#1399)."
+	offset := nil.
+	wanted := OrderedCollection new.
+	pushedFrames do: [:each |
+		(each at: 2) do: [:part | | ord |
+			ord := part at: 1.
+			ord isNil ifFalse: [
+				ord := ord + outer.
+				(ord > 0 and: [ord <= budget]) ifTrue: [wanted add: ord]]]].
+	wanted isEmpty ifFalse: [
+		levels := PyFrame ___liveFrameContentsAtLevels___: wanted.
+		(BaseException ___liveFrameContentsFor___: outermost
+			at: maxOrd in: levels offset: outer) notNil ifTrue: [offset := outer]].
+	offset isNil ifTrue: [
+		levels := PyFrame @env0:___liveFrameContentsByLevel___: budget.
+		(levels isNil or: [levels @env0:isEmpty]) ifTrue: [^ self].
+		(BaseException ___liveFrameContentsFor___: outermost
+			at: maxOrd in: levels offset: outer) notNil ifTrue: [offset := outer]].
 	0 to: (levels @env0:size @env0:- 1) do: [:o | | fc1 fc2 |
 		offset isNil ifTrue: [
 			fc1 := levels @env0:atOrNil: 1 @env0:+ o.
@@ -7371,7 +7588,7 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: walkable [
 			kept]].
 	section := 1.
 	(offset isNil and: [unwound isNil and: [sections isNil]]) ifTrue: [^ self].
-	pushedFrames @env0:do: [:each | | frame contents kept locals snapshot |
+	pushedFrames @env0:do: [:each | | frame contents kept locals snapshot pending stored |
 		frame := each @env0:at: 1.
 		"NIL *OR EMPTY*.  The raise-time snapshot reads only the ONE innermost
 		 marked frame, and when the raise is inside a ``try:'' body that frame is
@@ -7387,11 +7604,13 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: walkable [
 		 leaves the variables of that block's frame and not the function's others
 		 (the text arm; #3685).  What is read here is the later of the two, as
 		 CPython's is, so it wins; the snapshot adds what this cannot read."
-		snapshot := frame @env0:dynamicInstVarAt: #'f_locals'.
-		(offset @env0:== outer and: [snapshot notNil and: [
-			snapshot @env0:== (self @env0:dynamicInstVarAt: #'___frameLocals___')]])
-				ifFalse: [snapshot := nil].
-		(snapshot notNil or: [self ___frameLocalsWorthReplacing___: frame]) ifTrue: [
+		"All of that is decided when somebody reads f_locals: what is read here is
+		 the contents, and a PyPendingLocals makes the dict of them (#1399)."
+		pending := frame dynamicInstVarAt: #'___pendingLocals___'.
+		snapshot := (offset == outer and: [pending notNil and: [
+			pending == (self dynamicInstVarAt: #'___frameLocals___')]])
+				ifTrue: [pending] ifFalse: [nil].
+		(pending notNil or: [self ___frameLocalsWorthReplacing___: frame]) ifTrue: [
 			"The live parts first, for their values win: the finally may have
 			 assigned to a variable since the try body's part was kept."
 			contents := OrderedCollection @env0:new.
@@ -7420,20 +7639,33 @@ BaseException >> ___attachFrameLocalsWork___: pushedFrames capture: walkable [
 					fc := nil].
 				fc notNil ifTrue: [contents @env0:add: fc]].
 			contents @env0:addAll: kept.
-			contents @env0:isEmpty ifFalse: [
-				locals := PyFrame @env0:___pyLocalsFromFrameContentsList___:
-					contents @env0:asArray.
+			contents isEmpty ifFalse: [
 				"A generator's own frame, caught in its body: what the body closes
-				 over too (#3632)."
-				locals isNil ifFalse: [
-					PyFrame ___addGeneratorLocalsTo___: locals
-						method: ((each at: 2) last at: 2) process: nil].
-				locals isNil ifFalse: [
-					snapshot isNil
-						ifTrue: [frame @env0:dynamicInstVarAt: #'f_locals' put: locals]
+				 over too (#3632), and that is read from the generator, so now."
+				(PyFrame ___isGeneratorBody___: ((each at: 2) last at: 2)) ifTrue: [
+					locals := PyFrame ___pyLocalsFromFrameContentsList___: contents asArray.
+					locals isNil ifFalse: [
+						PyFrame ___addGeneratorLocalsTo___: locals
+							method: ((each at: 2) last at: 2) process: nil.
+						stored := frame ___storedLocals___.
+						(stored isNil or: [stored isEmpty])
+							ifTrue: [frame dynamicInstVarAt: #'f_locals' put: locals]
+							ifFalse: [
+								snapshot isNil ifFalse: [
+									locals keysAndValuesDo: [:name :value |
+										stored at: name put: value]]]]]
+				ifFalse: [
+					(pending isNil and: [(frame dynamicInstVarAt: #'f_locals') notNil])
+						ifTrue: [
+							locals := PyFrame ___pyLocalsFromFrameContentsList___: contents asArray.
+							locals isNil ifFalse: [
+								frame dynamicInstVarAt: #'f_locals' put: locals]]
 						ifFalse: [
-							locals @env0:keysAndValuesDo: [:name :value |
-								snapshot @env0:at: name put: value]]]]]]
+							pending isNil
+								ifTrue: [frame dynamicInstVarAt: #'___pendingLocals___'
+									put: (PyPendingLocals contents: contents asArray)]
+								ifFalse: [pending ___contents___: contents asArray
+									isLater: snapshot notNil]]]]]]
 
 ]
 
@@ -8196,7 +8428,7 @@ BaseException >> ___catchIndexIn___: walkable outside: aCount [
 	boundary := walkable at: 2.
 	(boundary isNil or: [boundary isEmpty]) ifTrue: [
 		^ BaseException ___catchingHandlerIndexIn___: (walkable at: 1) for: self outside: aCount].
-	idx := BaseException ___catchingHandlerIndexIn___: self _gsStack for: self outside: aCount.
+	idx := BaseException ___catchingHandlerIndexIn___: (BaseException ___portableCaptureOf___: self) for: self outside: aCount.
 	^ idx isNil ifTrue: [nil] ifFalse: [idx - 2 + boundary last]
 
 ]
@@ -8565,9 +8797,13 @@ BaseException >> ___materialisePythonTraceback___: wasReraised [
 	| saved |
 	tracebackObj isNil ifTrue: [
 		^ self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: true].
-	"A chain the user attached with with_traceback() is not a partial unwind
-	record: leave it, as ___pushCatchingFrame___ would."
-	(wasReraised and: [self ___tbUserAttached___ not]) ifFalse: [^ false].
+	"A chain attached with with_traceback(), or the one ``raise e'' found on e,
+	is not a partial unwind record.  The frames of this raise go in front of it,
+	as ___pushCatchingFrameWork___:pos: puts them, which consumes the mark too."
+	self ___tbUserAttached___ ifTrue: [
+		self @env0:dynamicInstVarAt: #'___tbUserAttached___' put: false.
+		^ self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: true].
+	wasReraised ifFalse: [^ false].
 	saved := tracebackObj.
 	tracebackObj := nil.
 	(self ___buildFramesFromCapturedStack___: nil pos: nil freshRaise: false)
@@ -8636,11 +8872,7 @@ BaseException >> ___noteCatcherPosition___: pushedFrames capture: st code: aCode
 		o := part @env0:at: 1.
 		(o notNil and: [o @env0:> ord]) ifTrue: [ord := o. meth := part @env0:at: 2]].
 	(ord @env0:= 0 or: [meth isNil]) ifTrue: [^ self].
-	n := 0.
-	2 to: st @env0:size by: 3 do: [:i |
-		(st @env0:at: i) isNil ifTrue: [
-			^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth].
-		n := n @env0:+ 1].
+	n := ((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3.
 	^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth
 
 ]
@@ -8762,11 +8994,14 @@ BaseException >> ___pushCatchingFrame___: aCode pos: posArray target: aTargetNam
 		ifFalse: [tracebackObj @env0:dynamicInstVarAt: #'tb_frame'].
 	  frame isNil ifFalse: [
 		locals := frame @env0:dynamicInstVarAt: #'f_locals'.
-		locals isNil ifTrue: [
-			locals := PyFrame @env0:___pyDictFrom___: Dictionary @env0:new.
-			frame @env0:dynamicInstVarAt: #'f_locals' put: locals].
-		locals isNil ifFalse: [
-			locals @env0:at: aTargetName @env0:asString put: self]]
+		locals isNil
+			ifTrue: [
+				locals := frame dynamicInstVarAt: #'___pendingLocals___'.
+				locals isNil ifTrue: [
+					locals := PyPendingLocals new.
+					frame dynamicInstVarAt: #'___pendingLocals___' put: locals].
+				locals ___bind___: aTargetName asString to: self]
+			ifFalse: [locals @env0:at: aTargetName @env0:asString put: self]]
 	] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ self
 
@@ -8935,7 +9170,7 @@ BaseException >> ___pushTracebackFrame___: aCode lineno: ln colno: co endLineno:
 		and: [(self @env0:dynamicInstVarAt: #'___frameLocals___') @env0:notNil
 		and: [(self @env0:dynamicInstVarAt: #'___frameLocalsName___')
 			@env0:= (aCode @env0:dynamicInstVarAt: #'co_name')]]) ifTrue: [
-				frame @env0:dynamicInstVarAt: #'f_locals'
+				frame @env0:dynamicInstVarAt: #'___pendingLocals___'
 					put: (self @env0:dynamicInstVarAt: #'___frameLocals___')].
 	"Store the None singleton for any absent field: a nil dynamic instVar reads
 	back as ABSENT (AttributeError on tb_line/tb_colno/...), so line-level frames
@@ -9014,7 +9249,18 @@ BaseException >> ___releaseCapturedStack___ [
 	propagating, so the capture is spent."
 
 	self _gsStack: nil.
+	(self dynamicInstVarAt: #'___deepCapture___') isNil
+		ifFalse: [self dynamicInstVarAt: #'___deepCapture___' put: _remoteNil].
 	^ self
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___replaceTraceback___: aTraceback [
+	"Make aTraceback, part of the chain Grail built for me, my traceback.  Not
+	with_traceback:, which marks a chain as one the user attached."
+
+	tracebackObj := aTraceback
 
 ]
 
@@ -9168,8 +9414,12 @@ BaseException >> ___unbindCatchingTarget___: aTargetName [
 		ifFalse: [tracebackObj @env0:dynamicInstVarAt: #'tb_frame'].
 	  frame isNil ifFalse: [
 		locals := frame @env0:dynamicInstVarAt: #'f_locals'.
-		locals isNil ifFalse: [
-			locals @env0:removeKey: aTargetName @env0:asString ifAbsent: [nil]]]
+		locals isNil
+			ifTrue: [
+				locals := frame dynamicInstVarAt: #'___pendingLocals___'.
+				locals isNil ifFalse: [locals ___unbind___: aTargetName asString]]
+			ifFalse: [
+				locals @env0:removeKey: aTargetName @env0:asString ifAbsent: [nil]]]
 	] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ self
 
@@ -9208,7 +9458,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
 	(levels isNil or: [levels size <= skipped]) ifTrue: [
-		^ { BaseException ___toPortableIps___: self _gsStack. nil. nil.
+		^ { BaseException ___portableCaptureOf___: self. nil. nil.
 			levels isNil ifTrue: [0] ifFalse: [levels size]. nil }].
 	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
@@ -9216,7 +9466,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	"Which generator each stashed level ran, read off its own frames: the
 	flush at its boundary names a generator expression by it (#2394)."
 	gens := levels collect: [:each | BaseException ___generatorOwningStack___: each].
-	sections add: (BaseException ___trimCapturedStack___: self _gsStack).
+	sections add: (BaseException ___trimCapturedStack___: (BaseException ___captureOf___: self)).
 	combined := OrderedCollection new.
 	combined add: 0.
 	boundaries := OrderedCollection new.
@@ -9288,6 +9538,9 @@ BaseException >> ensurePythonTraceback [
 	    frame up to the top (case 3 there; measured: ``f@3'' alone became
 	    ``<module>@7 f@3'');
 	  * a traceback, no carrier -- leave it, so the call is idempotent.
+	Where the raise found a traceback already (``raise e'' of one caught before,
+	with_traceback()), its frames go in front of that in any state, once.
+	A carrier remembers that it was asked, so a second call changes nothing.
 
 	Never raises: a traceback is a diagnostic, and must not cost the caller a
 	second failure.  Guarded broadly but PASSING AlmostOutOfStackError, the Error
@@ -9300,7 +9553,12 @@ BaseException >> ensurePythonTraceback [
 
 	| payload |
 	payload := BaseException ___payloadOf___: self.
-	[payload ___materialisePythonTraceback___: payload ~~ self]
+	[payload == self
+		ifTrue: [payload ___materialisePythonTraceback___: false]
+		ifFalse: [
+			(self dynamicInstVarAt: #'___tbMaterialised___') == true ifFalse: [
+				self dynamicInstVarAt: #'___tbMaterialised___' put: true.
+				payload ___materialisePythonTraceback___: true]]]
 		on: Error, BaseException do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil].

@@ -15,7 +15,14 @@ committed, so a module-level
     _cache = SessionDict("re._cache")
 
 gives every session its own cache without changing the surrounding code.
+
+It is a native class (PySessionDict), so that using one costs what using a dict
+does.  It was the Python class below, which stays under its name because a
+database holds instances of it, in the globals of modules deployed before, and
+a class the source stops defining is refused while it has instances.
 """
+
+import gemstone as _gemstone
 
 
 class SessionDict:
@@ -35,12 +42,7 @@ class SessionDict:
     def _dict(self):
         # Re-fetch each time: a single SessionDict instance (created once
         # at module import) must resolve to the *calling* session's store.
-        # `gemstone` is imported lazily (not at module top) so that
-        # `from _grail_session import SessionDict` has no import-time side
-        # effect — keeping importer module bodies (re, jinja2) free of an
-        # import chain that could perturb their own load/reload.
-        import gemstone
-        return gemstone.sessionDict(self._name)
+        return _gemstone.sessionDict(self._name)
 
     def __getitem__(self, key):
         return self._dict()[key]
@@ -83,3 +85,7 @@ class SessionDict:
 
     def items(self):
         return self._dict().items()
+
+
+_PySessionDict = SessionDict
+SessionDict = _gemstone.SessionDict

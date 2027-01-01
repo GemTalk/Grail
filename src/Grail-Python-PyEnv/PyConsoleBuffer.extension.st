@@ -27,7 +27,7 @@ PyConsoleBuffer >> __exit__: a _: b _: c [
 	"close() is a no-op, as on the text stream, so leaving a ``with'' block does
 	not silence the console."
 
-	^ false
+	^ None
 
 ]
 
@@ -57,26 +57,25 @@ PyConsoleBuffer >> closed [
 
 { #category : 'Grail-State' }
 PyConsoleBuffer >> fileno [
-	"io.UnsupportedOperation, as on the text stream: there is no descriptor this
-	side that is known to be the console's."
+	"The text stream's."
 
-	^ UnsupportedOperation ___signal___: 'fileno'
+	^ self ___stream___ fileno
 
 ]
 
 { #category : 'Grail-Writing' }
 PyConsoleBuffer >> flush [
-	"A no-op: each write reaches the sink as it is made."
+	"The text stream's: both write to one sink."
 
-	^ None
+	^ self ___stream___ flush
 
 ]
 
 { #category : 'Grail-State' }
 PyConsoleBuffer >> isatty [
-	"The text stream's answer, for its reason."
+	"The text stream's."
 
-	^ false
+	^ self ___stream___ isatty
 
 ]
 

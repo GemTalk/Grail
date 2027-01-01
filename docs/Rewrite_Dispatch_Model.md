@@ -1559,11 +1559,18 @@ low-level helpers directly:
 | `obj.x = v`       | `obj @env1:__setattr__: 'x' _: v`            | `___pyAttrStore___:put:`  |
 | `del obj.x`       | `obj @env1:__delattr__: 'x'`                 | `___pyAttrDelete___:`     |
 | `obj.x` (load)    | `obj @env1:___pyAttrLoad___: #x`             | on miss → `__getattr__:`  |
+| `obj.x` in `obj.x(...)`, when no direct send applies | `obj @env1:___pyMethodToCall___: #x` | `___pyAttrLoad___:` |
 
 User classes override `__setattr__:_:` / `__delattr__:` / `__getattr__:`
 on the class to intercept.  The default `object>>` methods do the
 direct dict store/delete; the read path's `___pyAttrLoad___` calls
 `__getattr__:` as a FALLBACK only when normal lookup misses.
+
+A callee is loaded by `___pyMethodToCall___:`, which answers what the full
+load does or, when the receiver's class is known to have a plain method under
+the name, a `PyKnownCall`: the receiver and the selectors the last full load
+came to, ready to be sent (#3379).  The `PyKnownCall` class comment says what
+keeps that knowledge true.  `GRAIL_DIRECT_CALLS=0` keeps `___pyAttrLoad___:`.
 
 The codegen passes the attribute name as a Python **`str`** (Smalltalk
 String), not a Symbol — user override checks like `name == 'fahrenheit'`

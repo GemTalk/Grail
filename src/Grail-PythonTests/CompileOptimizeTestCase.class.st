@@ -76,6 +76,32 @@ CompileOptimizeTestCase >> testTheDefaultDidNotMove [
 ]
 
 { #category : 'Grail-Tests - the four levels' }
+CompileOptimizeTestCase >> testTheLevelsBuildThroughIR [
+	"On the IR arm code compiled at every level is built through IR (plan
+	P5.3, decision D4): the IR assert, __debug__ and docstring emitters read
+	the level the text's read.  Each level's doit ran as text
+	(``doit:optimize'') before."
+
+	| at b |
+	importlib ___irCodegenEnabled___ ifFalse: [^ self].
+	at := testModule @env1:___pyAttrLoad___: #'_at'.
+	b := builtins @env1:instance.
+	#(-1 0 1 2) with: #('(True, ''doc'', True, True)' '(True, ''doc'', True, True)'
+			'(False, ''doc'', False, False)' '(False, None, False, False)')
+		do: [:level :expected |
+			| doits answer |
+			importlib ___irStatsReset___.
+			answer := at @env1:___pyCallValue___: { level } kw: nil.
+			doits := importlib ___irStats___ at: #doit.
+			self assert: (doits at: 'built' otherwise: 0) equals: 1.
+			self
+				assert: (doits keys reject: [:k | k = 'built']) isEmpty
+				description: level printString , ': ' , doits printString.
+			self assert: (b @env1:repr: answer) asString equals: expected]
+
+]
+
+{ #category : 'Grail-Tests - the four levels' }
 CompileOptimizeTestCase >> testTheLevelsDifferAsCPythonsDo [
 	"One source, four levels, four different answers -- which is how
 	test_compile distinguishes them.  Each answer carries all three effects at

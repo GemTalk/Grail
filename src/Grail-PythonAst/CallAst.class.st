@@ -999,6 +999,35 @@ CallAst class >> ___scopeStack___ [
 
 ]
 
+{ #category : 'Grail-other' }
+CallAst class >> ___snapshotOrderOf___: aCollection [
+	"aCollection, a function scope's names, in the order its locals()
+	snapshot lists them (printFunctionLocalsSnapshotOn: and its IR twin):
+	sorted by the name the program writes (NameAst class >>
+	___writtenSpellingOf___:), which is the dict's key (#3087).
+
+	A ``_'' can have more than one spelling in one scope -- ``___unused___'',
+	then a ``___unusedN___'' for each later ``def _'' or ``class _''
+	(PythonParser >> underscoreDefName) -- and each is a temp of its own, all
+	keyed ``_''.  They are listed in the order the parser made them, so the
+	one bound last comes last: ___buildLocals___: lets a later pair replace an
+	earlier one and skips a pair whose value is still unbound."
+
+	| ordinal |
+	ordinal := [:aName | | s |
+		s := aName asString.
+		(s size > 12 and: [NameAst ___isUnderscoreBinding___: s])
+			ifTrue: [(s copyFrom: 10 to: s size - 3) asNumber]
+			ifFalse: [0]].
+	^ aCollection asSortedCollection: [:a :b | | wa wb |
+		wa := NameAst ___writtenSpellingOf___: a.
+		wb := NameAst ___writtenSpellingOf___: b.
+		wa = wb
+			ifTrue: [(ordinal value: a) <= (ordinal value: b)]
+			ifFalse: [wa <= wb]]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 CallAst class >> ___withCompileContext___: aSnapshot do: aBlock [
 	"Run aBlock with aSnapshot (a copy of it) installed as the session compile
@@ -2715,17 +2744,6 @@ CallAst >> ___directCallSelector___ [
 
 ]
 
-{ #category : 'Grail-Global Shadow Probe' }
-CallAst >> ___doitShadowProbeName___ [
-	"The name of the builtin this calls, when a global of the exec() whose code
-	this is may hide it at run time; else nil (NameAst >>
-	___builtinMayBeShadowed___)."
-
-	(function isKindOf: NameAst) ifFalse: [^ nil].
-	^ function ___builtinMayBeShadowed___ ifTrue: [function id asString] ifFalse: [nil]
-
-]
-
 { #category : 'Grail-super' }
 CallAst >> ___emitClassBodyLambdaSuperProxyWith___: e lambda: aLambda [
 	"The arm of a class-body lambda's ``super()'' inside the shadow probe,
@@ -2857,7 +2875,7 @@ CallAst >> ___emitIRArityMismatchOn___: aBuilder [
 	"The raise, unless a global of the exec's hides the builtin at run time
 	(#3794), as printArityMismatchErrorOn:forName: has it."
 
-	self ___doitShadowProbeName___ ifNotNil: [:shadow |
+	self ___shadowProbeName___ ifNotNil: [:shadow |
 		^ self ___emitIRModuleSlotProbeOn___: aBuilder name: shadow then: [
 			self ___emitIRArityMismatchErrorOn___: aBuilder]].
 	^ self ___emitIRArityMismatchErrorOn___: aBuilder
@@ -2880,8 +2898,8 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 
 	The source gets the enclosing MODULE's globals and the function's locals
 	as two namespaces, as ``eval(expr, globals(), locals())'' does (#3584).
-	The receiver is the text's ___moduleStoreReceiverExpr___ choice and the
-	locals are the snapshot locals() builds.
+	The receiver is the one globals() uses (___emitIRGlobalsOnlyViewReceiverOn___:)
+	and the locals are the snapshot locals() builds.
 
 	The shape test guarantees a NameAst eval/exec, one positional, no keywords,
 	and an innermost non-comprehension scope that is a def or a lambda
@@ -2898,7 +2916,7 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 	globals := aBuilder
 		send: #'___evalGlobalsFor___:'
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-		with: { self ___emitIRModuleStoreReceiverOn___: aBuilder }
+		with: { self ___emitIRGlobalsOnlyViewReceiverOn___: aBuilder }
 		env: 1.
 	locals := self ___emitIRLocalsSnapshotOn___: aBuilder.
 	"At MODULE scope the call is in a comprehension, and its locals() is the
@@ -2909,7 +2927,7 @@ CallAst >> ___emitIRBareEvalExecOn___: aBuilder [
 			locals := aBuilder
 				send: #'___evalScopeFor___:locals:'
 				to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-				with: { self ___emitIRModuleStoreReceiverOn___: aBuilder. locals }
+				with: { self ___emitIRLocalsViewReceiverOn___: aBuilder. locals }
 				env: 1].
 	aBuilder atNode: self.
 	^ aBuilder
@@ -2925,52 +2943,13 @@ CallAst >> ___emitIRBuiltinReceiver___: aBlock on: aBuilder [
 	"___printBuiltinReceiver___:on: as IR.  aBlock answers a new node for the
 	receiver each time."
 
-	| shadows |
-	(self ___doitShadowProbeName___) isNil ifTrue: [^ aBlock value].
-	shadows := [aBuilder var: (GsComVarLeaf new
-		literalVariable: ModuleAst compilingDoitShadowsAssociation)].
+	(self ___shadowProbeName___) isNil ifTrue: [^ aBlock value].
 	^ aBuilder
-		ifValue: (aBuilder send: #== to: shadows value with: { aBuilder nilLit } env: 0)
+		ifValue: (aBuilder send: #== to: (self ___emitIRShadowsFlagOn___: aBuilder) with: { aBuilder nilLit } env: 0)
 		then: [aBuilder add: aBlock value]
 		else: [aBuilder add: (aBuilder
-			send: #'___calleeNamed___:else:' to: shadows value
+			send: #'___calleeNamed___:else:' to: (self ___emitIRShadowsOn___: aBuilder)
 			with: { aBuilder obj: function id asSymbol. aBlock value } env: 0)]
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-CallAst >> ___emitIRBuiltinShadowProbeOn___: aBuilder varargs: isVarargs name: aName [
-	"printGlobalShadowProbeOn:name:then: -- the IR twin:
-
-	  ___bs<d>___ := <module> dynamicInstVarAt: #name.
-	  ___bs<d>___ == nil
-	      ifTrue:  [((Python at: #builtins) @env0:___instance___) name: a _: b]   -- or _name:kw:
-	      ifFalse: [___bs<d>___ ___pyCallValue___: { args } kw: kw]
-
-	THE PROBE GOES IN A TEMP, NOT A BLOCK PARAMETER, for the reason
-	___emitIRModuleSelfSendOn___:varargs: records at length: the IR generator
-	builds a REAL ExecBlock where the source compiler would have inlined the
-	literal-block value:, so a block here would cost two frames on every builtin
-	call -- the hottest emit in the language.  ``ifValue:then:else:'' is inlined,
-	so a temp plus the conditional is the same shape at no frame cost.
-
-	The argument nodes are built once PER BRANCH because IR nodes cannot be
-	shared; only one branch runs, so each argument is still evaluated at most
-	once.  The text twin duplicates its argument SOURCE for the same reason."
-
-	^ self ___emitIRModuleSlotProbeOn___: aBuilder name: aName then: [
-		isVarargs
-			ifTrue: [| a k binst |
-				a := self ___emitIRArgumentsArrayOn___: aBuilder.
-				k := self ___emitIRKeywordsOn___: aBuilder.
-				aBuilder atNode: self.
-				binst := self ___emitIRBuiltinsInstanceOn___: aBuilder.
-				aBuilder send: self bareCallVarargsSelector to: binst with: { a. k } env: 1]
-			ifFalse: [| argVals binst |
-				argVals := (arguments collect: [:a | a ___emitIRValueOn___: aBuilder]) asArray.
-				aBuilder atNode: self.
-				binst := self ___emitIRBuiltinsInstanceOn___: aBuilder.
-				aBuilder send: self bareCallFastPathSelector to: binst with: argVals env: 1]]
 
 ]
 
@@ -3193,6 +3172,22 @@ CallAst >> ___emitIRGeneralCallOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+CallAst >> ___emitIRGlobalsOnlyViewReceiverOn___: aBuilder [
+	"AbstractNode >> ___globalsOnlyViewReceiverExpr___ in IR: what globals() is a
+	view of.  Code an exec() compiled has no module instance, and its globals are the
+	mapping it was handed."
+
+	| scope |
+	(ModuleAst compilingDoitScope isNil or: [(scope := aBuilder doitGlobalsVar) isNil])
+		ifTrue: [^ self ___emitIRModuleStoreReceiverOn___: aBuilder].
+	^ aBuilder
+		send: #'___doitGlobalsView___:'
+		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+		with: { scope } env: 1
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 CallAst >> ___emitIRGlobalsViewOn___: aBuilder [
 	"``(PyModuleDict @env0:on: <recv>)'' -- both sends env 0, and the receiver
 	is the text's ___moduleStoreReceiverExpr___ choice: ``self'' in the module
@@ -3285,7 +3280,7 @@ CallAst >> ___emitIRLambdaLocalsSnapshotOn___: aBuilder lambda: aLambda [
 	| pairs |
 	pairs := (aLambda ___snapshotLocalNamesAt___: self) collect: [:each |
 		aBuilder arrayOf: {
-			aBuilder obj: each asString.
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
 			(aLambda ___bindsByWalrusOnly___: each)
 				ifTrue: [aBuilder localVar: each]
 				ifFalse: [self ___emitIRFreeVariableRead___: each parent: self on: aBuilder] }].
@@ -3308,9 +3303,9 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 	a not-yet-bound name stays out of the dict.
 
 	Each name resolves as the text resolves it: a self/cls parameter is
-	Smalltalk ``self'', a reserved-named PARAMETER is its transport temp (a
-	reserved-named non-parameter local is omitted by both paths, its temp
-	having been renamed), anything else is the plain local.
+	Smalltalk ``self'', a reserved name (a parameter or a body local) is its
+	transport temp, anything else is the plain local.  Each is keyed by the
+	name the program writes, ``_'' and not ``___unused___'' (#3087).
 
 	A name with no registered leaf RAISES out of ``localVar:'', which the seam
 	turns into a fallback to the whole method's text.  That is the wanted
@@ -3319,7 +3314,7 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 	has no leaf for it the two paths would disagree about what the dict holds.
 	Better to fall back than to answer a different dict."
 
-	| fn names paramNames pairs reserved scope |
+	| fn names pairs scope |
 	"A lambda's own frame (#2326), not the def it is written in."
 	scope := self ___frameScope___.
 	(scope isKindOf: LambdaAst) ifTrue: [
@@ -3330,7 +3325,9 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 	function to snapshot, the same: printBareEvalExecOn:'s ``fn isNil'' arm."
 	((scope isKindOf: ClassDefAst) or: [CallAst functionBeingCompiled isNil]) ifTrue: [
 		pairs := self ___enclosingComprehensionTargetNames___ collect: [:each |
-			aBuilder arrayOf: { aBuilder obj: each asString. aBuilder localVar: each asSymbol }].
+			aBuilder arrayOf: {
+				aBuilder obj: (NameAst ___writtenSpellingOf___: each).
+				aBuilder localVar: each asSymbol }].
 		aBuilder atNode: self.
 		^ aBuilder
 			send: #'___buildLocals___:'
@@ -3338,42 +3335,26 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 			with: { aBuilder arrayOf: pairs asArray }
 			env: 1].
 	fn := CallAst functionBeingCompiled.
-	names := fn body variables asSortedCollection: [:a :b | a asString <= b asString].
-	paramNames := fn allParameterNames.
-	reserved := #(#'self' #'super' #'thisContext' #'nil' #'true' #'false').
+	names := CallAst ___snapshotOrderOf___: fn body variables.
 	pairs := OrderedCollection new.
 	(CallAst ___freeVariableNamesFor___: fn) do: [:each |
 		pairs add: (aBuilder arrayOf: {
-			aBuilder obj: each asString.
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
 			self ___emitIRFreeVariableRead___: each asSymbol parent: fn body on: aBuilder })].
 	names do: [:each |
-		(CallAst isSelfReference: each)
-			ifTrue: [
-				pairs add: (aBuilder arrayOf: {
-					aBuilder obj: each asString. aBuilder selfNode })]
-			ifFalse: [
-				(reserved includes: each)
-					ifTrue: [
-						(paramNames detect: [:pp | pp asString = each asString] ifNone: [nil]) ~~ nil
-							ifTrue: [
-								"By the PYTHON name, NOT the transport name.  The text
-								prints Smalltalk source, so it must spell the ``_nil''
-								identifier; the builder registers that parameter's leaf
-								under the python name and only NAMES the leaf ``_nil''
-								(tempNamed:leafName:), so translating here asked for a
-								local that does not exist and raised -- one silent
-								fallback per function with a reserved-named parameter,
-								found by the cut 85 probe."
-								pairs add: (aBuilder arrayOf: {
-									aBuilder obj: each asString.
-									aBuilder localVar: each asSymbol })]]
-					ifFalse: [
-						pairs add: (aBuilder arrayOf: {
-							aBuilder obj: each asString.
-							aBuilder localVar: each asSymbol })]]].
+		"A reserved name's leaf is registered under the PYTHON name and only
+		NAMED ``___self___'' (tempNamed:leafName:), a parameter and a body local
+		alike, so it is asked for by the Python name, as any other local is.  The
+		text prints the transport identifier instead.  A reserved body local used
+		to be left out (#3143)."
+		pairs add: (aBuilder arrayOf: {
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
+			(CallAst isSelfReference: each)
+				ifTrue: [aBuilder selfNode]
+				ifFalse: [aBuilder localVar: each asSymbol] })].
 	self ___enclosingComprehensionTargetNames___ do: [:each |
 		pairs add: (aBuilder arrayOf: {
-			aBuilder obj: each asString.
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
 			aBuilder localVar: each asSymbol })].
 	aBuilder atNode: self.
 	^ aBuilder
@@ -3381,6 +3362,18 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 		to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
 		with: { aBuilder arrayOf: pairs }
 		env: 1
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+CallAst >> ___emitIRLocalsViewReceiverOn___: aBuilder [
+	"AbstractNode >> ___localsViewReceiverExpr___ in IR: what locals() in a
+	comprehension at the top level lays the comprehension's targets over."
+
+	ModuleAst compilingDoitScope isNil
+		ifTrue: [^ self ___emitIRModuleStoreReceiverOn___: aBuilder].
+	ModuleAst compilingDoitNames notNil ifTrue: [^ aBuilder doitNamesVar].
+	^ aBuilder doitGlobalsVar ifNil: [self ___emitIRModuleStoreReceiverOn___: aBuilder]
 
 ]
 
@@ -3405,10 +3398,11 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	  ([:___f___ | ___f___ == nil
 	      ifTrue: [self name: arg1 _: arg2]      -- or, varargs: self _name: {args} kw: kw
 	      ifFalse: [___f___ @env1:___pyCallValue___: { args } kw: kw]]
-	      value: (self @env0:dynamicInstVarAt: #name))
+	      value: (self @env0:___reboundGlobalAt___: #name))
 
-	The probe reads the module's dynamic-instVar storage: absent (nil) -> fast
-	self-send to the def's compiled method; present -> the name was rebound at
+	The probe reads the module's dynamic-instVar storage (Object >>
+	___reboundGlobalAt___:): absent, or the def's own handle (nil) -> fast
+	self-send to the def's compiled method; else -> the name was rebound at
 	runtime, call whatever it holds via ___pyCallValue___:kw:.  As in the text,
 	the argument expressions appear ONCE PER BRANCH (only one branch runs, so
 	each is still evaluated at most once); the two branches get separate node
@@ -3451,7 +3445,7 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 		instance := aBuilder assign: mLeaf from: instance.
 		receiver := [aBuilder var: mLeaf]].
 	probeVal := aBuilder
-		send: #'dynamicInstVarAt:'
+		send: #'___reboundGlobalAt___:'
 		to: instance
 		with: { aBuilder obj: function id asSymbol } env: 0.
 	"The assignment is the comparison's receiver, not a statement of its own:
@@ -3490,33 +3484,26 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 
 { #category : 'Grail-IR Codegen' }
 CallAst >> ___emitIRModuleSlotProbeOn___: aBuilder name: aName then: aBlock [
-	"printGlobalShadowProbeOn:name:then: -- the IR twin, around whatever IR aBlock
-	answers for the unshadowed call:
+	"printGlobalShadowProbeOn:name:then: -- the IR twin:
 
-	  ___bs<d>___ := <module> dynamicInstVarAt: #name.
+	  ___bs<d>___ := <flag> == nil ifTrue: [nil] ifFalse: [<shadows> ___globalNamed___: #name].
+	                 -- or the lookup alone (___ownGlobalProbeName___)
 	  ___bs<d>___ == nil
 	      ifTrue:  [<aBlock's value>]
-	      ifFalse: [___bs<d>___ ___pyCallValue___: { args } kw: kw]
+	      ifFalse: [___bs<d>___ ___pyCallValue___: { args } kw: kw]"
 
-	Shared by the builtin calls (___emitIRBuiltinShadowProbeOn___:varargs:name:)
-	and the scope-reading rewrites (___emitIRScopeCallShape___:on:, #2374)."
-
-	| bLeaf probeVal cond |
+	| bLeaf lookup probeVal cond |
 	bLeaf := aBuilder tempNamed: self ___irShadowProbeTempSymbol___.
-	probeVal := self ___doitShadowProbeName___ isNil
-		ifTrue: [aBuilder
-			send: #'dynamicInstVarAt:'
-			to: (self ___emitIRModuleInstanceOn___: aBuilder)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0]
-		ifFalse: [ | shadows |
-			shadows := [aBuilder var: (GsComVarLeaf new
-				literalVariable: ModuleAst compilingDoitShadowsAssociation)].
-			aBuilder
-				ifValue: (aBuilder send: #== to: shadows value with: { aBuilder nilLit } env: 0)
-				then: [aBuilder add: aBuilder nilLit]
-				else: [aBuilder add: (aBuilder
-					send: #'___globalNamed___:' to: shadows value
-					with: { aBuilder obj: aName asSymbol } env: 0)]].
+	lookup := [aBuilder
+		send: #'___globalNamed___:' to: (self ___emitIRShadowsOn___: aBuilder)
+		with: { aBuilder obj: aName asSymbol } env: 0].
+	probeVal := self ___shadowProbeName___ isNil
+		ifTrue: [lookup value]
+		ifFalse: [aBuilder
+			ifValue: (aBuilder send: #== to: (self ___emitIRShadowsFlagOn___: aBuilder)
+				with: { aBuilder nilLit } env: 0)
+			then: [aBuilder add: aBuilder nilLit]
+			else: [aBuilder add: lookup value]].
 	"Not a statement of its own: see ___emitIRModuleSelfSendOn___:varargs:."
 	cond := aBuilder
 		send: #==
@@ -3606,7 +3593,7 @@ CallAst >> ___emitIRScopeNamespaceOn___: aBuilder [
 	copy of the globals with the targets laid over them."
 	self ___enclosingComprehensionTargetNames___ isEmpty ifFalse: [
 		| recv targets |
-		recv := self ___emitIRModuleStoreReceiverOn___: aBuilder.
+		recv := self ___emitIRLocalsViewReceiverOn___: aBuilder.
 		targets := self ___emitIRLocalsSnapshotOn___: aBuilder.
 		aBuilder atNode: self.
 		^ aBuilder
@@ -3628,8 +3615,12 @@ CallAst >> ___emitIRSuperExplicitOn___: aBuilder [
 	reliably in scope inside that class's own method; a parameter holding a
 	class, or a builtin type, is the argument's own value emit."
 
-	| first cls obj |
+	| first receiver cls obj |
 	first := arguments at: 1.
+	aBuilder atNode: self.
+	receiver := self
+		___emitIRBuiltinReceiver___: [aBuilder globalNamed: #Super]
+		on: aBuilder.
 	cls := ((CallAst classDefIsModuleScope == false)
 		and: [first id asSymbol == CallAst classBeingCompiled asSymbol])
 		ifTrue: [
@@ -3663,7 +3654,7 @@ CallAst >> ___emitIRSuperExplicitOn___: aBuilder [
 			ifFalse: [first ___emitIRValueOn___: aBuilder]].
 	obj := (arguments at: 2) ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
-	^ aBuilder send: #checkedCls:obj: to: (aBuilder globalNamed: #Super) with: { cls. obj } env: 1
+	^ aBuilder send: #checkedCls:obj: to: receiver with: { cls. obj } env: 1
 
 ]
 
@@ -3892,15 +3883,7 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 	shape == #arityMismatch ifTrue: [^ self ___emitIRArityMismatchOn___: aBuilder].
 	shape == #superExplicit ifTrue: [^ self ___emitIRSuperExplicitOn___: aBuilder].
 	shape == #builtinFixed ifTrue: [
-		| builtinsInst shadow |
-		"The runtime-globals probe, when this call is inside a user module --
-		see printGlobalShadowProbeOn:name:then: and its IR twin below.  Without
-		this arm the IR would emit the bare send and GRAIL_IR_CODEGEN=1 would
-		reintroduce test_globals_shadow_builtins' defect while the text path had
-		it fixed."
-		shadow := self ___moduleGlobalShadowName___.
-		shadow notNil ifTrue: [
-			^ self ___emitIRBuiltinShadowProbeOn___: aBuilder varargs: false name: shadow].
+		| builtinsInst |
 		argVals := arguments collect: [:a | a ___emitIRValueOn___: aBuilder].
 		aBuilder atNode: self.
 		builtinsInst := self
@@ -3908,12 +3891,9 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 			on: aBuilder.
 		^ aBuilder send: self bareCallFastPathSelector to: builtinsInst with: argVals env: 1].
 	shape == #builtinVarargs ifTrue: [
-		| builtinsInst argsArray kw shadow |
+		| builtinsInst argsArray kw |
 		"printBareCallVarargsOn: prints the arguments through
 		printArgumentsArrayOn:, so a ``*x'' splat rides this shape too."
-		shadow := self ___moduleGlobalShadowName___.
-		shadow notNil ifTrue: [
-			^ self ___emitIRBuiltinShadowProbeOn___: aBuilder varargs: true name: shadow].
 		argsArray := self ___emitIRArgumentsArrayOn___: aBuilder.
 		kw := self ___emitIRKeywordsOn___: aBuilder.
 		aBuilder atNode: self.
@@ -4372,8 +4352,10 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 				and: [(arguments at: 1) id asSymbol == CallAst classBeingCompiled asSymbol])
 				ifTrue: [
 					CallAst addCapturedClassName: CallAst classBeingCompiled.
+					aStream nextPutAll: '('.
+					self ___printBuiltinReceiver___: 'Super' on: aStream.
 					aStream
-						nextPutAll: '(Super @env1:checkedCls: ';
+						nextPutAll: ' @env1:checkedCls: ';
 						nextPutAll: (CallAst ___classCellReadOf___: CallAst classBeingCompiled);
 						nextPutAll: ' obj: '.
 					(arguments at: 2) printSmalltalkWithParenthesisOn: aStream.
@@ -4406,17 +4388,19 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 			makes the module know the name, which is enough for
 			isModuleVariableName: (test_descr's test_pickle_slots declares one,
 			and test_classmethods' ``super(D, D)'' read the module's unbound D)."
+			aStream nextPutAll: '('.
+			self ___printBuiltinReceiver___: 'Super' on: aStream.
 			(((arguments at: 1) isModuleVariableName: (arguments at: 1) id asSymbol)
 				and: [((arguments at: 1) ___localBindingShadows___: (arguments at: 1) id asSymbol) not])
 				ifTrue: [
 					aStream
-						nextPutAll: '(Super @env1:checkedCls: ((';
+						nextPutAll: ' @env1:checkedCls: ((';
 						nextPutAll: CallAst ___moduleInstanceSource___;
 						nextPutAll: ') @env1:';
 						nextPutAll: (CallAst ___moduleClassReadSelector___: (arguments at: 1) id asString);
 						nextPutAll: ') obj: ']
 				ifFalse: [
-					aStream nextPutAll: '(Super @env1:checkedCls: '.
+					aStream nextPutAll: ' @env1:checkedCls: '.
 					(arguments at: 1) printSmalltalkWithParenthesisOn: aStream.
 					aStream nextPutAll: ' obj: '].
 			(arguments at: 2) printSmalltalkWithParenthesisOn: aStream.
@@ -5707,53 +5691,6 @@ CallAst >> ___isScopeReadingCall___ [
 
 ]
 
-{ #category : 'Grail-Global Shadow Probe' }
-CallAst >> ___moduleGlobalShadowName___ [
-	"The module-global name a bare BUILTIN call must probe before falling back to
-	the direct builtins send -- or nil when no probe is needed.
-
-	CPython's LOAD_GLOBAL reads the module's OWN globals first and only then
-	builtins, so ``globals()['len'] = f'' at run time shadows the builtin for
-	every function in that module.  Grail classified the name at COMPILE time and
-	emitted a direct send to the builtins singleton, so a name the module did not
-	assign statically could never be shadowed afterwards: the write landed in the
-	namespace (``'len' in globals()'' answered true) and nothing ever consulted
-	it.  test_dynamic's test_globals_shadow_builtins is exactly that case, and it
-	was the one test of its family to fail -- ``builtins.len = f'' already worked,
-	through builtins >> ___syncBuiltinOverride___:, which recompiles the builtins
-	class's own selector surface.  That mechanism cannot serve here: the shadow
-	belongs to ONE module and the builtins singleton is shared by all of them.
-
-	A STATIC shadow needs no probe and never did: when the module assigns the
-	name at top level, the name is a module global at compile time and the call
-	never takes the builtin path at all.
-
-	Declines where a probe would be wrong or redundant:
-	  * outside a user module -- there is no module instance to probe, and a doit
-	    has no module class at all,
-	  * a top-level def of the same name, which takes the moduleSelfSend path and
-	    already probes this very slot,
-	  * a genuine local binding, which shadows the global outright.
-
-	A CLASS BODY IS NOT EXCLUDED, and excluding it was this fix's first mistake.
-	The module self-send twin declines there because a class method's ``self'' is
-	the Python instance, not the module -- but that is an argument about the
-	RECEIVER, not about whether the shadow applies, and
-	___moduleStoreReceiverExpr___ already answers it.  The test that prompted all
-	this, test_dynamic's test_globals_shadow_builtins, defines its function inside
-	a TestCase METHOD, so a module-only probe left the real case broken while a
-	module-level fixture passed."
-
-	| nm |
-	self class moduleClassBeingCompiled ifNil: [^ nil].
-	(function isKindOf: NameAst) ifFalse: [^ nil].
-	nm := function id.
-	(self class moduleFunctionNames includes: nm) ifTrue: [^ nil].
-	(function ___localBindingShadows___: nm) ifTrue: [^ nil].
-	^ nm asString
-
-]
-
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___name___: aNameAst isBoundOnEveryPathIn: aScope [
 	"Walk up from aNameAst to aScope.  True when, on the way, the name is the
@@ -5823,6 +5760,22 @@ CallAst >> ___node: aNode isIn: aBody [
 
 ]
 
+{ #category : 'Grail-Global Shadow Probe' }
+CallAst >> ___ownGlobalProbeName___ [
+	"The name this calls, when the source of the module being compiled may bind it
+	as a global; else nil.  ___pyShadows___ says nothing of such a name (module
+	class >> ___ownBuiltinNames___), so the code has to look it up at each call."
+
+	| nm |
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ nil].
+	(function isKindOf: NameAst) ifFalse: [^ nil].
+	nm := function id.
+	(CallAst moduleFunctionNames includes: nm asSymbol) ifTrue: [^ nil].
+	(function ___localBindingShadows___: nm) ifTrue: [^ nil].
+	^ nm asString
+
+]
+
 { #category : 'Grail-other' }
 CallAst >> ___passesItsSplatWhole___ [
 	"Are the positional arguments one ``*x'' and nothing else?  That is the
@@ -5847,17 +5800,22 @@ CallAst >> ___printArityMismatchErrorOn___: aStream forName: aSymbol [
 
 { #category : 'Grail-Global Shadow Probe' }
 CallAst >> ___printBuiltinReceiver___: aSource on: aStream [
-	"Print aSource, the receiver of a direct send to a builtin.  In code exec()
-	compiled, a global that hides the builtin takes its place
-	(PyExecNamespace >> ___calleeNamed___:else:, #3794)."
+	"Print aSource, the receiver of a direct send to a builtin.  A global of the
+	module, or of the exec() whose source this is, that hides the builtin takes its
+	place (module >> ___calleeNamed___:else:, #3794, #3802).  So the arguments are
+	printed once: a second copy would double at each level of a nested call."
 
-	(self ___doitShadowProbeName___) isNil ifTrue: [
+	(self ___shadowProbeName___) isNil ifTrue: [
 		aStream nextPutAll: aSource.
 		^ self].
 	aStream
-		nextPutAll: '((___pyShadows___ @env0:== nil) ifTrue: [';
+		nextPutAll: '((';
+		nextPutAll: self ___shadowsFlagSource___;
+		nextPutAll: ' @env0:== nil) ifTrue: [';
 		nextPutAll: aSource;
-		nextPutAll: '] ifFalse: [___pyShadows___ @env0:___calleeNamed___: #''';
+		nextPutAll: '] ifFalse: [';
+		nextPutAll: self ___shadowsSource___;
+		nextPutAll: ' @env0:___calleeNamed___: #''';
 		nextPutAll: function id asString;
 		nextPutAll: ''' else: ';
 		nextPutAll: aSource;
@@ -5871,12 +5829,12 @@ CallAst >> ___printModuleSendProbeEndOn___: aStream [
 
 	self class classBeingCompiled isNil ifTrue: [
 		aStream
-			nextPutAll: ']] @env0:value: (self @env0:dynamicInstVarAt: #';
+			nextPutAll: ']] @env0:value: (self @env0:___reboundGlobalAt___: #';
 			nextPutAll: function id asString;
 			nextPutAll: '))'.
 		^ self].
 	aStream
-		nextPutAll: ']] @env0:value: (___m___ @env0:dynamicInstVarAt: #';
+		nextPutAll: ']] @env0:value: (___m___ @env0:___reboundGlobalAt___: #';
 		nextPutAll: function id asString;
 		nextPutAll: ')] @env0:value: ';
 		nextPutAll: self ___moduleStoreReceiverExpr___;
@@ -5995,16 +5953,25 @@ CallAst >> ___printShadowableSuperOn___: aStream arm: aBlock [
 	builtin would have refused it.  Raising past the probe would make patching
 	work only for the calls that were going to succeed anyway.
 
-	Not inside a doit, which has no module to probe: exec'd source compiles
-	with no module class, so the probe's receiver was nil and the compile died
-	with an uncatchable MessageNotUnderstood.  The compile-time half --
-	___superNameIsShadowed___, a ``super'' the source binds -- still applies."
+	exec()'s code has no module to ask, and asks its ___pyShadows___
+	(___shadowsFlagSource___)."
 
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ aBlock value].
+	| inDoit |
+	inDoit := CallAst moduleClassBeingCompiled isNil.
+	(inDoit and: [ModuleAst compilingDoitShadowsAssociation isNil]) ifTrue: [^ aBlock value].
 	aStream nextPutAll: '([:___sup___ | ___sup___ == nil ifTrue: ['.
 	aBlock value.
+	aStream nextPutAll: '] ifFalse: [___sup___ @env1:value: { } value: nil]] @env0:value: '.
+	inDoit ifTrue: [
+		aStream
+			nextPutAll: '(';
+			nextPutAll: self ___shadowsFlagSource___;
+			nextPutAll: ' == nil ifTrue: [nil] ifFalse: [';
+			nextPutAll: self ___shadowsSource___;
+			nextPutAll: ' @env0:___globalNamed___: #super]))'.
+		^ self].
 	aStream
-		nextPutAll: '] ifFalse: [___sup___ @env1:value: { } value: nil]] @env0:value: ((';
+		nextPutAll: '((';
 		nextPutAll: CallAst ___moduleInstanceSource___;
 		nextPutAll: ') @env1:';
 		nextPutAll: self ___superProbeSelector___;
@@ -6178,7 +6145,8 @@ CallAst >> ___scopeCallNameIsBound___ [
 	ModuleAst compilingDoitScope notNil ifTrue: [
 		(ModuleAst compilingDoitScope objectNamed: (NameAst doitScopeNameFor: nm))
 			notNil ifTrue: [^ true].
-		(function ___boundAtTopLevel___: nm) ifTrue: [^ true]].
+		(function ___boundAtTopLevel___: nm) ifTrue: [^ true].
+		(function ___doitMappingsBind___: nm) ifTrue: [^ true]].
 	^ false
 
 ]
@@ -6187,23 +6155,32 @@ CallAst >> ___scopeCallNameIsBound___ [
 CallAst >> ___scopeCallProbeName___ [
 	"The module-global slot to probe before a scope-reading rewrite runs, or nil
 	for none: the run-time half of ___scopeCallNameIsBound___ (#2374), and the
-	same probe, for the same reason, as a builtin call's
-	(___moduleGlobalShadowName___, test_dynamic's test_globals_shadow_builtins).
+	same test, for the same reason, as a builtin call's (___shadowProbeName___).
 
 	CPython's ``dir()'' in a def is LOAD_GLOBAL: the module's own ``dir'' if it
 	holds one at that moment, the builtin otherwise.  So the rewrite runs when
 	the module's slot is empty and the slot's value is called when it is not --
 	which covers a module that binds the name before or after the call, deletes
 	it, binds it from a def's ``global'' declaration, or through its namespace
-	where no statement names it at all.  One dynamicInstVarAt: per call, inlined
-	(printGlobalShadowProbeOn:name:then:).
+	where no statement names it at all (printGlobalShadowProbeOn:name:then:).
 
-	Nil where no module slot can be the binding: a doit, a module def's name, a
-	local binding -- ___moduleGlobalShadowName___'s own exclusions."
+	Nil where no global can be the binding: a module def's name, a local
+	binding."
 
 	(self ___isScopeReadingCall___ or: [self ___isBareEvalExecCall___])
 		ifFalse: [^ nil].
-	^ self ___moduleGlobalShadowName___ ifNil: [self ___doitShadowProbeName___]
+	^ self ___shadowProbeName___ ifNil: [self ___ownGlobalProbeName___]
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+CallAst >> ___shadowProbeName___ [
+	"The name of the builtin this calls, when a global of the module or of the
+	exec() whose code this is may hide it at run time; else nil (NameAst >>
+	___builtinMayBeShadowed___)."
+
+	(function isKindOf: NameAst) ifFalse: [^ nil].
+	^ function ___builtinMayBeShadowed___ ifTrue: [function id asString] ifFalse: [nil]
 
 ]
 
@@ -7137,7 +7114,7 @@ CallAst >> printArityMismatchErrorOn: aStream forName: aSymbol [
 
 	A global that hides the builtin at run time is called instead (#3794)."
 
-	self ___doitShadowProbeName___ ifNotNil: [:shadow |
+	self ___shadowProbeName___ ifNotNil: [:shadow |
 		^ self printGlobalShadowProbeOn: aStream name: shadow then: [
 			self ___printArityMismatchErrorOn___: aStream forName: aSymbol]].
 	self ___printArityMismatchErrorOn___: aStream forName: aSymbol
@@ -7192,8 +7169,8 @@ CallAst >> printAttributeCallVarargsOn: aStream selector: aSelector [
 ]
 
 { #category : 'Grail-other' }
-CallAst >> printBareCallClassNewDirectOn: aStream selector: aSelector [
-	"The unconditional class-call fast path -- the then-branch of the probe:
+CallAst >> printBareCallClassNewOn: aStream selector: aSelector [
+	"The class-call fast path:
 	  0-arg: `(cls @env1:__new__)`
 	  1-arg: `(cls @env1:__new__: arg)`
 	  N-arg: `(cls @env1:__new__: arg1 _: arg2 _: ...)`
@@ -7230,31 +7207,11 @@ CallAst >> printBareCallClassNewDirectOn: aStream selector: aSelector [
 
 ]
 
-{ #category : 'Grail-Class-Call Fast Path' }
-CallAst >> printBareCallClassNewOn: aStream selector: aSelector [
-	"A class call takes the SAME runtime-globals probe its function siblings
-	take.  CPython's LOAD_GLOBAL reads the module's own globals before
-	builtins, so ``tuple = lambda x: 'tuple''' at module level shadows the type
-	for every call in that module -- and the fixed-arity and varargs builtin
-	paths already probe for exactly that (___moduleGlobalShadowName___).  This
-	one did not, so of ``all(...)'', ``any(...)'' and ``tuple(...)'' the first
-	two honoured the shadow and the third quietly built a real tuple.
-	test_builtin's test_all_any_tuple_optimization overrides all three together
-	and compares the three answers, which is how the odd one out shows."
-
-	| shadow |
-	shadow := self ___moduleGlobalShadowName___.
-	shadow isNil ifTrue: [
-		^ self printBareCallClassNewDirectOn: aStream selector: aSelector].
-	^ self printGlobalShadowProbeOn: aStream name: shadow then: [
-		self printBareCallClassNewDirectOn: aStream selector: aSelector]
-
-]
-
 { #category : 'Grail-other' }
-CallAst >> printBareCallDirectOn: aStream selector: aSelector [
-	"The unconditional builtins send -- the then-branch of the probe above, and
-	the whole emit where no probe applies."
+CallAst >> printBareCallFastPathOn: aStream selector: aSelector [
+	"Emit a fixed-arity keyword send to the builtins instance:
+		((builtins instance) funcName: arg1 _: arg2 _: arg3 ...)
+	or to the global that hides the builtin (___printBuiltinReceiver___:on:)."
 
 	| funcName |
 	funcName := function id asString.
@@ -7271,27 +7228,10 @@ CallAst >> printBareCallDirectOn: aStream selector: aSelector [
 ]
 
 { #category : 'Grail-other' }
-CallAst >> printBareCallFastPathOn: aStream selector: aSelector [
-	"Emit a fixed-arity keyword send to the builtins instance:
-		((builtins instance) funcName: arg1 _: arg2 _: arg3 ...)
-	`builtins` resolves to the class via the symbol list (Python dict);
-	`instance` is the env-1 class method that returns the singleton.
-
-	Inside a user module the send is wrapped in the runtime-globals probe --
-	see ___moduleGlobalShadowName___ for why CPython requires it."
-
-	| shadow |
-	shadow := self ___moduleGlobalShadowName___.
-	shadow isNil ifTrue: [
-		^ self printBareCallDirectOn: aStream selector: aSelector].
-	^ self printGlobalShadowProbeOn: aStream name: shadow then: [
-		self printBareCallDirectOn: aStream selector: aSelector]
-
-]
-
-{ #category : 'Grail-other' }
-CallAst >> printBareCallVarargsDirectOn: aStream selector: aSelector [
-	"The unconditional varargs builtins send -- the then-branch of the probe."
+CallAst >> printBareCallVarargsOn: aStream selector: aSelector [
+	"Emit a varargs send to the builtins instance, or to the global that hides
+	the builtin (___printBuiltinReceiver___:on:):
+		((builtins instance) _funcName: { arg1. arg2. } kw: kwargDict)"
 
 	| funcName |
 	funcName := function id asString.
@@ -7302,27 +7242,6 @@ CallAst >> printBareCallVarargsDirectOn: aStream selector: aSelector [
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.
 	aStream nextPut: $)
-
-]
-
-{ #category : 'Grail-other' }
-CallAst >> printBareCallVarargsOn: aStream selector: aSelector [
-	"Emit a varargs send to the builtins instance:
-		((builtins instance) _funcName: { arg1. arg2. } kw: kwargDict)
-	The receiver method takes (positionalArray, keywordsDict) — same
-	calling convention as the legacy block form, but as a real method
-	with a fixed selector instead of a SymbolDictionary lookup.
-
-	Wrapped in the runtime-globals probe inside a user module, exactly as the
-	fixed-arity twin is -- ``print'' is varargs, and shadowing it from globals()
-	is as legal as shadowing ``len''."
-
-	| shadow |
-	shadow := self ___moduleGlobalShadowName___.
-	shadow isNil ifTrue: [
-		^ self printBareCallVarargsDirectOn: aStream selector: aSelector].
-	^ self printGlobalShadowProbeOn: aStream name: shadow then: [
-		self printBareCallVarargsDirectOn: aStream selector: aSelector]
 
 ]
 
@@ -7391,7 +7310,7 @@ CallAst >> printBareEvalExecOn: aStream [
 						ifTrue: [
 							aStream
 								nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: ';
-								nextPutAll: self ___globalsViewReceiverExpr___;
+								nextPutAll: self ___localsViewReceiverExpr___;
 								nextPutAll: ' locals: '.
 							self ___printCompTargetLocalsOn___: aStream
 								names: self ___enclosingComprehensionTargetNames___.
@@ -7588,12 +7507,19 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 	(printBareEvalExecOn:).  MUST be called only in function scope
 	(CallAst functionBeingCompiled not nil -- both callers guard this;
 	printBareEvalExecOn: takes its module-scope-inside-a-comprehension case
-	through ___printCompTargetLocalsOn___:names: instead)."
+	through ___printCompTargetLocalsOn___:names: instead).
 
-	| fn names paramNames |
+	EVERY KEY IS THE NAME THE PROGRAM WRITES (NameAst class >>
+	___writtenSpellingOf___:), not the scope's spelling of it: a ``_'' is
+	``___unused___'' to the scope and was keyed so (#3087).  A bare eval() or
+	exec() seeded from this dict still finds it, because the seeding puts each
+	key under its doit-scope spelling (builtins >> ___seedDoitScope___:from:,
+	NameAst class >> doitScopeNameFor:), which for ``_'' is ``___unused___''
+	again -- the spelling the doit's own parse reads."
+
+	| fn names |
 	fn := CallAst functionBeingCompiled.
-	names := fn body variables asSortedCollection: [:a :b | a asString <= b asString].
-	paramNames := fn allParameterNames.
+	names := CallAst ___snapshotOrderOf___: fn body variables.
 	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___buildLocals___: { '.
 	"FREE VARIABLES first -- CPython's locals() reports a function's free
 	variables alongside its own locals, and Grail listed only the locals, so
@@ -7606,7 +7532,7 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 	(CallAst ___freeVariableNamesFor___: fn) do: [:each |
 		aStream
 			nextPutAll: '{ ''';
-			nextPutAll: each asString;
+			nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. '.
 		"Resolved AS AT THE CALL SITE (inside the function body), not as the
 		bare identifier: a free variable that is the self/cls parameter of an
@@ -7621,26 +7547,17 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 				"Real-method compile: the self/cls parameter IS Smalltalk self."
 				aStream nextPutAll: '{ '''; nextPutAll: each asString; nextPutAll: '''. self }. ']
 			ifFalse: [
-				(#(#'self' #'super' #'thisContext' #'nil' #'true' #'false') includes: each)
-					ifTrue: [
-						"Closure-form compile: a reserved-named PARAMETER is
-						transported to the `_<name>` temp; read it from there.
-						Reserved-named non-parameter locals stay omitted (their
-						temps are renamed by NameAst codegen)."
-						(paramNames detect: [:p | p asString = each asString] ifNone: [nil]) ~~ nil ifTrue: [
-							aStream
-								nextPutAll: '{ ''';
-								nextPutAll: each asString;
-								nextPutAll: '''. ';
-								nextPutAll: (fn transportParamName: each);
-								nextPutAll: ' }. ']]
-					ifFalse: [
-						aStream
-							nextPutAll: '{ ''';
-							nextPutAll: each asString;
-							nextPutAll: '''. ';
-							nextPutAll: each asString;
-							nextPutAll: ' }. ']]].
+				"A reserved name -- ``self'' in a module function, ``super'' as
+				a local -- lives in its transport temp, a parameter and a body
+				local alike (FunctionDefAst >> transportParamName:, NameAst's
+				reserved-name rename); any other name is its own temp.  A
+				reserved body local used to be left out (#3143)."
+				aStream
+					nextPutAll: '{ ''';
+					nextPutAll: (NameAst ___writtenSpellingOf___: each);
+					nextPutAll: '''. ';
+					nextPutAll: (NameAst ___transportIdentifierFor___: each);
+					nextPutAll: ' }. ']].
 	"COMPREHENSION TARGETS LAST, so they shadow a same-named function local --
 	they are the innermost scope.  Only the comprehensions this call sits
 	INSIDE contribute (see ___enclosingComprehensionTargetNames___); a comp
@@ -7651,7 +7568,7 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 	self ___enclosingComprehensionTargetNames___ do: [:each |
 		aStream
 			nextPutAll: '{ ''';
-			nextPutAll: each asString;
+			nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. ';
 			nextPutAll: each asString;
 			nextPutAll: ' }. '].
@@ -7661,60 +7578,34 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 
 { #category : 'Grail-Global Shadow Probe' }
 CallAst >> printGlobalShadowProbeOn: aStream name: aName then: aBlock [
-	"Wrap a builtin-call emit in the runtime-globals probe:
+	"Print what aBlock does for the call of the builtin aName, unless a global hides
+	the builtin when the code runs.  Then the global is called.
 
-		((self @env0:dynamicInstVarAt: #'len') isNil
-			ifTrue: [ <the direct builtins send> ]
-			ifFalse: [(self @env0:dynamicInstVarAt: #'len')
-				@env1:___pyCallValue___: { args } kw: kw])
+	For the calls the compiler rewrites, such as ``locals()'', which are no send to
+	a builtin.  A call that is one puts the global in the receiver's place
+	(___printBuiltinReceiver___:on:) and so prints its arguments only once.
 
-	NO BLOCK ACTIVATION AND NO ALLOCATION ON THE COMMON PATH.  ``ifTrue:ifFalse:''
-	on literal blocks is inlined by GemStone's source compiler, so an unshadowed
-	call costs one dynamicInstVarAt: probe and an isNil test on top of the send it
-	already made -- this sits at the hottest emit in the language, so a shape that
-	added a frame would trade recursion depth for the fix.  The module self-send
-	twin (printModuleSelfSendOn:) passes its probe as a BLOCK PARAMETER; that is
-	sound there and would be here too, but only because GemStone inlines a
-	literal-block ``value:'' -- writing the test as a plain conditional needs no
-	such guarantee.
+	The global is read twice when there is one: a temp to keep it in would widen
+	every method's frame.  ___pyShadows___ is tested first, unless the module's own
+	source binds the name (___ownGlobalProbeName___)."
 
-	THE SLOT IS READ TWICE ON THE SHADOWED BRANCH, deliberately: it keeps the
-	probe out of a temp (which would widen every compiled method's frame) and the
-	second read only happens on the rare path that a shadow actually exists.
-
-	The ARGUMENTS ARE PRINTED ONCE PER BRANCH, as the module self-send twin does
-	and for the same reason -- only one branch runs, so each is still evaluated at
-	most once.  The cost is generated SOURCE, which doubles per nested probed
-	call; measured over the stdlib corpus that is a few per cent, because real
-	nesting is shallow and the duplicated text is usually a bare name."
-
-	| recv |
-	self ___doitShadowProbeName___ ifNotNil: [
-		aStream nextPutAll: '((___pyShadows___ @env0:== nil or: [(___pyShadows___ @env0:___globalNamed___: #'''.
-		aStream nextPutAll: aName; nextPutAll: ''') @env0:== nil]) ifTrue: ['.
-		aBlock value.
-		aStream nextPutAll: '] ifFalse: [(___pyShadows___ @env0:___globalNamed___: #'''.
-		aStream nextPutAll: aName; nextPutAll: ''') @env1:___pyCallValue___: '.
-		self printArgumentsArrayOn: aStream.
-		aStream nextPutAll: ' kw: '.
-		self printKeywordsDictOn: aStream.
-		aStream nextPutAll: '])'.
-		^ self].
-	"``self'' inside the module body and its top-level defs, the module singleton
-	spelled out inside a user class METHOD -- where self is the Python instance.
-	The same helper the ``global x'' store uses, and getting this wrong is not a
-	compile error: ``self dynamicInstVarAt:'' on a Python instance simply answers
-	nil, so the probe would silently never fire."
-	recv := self ___moduleStoreReceiverExpr___.
-	aStream nextPutAll: '(('; nextPutAll: recv.
-	aStream nextPutAll: ' @env0:dynamicInstVarAt: #'''.
-	aStream nextPutAll: (NameAst ___bindingKeyFor___: aName).
-	aStream nextPutAll: ''') isNil ifTrue: ['.
+	| lookup |
+	lookup := self ___shadowsSource___ , ' @env0:___globalNamed___: #''' , aName , ''''.
+	self ___shadowProbeName___ isNil
+		ifTrue: [aStream nextPutAll: '(((']
+		ifFalse: [
+			aStream
+				nextPutAll: '((';
+				nextPutAll: self ___shadowsFlagSource___;
+				nextPutAll: ' @env0:== nil or: [('].
+	aStream nextPutAll: lookup; nextPutAll: ') @env0:== nil'.
+	self ___shadowProbeName___ isNil ifFalse: [aStream nextPut: $]].
+	aStream nextPutAll: ') ifTrue: ['.
 	aBlock value.
-	aStream nextPutAll: '] ifFalse: [('; nextPutAll: recv.
-	aStream nextPutAll: ' @env0:dynamicInstVarAt: #'''.
-	aStream nextPutAll: (NameAst ___bindingKeyFor___: aName).
-	aStream nextPutAll: ''') @env1:___pyCallValue___: '.
+	aStream
+		nextPutAll: '] ifFalse: [(';
+		nextPutAll: lookup;
+		nextPutAll: ') @env1:___pyCallValue___: '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.
 	self printKeywordsDictOn: aStream.
@@ -7855,9 +7746,11 @@ CallAst >> printLambdaLocalsSnapshotOn: aStream lambda: aLambda [
 
 	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___buildLocals___: { '.
 	(aLambda ___snapshotLocalNamesAt___: self) do: [:each |
+		"Keyed by the name the program writes: ``_'', not ``___unused___''
+		(#3087)."
 		aStream
 			nextPutAll: '{ ''';
-			nextPutAll: each asString;
+			nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. '.
 		(aLambda ___bindsByWalrusOnly___: each)
 			ifTrue: [aStream nextPutAll: (NameAst ___transportIdentifierFor___: each)]
@@ -7937,7 +7830,7 @@ CallAst >> printLocalsCallOn: aStream [
 		compNames isEmpty ifFalse: [
 			aStream
 				nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: ';
-				nextPutAll: self ___globalsViewReceiverExpr___;
+				nextPutAll: self ___localsViewReceiverExpr___;
 				nextPutAll: ' locals: '.
 			self ___printCompTargetLocalsOn___: aStream names: compNames.
 			aStream nextPutAll: ')'.
@@ -7960,8 +7853,9 @@ CallAst >> printLocalsCallOn: aStream [
 CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	"Emit a probe-then-branch self-send for a module-level function
 	call.  Probes the module's dynamic-instVar storage at the call
-	site: absent → fast self-send to the def's compiled method;
-	present → call whatever value the name was rebound to.  Pre-fix,
+	site (Object >> ___reboundGlobalAt___:): absent, or the def's own
+	handle → fast self-send to the def's compiled method; else → call
+	whatever value the name was rebound to.  Pre-fix,
 	this emitted an unconditional ``(self name: args)'' which bypassed
 	any later ``name = <other>'' rebinding and called the original
 	def.
@@ -7970,7 +7864,7 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 		([:___f___ | ___f___ == nil
 			ifTrue: [self name: arg]
 			ifFalse: [___f___ @env1:___pyCallValue___: { arg } kw: nil]]
-			value: (self @env0:dynamicInstVarAt: #name))
+			value: (self @env0:___reboundGlobalAt___: #name))
 
 	``___pyCallValue___:kw:'' is defined on Object to raise TypeError
 	(``'<typename>' object is not callable'') and overridden on

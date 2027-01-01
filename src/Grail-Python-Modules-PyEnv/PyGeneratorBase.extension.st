@@ -377,7 +377,7 @@ PyGeneratorBase >> ___closeDelegate___: anIterator [
 		@env0:on: AbstractException
 		do: [:ex |
 			(sys instance)
-				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				@env1:___callUnraisableHook___: ex
 				object: nil
 				errMsg: ('Exception ignored while closing generator '
 					@env0:, (self ___safeReprOf___: anIterator)).
@@ -851,6 +851,18 @@ PyGeneratorBase >> ___grailIsIterableCoroutine___ [
 
 ]
 
+{ #category : 'Grail-Yield Protocol' }
+PyGeneratorBase >> ___handOver___: aValue [
+	"The first half of ``yield aValue'': put the value where the consumer takes
+	it from, and answer the generator for ___suspend___.  Two sends, because a
+	suspended generator must not keep what it yielded (#3966): once this one has
+	returned, nothing on the body's stack refers to aValue."
+
+	value := aValue.
+	^ self
+
+]
+
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> ___isNameAttr___: aName [
 	"Is aName ``__name__'' or ``__qualname__''?"
@@ -1186,6 +1198,8 @@ PyGeneratorBase >> ___raiseThrown___: ex [
 	answers a non-exception is CPython's TypeError (test_except_throw_bad_exception,
 	whose unstarted half raises in the caller through here)."
 
+	"The exception thrown in may be the session's first (issue #3901)."
+	BaseException @env0:___ensureStackCapture___.
 	(ex @env0:isKindOf: Behavior) ifTrue: [
 		^ self ___raiseThrown___: (BaseException ___exceptionFromClass___: ex)].
 	^ BaseException @env0:___signalCarrying___: (BaseException @env0:___payloadOf___: ex)
@@ -1488,7 +1502,7 @@ PyGeneratorBase >> ___send___: aValue end: anEndClass [
 		escapedException == nil ifFalse: [^ self ___signalEscapedException___].
 		^ self ___signalExhausted___: anEndClass].
 	first == true ifTrue: [self ___noteFirstSuspension___].
-	^ value
+	^ self ___takeValue___
 
 ]
 
@@ -1753,6 +1767,61 @@ PyGeneratorBase >> ___subIterAdvance___: it [
 
 ]
 
+{ #category : 'Grail-Yield Protocol' }
+PyGeneratorBase >> ___suspend___ [
+	"The second half of ``yield'': hand control to the consumer, which takes the
+	value ___handOver___: stored, and block until the next resume.
+
+	Resume semantics:
+	  * ``injectedException`` set (by throw / close) → re-raise here
+	    so the yield-expression call site sees the exception.
+	  * ``sentValue`` set (by send: with a non-None value) → return
+	    it as the yield-expression value.
+	  * otherwise → return None (the implicit value for plain next)."
+
+	| sent st bodyState bodyExc bodyHandlers |
+	inlineYields @env0:notNil ifTrue: [^ self ___yieldInline___: self ___takeValue___].
+	"The body's own exception bookkeeping, kept across the suspension -- the
+	mirror of ___captureConsumerState___.  A generator may yield from inside an
+	``except'' or a ``finally'', and the consumer that runs meanwhile will install
+	(and restore) its own; without this the body would resume seeing the
+	consumer's.
+
+	Both halves matter, and the handler stack is the half that bites hardest,
+	because a coroutine IS a generator: ``except BlockingIOError: await ...'' is
+	an ordinary suspension inside a handler, so two coroutines doing it at once
+	unwind each other's token stacks and one of them ends up permanently shielded
+	against its own later clauses.  See BaseException >> ___captureHandlerState___.
+
+	Captured BEFORE the signal and restored immediately after the wait, so the
+	window in which the other side is running is exactly the window in which its
+	own state is installed."
+	"Read through excState, which ___bindToResumer___ keeps pointing at the
+	running thread's state, rather than resolved from this process each time."
+	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
+	bodyState := BaseException @env0:___captureThreadStateIn___: st.
+	bodyExc := bodyState @env0:at: 1.
+	bodyHandlers := bodyState @env0:at: 2.
+	consumerSem @env0:signal.
+	producerSem @env0:wait.
+	self ___stackOnResumersException___: bodyExc.
+	"Re-read: the resume that woke the body may have come from another thread,
+	and ___bindToResumer___ re-pointed excState before signalling."
+	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
+	BaseException @env0:___restoreHandlerState___: bodyHandlers in: st.
+	injectedException ifNotNil: [
+		| ex |
+		ex := injectedException.
+		injectedException := nil.
+		sentValue := nil.
+		^ self ___raiseThrownOnTop___: (self ___thrownInstanceFor___: ex)
+	].
+	sent := sentValue ifNil: [None].
+	sentValue := nil.
+	^ sent
+
+]
+
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> ___suspendedBodyLevel___ [
 	"Where this generator's body is parked, as a live frame needs to find it
@@ -1774,6 +1843,18 @@ PyGeneratorBase >> ___suspendedBodyLevel___ [
 		(fc @env0:notNil @env0:and: [(fc @env0:at: 1) == meth])
 			ifTrue: [^ { proc . depth @env0:- i . meth }]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Yield Protocol' }
+PyGeneratorBase >> ___takeValue___ [
+	"The value just yielded, which the generator lets go of: from here on it is
+	the consumer's."
+
+	| taken |
+	taken := value.
+	value := nil.
+	^ taken
 
 ]
 
@@ -1828,7 +1909,7 @@ PyGeneratorBase >> ___throw___: anException [
 			^ self ___raiseThrown___: ___exc___].
 		^ self ___signalExhausted___
 	].
-	^ value
+	^ self ___takeValue___
 
 ]
 
@@ -1999,57 +2080,11 @@ PyGeneratorBase >> ___warnLegacySignatureOf___: aMethodName [
 
 { #category : 'Grail-Yield Protocol' }
 PyGeneratorBase >> ___yield___: aValue [
-	"Called from the generator body for ``yield aValue``.  Hands
-	control back to the consumer and blocks until the next resume.
+	"``yield aValue'' as one send, for a body written in Smalltalk (os.walk's).
+	Compiled Python sends the two halves itself: this frame holds aValue until
+	the generator is resumed, and a Smalltalk argument cannot be cleared."
 
-	Resume semantics:
-	  * ``injectedException`` set (by throw / close) → re-raise here
-	    so the yield-expression call site sees the exception.
-	  * ``sentValue`` set (by send: with a non-None value) → return
-	    it as the yield-expression value.
-	  * otherwise → return None (the implicit value for plain next)."
-
-	| sent st bodyState bodyExc bodyHandlers |
-	inlineYields @env0:notNil ifTrue: [^ self ___yieldInline___: aValue].
-	value := aValue.
-	"The body's own exception bookkeeping, kept across the suspension -- the
-	mirror of ___captureConsumerState___.  A generator may yield from inside an
-	``except'' or a ``finally'', and the consumer that runs meanwhile will install
-	(and restore) its own; without this the body would resume seeing the
-	consumer's.
-
-	Both halves matter, and the handler stack is the half that bites hardest,
-	because a coroutine IS a generator: ``except BlockingIOError: await ...'' is
-	an ordinary suspension inside a handler, so two coroutines doing it at once
-	unwind each other's token stacks and one of them ends up permanently shielded
-	against its own later clauses.  See BaseException >> ___captureHandlerState___.
-
-	Captured BEFORE the signal and restored immediately after the wait, so the
-	window in which the other side is running is exactly the window in which its
-	own state is installed."
-	"Read through excState, which ___bindToResumer___ keeps pointing at the
-	running thread's state, rather than resolved from this process each time."
-	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
-	bodyState := BaseException @env0:___captureThreadStateIn___: st.
-	bodyExc := bodyState @env0:at: 1.
-	bodyHandlers := bodyState @env0:at: 2.
-	consumerSem @env0:signal.
-	producerSem @env0:wait.
-	self ___stackOnResumersException___: bodyExc.
-	"Re-read: the resume that woke the body may have come from another thread,
-	and ___bindToResumer___ re-pointed excState before signalling."
-	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
-	BaseException @env0:___restoreHandlerState___: bodyHandlers in: st.
-	injectedException ifNotNil: [
-		| ex |
-		ex := injectedException.
-		injectedException := nil.
-		sentValue := nil.
-		^ self ___raiseThrownOnTop___: (self ___thrownInstanceFor___: ex)
-	].
-	sent := sentValue ifNil: [None].
-	sentValue := nil.
-	^ sent
+	^ (self ___handOver___: aValue) ___suspend___
 
 ]
 
@@ -2154,7 +2189,9 @@ PyGeneratorBase >> ___yieldFrom___: anIterable [
 		raised := nil.
 		sent := nil.
 		"Suspend.  Returns the sent value, or raises what the consumer threw."
-		[sent := self ___yield___: y]
+		self ___handOver___: y.
+		y := nil.
+		[sent := self ___suspend___]
 			@env0:on: AbstractException
 			do: [:ex | raised := ex. ex @env0:return: nil].
 		raised @env0:isNil ifTrue: [
@@ -2240,6 +2277,14 @@ PyGeneratorBase >> ___yieldInline___: aValue [
 			'a generator started inside a C extension''s callback runs to completion at once (no process switch is possible there), and this one yielded more than 1000000 values'].
 	inlineYields @env0:addLast: aValue.
 	^ None
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyGeneratorBase >> __dict__ [
+	"A generator and a coroutine are built-in objects without a __dict__."
+
+	^ AttributeError @env0:___signalMissing___: '__dict__' on: self
 
 ]
 

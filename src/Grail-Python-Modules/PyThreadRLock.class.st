@@ -75,6 +75,7 @@ PyThreadRLock >> _drop [
 	count <= 0 ifTrue: [
 		owner := nil.
 		count := 0.
+		PyThreadLock ___letGo___: self.
 		sem signal.
 		PyThreadLock ___yieldIfSliceSpent___].
 	^ nil
@@ -110,6 +111,7 @@ PyThreadRLock >> _take [
 	sem wait.
 	owner := me.
 	count := 1.
+	PyThreadLock ___hold___: self.
 	^ true
 
 ]
@@ -133,6 +135,7 @@ PyThreadRLock >> _take: seconds [
 					ifFalse: [^ false]].
 	owner := me.
 	count := 1.
+	PyThreadLock ___hold___: self.
 	^ true
 
 ]

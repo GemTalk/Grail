@@ -589,6 +589,66 @@ run "-c carries the exit status" 4 -- -c 'import sys; sys.exit(4)' && ok
 
 run "-c with no argument exits 2" 2 -- -c && ok
 
+# CPython's own options, before the script, -m or -c (#3985).  What each prints
+# is python3 3.14.10's, but for sys.path's entries.
+cat > "$TMP/flags.py" <<'EOF'
+import os, sys
+f = sys.flags
+print(f.isolated, f.ignore_environment, f.no_user_site, f.no_site, f.safe_path,
+      f.dont_write_bytecode, f.quiet, sys.argv[1:], '/laned' in sys.path,
+      bool(sys.path) and sys.path[0] in (os.getcwd(), os.path.dirname(os.path.abspath(__file__))),
+      os.environ.get('PYTHONPATH'))
+EOF
+mkdir -p "$TMP/laned"
+LANED=$(cd "$TMP/laned" && pwd -P)
+sed -i.bak "s|/laned|$LANED|" "$TMP/flags.py"
+options_case() { # NAME WANT grail-args...
+    local name="$1" want="$2"; shift 2
+    PYTHONPATH="$LANED" run "options $name" 0 -- "$@" || return
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "options $name" "want: $want" "got:  $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+    fi
+}
+options_case "none" "0 0 0 0 False 0 0 ['-I'] True True $LANED" "$TMP/flags.py" -I
+options_case "-I" "1 1 1 0 True 0 0 ['a'] False False $LANED" -I "$TMP/flags.py" a
+options_case "-E -s" "0 1 1 0 False 0 0 [] False True $LANED" -E -s "$TMP/flags.py"
+options_case "-PSB" "0 0 0 1 True 1 0 [] True False $LANED" -PSB "$TMP/flags.py"
+options_case "-uq" "0 0 0 0 False 0 1 [] True True $LANED" -uq "$TMP/flags.py"
+options_case "-Ic" "['-c', 'x', '-E'] True" \
+    -Ic 'import sys; print(sys.argv, sys.flags.safe_path)' x -E
+options_case "-sctext" "2" -s '-cprint(1 + 1)'
+if run "options -Im" 0 -- -Im calendar 2024 2; then
+    if [ "$(head -1 "$OUT_FILE")" = "   February 2024" ]; then ok; else
+        bad "options -Im" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
+options_refused() { # NAME FIRST-LINE grail-args...
+    local name="$1" want="$2"; shift 2
+    run "refused $name" 2 -- "$@" || return
+    if [ "$(head -1 "$ERR_FILE")" = "$want" ]; then ok; else
+        bad "refused $name" "want: $want" "got:  $(head -1 "$ERR_FILE")"
+    fi
+}
+options_refused "an unknown option" "Unknown option: -Z" -Z
+options_refused "-I -m alone" "Argument expected for the -m option" -I -m
+options_refused "an option Grail lacks" "grail: the option -O is not supported" -O "$TMP/flags.py"
+
+# sys.executable starts another one, which gets nothing of the launcher's own:
+# a program -c started saw '-c' as its argv[0], and the caller's directory in
+# its PYTHONPATH.
+printf 'import os, sys\nprint(sys.argv[1:], sys.argv[0] == __file__, os.environ.get("PYTHONPATH"))\n' > "$TMP/argv0.py"
+if PYTHONPATH="$LANED" run "sys.executable starts a Python" 0 -- -c "import subprocess, sys
+def out(*args):
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True).stdout
+print(out('$TMP/argv0.py', 'a') + out('-I', '-S', '-c', 'print(6 * 7)'), end='')"; then
+    want="['a'] True $LANED
+42"
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "sys.executable starts a Python" "want: $want" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
 if run "-V prints a version" 0 -- -V; then
     if grep -q '^Grail ' "$OUT_FILE"; then ok; else
         bad "-V output" "want a line starting 'Grail ', got: $(cat "$OUT_FILE")"
@@ -811,6 +871,134 @@ for name in sys.argv[1:]:
 PY
 if ! run "drop the namespaces" 0 -- "$TMP/drop.py" "$NSF" "$NSG"; then :; fi
 
+# --- atexit callbacks run when the program ends ------------------------------
+
+# Each expectation is python3 3.14.8's.
+# atexit_case NAME EXIT STDOUT STDERR-GREP-PATTERN -- <grail args...>
+# An empty pattern means that nothing is written to stderr.
+atexit_case() {
+    local name="$1" want="$2" out="$3" pattern="$4"; shift 5
+    if run "atexit: $name" "$want" -- "$@"; then
+        if [ "$(cat "$OUT_FILE")" != "$out" ]; then
+            bad "atexit: $name" "want: [$out]" "got:  [$(cat "$OUT_FILE")]" \
+                "stderr: [$(cat "$ERR_FILE")]"
+        elif [ -z "$pattern" ] && [ -s "$ERR_FILE" ]; then
+            bad "atexit: $name writes nothing to stderr" "stderr: [$(cat "$ERR_FILE")]"
+        elif [ -n "$pattern" ] && ! grep -q "$pattern" "$ERR_FILE"; then
+            bad "atexit: $name" "want on stderr: $pattern" "stderr: [$(cat "$ERR_FILE")]"
+        else
+            ok
+        fi
+    fi
+}
+ATEXIT='import atexit, os, sys
+atexit.register(print, "one")
+atexit.register(print, "two")'
+printf '%s\nprint("end")\n' "$ATEXIT" > "$TMP/atexit_mod.py"
+atexit_case "a script" 0 $'end\ntwo\none' '' -- "$TMP/atexit_mod.py"
+atexit_case "-c" 0 $'end\ntwo\none' '' -- -c "$ATEXIT
+print('end')"
+atexit_case "sys.exit(3)" 3 $'two\none' '' -- -c "$ATEXIT
+sys.exit(3)"
+atexit_case "os._exit(3)" 3 '' '' -- -c "$ATEXIT
+sys.stdout.flush()
+os._exit(3)"
+# After the program's own traceback, and the status stays 1.
+atexit_case "an uncaught exception" 1 $'two\none' '^ValueError: boom$' -- -c "$ATEXIT
+raise ValueError('boom')"
+atexit_case "after the exception's report" 1 '' '^last$' -- -c "import atexit, sys
+atexit.register(sys.stderr.write, 'last\\n')
+raise ValueError('boom')"
+[ "$(tail -1 "$ERR_FILE")" = last ] && ok || \
+    bad "atexit: callbacks run after the traceback" "stderr: [$(cat "$ERR_FILE")]"
+# A failing callback, sys.exit() too, is reported; the rest run; the status
+# is the program's.
+atexit_case "a failing callback" 0 $'boom reported\ntwo\none' '' -- -c "$ATEXIT
+def boom(): raise ValueError('boom')
+atexit.register(boom)
+sys.unraisablehook = lambda u: print(u.exc_value, 'reported')"
+atexit_case "a callback that calls sys.exit" 0 $'9 reported\ntwo\none' '' -- -c "$ATEXIT
+atexit.register(sys.exit, 9)
+sys.unraisablehook = lambda u: print(u.exc_value, 'reported')"
+atexit_case "a callback that calls os._exit" 5 'two' '' -- -c "import atexit, os, sys
+atexit.register(print, 'one')
+atexit.register(os._exit, 5)
+atexit.register(sys.stdout.flush)
+atexit.register(print, 'two')"
+# logging registers its shutdown() in its body, which does not run here: the
+# module is deployed (#3853).
+atexit_case "a deployed module's callback" 0 'kept until shutdown' '' -- -c "import logging, logging.handlers, sys
+logging.getLogger().addHandler(logging.handlers.MemoryHandler(100, target=logging.StreamHandler(sys.stdout)))
+logging.warning('kept until shutdown')"
+# The module need not be there any more.
+atexit_case "without the module" 0 $'two\none' '' -- -c "$ATEXIT
+del sys.modules['atexit'], atexit"
+if ( cd "$TMP" && "$ROOT/grail" -m atexit_mod ) >"$OUT_FILE" 2>"$ERR_FILE" \
+        && [ "$(cat "$OUT_FILE")" = $'end\ntwo\none' ]; then ok; else
+    bad "atexit: -m" "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
+fi
+# At the prompt, when the session ends.
+printf 'import atexit\n_ = atexit.register(print, "\\nbye")\nraise SystemExit(4)\n' \
+    | ./grail >"$OUT_FILE" 2>"$ERR_FILE"
+rc=$?
+if [ "$rc" = 4 ] && [ "$(tail -1 "$OUT_FILE")" = bye ]; then ok; else
+    bad "atexit: the prompt" "exit $rc, want 4" \
+        "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
+fi
+
+# --- a program waits for its threads before it ends (#3851) -----------------
+
+# Each expectation is python3 3.14.8's.  The atexit callbacks run after the
+# threads; a daemon is not waited for.
+THREADS='import atexit, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+def t(text="thread done", s=.3):
+    time.sleep(s); print(text)
+atexit.register(print, "atexit")'
+atexit_case "a thread" 0 $'end\nthread done\natexit' '' -- -c "$THREADS
+threading.Thread(target=t).start()
+threading.Thread(target=t, args=('daemon', 30), daemon=True).start()
+print('end')"
+atexit_case "a thread, sys.exit(3)" 3 $'thread done\natexit' '' -- -c "$THREADS
+threading.Thread(target=t).start()
+sys.exit(3)"
+atexit_case "a thread, an uncaught exception" 1 $'thread done\natexit' '^ValueError: boom$' -- -c "$THREADS
+threading.Thread(target=t).start()
+raise ValueError('boom')"
+atexit_case "a thread, os._exit(3)" 3 'end' '' -- -c "$THREADS
+import os
+threading.Thread(target=t).start()
+print('end'); sys.stdout.flush()
+os._exit(3)"
+atexit_case "a thread's thread" 0 $'end\nouter\ninner\natexit' '' -- -c "$THREADS
+def outer():
+    time.sleep(.1); threading.Thread(target=t, args=('inner',)).start(); print('outer')
+threading.Thread(target=outer).start()
+print('end')"
+# The executor's queue is emptied, whether or not the executor is still there.
+atexit_case "an executor" 0 $'end\n0\n1\n2\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+for i in range(3): ex.submit(t, i, .1)
+print('end')"
+atexit_case "an executor deleted" 0 $'end\n0\n1\n2\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+for i in range(3): ex.submit(t, i, .1)
+del ex
+print('end')"
+atexit_case "work given to an executor after the end" 0 $'end\ncannot schedule new futures after interpreter shutdown\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+def late():
+    time.sleep(.2)
+    try: ex.submit(print, 'late')
+    except RuntimeError as e: print(e)
+ex.submit(late)
+print('end')"
+# What fails there is reported, and the atexit callbacks run.
+atexit_case "a failing threading callback" 0 $'end\natexit' '^Exception ignored on threading shutdown:$' -- -c "$THREADS
+def boom(): raise ValueError('boom')
+threading._register_atexit(boom)
+print('end')"
+
 # --- a module in the program's own directory that may shadow another (#3582) --
 
 # CPython names the file to rename.
@@ -864,6 +1052,76 @@ null_case "in a comment" 'print("ran")\n# note\0 here\n' 2 '# note'
 null_case "in a string" 'print("ran")\r\nx = "caf\303\251\0"\r\n' 2 $'x = "caf\303\251'
 null_case "in code, after a syntax error" 'x = = 1\ny = \0\n' 2 'y = '
 null_case "at the end" 'print("ran")\n\0' 2 ''
+
+# --- the standard descriptors are the program's own -------------------------
+
+# os refuses descriptors it did not open, because in most sessions they are the
+# gem's, and it refused a script's 0, 1 and 2 with them: os.write(1, b) raised
+# EBADF and sys.stdout.fileno() UnsupportedOperation.  What is flushed and what
+# goes to the descriptor come out in the order they were written.
+cat > "$TMP/standard.py" <<'EOF'
+import io, os, sys, tempfile
+sys.stderr.write(repr([sys.stdin.fileno(), sys.stdout.fileno(), sys.stderr.fileno(),
+                       sys.__stdout__.buffer.fileno(), sys.stdout.isatty(), os.isatty(1)]) + '\n')
+sys.stderr.write(repr(os.read(0, 5)) + '\n')
+print('one')
+sys.stdout.flush()
+os.write(1, b'two\n')
+print('three', flush=True)
+os.write(1, 'fo\u00fcr\n'.encode())
+with open(1, 'w', closefd=False) as f:
+    f.write('five\n')
+saved = os.dup(1)
+with tempfile.TemporaryFile() as t:
+    os.dup2(t.fileno(), 1)
+    os.write(1, b'to the file\n')
+    print('printed to the file', flush=True)
+    os.dup2(saved, 1)
+    t.seek(0)
+    data = t.read()
+os.close(saved)
+os.write(1, repr(data).encode() + b'\n')
+sys.stdout.buffer.write(b'six\n')
+sys.stdout.buffer.flush()
+os.write(2, b'an error\n')
+os.close(0)
+try:
+    os.read(0, 1)
+except OSError as e:
+    print(e)
+for fd in range(3, 60):
+    try:
+        os.fstat(fd)
+    except OSError:
+        break
+try:
+    os.write(fd, b'x')
+except OSError as e:
+    print(e)
+EOF
+# What python3 3.14 writes for it.
+cat > "$TMP/standard.out" <<'EOF'
+one
+two
+three
+foür
+five
+b'to the file\nprinted to the file\n'
+six
+[Errno 9] Bad file descriptor
+[Errno 9] Bad file descriptor
+EOF
+cat > "$TMP/standard.err" <<'EOF'
+[0, 1, 2, 1, False, False]
+b'hello'
+an error
+EOF
+if printf 'hello there' | run "standard descriptors" 0 -- "$TMP/standard.py" \
+        && diff "$TMP/standard.out" "$OUT_FILE" && diff "$TMP/standard.err" "$ERR_FILE"; then
+    ok
+else
+    bad "standard descriptors" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
 
 # --- report ----------------------------------------------------------------
 

@@ -1,51 +1,166 @@
-# Grail ``threading`` — built on the native ``_thread`` module (GsProcess +
-# Semaphore), the same layering CPython uses.
-#
-# A gem is single-OS-threaded, so these are cooperative/interleaved green
-# threads: concurrent but never parallel (much like CPython threads under the
-# GIL).  That is enough for I/O-bound concurrency — e.g. a threaded dev server
-# whose request handlers block on sockets and yield — but CPU-bound work won't
-# run in parallel.  For true parallelism use separate gems (GsExternalSession),
-# which is the ``multiprocessing`` story, not this one.
-#
-# The locks are real (Semaphore-backed) now that threads actually run
-# concurrently; the previous no-op Lock would have been a correctness gap.
-#
-# The ``_thread`` primitives are bound once, at module level, as CPython's
-# threading binds them (``get_ident = _thread.get_ident``), and the Thread and
-# RLock methods call those names.  They used to be module-level functions that
-# ran ``import _thread`` on every call, because inside a class method the name
-# ``_thread`` once resolved to the ``_thread`` *class* rather than the module
-# instance.  An import inside a function costs about 7 us, so get_ident() cost
-# 8 us against 0.9 for ``_thread.get_ident()``, and an RLock acquire and
-# release, which call it twice, cost 51 us (#3378).
+"""Thread module emulating a subset of Java's threading model."""
 
+# CPython 3.14.8's Lib/threading.py.  Grail's threads are GsProcesses, which
+# never preempt one another, and its modules are database objects that every
+# session shares.  Each change for either reason is marked GRAIL.
+
+import sys as _sys
 import _thread
-from time import monotonic as _monotonic
-from _grail_session import SessionDict
+import _contextvars
 
-TIMEOUT_MAX = 600.0
+from time import monotonic as _time
+from _grail_session import SessionDict as _SessionDict
 
+# GRAIL: a list, so that importing threading does not import collections.
+_deque = list
 
-_new_lock = _thread.allocate_lock
-_spawn = _thread.start_new_thread
+# Note regarding PEP 8 compliant names
+#  This threading model was originally inspired by Java, and inherited
+# the convention of camelCase function and method names from that
+# language. Those original names are not in any imminent danger of
+# being deprecated (even for Py3k),so this module provides them as an
+# alias for the PEP 8 compliant names
+# Note that using the new PEP 8 compliant names facilitates substitution
+# with the multiprocessing module, which doesn't provide the old
+# Java inspired names.
+
+__all__ = ['get_ident', 'active_count', 'Condition', 'current_thread',
+           'enumerate', 'main_thread', 'TIMEOUT_MAX',
+           'Event', 'Lock', 'RLock', 'Semaphore', 'BoundedSemaphore', 'Thread',
+           'Barrier', 'BrokenBarrierError', 'Timer', 'ThreadError',
+           'setprofile', 'settrace', 'local', 'stack_size',
+           'excepthook', 'ExceptHookArgs', 'gettrace', 'getprofile',
+           'setprofile_all_threads','settrace_all_threads']
+
+# Rename some stuff so "from threading import *" is safe
+_start_joinable_thread = _thread.start_joinable_thread
+_daemon_threads_allowed = _thread.daemon_threads_allowed
+_allocate_lock = _thread.allocate_lock
+_LockType = _thread.LockType
+_thread_shutdown = _thread._shutdown
+_make_thread_handle = _thread._make_thread_handle
+_ThreadHandle = _thread._ThreadHandle
 get_ident = _thread.get_ident
 _get_main_thread_ident = _thread._get_main_thread_ident
-_LockType = _thread.LockType
-_CRLock = _thread.RLock
+_is_main_interpreter = _thread._is_main_interpreter
+try:
+    get_native_id = _thread.get_native_id
+    _HAVE_THREAD_NATIVE_ID = True
+    __all__.append('get_native_id')
+except AttributeError:
+    _HAVE_THREAD_NATIVE_ID = False
+try:
+    _set_name = _thread.set_name
+except AttributeError:
+    _set_name = None
+ThreadError = _thread.error
+try:
+    _CRLock = _thread.RLock
+except AttributeError:
+    _CRLock = None
+TIMEOUT_MAX = _thread.TIMEOUT_MAX
 
+# GRAIL: _thread._local's class statement is in this module, for a database
+# holds instances of threading.local (asgiref's, once it is deployed), and a
+# class the source stops defining is refused at import while they remain.  The
+# work is _thread's.
+_local_new = _thread._local_new
+_local_getattribute = _thread._local_getattribute
+_local_setattr = _thread._local_setattr
+_local_delattr = _thread._local_delattr
+_main_thread_handle = _thread._main_thread_handle
+_at_thread_end = _thread._at_thread_end
+_local_reads_directly = _thread._local_reads_directly
+del _thread
 
-def allocate_lock():
-    return _new_lock()
+# Each method below runs for EVERY attribute read, store or delete, a
+# subclass's own ``self.x`` included, so each is one call.
 
+class local:
+    """Thread-local data: what one thread stores here, no other thread sees.
 
-# ``threading.Lock`` is ``_thread``'s lock type, as in CPython 3.13 and later:
-# ``threading.Lock()`` makes one and ``isinstance(x, threading.Lock)`` asks
-# whether x is one.
+    A subclass's __init__ runs in each thread that uses the object, on its
+    first use there, with the arguments the object was made with."""
+
+    def __new__(cls, /, *args, **kw):
+        if cls.__init__ is object.__init__:
+            if args or kw:
+                raise TypeError("Initialization arguments are not supported")
+            return _local_new(object.__new__(cls), None, None)
+        return _local_new(object.__new__(cls), args, kw)
+
+    def __getattribute__(self, name):
+        return _local_getattribute(self, name)
+
+    def __setattr__(self, name, value):
+        _local_setattr(self, name, value)
+
+    def __delattr__(self, name):
+        _local_delattr(self, name)
+
+    def __dir__(self):
+        return [*{*object.__dir__(self), *self.__dict__}]
+
+# A read looks in the thread's dict first, and calls __getattribute__ for what
+# is not there.
+_local_reads_directly(local)
+
+# Support for profile and trace hooks
+
+_profile_hook = None
+_trace_hook = None
+
+def setprofile(func):
+    """Set a profile function for all threads started from the threading module.
+
+    The func will be passed to sys.setprofile() for each thread, before its
+    run() method is called.
+    """
+    global _profile_hook
+    _profile_hook = func
+
+def setprofile_all_threads(func):
+    """Set a profile function for all threads started from the threading module
+    and all Python threads that are currently executing.
+
+    The func will be passed to sys.setprofile() for each thread, before its
+    run() method is called.
+    """
+    setprofile(func)
+    _sys._setprofileallthreads(func)
+
+def getprofile():
+    """Get the profiler function as set by threading.setprofile()."""
+    return _profile_hook
+
+def settrace(func):
+    """Set a trace function for all threads started from the threading module.
+
+    The func will be passed to sys.settrace() for each thread, before its run()
+    method is called.
+    """
+    global _trace_hook
+    _trace_hook = func
+
+def settrace_all_threads(func):
+    """Set a trace function for all threads started from the threading module
+    and all Python threads that are currently executing.
+
+    The func will be passed to sys.settrace() for each thread, before its run()
+    method is called.
+    """
+    settrace(func)
+    _sys._settraceallthreads(func)
+
+def gettrace():
+    """Get the trace function as set by threading.settrace()."""
+    return _trace_hook
+
+# Synchronization classes
+
 Lock = _LockType
 
-
-# GRAIL ADAPTATION: CPython's pure-Python RLock is ``class _RLock``, and
+# GRAIL: CPython's pure-Python RLock is ``class _RLock``, and
 # ``threading.RLock`` is a factory answering ``_thread.RLock``.  Grail's class
 # keeps the name RLock it had before (#3390): a database holds instances of it
 # (webbrowser's module lock and mock's NonCallableMock._lock until those are
@@ -55,67 +170,136 @@ Lock = _LockType
 # _PyRLock are the class, and the factory is bound over the name RLock below
 # it.  Only the class's own __name__ still reads 'RLock'.
 class RLock:
-    """A reentrant lock: the owning thread may acquire it repeatedly, and must
-    release it the same number of times.  Built over a non-reentrant
-    ``_thread`` lock with owner/count bookkeeping.  CPython's pure-Python
-    RLock, which RLock() answers only when _thread has none."""
+    """This class implements reentrant lock objects.
+
+    A reentrant lock must be released by the thread that acquired it. Once a
+    thread has acquired a reentrant lock, the same thread may acquire it
+    again without blocking; the thread must release it once for each time it
+    has acquired it.
+
+    """
 
     def __init__(self):
-        self._block = _new_lock()
+        self._block = _allocate_lock()
+        self._owner = None
+        self._count = 0
+
+    def __repr__(self):
+        owner = self._owner
+        try:
+            owner = _active[owner].name
+        except KeyError:
+            pass
+        return "<%s %s.%s object owner=%r count=%d at %s>" % (
+            "locked" if self.locked() else "unlocked",
+            self.__class__.__module__,
+            self.__class__.__qualname__,
+            owner,
+            self._count,
+            hex(id(self))
+        )
+
+    def _at_fork_reinit(self):
+        self._block._at_fork_reinit()
         self._owner = None
         self._count = 0
 
     def acquire(self, blocking=True, timeout=-1):
+        """Acquire a lock, blocking or non-blocking.
+
+        When invoked without arguments: if this thread already owns the lock,
+        increment the recursion level by one, and return immediately. Otherwise,
+        if another thread owns the lock, block until the lock is unlocked. Once
+        the lock is unlocked (not owned by any thread), then grab ownership, set
+        the recursion level to one, and return. If more than one thread is
+        blocked waiting until the lock is unlocked, only one at a time will be
+        able to grab ownership of the lock. There is no return value in this
+        case.
+
+        When invoked with the blocking argument set to true, do the same thing
+        as when called without arguments, and return true.
+
+        When invoked with the blocking argument set to false, do not block. If a
+        call without an argument would block, return false immediately;
+        otherwise, do the same thing as when called without arguments, and
+        return true.
+
+        When invoked with the floating-point timeout argument set to a positive
+        value, block for at most the number of seconds specified by timeout
+        and as long as the lock cannot be acquired.  Return true if the lock has
+        been acquired, false if the timeout has elapsed.
+
+        """
         me = get_ident()
         if self._owner == me:
             self._count += 1
-            return True
-        acquired = self._block.acquire(blocking, timeout)
-        if acquired:
+            return 1
+        rc = self._block.acquire(blocking, timeout)
+        if rc:
             self._owner = me
             self._count = 1
-        return acquired
+        return rc
+
+    __enter__ = acquire
 
     def release(self):
+        """Release a lock, decrementing the recursion level.
+
+        If after the decrement it is zero, reset the lock to unlocked (not owned
+        by any thread), and if any other threads are blocked waiting for the
+        lock to become unlocked, allow exactly one of them to proceed. If after
+        the decrement the recursion level is still nonzero, the lock remains
+        locked and owned by the calling thread.
+
+        Only call this method when the calling thread owns the lock. A
+        RuntimeError is raised if this method is called when the lock is
+        unlocked.
+
+        There is no return value.
+
+        """
         if self._owner != get_ident():
             raise RuntimeError("cannot release un-acquired lock")
-        self._count -= 1
-        if self._count == 0:
+        self._count = count = self._count - 1
+        if not count:
             self._owner = None
             self._block.release()
 
-    def _is_owned(self):
-        # CPython's private predicate; Condition and test_contextlib use it.
-        return self._owner == get_ident()
+    def __exit__(self, t, v, tb):
+        self.release()
 
-    # Condition.wait's hooks, as CPython's RLock has them: release EVERY level
-    # of a recursive hold while waiting, and restore it afterwards.  Without
-    # them Condition would fall back to one release(), and a waiter holding
-    # the lock twice would wait while still holding it.
-    def _release_save(self):
-        if self._count == 0:
-            raise RuntimeError("cannot release un-acquired lock")
-        state = (self._count, self._owner)
-        self._count = 0
-        self._owner = None
-        self._block.release()
-        return state
+    def locked(self):
+        """Return whether this object is locked."""
+        return self._block.locked()
+
+    # Internal methods used by condition variables
 
     def _acquire_restore(self, state):
         self._block.acquire()
         self._count, self._owner = state
 
-    def __enter__(self):
-        return self.acquire()
+    def _release_save(self):
+        if self._count == 0:
+            raise RuntimeError("cannot release un-acquired lock")
+        count = self._count
+        self._count = 0
+        owner = self._owner
+        self._owner = None
+        self._block.release()
+        return (count, owner)
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.release()
-        return None
+    def _is_owned(self):
+        return self._owner == get_ident()
 
+    # Internal method used for reentrancy checks
+
+    def _recursion_count(self):
+        if self._owner != get_ident():
+            return 0
+        return self._count
 
 _RLock = RLock
 _PyRLock = RLock
-
 
 # Not ``def RLock``: a module-level def is a method of the module, so it would
 # be what every read of the name finds, the two lines above included.  And
@@ -130,10 +314,6 @@ def _rlock_factory(*args, **kwargs):
     acquired it.
 
     """
-    # CPython's factory, word for word: it answers ``_thread.RLock``, whose
-    # private methods (_is_owned, _release_save, _acquire_restore) Condition
-    # uses.  The Python class costs 22 us per acquire and release against 2
-    # for _thread's (#3390).
     if args or kwargs:
         import warnings
         warnings.warn(
@@ -145,339 +325,44 @@ def _rlock_factory(*args, **kwargs):
         return _PyRLock(*args, **kwargs)
     return _CRLock(*args, **kwargs)
 
-
 _rlock_factory.__name__ = _rlock_factory.__qualname__ = 'RLock'
 RLock = _rlock_factory
 
 
-class Thread:
-    """A thread of control, run on a GsProcess.  Mirrors the
-    ``threading.Thread`` API enough for ``socketserver.ThreadingMixIn`` and
-    background workers: target/args/kwargs, start/run/join/is_alive, daemon."""
-
-    def __init__(self, group=None, target=None, name=None, args=(),
-                 kwargs=None, *, daemon=None, context=None):
-        # CPython's signature.  The parameter used to be ``kwds``, after a
-        # Grail limitation -- a parameter literally named ``kwargs'' acting
-        # as a ``**kwargs'' catch-all -- that no longer reproduces, so
-        # ``Thread(target=f, kwargs={...})'' was a TypeError for nothing.
-        self._target = target
-        self._args = args
-        self._kwargs = kwargs if kwargs is not None else {}
-        self.name = name if name is not None else "Thread"
-        self.daemon = bool(daemon)
-        # 3.14's ``context=``: the contextvars.Context the thread's activity
-        # runs in.  Passing one explicitly is how a caller gets a thread with a
-        # KNOWN context rather than whatever sys.flags.thread_inherit_context
-        # would give it -- test_decimal's threading test passes an empty
-        # Context() for exactly that reason.  None keeps the previous
-        # behaviour: run in whatever context is current when the thread runs.
-        self._context = context
-        self.ident = None
-        self._alive = False
-        # A lock held for the thread's lifetime: acquired before start, released
-        # when run() finishes, so join() can block on it.
-        self._done = _new_lock()
-        self._done.acquire()
-
-    def start(self):
-        self._alive = True
-        # Into _limbo first: start() returns before the thread necessarily
-        # runs, and active_count() must already count it in that window --
-        # which is the whole reason CPython has a second dict here.
-        _limbo[self] = self
-        try:
-            _spawn(self._bootstrap, ())
-        except Exception:
-            del _limbo[self]
-            self._alive = False
-            raise
-
-    def _bootstrap(self):
-        self.ident = get_ident()
-        _active[self.ident] = self
-        _limbo.pop(self, None)
-        try:
-            # Around run(), not around the bookkeeping: a context is a scope for
-            # the thread's WORK, and Context.run refuses re-entry, so holding it
-            # open across the _active/_limbo updates would widen the window in
-            # which another thread entering the same context object fails.
-            try:
-                if self._context is not None:
-                    self._context.run(self.run)
-                else:
-                    self.run()
-            except BaseException:
-                # CPython's _bootstrap_inner: an exception that escapes run()
-                # is REPORTED, through excepthook, and ends only this thread.
-                # Letting it propagate ended the whole session instead -- the
-                # GsProcess has no Python caller to catch it, so it reached
-                # topaz as an unhandled error (test_pickle's
-                # test_unpickle_module_race took the module's run with it).
-                _invoke_excepthook(self)
-        finally:
-            self._alive = False
-            # Identity-checked rather than a bare delete: an ident can be
-            # reused once a GsProcess has gone, and removing the entry by name
-            # alone would then unregister whoever holds it now.
-            if _active.get(self.ident) is self:
-                del _active[self.ident]
-            # Unlisted before _done is released, as CPython deletes the thread
-            # state before join() can return: the release can yield to the
-            # joining thread, which then found this one still listed by
-            # sys._current_exceptions and sys._current_frames.
-            _thread._unlist_thread()
-            self._done.release()
-
-    def run(self):
-        if self._target is not None:
-            if self._kwargs:
-                self._target(*self._args, **self._kwargs)
-            else:
-                self._target(*self._args)
-
-    def join(self, timeout=None):
-        if timeout is None:
-            self._done.acquire()
-        else:
-            self._done.acquire(True, timeout)
-        self._done.release()
-
-    def is_alive(self):
-        return self._alive
-
-    def __repr__(self):
-        return "<Thread(%s)>" % self.name
-
-
-class ExceptHookArgs:
-    """What excepthook is called with: CPython's structseq, as a plain class."""
-
-    def __init__(self, exc_type, exc_value, exc_traceback, thread):
-        self.exc_type = exc_type
-        self.exc_value = exc_value
-        self.exc_traceback = exc_traceback
-        self.thread = thread
-
-
-def excepthook(args):
-    """Report an exception that escaped a thread's run(), as CPython does:
-    ``Exception in thread NAME:'' and the traceback, on stderr.  SystemExit
-    is silently ignored, which is also CPython's rule."""
-    if args.exc_type is SystemExit:
-        return
-    import sys
-    stderr = sys.stderr
-    if stderr is None:
-        return
-    name = args.thread.name if args.thread is not None else get_ident()
-    print("Exception in thread %s:" % (name,), file=stderr, flush=True)
-    import traceback
-    traceback.print_exception(args.exc_type, args.exc_value,
-                              args.exc_traceback, file=stderr)
-    stderr.flush()
-
-
-__excepthook__ = excepthook
-
-
-def _invoke_excepthook(thread):
-    import sys
-    exc_type, exc_value, exc_tb = sys.exc_info()
-    hook = excepthook
-    try:
-        hook(ExceptHookArgs(exc_type, exc_value, exc_tb, thread))
-    except BaseException:
-        # A hook that raises must not take the session down either -- the
-        # whole point of this path.  CPython falls back to sys.excepthook.
-        try:
-            sys.excepthook(*sys.exc_info())
-        except BaseException:
-            pass
-
-
-class Event:
-    """An event flag whose ``wait`` really waits: until ``set`` or the timeout.
-
-    Each waiter parks on its own pre-acquired lock, as Barrier's do, and
-    ``set`` releases every one of them.  A parked waiter yields, so the thread
-    that will set the flag gets to run.
-
-    ``wait`` used to answer the flag at once without waiting.  The thread
-    starting a server then raced ahead of it: test_ssl's ThreadedEchoServer
-    does ``self.start(threading.Event()); self.flag.wait()`` and then connects,
-    and on Linux the server thread had not reached listen() yet, so every client
-    connect failed (the Mac's scheduling happened to let it get there first).
-    """
-
-    def __init__(self):
-        self._flag = False
-        self._waiters = []
-
-    def is_set(self):
-        return self._flag
-
-    def set(self):
-        self._flag = True
-        waiters = self._waiters
-        self._waiters = []
-        for w in waiters:
-            w.release()
-
-    def clear(self):
-        self._flag = False
-
-    def wait(self, timeout=None):
-        if self._flag:
-            return True
-        own = _new_lock()
-        own.acquire()               # pre-acquired, so the next acquire parks
-        self._waiters.append(own)
-        if timeout is None:
-            own.acquire()           # parks until set() releases it
-        elif not own.acquire(True, max(timeout, 0)):
-            # Timed out.  A set() racing with this may already have taken
-            # ``own'' off the list; releasing a lock nobody waits on is harmless.
-            try:
-                self._waiters.remove(own)
-            except ValueError:
-                pass
-        return self._flag
-
-
-class _MainThreadClass:
-    name = "MainThread"
-    daemon = False
-
-    @property
-    def ident(self):
-        # Asked each time, where CPython keeps it from startup: the main
-        # thread is not one GsProcess for the life of a session, and a kept
-        # value was the identifier of whichever session ran this module's
-        # body -- for a deployed threading, the installer's, so no session's
-        # get_ident() matched it and signal.raise_signal refused to run a
-        # handler on "another thread".
-        return _get_main_thread_ident()
-
-    def is_alive(self):
-        return True
-
-    def __repr__(self):
-        return "<_MainThread(MainThread)>"
-
-
-# The live-thread registry: what active_count() counts, what enumerate()
-# lists, and where current_thread() looks the caller up.
-#
-# CPython guards these two dicts with a lock because its threads are
-# pre-emptive.  Grail's are cooperative GsProcess green threads sharing one OS
-# thread, and neither a dict store nor a dict delete yields, so a lock here
-# would protect nothing -- the same reasoning ``local'' below is built on.
-#
-# Each session has its own, as each CPython process does.  A deployed module's
-# dict is database state, so a plain dict here was one registry for every
-# session: a commit made while a thread ran stored that Thread in it, and every
-# later session then listed it as alive.
-#
-# The main thread is in neither: its identifier is not fixed (see
-# _MainThreadClass.ident), so it is not a key.  current_thread() falls back to
-# it, and active_count() and enumerate() add it.
-_active = SessionDict("threading._active")  # ident -> Thread, running
-_limbo = SessionDict("threading._limbo")    # Thread -> Thread, not yet running
-
-_MainThread = _MainThreadClass()
-
-
-# threading's own exit hooks, which CPython runs from _shutdown() BEFORE the
-# atexit module's -- concurrent.futures.thread registers its worker-draining
-# _python_exit here at import.  Like atexit (see its docstring), Grail keeps the
-# registry but has no shutdown event to fire it from; _shutdown() fires it for a
-# caller who wants that deliberately.
-_threading_atexits = []
-_SHUTTING_DOWN = False
-
-
-def _register_atexit(func, *arg, **kwargs):
-    """CPython's private hook, as concurrent.futures uses it."""
-    if _SHUTTING_DOWN:
-        raise RuntimeError("can't register atexit after shutdown")
-    _threading_atexits.append(lambda: func(*arg, **kwargs))
-
-
-def _shutdown():
-    global _SHUTTING_DOWN
-    _SHUTTING_DOWN = True
-    for atexit_call in reversed(_threading_atexits):
-        atexit_call()
-
-
-def current_thread():
-    """The Thread the caller is running on.
-
-    Answered the main thread unconditionally until the registry above existed,
-    which made asgiref's ``current_thread() != self._work_thread'' guard say
-    ``same thread'' everywhere, and left ``current_thread().ident'' -- which
-    django's postgresql backend reads -- with nothing to read."""
-
-    return _active.get(get_ident(), _MainThread)
-
-
-def main_thread():
-    return _MainThread
-
-
-def active_count():
-    """The number of Thread objects currently alive.
-
-    Equal to the length of enumerate(), as CPython documents and as
-    test.support.threading_helper.threading_setup() relies on."""
-
-    return 1 + len(_active) + len(_limbo)
-
-
-def enumerate():
-    """Every Thread currently alive, the main thread included.
-
-    Shadows the builtin of the same name for the rest of this module, exactly
-    as CPython's threading does; nothing below needs the builtin."""
-
-    return [_MainThread] + list(_active.values()) + list(_limbo.values())
-
-
-class local:
-    """Thread-local storage.  Grail threads are cooperative GsProcess
-    green threads sharing one OS thread, so plain per-instance storage
-    (each Thread runs to completion or yields explicitly) is the
-    honest equivalent — the same choice CPython makes for a
-    single-threaded program."""
-
-    pass
-
-
-# Semaphore, BoundedSemaphore and Condition are CPython's (3.14), over the
-# real locks above.  They were non-blocking stand-ins that raised where CPython
-# waits -- "would block forever (Grail threads are cooperative)" -- which was
-# wrong once threads ran: a waiter parks on a lock and yields, and the thread
-# that will notify it gets to run.  concurrent.futures' ThreadPoolExecutor is
-# what needed them (its idle semaphore and every Future's Condition).
-# Deviation: the waiter queue is a list, not a deque, so importing threading
-# does not pull in collections.
-
 class Condition:
-    """A condition variable: wait() releases the lock and parks until notify(),
-    then re-acquires it."""
+    """Class that implements a condition variable.
+
+    A condition variable allows one or more threads to wait until they are
+    notified by another thread.
+
+    If the lock argument is given and not None, it must be a Lock or RLock
+    object, and it is used as the underlying lock. Otherwise, a new RLock object
+    is created and used as the underlying lock.
+
+    """
 
     def __init__(self, lock=None):
         if lock is None:
             lock = RLock()
         self._lock = lock
-        self._waiters = []
+        self._waiters = _deque()
 
-    def acquire(self, *args):
-        return self._lock.acquire(*args)
+    # GRAIL: CPython stores the lock's own methods in each Condition.  These ask
+    # the lock instead, so that a Condition stored in a database by an earlier
+    # Grail works (each queue.Queue has three), and one takes less time to make.
+
+    def acquire(self, *args, **kwargs):
+        return self._lock.acquire(*args, **kwargs)
 
     def release(self):
         self._lock.release()
+
+    def locked(self):
+        return self._lock.locked()
+
+    def _at_fork_reinit(self):
+        self._lock._at_fork_reinit()
+        self._waiters.clear()
 
     def __enter__(self):
         return self._lock.__enter__()
@@ -488,47 +373,72 @@ class Condition:
     def __repr__(self):
         return "<Condition(%s, %d)>" % (self._lock, len(self._waiters))
 
-    def _release_save(self):
-        release_save = getattr(self._lock, "_release_save", None)
-        if release_save is not None:
-            return release_save()
-        self._lock.release()
-        return None
+    # GRAIL: a plain lock has none of the three, and is not asked, for a lookup
+    # that misses is slow.
 
-    def _acquire_restore(self, state):
-        acquire_restore = getattr(self._lock, "_acquire_restore", None)
-        if acquire_restore is not None:
-            acquire_restore(state)
+    def _release_save(self):
+        lock = self._lock
+        if type(lock) is not _LockType and hasattr(lock, '_release_save'):
+            return lock._release_save()
+        lock.release()                 # No state to save
+
+    def _acquire_restore(self, x):
+        lock = self._lock
+        if type(lock) is not _LockType and hasattr(lock, '_acquire_restore'):
+            lock._acquire_restore(x)
         else:
-            self._lock.acquire()
+            lock.acquire()             # Ignore saved state
 
     def _is_owned(self):
-        # As CPython: ask the lock when it can say (RLock), otherwise probe
-        # it -- a lock we can take without blocking is not held by anyone.
-        is_owned = getattr(self._lock, "_is_owned", None)
-        if is_owned is not None:
-            return is_owned()
+        # Return True if lock is owned by current_thread.
+        lock = self._lock
+        if type(lock) is not _LockType and hasattr(lock, '_is_owned'):
+            return lock._is_owned()
         if self._lock.acquire(False):
             self._lock.release()
             return False
-        return True
+        else:
+            return True
 
     def wait(self, timeout=None):
+        """Wait until notified or until a timeout occurs.
+
+        If the calling thread has not acquired the lock when this method is
+        called, a RuntimeError is raised.
+
+        This method releases the underlying lock, and then blocks until it is
+        awakened by a notify() or notify_all() call for the same condition
+        variable in another thread, or until the optional timeout occurs. Once
+        awakened or timed out, it re-acquires the lock and returns.
+
+        When the timeout argument is present and not None, it should be a
+        floating-point number specifying a timeout for the operation in seconds
+        (or fractions thereof).
+
+        When the underlying lock is an RLock, it is not released using its
+        release() method, since this may not actually unlock the lock when it
+        was acquired multiple times recursively. Instead, an internal interface
+        of the RLock class is used, which really unlocks it even when it has
+        been recursively acquired several times. Another internal interface is
+        then used to restore the recursion level when the lock is reacquired.
+
+        """
         if not self._is_owned():
             raise RuntimeError("cannot wait on un-acquired lock")
-        waiter = _new_lock()
+        waiter = _allocate_lock()
         waiter.acquire()
         self._waiters.append(waiter)
         saved_state = self._release_save()
         gotit = False
-        try:
+        try:    # restore state no matter what (e.g., KeyboardInterrupt)
             if timeout is None:
                 waiter.acquire()
                 gotit = True
-            elif timeout > 0:
-                gotit = waiter.acquire(True, timeout)
             else:
-                gotit = waiter.acquire(False)
+                if timeout > 0:
+                    gotit = waiter.acquire(True, timeout)
+                else:
+                    gotit = waiter.acquire(False)
             return gotit
         finally:
             self._acquire_restore(saved_state)
@@ -539,15 +449,22 @@ class Condition:
                     pass
 
     def wait_for(self, predicate, timeout=None):
+        """Wait until a condition evaluates to True.
+
+        predicate should be a callable which result will be interpreted as a
+        boolean value.  A timeout may be provided giving the maximum time to
+        wait.
+
+        """
         endtime = None
         waittime = timeout
         result = predicate()
         while not result:
             if waittime is not None:
                 if endtime is None:
-                    endtime = _monotonic() + waittime
+                    endtime = _time() + waittime
                 else:
-                    waittime = endtime - _monotonic()
+                    waittime = endtime - _time()
                     if waittime <= 0:
                         break
             self.wait(waittime)
@@ -555,6 +472,15 @@ class Condition:
         return result
 
     def notify(self, n=1):
+        """Wake up one or more threads waiting on this condition, if any.
+
+        If the calling thread has not acquired the lock when this method is
+        called, a RuntimeError is raised.
+
+        This method wakes up at most n of the threads waiting for the condition
+        variable; it is a no-op if no threads are waiting.
+
+        """
         if not self._is_owned():
             raise RuntimeError("cannot notify on un-acquired lock")
         waiters = self._waiters
@@ -563,6 +489,10 @@ class Condition:
             try:
                 waiter.release()
             except RuntimeError:
+                # gh-92530: The previous call of notify() released the lock,
+                # but was interrupted before removing it from the queue.
+                # It can happen if a signal handler raises an exception,
+                # like CTRL+C which raises KeyboardInterrupt.
                 pass
             else:
                 n -= 1
@@ -572,15 +502,37 @@ class Condition:
                 pass
 
     def notify_all(self):
+        """Wake up all threads waiting on this condition.
+
+        If the calling thread has not acquired the lock when this method
+        is called, a RuntimeError is raised.
+
+        """
         self.notify(len(self._waiters))
 
     def notifyAll(self):
+        """Wake up all threads waiting on this condition.
+
+        This method is deprecated, use notify_all() instead.
+
+        """
+        import warnings
+        warnings.warn('notifyAll() is deprecated, use notify_all() instead',
+                      DeprecationWarning, stacklevel=2)
         self.notify_all()
 
 
 class Semaphore:
-    """A counter of permits: acquire() takes one, waiting while there are none;
-    release() returns n and wakes up to n waiters."""
+    """This class implements semaphore objects.
+
+    Semaphores manage a counter representing the number of release() calls minus
+    the number of acquire() calls, plus an initial value. The acquire() method
+    blocks if necessary until it can return without making the counter
+    negative. If not given, value defaults to 1.
+
+    """
+
+    # After Tim Peters' semaphore class, but not quite the same (no maximum)
 
     def __init__(self, value=1):
         if value < 0:
@@ -589,10 +541,34 @@ class Semaphore:
         self._value = value
 
     def __repr__(self):
-        return "<%s at %#x: value=%d>" % (type(self).__qualname__, id(self),
-                                         self._value)
+        cls = self.__class__
+        return (f"<{cls.__module__}.{cls.__qualname__} at {id(self):#x}:"
+                f" value={self._value}>")
 
     def acquire(self, blocking=True, timeout=None):
+        """Acquire a semaphore, decrementing the internal counter by one.
+
+        When invoked without arguments: if the internal counter is larger than
+        zero on entry, decrement it by one and return immediately. If it is zero
+        on entry, block, waiting until some other thread has called release() to
+        make it larger than zero. This is done with proper interlocking so that
+        if multiple acquire() calls are blocked, release() will wake exactly one
+        of them up. The implementation may pick one at random, so the order in
+        which blocked threads are awakened should not be relied on. There is no
+        return value in this case.
+
+        When invoked with blocking set to true, do the same thing as when called
+        without arguments, and return true.
+
+        When invoked with blocking set to false, do not block. If a call without
+        an argument would block, return false immediately; otherwise, do the
+        same thing as when called without arguments, and return true.
+
+        When invoked with a timeout other than None, it will block for at
+        most timeout seconds.  If acquire does not complete successfully in
+        that interval, return false.  Return true otherwise.
+
+        """
         if not blocking and timeout is not None:
             raise ValueError("can't specify timeout for non-blocking acquire")
         rc = False
@@ -603,9 +579,9 @@ class Semaphore:
                     break
                 if timeout is not None:
                     if endtime is None:
-                        endtime = _monotonic() + timeout
+                        endtime = _time() + timeout
                     else:
-                        timeout = endtime - _monotonic()
+                        timeout = endtime - _time()
                         if timeout <= 0:
                             break
                 self._cond.wait(timeout)
@@ -614,12 +590,17 @@ class Semaphore:
                 rc = True
         return rc
 
-    def __enter__(self):
-        return self.acquire()
+    __enter__ = acquire
 
     def release(self, n=1):
+        """Release a semaphore, incrementing the internal counter by one or more.
+
+        When the counter is zero on entry and another thread is waiting for it
+        to become larger than zero again, wake up that thread.
+
+        """
         if n < 1:
-            raise ValueError("n must be one or more")
+            raise ValueError('n must be one or more')
         with self._cond:
             self._value += n
             self._cond.notify(n)
@@ -629,15 +610,43 @@ class Semaphore:
 
 
 class BoundedSemaphore(Semaphore):
-    """A Semaphore that refuses to be released above its initial value."""
+    """Implements a bounded semaphore.
+
+    A bounded semaphore checks to make sure its current value doesn't exceed its
+    initial value. If it does, ValueError is raised. In most situations
+    semaphores are used to guard resources with limited capacity.
+
+    If the semaphore is released too many times it's a sign of a bug. If not
+    given, value defaults to 1.
+
+    Like regular semaphores, bounded semaphores manage a counter representing
+    the number of release() calls minus the number of acquire() calls, plus an
+    initial value. The acquire() method blocks if necessary until it can return
+    without making the counter negative. If not given, value defaults to 1.
+
+    """
 
     def __init__(self, value=1):
-        Semaphore.__init__(self, value)
+        super().__init__(value)
         self._initial_value = value
 
+    def __repr__(self):
+        cls = self.__class__
+        return (f"<{cls.__module__}.{cls.__qualname__} at {id(self):#x}:"
+                f" value={self._value}/{self._initial_value}>")
+
     def release(self, n=1):
+        """Release a semaphore, incrementing the internal counter by one or more.
+
+        When the counter is zero on entry and another thread is waiting for it
+        to become larger than zero again, wake up that thread.
+
+        If the number of releases exceeds the number of acquires,
+        raise a ValueError.
+
+        """
         if n < 1:
-            raise ValueError("n must be one or more")
+            raise ValueError('n must be one or more')
         with self._cond:
             if self._value + n > self._initial_value:
                 raise ValueError("Semaphore released too many times")
@@ -645,91 +654,1010 @@ class BoundedSemaphore(Semaphore):
             self._cond.notify(n)
 
 
-class BrokenBarrierError(RuntimeError):
-    """Raised by Barrier when the barrier is reset or aborted while a thread is
-    waiting on it."""
+class Event:
+    """Class implementing event objects.
+
+    Events manage a flag that can be set to true with the set() method and reset
+    to false with the clear() method. The wait() method blocks until the flag is
+    true.  The flag is initially false.
+
+    """
+
+    # After Tim Peters' event class (without is_posted())
+
+    def __init__(self):
+        self._cond = Condition(Lock())
+        self._flag = False
+
+    def __getattr__(self, name):
+        # GRAIL: an Event stored in a database by an earlier Grail has no _cond.
+        if name == '_cond':
+            self._cond = cond = Condition(Lock())
+            return cond
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute '{name}'",
+            name=name, obj=self)
+
+    def __repr__(self):
+        cls = self.__class__
+        status = 'set' if self._flag else 'unset'
+        return f"<{cls.__module__}.{cls.__qualname__} at {id(self):#x}: {status}>"
+
+    def _at_fork_reinit(self):
+        # Private method called by Thread._after_fork()
+        self._cond._at_fork_reinit()
+
+    def is_set(self):
+        """Return true if and only if the internal flag is true."""
+        return self._flag
+
+    def isSet(self):
+        """Return true if and only if the internal flag is true.
+
+        This method is deprecated, use is_set() instead.
+
+        """
+        import warnings
+        warnings.warn('isSet() is deprecated, use is_set() instead',
+                      DeprecationWarning, stacklevel=2)
+        return self.is_set()
+
+    def set(self):
+        """Set the internal flag to true.
+
+        All threads waiting for it to become true are awakened. Threads
+        that call wait() once the flag is true will not block at all.
+
+        """
+        with self._cond:
+            self._flag = True
+            self._cond.notify_all()
+
+    def clear(self):
+        """Reset the internal flag to false.
+
+        Subsequently, threads calling wait() will block until set() is called to
+        set the internal flag to true again.
+
+        """
+        with self._cond:
+            self._flag = False
+
+    def wait(self, timeout=None):
+        """Block until the internal flag is true.
+
+        If the internal flag is true on entry, return immediately. Otherwise,
+        block until another thread calls set() to set the flag to true, or until
+        the optional timeout occurs.
+
+        When the timeout argument is present and not None, it should be a
+        floating-point number specifying a timeout for the operation in seconds
+        (or fractions thereof).
+
+        This method returns the internal flag on exit, so it will always return
+        ``True`` except if a timeout is given and the operation times out, when
+        it will return ``False``.
+
+        """
+        with self._cond:
+            signaled = self._flag
+            if not signaled:
+                signaled = self._cond.wait(timeout)
+            return signaled
 
 
+# A barrier class.  Inspired in part by the pthread_barrier_* api and
+# the CyclicBarrier class from Java.  See
+# http://sourceware.org/pthreads-win32/manual/pthread_barrier_init.html and
+# http://java.sun.com/j2se/1.5.0/docs/api/java/util/concurrent/
+#        CyclicBarrier.html
+# for information.
+# We maintain two main states, 'filling' and 'draining' enabling the barrier
+# to be cyclic.  Threads are not allowed into it until it has fully drained
+# since the previous cycle.  In addition, a 'resetting' state exists which is
+# similar to 'draining' except that threads leave with a BrokenBarrierError,
+# and a 'broken' state in which all threads get the exception.
 class Barrier:
-    """A rendezvous for a fixed number of threads: every ``wait`` blocks until
-    ``parties`` of them have arrived, then all are released together.
+    """Implements a Barrier.
 
-    Built on the real (Semaphore-backed) locks rather than on Event, which does
-    not block -- a barrier that returned immediately would defeat the point.
-    The waiting is genuine: each waiter parks on its own pre-acquired lock and
-    the last party to arrive releases them all.  Grail's threads are
-    cooperative green threads, so a parked waiter yields and the others run,
-    which is exactly the interleaving a barrier needs.
+    Useful for synchronizing a fixed number of threads at known synchronization
+    points.  Threads block on 'wait()' and are simultaneously awoken once they
+    have all made that call.
 
-    Consequence worth stating: if fewer than ``parties`` threads ever arrive,
-    the waiters park forever.  The ``timeout`` argument is accepted for API
-    compatibility and NOT honoured -- the underlying lock acquire has no
-    deadline -- so a miscounted barrier hangs rather than raising
-    BrokenBarrierError.  CPython would time out.  Callers in the test suite
-    always supply the full party count.
     """
 
     def __init__(self, parties, action=None, timeout=None):
-        self.parties = parties
+        """Create a barrier, initialised to 'parties' threads.
+
+        'action' is a callable which, when supplied, will be called by one of
+        the threads after they have all entered the barrier and just prior to
+        releasing them all. If a 'timeout' is provided, it is used as the
+        default for all subsequent 'wait()' calls.
+
+        """
+        if parties < 1:
+            raise ValueError("parties must be >= 1")
+        self._cond = Condition(Lock())
         self._action = action
-        self._default_timeout = timeout
-        self._mutex = _new_lock()
+        self._timeout = timeout
+        self._parties = parties
+        self._state = 0  # 0 filling, 1 draining, -1 resetting, -2 broken
         self._count = 0
-        self._waiters = []
-        self.broken = False
+
+    def __repr__(self):
+        cls = self.__class__
+        if self.broken:
+            return f"<{cls.__module__}.{cls.__qualname__} at {id(self):#x}: broken>"
+        return (f"<{cls.__module__}.{cls.__qualname__} at {id(self):#x}:"
+                f" waiters={self.n_waiting}/{self.parties}>")
+
+    def wait(self, timeout=None):
+        """Wait for the barrier.
+
+        When the specified number of threads have started waiting, they are all
+        simultaneously awoken. If an 'action' was provided for the barrier, one
+        of the threads will have executed that callback prior to returning.
+        Returns an individual index number from 0 to 'parties-1'.
+
+        """
+        if timeout is None:
+            timeout = self._timeout
+        with self._cond:
+            self._enter() # Block while the barrier drains.
+            index = self._count
+            self._count += 1
+            try:
+                if index + 1 == self._parties:
+                    # We release the barrier
+                    self._release()
+                else:
+                    # We wait until someone releases us
+                    self._wait(timeout)
+                return index
+            finally:
+                self._count -= 1
+                # Wake up any threads waiting for barrier to drain.
+                self._exit()
+
+    # Block until the barrier is ready for us, or raise an exception
+    # if it is broken.
+    def _enter(self):
+        while self._state in (-1, 1):
+            # It is draining or resetting, wait until done
+            self._cond.wait()
+        #see if the barrier is in a broken state
+        if self._state < 0:
+            raise BrokenBarrierError
+        assert self._state == 0
+
+    # Optionally run the 'action' and release the threads waiting
+    # in the barrier.
+    def _release(self):
+        try:
+            if self._action:
+                self._action()
+            # enter draining state
+            self._state = 1
+            self._cond.notify_all()
+        except:
+            #an exception during the _action handler.  Break and reraise
+            self._break()
+            raise
+
+    # Wait in the barrier until we are released.  Raise an exception
+    # if the barrier is reset or broken.
+    def _wait(self, timeout):
+        if not self._cond.wait_for(lambda : self._state != 0, timeout):
+            #timed out.  Break the barrier
+            self._break()
+            raise BrokenBarrierError
+        if self._state < 0:
+            raise BrokenBarrierError
+        assert self._state == 1
+
+    # If we are the last thread to exit the barrier, signal any threads
+    # waiting for the barrier to drain.
+    def _exit(self):
+        if self._count == 0:
+            if self._state in (-1, 1):
+                #resetting or draining
+                self._state = 0
+                self._cond.notify_all()
+
+    def reset(self):
+        """Reset the barrier to the initial state.
+
+        Any threads currently waiting will get the BrokenBarrier exception
+        raised.
+
+        """
+        with self._cond:
+            if self._count > 0:
+                if self._state == 0:
+                    #reset the barrier, waking up threads
+                    self._state = -1
+                elif self._state == -2:
+                    #was broken, set it to reset state
+                    #which clears when the last thread exits
+                    self._state = -1
+            else:
+                self._state = 0
+            self._cond.notify_all()
+
+    def abort(self):
+        """Place the barrier into a 'broken' state.
+
+        Useful in case of error.  Any currently waiting threads and threads
+        attempting to 'wait()' will have BrokenBarrierError raised.
+
+        """
+        with self._cond:
+            self._break()
+
+    def _break(self):
+        # An internal error was detected.  The barrier is set to
+        # a broken state all parties awakened.
+        self._state = -2
+        self._cond.notify_all()
+
+    @property
+    def parties(self):
+        """Return the number of threads required to trip the barrier."""
+        return self._parties
 
     @property
     def n_waiting(self):
-        return self._count
+        """Return the number of threads currently waiting at the barrier."""
+        # We don't need synchronization here since this is an ephemeral result
+        # anyway.  It returns the correct value in the steady state.
+        if self._state == 0:
+            return self._count
+        return 0
 
-    def wait(self, timeout=None):
-        """Block until ``parties`` threads have called wait.  Answers this
-        thread's arrival index (0 .. parties-1), as CPython does, so exactly
-        one waiter can be singled out to do follow-up work."""
-        self._mutex.acquire()
-        index = self._count
-        self._count += 1
-        if self._count >= self.parties:
-            # Last to arrive: release the whole cohort and reopen the barrier.
-            self._count = 0
-            waiters = self._waiters
-            self._waiters = []
-            self._mutex.release()
-            if self._action is not None:
-                self._action()
-            for w in waiters:
-                w.release()
-            return index
-        own = _new_lock()
-        own.acquire()               # pre-acquired, so the next acquire parks
-        self._waiters.append(own)
-        self._mutex.release()
-        own.acquire()               # parks here until the last party arrives
-        if self.broken:
-            raise BrokenBarrierError()
-        return index
+    @property
+    def broken(self):
+        """Return True if the barrier is in a broken state."""
+        return self._state == -2
 
-    def reset(self):
-        """Return the barrier to the empty state.  Any thread still parked is
-        released with BrokenBarrierError, matching CPython -- a reset while
-        someone waits is a programming error, not a quiet no-op."""
-        self._mutex.acquire()
-        waiters = self._waiters
-        self._waiters = []
-        self._count = 0
-        if waiters:
-            self.broken = True
-        self._mutex.release()
-        for w in waiters:
-            w.release()
+# exception raised by the Barrier class
+class BrokenBarrierError(RuntimeError):
+    pass
 
-    def abort(self):
-        """Put the barrier into the broken state and release every waiter."""
-        self._mutex.acquire()
-        self.broken = True
-        waiters = self._waiters
-        self._waiters = []
-        self._count = 0
-        self._mutex.release()
-        for w in waiters:
-            w.release()
+
+# Helper to generate new thread names
+# GRAIL: a counter for each session.  One in the module would be a database
+# object, which every session that made a thread would write.
+_names = _SessionDict("threading._names")
+def _newname(name_template):
+    try:
+        n = _names["last"] + 1
+    except KeyError:
+        n = 1
+    _names["last"] = n
+    return name_template % n
+
+# Active thread administration.
+#
+# bpo-44422: Use a reentrant lock to allow reentrant calls to functions like
+# threading.enumerate().
+# GRAIL: each session has its own registries, as each CPython process does.  In
+# the module, a commit made while a thread ran would store that Thread, and
+# every later session would list it as alive.  The main thread is in neither:
+# its identifier is not fixed (_MainThread.ident), so it is no key.
+# CPython's _dangling serves only _after_fork(), and Grail has no fork.
+_active_limbo_lock = RLock()
+_active = _SessionDict("threading._active")    # maps thread id to Thread object
+_limbo = _SessionDict("threading._limbo")
+
+
+# Main class for threads
+
+class Thread:
+    """A class that represents a thread of control.
+
+    This class can be safely subclassed in a limited fashion. There are two ways
+    to specify the activity: by passing a callable object to the constructor, or
+    by overriding the run() method in a subclass.
+
+    """
+
+    _initialized = False
+
+    def __init__(self, group=None, target=None, name=None,
+                 args=(), kwargs=None, *, daemon=None, context=None):
+        """This constructor should always be called with keyword arguments. Arguments are:
+
+        *group* should be None; reserved for future extension when a ThreadGroup
+        class is implemented.
+
+        *target* is the callable object to be invoked by the run()
+        method. Defaults to None, meaning nothing is called.
+
+        *name* is the thread name. By default, a unique name is constructed of
+        the form "Thread-N" where N is a small decimal number.
+
+        *args* is a list or tuple of arguments for the target invocation. Defaults to ().
+
+        *kwargs* is a dictionary of keyword arguments for the target
+        invocation. Defaults to {}.
+
+        *context* is the contextvars.Context value to use for the thread.
+        The default value is None, which means to check
+        sys.flags.thread_inherit_context.  If that flag is true, use a copy
+        of the context of the caller.  If false, use an empty context.  To
+        explicitly start with an empty context, pass a new instance of
+        contextvars.Context().  To explicitly start with a copy of the current
+        context, pass the value from contextvars.copy_context().
+
+        If a subclass overrides the constructor, it must make sure to invoke
+        the base class constructor (Thread.__init__()) before doing anything
+        else to the thread.
+
+        """
+        assert group is None, "group argument must be None for now"
+        if kwargs is None:
+            kwargs = {}
+        if name:
+            name = str(name)
+        else:
+            name = _newname("Thread-%d")
+            if target is not None:
+                try:
+                    target_name = target.__name__
+                    name += f" ({target_name})"
+                except AttributeError:
+                    pass
+
+        self._target = target
+        self._name = name
+        self._args = args
+        self._kwargs = kwargs
+        if daemon is not None:
+            if daemon and not _daemon_threads_allowed():
+                raise RuntimeError('daemon threads are disabled in this (sub)interpreter')
+            self._daemonic = daemon
+        else:
+            self._daemonic = current_thread().daemon
+        self._context = context
+        self._ident = None
+        if _HAVE_THREAD_NATIVE_ID:
+            self._native_id = None
+        self._os_thread_handle = _ThreadHandle()
+        self._started = Event()
+        self._initialized = True
+        # Copy of sys.stderr used by self._invoke_excepthook()
+        self._stderr = _sys.stderr
+        self._invoke_excepthook = _make_invoke_excepthook()
+
+    def __repr__(self):
+        assert self._initialized, "Thread.__init__() was not called"
+        status = "initial"
+        if self._started.is_set():
+            status = "started"
+        if self._os_thread_handle.is_done():
+            status = "stopped"
+        if self._daemonic:
+            status += " daemon"
+        if self._ident is not None:
+            status += " %s" % self._ident
+        return "<%s(%s, %s)>" % (self.__class__.__name__, self._name, status)
+
+    def start(self):
+        """Start the thread's activity.
+
+        It must be called at most once per thread object. It arranges for the
+        object's run() method to be invoked in a separate thread of control.
+
+        This method will raise a RuntimeError if called more than once on the
+        same thread object.
+
+        """
+        if not self._initialized:
+            raise RuntimeError("thread.__init__() not called")
+
+        if self._started.is_set():
+            raise RuntimeError("threads can only be started once")
+
+        with _active_limbo_lock:
+            _limbo[self] = self
+
+        if self._context is None:
+            # No context provided
+            if _sys.flags.thread_inherit_context:
+                # start with a copy of the context of the caller
+                self._context = _contextvars.copy_context()
+            else:
+                # start with an empty context
+                self._context = _contextvars.Context()
+
+        try:
+            # Start joinable thread
+            _start_joinable_thread(self._bootstrap, handle=self._os_thread_handle,
+                                   daemon=self.daemon)
+        except Exception:
+            with _active_limbo_lock:
+                del _limbo[self]
+            raise
+        self._started.wait()  # Will set ident and native_id
+
+    def run(self):
+        """Method representing the thread's activity.
+
+        You may override this method in a subclass. The standard run() method
+        invokes the callable object passed to the object's constructor as the
+        target argument, if any, with sequential and keyword arguments taken
+        from the args and kwargs arguments, respectively.
+
+        """
+        try:
+            if self._target is not None:
+                self._target(*self._args, **self._kwargs)
+        finally:
+            # Avoid a refcycle if the thread is running a function with
+            # an argument that has a member that points to the thread.
+            del self._target, self._args, self._kwargs
+
+    def _bootstrap(self):
+        # Wrapper around the real bootstrap code that ignores
+        # exceptions during interpreter cleanup.  Those typically
+        # happen when a daemon thread wakes up at an unfortunate
+        # moment, finds the world around it destroyed, and raises some
+        # random exception *** while trying to report the exception in
+        # _bootstrap_inner() below ***.  Those random exceptions
+        # don't help anybody, and they confuse users, so we suppress
+        # them.  We suppress them only when it appears that the world
+        # indeed has already been destroyed, so that exceptions in
+        # _bootstrap_inner() during normal business hours are properly
+        # reported.  Also, we only suppress them for daemonic threads;
+        # if a non-daemonic encounters this, something else is wrong.
+        try:
+            self._bootstrap_inner()
+        except:
+            if self._daemonic and _sys is None:
+                return
+            raise
+
+    def _set_ident(self):
+        self._ident = get_ident()
+
+    if _HAVE_THREAD_NATIVE_ID:
+        def _set_native_id(self):
+            self._native_id = get_native_id()
+
+    def _set_os_name(self):
+        if _set_name is None or not self._name:
+            return
+        try:
+            _set_name(self._name)
+        except OSError:
+            pass
+
+    def _bootstrap_inner(self):
+        try:
+            self._set_ident()
+            if _HAVE_THREAD_NATIVE_ID:
+                self._set_native_id()
+            self._set_os_name()
+            self._started.set()
+            with _active_limbo_lock:
+                _active[self._ident] = self
+                del _limbo[self]
+
+            if _trace_hook:
+                _sys.settrace(_trace_hook)
+            if _profile_hook:
+                _sys.setprofile(_profile_hook)
+
+            try:
+                self._context.run(self.run)
+            except:
+                self._invoke_excepthook(self)
+        finally:
+            self._delete()
+
+    def _delete(self):
+        "Remove current thread from the dict of currently running threads."
+        with _active_limbo_lock:
+            del _active[get_ident()]
+            # There must not be any python code between the previous line
+            # and after the lock is released.  Otherwise a tracing function
+            # could try to acquire the lock again in the same thread, (in
+            # current_thread()), and would block.
+
+    def join(self, timeout=None):
+        """Wait until the thread terminates.
+
+        This blocks the calling thread until the thread whose join() method is
+        called terminates -- either normally or through an unhandled exception
+        or until the optional timeout occurs.
+
+        When the timeout argument is present and not None, it should be a
+        floating-point number specifying a timeout for the operation in seconds
+        (or fractions thereof). As join() always returns None, you must call
+        is_alive() after join() to decide whether a timeout happened -- if the
+        thread is still alive, the join() call timed out.
+
+        When the timeout argument is not present or None, the operation will
+        block until the thread terminates.
+
+        A thread can be join()ed many times.
+
+        join() raises a RuntimeError if an attempt is made to join the current
+        thread as that would cause a deadlock. It is also an error to join() a
+        thread before it has been started and attempts to do so raises the same
+        exception.
+
+        """
+        if not self._initialized:
+            raise RuntimeError("Thread.__init__() not called")
+        if not self._started.is_set():
+            raise RuntimeError("cannot join thread before it is started")
+        if self is current_thread():
+            raise RuntimeError("cannot join current thread")
+
+        # the behavior of a negative timeout isn't documented, but
+        # historically .join(timeout=x) for x<0 has acted as if timeout=0
+        if timeout is not None:
+            timeout = max(timeout, 0)
+
+        self._os_thread_handle.join(timeout)
+
+    @property
+    def name(self):
+        """A string used for identification purposes only.
+
+        It has no semantics. Multiple threads may be given the same name. The
+        initial name is set by the constructor.
+
+        """
+        assert self._initialized, "Thread.__init__() not called"
+        return self._name
+
+    @name.setter
+    def name(self, name):
+        assert self._initialized, "Thread.__init__() not called"
+        self._name = str(name)
+        if get_ident() == self._ident:
+            self._set_os_name()
+
+    @property
+    def ident(self):
+        """Thread identifier of this thread or None if it has not been started.
+
+        This is a nonzero integer. See the get_ident() function. Thread
+        identifiers may be recycled when a thread exits and another thread is
+        created. The identifier is available even after the thread has exited.
+
+        """
+        assert self._initialized, "Thread.__init__() not called"
+        return self._ident
+
+    if _HAVE_THREAD_NATIVE_ID:
+        @property
+        def native_id(self):
+            """Native integral thread ID of this thread, or None if it has not been started.
+
+            This is a non-negative integer. See the get_native_id() function.
+            This represents the Thread ID as reported by the kernel.
+
+            """
+            assert self._initialized, "Thread.__init__() not called"
+            return self._native_id
+
+    def is_alive(self):
+        """Return whether the thread is alive.
+
+        This method returns True just before the run() method starts until just
+        after the run() method terminates. See also the module function
+        enumerate().
+
+        """
+        assert self._initialized, "Thread.__init__() not called"
+        return self._started.is_set() and not self._os_thread_handle.is_done()
+
+    @property
+    def daemon(self):
+        """A boolean value indicating whether this thread is a daemon thread.
+
+        This must be set before start() is called, otherwise RuntimeError is
+        raised. Its initial value is inherited from the creating thread; the
+        main thread is not a daemon thread and therefore all threads created in
+        the main thread default to daemon = False.
+
+        The entire Python program exits when only daemon threads are left.
+
+        """
+        assert self._initialized, "Thread.__init__() not called"
+        return self._daemonic
+
+    @daemon.setter
+    def daemon(self, daemonic):
+        if not self._initialized:
+            raise RuntimeError("Thread.__init__() not called")
+        if daemonic and not _daemon_threads_allowed():
+            raise RuntimeError('daemon threads are disabled in this interpreter')
+        if self._started.is_set():
+            raise RuntimeError("cannot set daemon status of active thread")
+        self._daemonic = daemonic
+
+    def isDaemon(self):
+        """Return whether this thread is a daemon.
+
+        This method is deprecated, use the daemon attribute instead.
+
+        """
+        import warnings
+        warnings.warn('isDaemon() is deprecated, get the daemon attribute instead',
+                      DeprecationWarning, stacklevel=2)
+        return self.daemon
+
+    def setDaemon(self, daemonic):
+        """Set whether this thread is a daemon.
+
+        This method is deprecated, use the .daemon property instead.
+
+        """
+        import warnings
+        warnings.warn('setDaemon() is deprecated, set the daemon attribute instead',
+                      DeprecationWarning, stacklevel=2)
+        self.daemon = daemonic
+
+    def getName(self):
+        """Return a string used for identification purposes only.
+
+        This method is deprecated, use the name attribute instead.
+
+        """
+        import warnings
+        warnings.warn('getName() is deprecated, get the name attribute instead',
+                      DeprecationWarning, stacklevel=2)
+        return self.name
+
+    def setName(self, name):
+        """Set the name string for this thread.
+
+        This method is deprecated, use the name attribute instead.
+
+        """
+        import warnings
+        warnings.warn('setName() is deprecated, set the name attribute instead',
+                      DeprecationWarning, stacklevel=2)
+        self.name = name
+
+
+# GRAIL: CPython's pure-Python versions, for _thread has neither.  The
+# namedtuple is written out and traceback imported when it is needed, because
+# much of the library imports threading.
+class ExceptHookArgs:
+    """ExceptHookArgs
+
+Type used to pass arguments to threading.excepthook."""
+
+    __match_args__ = ('exc_type', 'exc_value', 'exc_traceback', 'thread')
+
+    def __init__(self, args, /):
+        self.exc_type, self.exc_value, self.exc_traceback, self.thread = args
+
+    def __iter__(self):
+        return iter((self.exc_type, self.exc_value, self.exc_traceback, self.thread))
+
+    def __repr__(self):
+        return ("_thread._ExceptHookArgs(exc_type=%r, exc_value=%r, "
+                "exc_traceback=%r, thread=%r)" % tuple(self))
+
+
+def excepthook(args, /):
+    """
+    Handle uncaught Thread.run() exception.
+    """
+    if args.exc_type == SystemExit:
+        # silently ignore SystemExit
+        return
+
+    if _sys is not None and _sys.stderr is not None:
+        stderr = _sys.stderr
+    elif args.thread is not None:
+        stderr = args.thread._stderr
+        if stderr is None:
+            # do nothing if sys.stderr is None and sys.stderr was None
+            # when the thread was created
+            return
+    else:
+        # do nothing if sys.stderr is None and args.thread is None
+        return
+
+    if args.thread is not None:
+        name = args.thread.name
+    else:
+        name = get_ident()
+    print(f"Exception in thread {name}:",
+          file=stderr, flush=True)
+    from traceback import print_exception
+    print_exception(args.exc_type, args.exc_value, args.exc_traceback,
+                    file=stderr)
+    stderr.flush()
+
+
+# Original value of threading.excepthook
+__excepthook__ = excepthook
+
+
+def _make_invoke_excepthook():
+    # Create a local namespace to ensure that variables remain alive
+    # when _invoke_excepthook() is called, even if it is called late during
+    # Python shutdown. It is mostly needed for daemon threads.
+
+    old_excepthook = excepthook
+    old_sys_excepthook = _sys.excepthook
+    if old_excepthook is None:
+        raise RuntimeError("threading.excepthook is None")
+    if old_sys_excepthook is None:
+        raise RuntimeError("sys.excepthook is None")
+
+    sys_exc_info = _sys.exc_info
+    local_print = print
+    local_sys = _sys
+
+    def invoke_excepthook(thread):
+        global excepthook
+        try:
+            hook = excepthook
+            if hook is None:
+                hook = old_excepthook
+
+            args = ExceptHookArgs([*sys_exc_info(), thread])
+
+            hook(args)
+        except Exception as exc:
+            exc.__suppress_context__ = True
+            del exc
+
+            if local_sys is not None and local_sys.stderr is not None:
+                stderr = local_sys.stderr
+            else:
+                stderr = thread._stderr
+
+            local_print("Exception in threading.excepthook:",
+                        file=stderr, flush=True)
+
+            if local_sys is not None and local_sys.excepthook is not None:
+                sys_excepthook = local_sys.excepthook
+            else:
+                sys_excepthook = old_sys_excepthook
+
+            sys_excepthook(*sys_exc_info())
+        finally:
+            # Break reference cycle (exception stored in a variable)
+            args = None
+
+    return invoke_excepthook
+
+
+# The timer class was contributed by Itamar Shtull-Trauring
+
+class Timer(Thread):
+    """Call a function after a specified number of seconds:
+
+            t = Timer(30.0, f, args=None, kwargs=None)
+            t.start()
+            t.cancel()     # stop the timer's action if it's still waiting
+
+    """
+
+    def __init__(self, interval, function, args=None, kwargs=None):
+        Thread.__init__(self)
+        self.interval = interval
+        self.function = function
+        self.args = args if args is not None else []
+        self.kwargs = kwargs if kwargs is not None else {}
+        self.finished = Event()
+
+    def cancel(self):
+        """Stop the timer if it hasn't finished yet."""
+        self.finished.set()
+
+    def run(self):
+        self.finished.wait(self.interval)
+        if not self.finished.is_set():
+            self.function(*self.args, **self.kwargs)
+        self.finished.set()
+
+
+# Special thread class to represent the main thread
+
+# GRAIL: the module, and so this object, is shared by every session, and the main
+# thread is not one GsProcess for the life of a session.  Its identifier and its
+# handle are therefore the asking session's, asked for each time.
+class _MainThread(Thread):
+
+    def __init__(self):
+        Thread.__init__(self, name="MainThread", daemon=False)
+        self._started.set()
+
+    @property
+    def _ident(self):
+        return _get_main_thread_ident()
+
+    @_ident.setter
+    def _ident(self, value):
+        pass
+
+    @property
+    def _native_id(self):
+        return get_native_id()
+
+    @_native_id.setter
+    def _native_id(self, value):
+        pass
+
+    @property
+    def _os_thread_handle(self):
+        return _main_thread_handle()
+
+    @_os_thread_handle.setter
+    def _os_thread_handle(self, value):
+        pass
+
+
+# Dummy thread class to represent threads not started here.
+# These should be added to `_active` and removed automatically
+# when they die, although they can't be waited for.
+# Their purpose is to return *something* from current_thread().
+# They are marked as daemon threads so we won't wait for them
+# when we exit (conform previous semantics).
+# GRAIL: CPython removes one when a thread-local's value is freed, which
+# reference counting does as the thread ends.  Here _thread calls back.
+
+class _DummyThread(Thread):
+
+    def __init__(self):
+        Thread.__init__(self, name=_newname("Dummy-%d"),
+                        daemon=_daemon_threads_allowed())
+        self._started.set()
+        self._set_ident()
+        self._os_thread_handle = _make_thread_handle(self._ident)
+        if _HAVE_THREAD_NATIVE_ID:
+            self._set_native_id()
+        with _active_limbo_lock:
+            _active[self._ident] = self
+        _at_thread_end(lambda ident=self._ident: _active.pop(ident, None))
+
+    def is_alive(self):
+        if not self._os_thread_handle.is_done() and self._started.is_set():
+            return True
+        raise RuntimeError("thread is not alive")
+
+    def join(self, timeout=None):
+        raise RuntimeError("cannot join a dummy thread")
+
+
+# Global API functions
+
+def current_thread():
+    """Return the current Thread object, corresponding to the caller's thread of control.
+
+    If the caller's thread of control was not created through the threading
+    module, a dummy thread object with limited functionality is returned.
+
+    """
+    ident = get_ident()
+    # GRAIL: the main thread is not in _active.
+    if ident == _get_main_thread_ident():
+        return _main_thread
+    try:
+        return _active[ident]
+    except KeyError:
+        return _DummyThread()
+
+def currentThread():
+    """Return the current Thread object, corresponding to the caller's thread of control.
+
+    This function is deprecated, use current_thread() instead.
+
+    """
+    import warnings
+    warnings.warn('currentThread() is deprecated, use current_thread() instead',
+                  DeprecationWarning, stacklevel=2)
+    return current_thread()
+
+def active_count():
+    """Return the number of Thread objects currently alive.
+
+    The returned count is equal to the length of the list returned by
+    enumerate().
+
+    """
+    # NOTE: if the logic in here ever changes, update Modules/posixmodule.c
+    # warn_about_fork_with_threads() to match.
+    with _active_limbo_lock:
+        return 1 + len(_active) + len(_limbo)
+
+def activeCount():
+    """Return the number of Thread objects currently alive.
+
+    This function is deprecated, use active_count() instead.
+
+    """
+    import warnings
+    warnings.warn('activeCount() is deprecated, use active_count() instead',
+                  DeprecationWarning, stacklevel=2)
+    return active_count()
+
+def _enumerate():
+    # Same as enumerate(), but without the lock. Internal use only.
+    return [_main_thread] + list(_active.values()) + list(_limbo.values())
+
+def enumerate():
+    """Return a list of all Thread objects currently alive.
+
+    The list includes daemonic threads, dummy thread objects created by
+    current_thread(), and the main thread. It excludes terminated threads and
+    threads that have not yet been started.
+
+    """
+    with _active_limbo_lock:
+        return _enumerate()
+
+
+# GRAIL: the session's, for the module outlives the session.
+_exit_state = _SessionDict("threading._exit_state")
+
+def _register_atexit(func, *arg, **kwargs):
+    """CPython internal: register *func* to be called before joining threads.
+
+    The registered *func* is called with its arguments just before all
+    non-daemon threads are joined in `_shutdown()`. It provides a similar
+    purpose to `atexit.register()`, but its functions are called prior to
+    threading shutdown instead of interpreter shutdown.
+
+    For similarity to atexit, the registered functions are called in reverse.
+    """
+    if _exit_state.get("shutting down"):
+        raise RuntimeError("can't register atexit after shutdown")
+
+    _exit_state.setdefault("atexits", []).append(lambda: func(*arg, **kwargs))
+
+
+from _thread import stack_size
+
+# Create the main thread object,
+# and make it available for the interpreter
+# (Py_Main) as threading._shutdown.
+
+_main_thread = _MainThread()
+
+def _shutdown():
+    """
+    Wait until the Python thread state of all non-daemon threads get deleted.
+    """
+    # Obscure: other threads may be waiting to join _main_thread.  That's
+    # dubious, but some code does it. We can't wait for it to be marked as done
+    # normally - that won't happen until the interpreter is nearly dead. So
+    # mark it done here.
+    if _main_thread._os_thread_handle.is_done() and _is_main_interpreter():
+        # _shutdown() was already called
+        return
+
+    _exit_state["shutting down"] = True
+
+    # Call registered threading atexit functions before threads are joined.
+    # Order is reversed, similar to atexit.
+    for atexit_call in reversed(_exit_state.get("atexits", [])):
+        atexit_call()
+
+    if _is_main_interpreter():
+        _main_thread._os_thread_handle._set_done()
+
+    # Wait for all non-daemon threads to exit.
+    _thread_shutdown()
+
+
+def main_thread():
+    """Return the main thread object.
+
+    In normal conditions, the main thread is the thread from which the
+    Python interpreter was started.
+    """
+    # XXX Figure this out for subinterpreters.  (See gh-75698.)
+    return _main_thread
+

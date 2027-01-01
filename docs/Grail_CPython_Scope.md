@@ -7,9 +7,22 @@ Grail (Python-on-GemStone).
 **Scope boundary (agreed):** *in-scope* = the whole Python language plus all
 pure-Python standard library — including the web / async / networking / serialization
 stack the project already vendors (flask, jinja2, requests, werkzeug, asyncio, http,
-email, xml). *Out-of-scope* = OS-process control, GUI/terminal, the C runtime &
-interpreter internals, refcount/GC-timing & real/free-threading, and
-hardware/OS-platform specifics.
+email, xml) — and the modules for files, threads, weak references and multiplexed I/O
+that Python programs rely on. *Out-of-scope* = GUI/terminal, the C runtime &
+interpreter internals, refcount/GC-timing & free-threading, and hardware/OS-platform
+specifics, with what is left of OS process control.
+
+A module is out of scope when its tests **cannot apply to Grail, however much work is
+done**: reference counts, bytecode, CPython's private C test modules, Windows. "Hard"
+or "not written yet" does not count.
+
+**38 modules came into scope on 2026-12-31**, when all 254 on the previous list scored OK
+on `main` ([run 53068732391](https://github.com/GemTalk/Grail/actions/runs/53068732391)).
+Of these, 23 were in the harness and passing already, though listed here as out of scope.
+The other 15 are `test_concurrent_futures`, `test_file`, `test_glob`, `test_memoryview`,
+`test_os`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`,
+`test_thread`, `test_threading`, `test_threading_local`, `test_weakref` and `test_weakset`.
+Their Status stays blank until each is wired.
 
 Every module is tagged **in-scope** (priority tier P1–P4) or **out-of-scope** (with a
 bucket + reason). The leading **Status** column on each in-scope table says where
@@ -27,11 +40,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 90 | 0 | 0 | 90 |
-| P2 | 32 | 1 | 0 | 33 |
-| P3 | 54 | 2 | 0 | 56 |
-| P4 | 68 | 7 | 0 | 75 |
-| **In-scope** | **244** | **10** | **0** | **254** |
+| P1 | 92 | 0 | 1 | 93 |
+| P2 | 34 | 0 | 2 | 36 |
+| P3 | 75 | 2 | 4 | 81 |
+| P4 | 76 | 2 | 4 | 82 |
+| **In-scope** | **277** | **4** | **11** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -79,21 +92,21 @@ committed and nothing gates CI.
 
 | Bucket | Modules |
 |--------|--------:|
-| **In-scope — total** | **254** |
-| &nbsp;&nbsp;P1 — Core language & built-in types | 90 |
-| &nbsp;&nbsp;P2 — Core stdlib (data structures · numbers · algorithms · text) | 33 |
-| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 56 |
-| &nbsp;&nbsp;P4 — Web · async · net · security · advanced protocols | 75 |
-| **Out-of-scope — total** | **180** |
-| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 57 |
-| &nbsp;&nbsp;GUI / terminal-UI / interactive REPL | 15 |
-| &nbsp;&nbsp;C runtime · interpreter internals · bytecode · CPython tooling | 81 |
-| &nbsp;&nbsp;Refcount/GC timing · weakref · real & free-threading | 9 |
+| **In-scope — total** | **292** |
+| &nbsp;&nbsp;P1 — Core language & built-in types | 93 |
+| &nbsp;&nbsp;P2 — Core stdlib (data structures · numbers · algorithms · text) | 36 |
+| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 81 |
+| &nbsp;&nbsp;P4 — Web · async · net · security · advanced protocols | 82 |
+| **Out-of-scope — total** | **142** |
+| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 37 |
+| &nbsp;&nbsp;GUI / terminal-UI / interactive REPL | 13 |
+| &nbsp;&nbsp;C runtime · interpreter internals · bytecode · CPython tooling | 70 |
+| &nbsp;&nbsp;Refcount/GC timing · free-threading | 4 |
 | &nbsp;&nbsp;Hardware / OS-platform specific | 18 |
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 254 in-scope modules, **254 are wired into the harness** (P1 90 · P2 33 · P3 56 · P4 75) and **244 of those score OK**.
+Of the 292 in-scope modules, **281 are wired into the harness** (P1 92 · P2 34 · P3 77 · P4 78) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -141,14 +154,13 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 90 | 4753 | 502 | 4251 | 11% |
-| P2 | 57 | 6280 | 728 | 5550 | 12% |
-| P3 | 56 | 10179 | 1395 | 8783 | 14% |
-| P4 | 92 | 10013 | 1259 | 8747 | 13% |
-| other | 23 | 1203 | 278 | 925 | 23% |
-| **all** | **318** | **32428** | **4162** | **28256** | **13%** |
+| P1 | 92 | 4856 | 535 | 4321 | 11% |
+| P2 | 58 | 6321 | 674 | 5647 | 11% |
+| P3 | 75 | 11003 | 1517 | 9486 | 14% |
+| P4 | 93 | 10264 | 1234 | 9030 | 12% |
+| **all** | **318** | **32444** | **3960** | **28484** | **12%** |
 
-OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 41 of 57 · `test_sys` 69 of 103 · `test_stat` 14 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 160 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
+OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 222 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 41 of 57 · `test_sys` 68 of 103 · `test_stat` 14 of 22 · `test_strptime` 94 of 57 · `test_atexit` 5 of 8 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_socket` 451 of 749 · `test_ordered_dict` 160 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164 · `test_import` 65 of 119.
 <!-- /test-tally -->
 
 Most of the heavy skips are CPython's own, not Grail's. A module that tests a C
@@ -185,7 +197,7 @@ the target rather than of the progress.
 
 ## In-scope
 
-### P1 — Core language & built-in types  ·  90 modules
+### P1 — Core language & built-in types  ·  93 modules
 
 The definition of "is Grail Python?" — grammar, control flow, the object model, and every built-in type. These must all pass.
 
@@ -196,6 +208,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_baseexception` | BaseException hierarchy (language). |
 | ✅ | `test_binop` | Binary-operator dispatch (language). |
 | ✅ | `test_bool` | bool type (language). |
+| ✅ | `test_buffer` | The buffer protocol as Python code sees it (PEP 688); the parts that need `_testbuffer` skip. *(edge — see below)* |
 | ✅ | `test_builtin` | Built-in functions (language). |
 | ✅ | `test_bytes` | bytes / bytearray (language/core type). |
 | ✅ | `test_call` | Call protocol (language). |
@@ -243,9 +256,11 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_listcomps` | List comprehensions (language). |
 | ✅ | `test_long` | Arbitrary-precision int (language). |
 | ✅ | `test_longexp` | Very long expressions (parser stress). |
+|  | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
 | ✅ | `test_metaclass` | Metaclasses (language). |
 | ✅ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
+| ✅ | `test_opcodes` | Statement and operator semantics (language); despite the name, no bytecode. |
 | ✅ | `test_patma` | Structural pattern matching (language). |
 | ✅ | `test_pep646_syntax` | Variadic generics syntax / PEP 646 (language). |
 | ✅ | `test_positional_only_arg` | Positional-only args / (language). |
@@ -282,7 +297,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_with` | with statement / context managers (language). |
 | ✅ | `test_yield_from` | yield from (language). |
 
-### P2 — Core stdlib (data structures · numbers · algorithms · text)  ·  33 modules
+### P2 — Core stdlib (data structures · numbers · algorithms · text)  ·  36 modules
 
 Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest payoff after the language core; several already pass.
 
@@ -316,13 +331,16 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_statistics` | statistics — pure Python. |
 | ✅ | `test_string` | string module (vendored) — Formatter/Template (pure). |
 | ✅ | `test_strtod` | String→double conversion (float parsing). |
+| ✅ | `test_structseq` | Named-field tuples such as `time.struct_time` and `os.stat_result`. *(edge — see below)* |
 | ✅ | `test_textwrap` | textwrap — core (in harness). |
-| ❗ | `test_unittest` | unittest (vendored) — the test framework itself. |
+| ✅ | `test_unittest` | unittest (vendored) — the test framework itself. |
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
+|  | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
+|  | `test_weakset` | WeakSet — as `test_weakref`. |
 
-### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  56 modules
+### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  81 modules
 
 Larger pure-Python stdlib. Mostly implementable; a few need modest runtime support (in-memory io, UCD/tz data tables, light introspection).
 
@@ -330,12 +348,13 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |:------:|--------|-----------|
 | ✅ | `test_annotationlib` | PEP 649 deferred annotations (new in 3.14) — annotation evaluation semantics. |
 | ✅ | `test_argparse` | argparse — pure-Python CLI parsing. |
-| ❗ | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
+| ✅ | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
 | ✅ | `test_base64` | base64 — pure-Python encoding. |
 | ✅ | `test_binascii` | binascii encodings — pure semantics. |
 | ✅ | `test_bufio` | Buffered I/O layer — in-scope for StringIO/BytesIO; real-file backing is OS. *(edge — see below)* |
 | ✅ | `test_calendar` | calendar — pure Python. |
 | ✅ | `test_charmapcodec` | charmap codec — pure text codec. |
+| ✅ | `test_cmd` | cmd — line-command framework; its tests use ordinary streams, not a terminal. *(edge — see below)* |
 | ✅ | `test_codeccallbacks` | Codec error-handler callbacks — pure. |
 | ✅ | `test_codecs` | codecs core — encode/decode registry (pure). |
 | ✅ | `test_colorsys` | colorsys — pure color-space math. |
@@ -346,33 +365,54 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_copyreg` | copyreg — pickle/copy registry. |
 | ✅ | `test_csv` | csv — reader/writer (pure semantics). |
 | ✅ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
+| ✅ | `test_dbm` | dbm — on-disk key/value store. |
+| ✅ | `test_dbm_dumb` | dbm.dumb — file-backed store in Python. |
 | ✅ | `test_difflib` | difflib — pure Python. |
 | ✅ | `test_doctest` | doctest — pure-Python test framework. |
+| ✅ | `test_errno` | errno constants. |
+|  | `test_file` | Built-in file objects on real files. |
+| ✅ | `test_filecmp` | filecmp — file and directory comparison. |
+| ✅ | `test_fileinput` | fileinput — lines from several files. |
+| ✅ | `test_fileio` | FileIO — raw file I/O. |
 | ✅ | `test_fnmatch` | fnmatch — pure glob-pattern matching on strings. |
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
+| ❗ | `test_glob` | glob — pathname patterns over directories. |
+| ✅ | `test_gzip` | gzip — over Grail's zlib. *(edge — see below)* |
 | ✅ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ✅ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
 | ✅ | `test_json` | json package (vendored) — pure-Python. |
+| ✅ | `test_largefile` | Files of more than 2 GB. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
 | ✅ | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
 | ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 | ✅ | `test_optparse` | optparse — pure (legacy CLI). |
+|  | `test_os` | os module — files, environment and processes. What needs `fork` or replaces the running program does not apply. |
 | ✅ | `test_pathlib` | pathlib — pure path algebra is in-scope; stat/IO methods are OS. *(edge — see below)* |
 | ✅ | `test_pickle` | pickle (partial support today) — pure-Python protocol. |
+| ✅ | `test_picklebuffer` | PickleBuffer — out-of-band pickle data. |
 | ✅ | `test_pickletools` | pickletools — pure. |
+|  | `test_posix` | posix — the system calls under `os`, with the same exceptions. |
 | ✅ | `test_posixpath` | posixpath — pure POSIX path-string operations. |
 | ✅ | `test_pprint` | pprint — pure Python. |
 | ✅ | `test_queue` | queue — pure structures (thread-safety atop them). |
 | ✅ | `test_reprlib` | reprlib — pure Python. |
+| ✅ | `test_rlcompleter` | rlcompleter — name completion; no terminal needed. |
 | ✅ | `test_sched` | sched — pure event scheduler. |
+| ✅ | `test_shelve` | shelve — dbm and pickle persistence. |
 | ✅ | `test_shlex` | shlex — pure lexer. |
+| ❗ | `test_shutil` | shutil — high-level file operations. |
+| ✅ | `test_signal` | Signal handlers, masks and timers. |
+| ✅ | `test_stat` | stat — file mode constants and helpers. |
 | ✅ | `test_strftime` | time.strftime formatting — pure. |
 | ✅ | `test_strptime` | _strptime parsing — pure. |
 | ✅ | `test_struct` | struct — binary packing; C-accelerated but pure semantics. *(edge — see below)* |
-| ❗ | `test_tempfile` | tempfile (vendored) — files and directories in a temporary directory. |
+| ✅ | `test_sundry` | Imports the standard modules that have no test of their own. |
+| ✅ | `test_sys` | sys — what programs read and set; the interpreter-internal tests skip. *(edge — see below)* |
+|  | `test_tarfile` | tarfile — tar archives. |
+| ✅ | `test_tempfile` | tempfile (vendored) — files and directories in a temporary directory. |
 | ✅ | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
 | ✅ | `test_timeit` | timeit — pure timing harness. |
 | ✅ | `test_tokenize` | tokenize — pure Python tokenizer. |
@@ -380,12 +420,15 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_traceback` | traceback — needs frame/tb introspection. *(edge — see below)* |
 | ✅ | `test_typing` | typing — pure-Python type hints. |
 | ✅ | `test_ucn` | \N{...} unicode-name escapes — needs the UCD name table. |
+| ✅ | `test_unicode_file_functions` | File functions on non-ASCII names. |
 | ✅ | `test_unicodedata` | unicodedata — large UCD tables (C-backed). *(edge — see below)* |
 | ✅ | `test_univnewlines` | Universal newline handling (text io). |
+| ✅ | `test_utf8_mode` | UTF-8 mode; the tests that restart the interpreter with it skip. |
 | ✅ | `test_warnings` | warnings — pure-Python warning framework. |
+| ✅ | `test_zlib` | zlib — DEFLATE compression. *(edge — see below)* |
 | ✅ | `test_zoneinfo` | zoneinfo — IANA tz database (needs the tz data files). |
 
-### P4 — Web · async · net · security · advanced protocols  ·  75 modules
+### P4 — Web · async · net · security · advanced protocols  ·  82 modules
 
 The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). Pure-Python protocol code is reachable; transport (socket/ssl) needs a GemStone I/O bridge, and *net tests need a live server.
 
@@ -400,11 +443,12 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_codecencodings_jp` | Japanese codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_kr` | Korean codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_tw` | Traditional-Chinese codec tables — C-table-backed; low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-| ❗ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ✅ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+|  | `test_concurrent_futures` | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. *(edge — see below)* |
 | ✅ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ✅ | `test_ftplib` | ftplib — FTP client (net stack). |
@@ -417,7 +461,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_httplib` | http.client — web stack (needs socket bridge). |
 | ✅ | `test_httpservers` | http.server — web stack (needs socket bridge). |
 | ✅ | `test_imaplib` | imaplib — IMAP client (net stack). |
-| ❗ | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
+| ✅ | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
 | ✅ | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
 | ✅ | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
@@ -440,13 +484,18 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
+| ❗ | `test_select` | select() — used by the networking modules. |
+| ❗ | `test_selectors` | selectors — I/O multiplexing, under asyncio and socketserver. |
 | ✅ | `test_smtplib` | smtplib — SMTP client (net stack). |
 | ✅ | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
-| ❗ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
+| ✅ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
 | ✅ | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
 | ✅ | `test_ssl` | ssl — C/OpenSSL TLS; needed by the secure net stack. *(edge — see below)* |
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
+|  | `test_thread` | _thread — starting threads, and locks. |
+|  | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
+|  | `test_threading_local` | threading.local. |
 | ✅ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
 | ✅ | `test_urllib` | urllib (vendored) — web stack. |
 | ✅ | `test_urllib2` | urllib.request — web stack. |
@@ -461,6 +510,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_xml_dom_minicompat` | xml.dom minicompat (vendored xml). |
 | ✅ | `test_xml_dom_xmlbuilder` | xml.dom xmlbuilder (vendored xml). |
 | ✅ | `test_xml_etree` | xml.etree.ElementTree (vendored xml). |
+| ✅ | `test_xml_etree_c` | ElementTree, through the accelerator's test module. |
 | ✅ | `test_xmlrpc` | xmlrpc — web stack. |
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
 | ✅ | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
@@ -471,34 +521,24 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 
 ## Out-of-scope
 
-### OS — process control, syscalls, real filesystem  ·  57 modules
+### OS — process control, syscalls, real filesystem  ·  37 modules
 
-Grail runs inside the GemStone object server; there is no child-process model or general POSIX filesystem to test against.
+Grail runs inside the GemStone object server; these need what it does not offer: replacing or forking the session's own process, or a platform facility Python programs rarely use.
 
 | Module | Reason |
 |--------|--------|
 | `test__locale` | C locale (_locale) bindings. |
 | `test_c_locale_coercion` | C-locale coercion at interpreter startup. |
-| `test_concurrent_futures` | Thread/Process pool executors — real threads & processes. *(edge — see below)* |
-| `test_dbm` | dbm — on-disk key/value store. |
-| `test_dbm_dumb` | dumbdbm — file-backed store. |
 | `test_dbm_gnu` | gdbm (C). |
 | `test_dbm_ndbm` | ndbm (C). |
 | `test_eintr` | EINTR syscall-retry semantics. |
 | `test_ensurepip` | pip bootstrap (subprocess/packaging). |
-| `test_errno` | errno constants. |
 | `test_fcntl` | fcntl syscalls. |
-| `test_file` | Built-in file objects on real files. |
 | `test_file_eintr` | File I/O EINTR retry. |
-| `test_filecmp` | filecmp — filesystem comparison. |
-| `test_fileinput` | fileinput — filesystem. |
-| `test_fileio` | FileIO — raw file I/O. |
 | `test_fileutils` | Internal file-descriptor utilities. |
 | `test_fork1` | os.fork(). |
-| `test_glob` | glob — filesystem directory walking. |
 | `test_grp` | Unix group database. |
 | `test_ioctl` | ioctl syscalls. |
-| `test_largefile` | Large real files. |
 | `test_locale` | locale — C locale. |
 | `test_mmap` | mmap — memory-mapped files. |
 | `test_multiprocessing_fork` | multiprocessing (fork start method). |
@@ -506,28 +546,18 @@ Grail runs inside the GemStone object server; there is no child-process model or
 | `test_multiprocessing_main_handling` | multiprocessing __main__ handling. |
 | `test_multiprocessing_spawn` | multiprocessing (spawn). |
 | `test_openpty` | openpty(). |
-| `test_os` | os module — the OS interface. |
 | `test_popen` | os.popen (subprocess). |
-| `test_posix` | posix syscalls. |
 | `test_pty` | pseudo-terminals. |
 | `test_pwd` | Unix password database. |
 | `test_resource` | Unix resource limits. |
-| `test_select` | select() syscall. |
-| `test_selectors` | selectors — I/O multiplexing over syscalls. |
-| `test_shelve` | shelve — dbm+pickle persistence. |
-| `test_shutil` | shutil — high-level filesystem ops. |
-| `test_signal` | POSIX signals. |
 | `test_site` | site — startup/site-packages setup. |
-| `test_stat` | stat / os.stat. |
 | `test_subprocess` | subprocess — child processes.  *(Was excluded because Grail had no child processes; it now does, over `GsHostProcess`.  The module is a re-scoping candidate — the blocker is no longer the capability but the fd/signal control the test exercises.)* |
 | `test_syslog` | syslog. |
-| `test_tarfile` | tarfile — archive + filesystem. |
 | `test_termios` | termios — terminal I/O control. |
 | `test_threadedtempfile` | Threads + temp files. |
 | `test_threadsignals` | Signals delivered to threads. |
 | `test_tty` | tty control. |
 | `test_unicode_file` | Unicode filenames on the filesystem. |
-| `test_unicode_file_functions` | Unicode filesystem functions. |
 | `test_venv` | venv — creates environments (subprocess/fs). |
 | `test_wait3` | wait3() syscall. |
 | `test_wait4` | wait4() syscall. |
@@ -535,14 +565,13 @@ Grail runs inside the GemStone object server; there is no child-process model or
 | `test_xpickle` | Starts other CPython versions and exchanges pickles with them; needs those builds installed. CPython's own run skips it unless asked. |
 | `test_zipfile64` | ZIP64 large-file archives. |
 
-### GUI / terminal-UI / interactive REPL  ·  15 modules
+### GUI / terminal-UI / interactive REPL  ·  13 modules
 
 No display, terminal, or interactive line editor in a server session.
 
 | Module | Reason |
 |--------|--------|
 | `test__colorize` | Terminal ANSI color output helper. |
-| `test_cmd` | cmd — interactive line-command framework (pure, but interactive-terminal oriented). *(edge — see below)* |
 | `test_code_module` | code.InteractiveInterpreter (REPL). |
 | `test_curses` | curses terminal UI. |
 | `test_getpass` | getpass — terminal password entry. |
@@ -550,14 +579,13 @@ No display, terminal, or interactive line editor in a server session.
 | `test_pyrepl` | New interactive REPL. |
 | `test_readline` | GNU readline (terminal). |
 | `test_repl` | Interactive interpreter REPL. |
-| `test_rlcompleter` | readline tab-completion. |
 | `test_tcl` | Tcl interpreter (Tk). |
 | `test_tkinter` | Tkinter GUI toolkit. |
 | `test_ttk` | Tk themed widgets. |
 | `test_ttk_textonly` | Tk ttk (text-only subset). |
 | `test_turtle` | turtle graphics GUI. |
 
-### C runtime · interpreter internals · bytecode · CPython tooling  ·  81 modules
+### C runtime · interpreter internals · bytecode · CPython tooling  ·  70 modules
 
 These assert CPython's own C internals — bytecode, the compiler pipeline, the C-API, debuggers/profilers. Grail is a different implementation, so they are not applicable (the pattern already used in cpython_suite_skips.txt).
 
@@ -572,7 +600,6 @@ These assert CPython's own C internals — bytecode, the compiler pipeline, the 
 | `test_bdb` | bdb debugger framework — depends on sys.settrace hooks. *(edge — see below)* |
 | `test_bigaddrspace` | Huge-address-space stress (bigmem). |
 | `test_bigmem` | Multi-gigabyte object stress. |
-| `test_buffer` | PEP 3118 buffer protocol — C-level memory export. *(edge — see below)* |
 | `test_build_details` | Interpreter build metadata. |
 | `test_bz2` | bz2 — C compression codec (pure reimpl theoretically possible). *(edge — see below)* |
 | `test_capi` | CPython C API. |
@@ -600,23 +627,19 @@ These assert CPython's own C internals — bytecode, the compiler pipeline, the 
 | `test_gdb` | gdb Python integration. |
 | `test_generated_cases` | Generated interpreter opcode cases. |
 | `test_getpath` | Interpreter path computation at startup. |
-| `test_gzip` | gzip — C zlib codec. *(edge — see below)* |
 | `test_interpreters` | Sub-interpreters API. |
 | `test_lltrace` | Low-level interpreter tracing. |
 | `test_lzma` | lzma — C compression codec. *(edge — see below)* |
 | `test_marshal` | marshal — bytecode/object serialization (impl format). |
 | `test_math_property` | Property tests written for the third-party `hypothesis` package. Without it both tests skip, under CPython too. |
-| `test_memoryview` | memoryview — buffer protocol (C memory). *(edge — see below)* |
 | `test_monitoring` | sys.monitoring (C hooks). |
 | `test_opcache` | Adaptive opcode cache (C). |
-| `test_opcodes` | Opcode semantics (C). |
 | `test_optimizer` | Bytecode/tier-2 optimizer (C). |
 | `test_pdb` | pdb debugger (trace hooks). |
 | `test_peepholer` | Peephole optimizer (C). |
 | `test_peg_generator` | PEG parser generator. |
 | `test_perf_profiler` | Linux perf profiler integration. |
 | `test_perfmaps` | perf map files (JIT symbolization). |
-| `test_picklebuffer` | PickleBuffer — out-of-band buffer (C). |
 | `test_profile` | profile — trace-hook profiler. |
 | `test_pstats` | pstats — profiler statistics. |
 | `test_py_compile` | py_compile — source→.pyc. |
@@ -625,11 +648,8 @@ These assert CPython's own C internals — bytecode, the compiler pipeline, the 
 | `test_script_helper` | Test-suite helper for launching scripts. |
 | `test_sqlite3` | sqlite3 — C database extension. |
 | `test_stable_abi_ctypes` | Stable ABI surface (ctypes). |
-| `test_structseq` | structseq — C struct-sequence base type. *(edge — see below)* |
-| `test_sundry` | Smoke-imports obscure/impl modules. |
 | `test_support` | test.support harness helpers. |
 | `test_symtable` | symtable — compiler symbol tables. |
-| `test_sys` | sys — dominated by interpreter-implementation details. *(edge — see below)* |
 | `test_sys_setprofile` | sys.setprofile hooks. |
 | `test_sys_settrace` | sys.settrace hooks. |
 | `test_sysconfig` | sysconfig — build configuration. |
@@ -638,28 +658,20 @@ These assert CPython's own C internals — bytecode, the compiler pipeline, the 
 | `test_tracemalloc` | tracemalloc — C allocator instrumentation. |
 | `test_type_cache` | Type attribute cache (C). |
 | `test_unparse` | ast.unparse — depends on the CPython ast module. *(edge — see below)* |
-| `test_utf8_mode` | PYTHONUTF8 interpreter mode (startup). |
-| `test_xml_etree_c` | C-accelerated ElementTree (_elementtree). |
 | `test_xxlimited` | Example limited-API C extension. |
 | `test_xxtestfuzz` | Fuzz-test C harness. |
-| `test_zlib` | zlib — C DEFLATE codec. *(edge — see below)* |
 | `test_zstd` | zstandard — C compression codec (new in 3.14). |
 
-### Refcount/GC timing · weakref · real & free-threading  ·  9 modules
+### Refcount/GC timing · free-threading  ·  4 modules
 
-GemStone uses mark-sweep GC (no refcounting, so no deterministic __del__) and cooperative green threads (no real/free-threading). Same rationale as the existing per-test skips.
+GemStone uses mark-sweep GC (no refcounting, so no deterministic __del__) and cooperative green threads (no free-threading). Same rationale as the existing per-test skips.
 
 | Module | Reason |
 |--------|--------|
 | `test_finalization` | __del__/finalization ordering — refcount/GC timing. |
 | `test_free_threading` | Free-threading (GIL-disabled) build. |
 | `test_gc` | gc module — refcount/cycle collector (Grail is mark-sweep). |
-| `test_thread` | _thread low-level threads (real). |
 | `test_thread_local_bytecode` | Per-thread bytecode (free-threading). |
-| `test_threading` | threading — real OS threads (Grail is cooperative-green). |
-| `test_threading_local` | threading.local. |
-| `test_weakref` | weakref — refcount/GC-driven reclamation. |
-| `test_weakset` | WeakSet — weakref-based. |
 
 The same refcount dependence decides whether an object refuses a resize with
 `BufferError` while a `memoryview` of it is alive. Without a refcount, Grail can
@@ -740,18 +752,18 @@ re-tier. Grouped by the call to make:
 |--------|------|--------------|
 | `test_ast` | OUT | CPython's ast module reflects its own compiler AST; Grail has an independent AST. Python-level ast is arguably useful tooling. |
 | `test_bdb` | OUT | bdb debugger framework — depends on sys.settrace hooks. |
-| `test_buffer` | OUT | PEP 3118 buffer protocol — C-level memory export. |
+| `test_buffer` | P1 | The buffer protocol as Python code sees it (PEP 688); the parts that need `_testbuffer` skip. |
 | `test_bz2` | OUT | bz2 — C compression codec (pure reimpl theoretically possible). |
-| `test_gzip` | OUT | gzip — C zlib codec. |
+| `test_gzip` | P3 | gzip — over Grail's zlib. |
 | `test_lzma` | OUT | lzma — C compression codec. |
-| `test_memoryview` | OUT | memoryview — buffer protocol (C memory). |
-| `test_structseq` | OUT | structseq — C struct-sequence base type. |
-| `test_sys` | OUT | sys — dominated by interpreter-implementation details. |
+| `test_memoryview` | P1 | memoryview — a built-in type. |
+| `test_structseq` | P2 | Named-field tuples such as `time.struct_time` and `os.stat_result`. |
+| `test_sys` | P3 | sys — what programs read and set; the interpreter-internal tests skip. |
 | `test_unparse` | OUT | ast.unparse — depends on the CPython ast module. |
-| `test_zlib` | OUT | zlib — C DEFLATE codec. |
-| `test_cmd` | OUT | cmd — interactive line-command framework (pure, but interactive-terminal oriented). |
+| `test_zlib` | P3 | zlib — DEFLATE compression. |
+| `test_cmd` | P3 | cmd — line-command framework; its tests use ordinary streams, not a terminal. |
 | `test_platform` | OUT | platform — OS/architecture detection. |
-| `test_concurrent_futures` | OUT | Thread/Process pool executors — real threads & processes. |
+| `test_concurrent_futures` | P4 | concurrent.futures — thread pools and futures. The process-pool, deadlock and sub-interpreter parts do not apply. |
 | `test_atexit` | P3 | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. |
 | `test_bufio` | P3 | Buffered I/O layer — in-scope for StringIO/BytesIO; real-file backing is OS. |
 | `test_inspect` | P3 | inspect — needs frame/code/signature introspection depth. |
@@ -848,18 +860,9 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**10 of the 318 rows on the committed board are not OK.**
+**0 of the 318 rows on the committed board are not OK.**
 
-- `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
-- `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 457 skipped
-- `test.test_codecmaps_cn` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_codecmaps_hk` SKIP, 3 tests: 0 failed, 0 errors, 3 skipped
-- `test.test_codecmaps_jp` SKIP, 15 tests: 0 failed, 0 errors, 15 skipped
-- `test.test_codecmaps_kr` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
-- `test.test_import` ERROR, 119 tests: 0 failed, 1 errors, 64 skipped
-- `test.test_tempfile` ERROR, 118 tests: 0 failed, 1 errors, 13 skipped
+Wired, but not on the board until the next nightly measures them: `test_glob`, `test_select`, `test_selectors`, `test_shutil`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

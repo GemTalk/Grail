@@ -303,6 +303,15 @@ PyTimedelta >> ___new__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyTimedelta >> ___pyHiddenStateNames___ [
+	"The timedelta's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #_days #_seconds #_microseconds )
+
+]
+
 { #category : 'Grail-Accessors' }
 PyTimedelta >> ___totalMicros___ [
 	"Internal: signed total microseconds."
@@ -316,7 +325,7 @@ PyTimedelta >> __abs__ [
 	self ___totalMicros___ @env0:< 0 ifTrue: [
 		^ self __neg__
 	].
-	^ self
+	^ self __pos__
 
 ]
 
@@ -478,9 +487,11 @@ PyTimedelta >> __neg__ [
 
 { #category : 'Grail-Arithmetic' }
 PyTimedelta >> __pos__ [
-	"Unary plus returns self (CPython)."
+	"A plain timedelta, whatever the receiver's class, as every timedelta
+	operator answers: abs() and unary plus of an enum member answered the
+	member (CPython's delta_positive is new_delta)."
 
-	^ self
+	^ PyTimedelta @env0:___fromTotalMicros___: self ___totalMicros___
 
 ]
 

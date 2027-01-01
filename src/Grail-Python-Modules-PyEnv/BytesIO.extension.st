@@ -1,5 +1,13 @@
 Extension { #name : 'BytesIO' }
 
+{ #category : 'Grail-Instance Creation' }
+BytesIO class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ BytesIO
+
+]
+
 { #category : 'Grail-Error Messages' }
 BytesIO class >> ___integerExpectedMessageFor: anObject [
 	"readlines() takes its hint as an int or None only, and refuses anything
@@ -50,6 +58,14 @@ BytesIO class >> ___negativeStatePositionMessage [
 	"Modules/_io/bytesio.c:990."
 
 	^ 'position value cannot be negative'
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BytesIO class >> ___newOf___: cls args: args kw: kwargs [
+	"Every argument is left to __init__ (#2793)."
+
+	^ cls __new__
 
 ]
 
@@ -166,8 +182,8 @@ BytesIO class >> _new: positional kw: keywords [
 BytesIO >> ___capacityOf: aBuffer [
 	"How many bytes the read-write buffer aBuffer holds -- a bytearray, a
 	writable contiguous memoryview, or a C extension's object -- refusing
-	anything else as readinto()'s argument, a read-only bytes or view among
-	them.  An exporter of its own (array.array) never gets here: readinto
+	anything else as readinto()'s argument, a read-only bytes, a read-only
+	view and a released one among them.  An exporter of its own (array.array) never gets here: readinto
 	hands over the view it exports."
 
 	| refusal |
@@ -175,7 +191,8 @@ BytesIO >> ___capacityOf: aBuffer [
 	(aBuffer isKindOf: bytearray) ifTrue: [^ aBuffer @env0:size].
 	(aBuffer isKindOf: memoryview) ifTrue: [
 		(((aBuffer @env0:dynamicInstVarAt: #'readonly') @env0:= true)
-			or: [aBuffer ___isContiguous___ @env0:not]) ifTrue: [^ refusal @env0:value].
+			or: [((aBuffer @env0:dynamicInstVarAt: #'_released') @env0:= true)
+			or: [aBuffer ___isContiguous___ @env0:not]]) ifTrue: [^ refusal @env0:value].
 		^ aBuffer @env0:dynamicInstVarAt: #'nbytes'].
 	(aBuffer ___respondsTo___: #'_grail_set_byte:_:') ifTrue: [
 		^ (ByteArray ___bytesOfBuffer___: aBuffer) @env0:size].
@@ -494,7 +511,7 @@ BytesIO >> __enter__ [
 { #category : 'Grail-Context manager' }
 BytesIO >> __exit__: a _: b _: c [
 	self close.
-	^ false
+	^ None
 
 ]
 

@@ -92,22 +92,12 @@ EnumIgnoreNamesTestCase >> testMembersAliasOnTheValueTheirNewProduced [
 
 ]
 
-{ #category : 'Grail-Tests - Known gaps' }
-EnumIgnoreNamesTestCase >> testTheMixinsOwnAccessorsDoNotReachTheMemberWhichIsAKnownGap [
-	"Recorded, NOT endorsed.  The member IS a timedelta and carries a
-	timedelta's state -- three dynamic instVars, which is why re-homing the
-	constructed value onto an instance of the enum works at all -- but
-	timedelta's ACCESSORS are not reachable from it: ``class Period(timedelta,
-	Enum)'' is rooted at Enum on the Smalltalk chain with timedelta merged as a
-	secondary base, and that merge does not bring them down.  CPython answers
-	1 / 0 / 86400.0.
-
-	Rooting the class at PyTimedelta instead was tried and is the wrong lever:
-	it takes the class off the Enum chain, and the 52 date-mixin enum tests that
-	rely on ___grailValueMixinFor: building the member's value all break."
+{ #category : 'Grail-Tests - The upstream shape' }
+EnumIgnoreNamesTestCase >> testTheMixinsOwnAccessorsReachTheMember [
+	"The member is a timedelta: days, seconds and total_seconds() read it."
 
 	self assert: (self resultAt: 'mixin_accessors_reach_the_member') asString
-		equals: '[False, False, False]'.
+		equals: '[True, True, True]'.
 
 ]
 

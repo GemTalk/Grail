@@ -29,6 +29,15 @@ PyConsoleStream >> ___requireReadable___ [
 
 ]
 
+{ #category : 'Grail-State' }
+PyConsoleStream >> ___standardNumber___ [
+	"The descriptor this stream has in CPython."
+
+	self ___isInput___ ifTrue: [^ 0].
+	^ self ___isError___ ifTrue: [2] ifFalse: [1]
+
+]
+
 { #category : 'Grail-Context manager' }
 PyConsoleStream >> __enter__ [
 	^ self
@@ -40,7 +49,7 @@ PyConsoleStream >> __exit__: a _: b _: c [
 	"close() is a no-op, so leaving a ``with sys.stdout'' block does not
 	silence the console."
 
-	^ false
+	^ None
 
 ]
 
@@ -141,38 +150,48 @@ PyConsoleStream >> errors [
 
 { #category : 'Grail-State' }
 PyConsoleStream >> fileno [
-	"io.UnsupportedOperation, CPython''s answer for a stream with no file
-	descriptor.  There genuinely is none: the sink may be the Transcript, a
-	GsFile, or a ClientForwarder whose descriptor lives in the CLIENT process.
-	UnsupportedOperation is an OSError subclass, so ``except OSError'' -- what a
-	caller wraps fileno() in -- catches it."
+	"0, 1 or 2 in a script that ./grail runs, as in CPython.  Elsewhere
+	io.UnsupportedOperation, CPython's answer for a stream with no file
+	descriptor: the sink may be the Transcript or a ClientForwarder whose
+	descriptor lives in the CLIENT process, and descriptor 1 is then the gem's
+	own (os class >> ___isStandardDescriptor___:).  UnsupportedOperation is an
+	OSError subclass, so ``except OSError'' -- what a caller wraps fileno() in
+	-- catches it."
 
+	| n |
+	n := self ___standardNumber___.
+	(os ___isStandardDescriptor___: n) ifTrue: [^ n].
 	^ UnsupportedOperation ___signal___: 'fileno'
 
 ]
 
 { #category : 'Grail-Writing' }
 PyConsoleStream >> flush [
-	"A no-op, and it has to be.  ___consoleWrite___: never sends to the sink --
-	a streaming ClientForwarder forwards every send to a client that is not
-	ready to answer it -- and a flush would be exactly such a send.  Each write
-	is passed to the sink as it is made, so there is nothing buffered here to
-	push."
+	"Push what the program has printed to its standard output or error, where
+	the sink is that (os class >> ___isStandardDescriptor___:): GsFile keeps it
+	in the C library's buffer, so ``print(x); sys.stdout.flush();
+	os.write(1, b)'' came out in the other order.
 
+	Any other sink is left alone, and has to be.  ___consoleWrite___: never
+	sends to it unasked -- a streaming ClientForwarder forwards every send to a
+	client that is not ready to answer it -- and a flush would be exactly such a
+	send.  Each write is passed to the sink as it is made."
+
+	self ___isInput___ ifFalse: [
+		(builtins @env0:___instance___) ___consoleFlush___: self ___standardNumber___].
 	^ None
 
 ]
 
 { #category : 'Grail-State' }
 PyConsoleStream >> isatty [
-	"False, unconditionally -- see the class comment.  Whether the console is a
-	terminal is a property of the SINK, and the sink is the one object here
-	that must never be sent anything.  Reporting false is the conservative
-	answer: the callers that ask (django''s management colour support, twilio''s
-	exception rendering, _pyrepl''s pager) treat it as ``plain text, no ANSI'',
-	which is what Grail''s _colorize stub already reports through can_colorize()."
+	"Whether the descriptor fileno() answers is a terminal, and False where
+	there is none.  There the sink is all there is, and it must never be sent
+	anything -- see the class comment."
 
-	^ false
+	| n |
+	n := self ___standardNumber___.
+	^ (os ___isStandardDescriptor___: n) and: [(os instance) isatty: n]
 
 ]
 

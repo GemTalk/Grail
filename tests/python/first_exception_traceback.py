@@ -52,6 +52,17 @@ def _explicit_frames():
     return None
 
 
+def _spent_iterator_frames():
+    """The same shape, raised by a built-in iterator that has ended."""
+    def inner():
+        next(iter([]))
+    try:
+        inner()
+    except StopIteration as e:
+        return [f.name for f in traceback.extract_tb(e.__traceback__)]
+    return None
+
+
 def an_implicit_first_exception_reports_its_caller():
     """The regression itself: this is the one that answered ['_implicit_frames'].
 
@@ -63,12 +74,85 @@ def an_implicit_first_exception_reports_its_caller():
     return True if got == want else 'implicit gave %r, want %r' % (got, want)
 
 
+def a_spent_iterators_first_exception_reports_its_caller():
+    """A built-in iterator signalled its StopIteration without going through
+    the path that turns the capture on, and this answered []."""
+    got = _spent_iterator_frames()
+    want = ['_spent_iterator_frames', 'inner']
+    return True if got == want else 'spent iterator gave %r, want %r' % (got, want)
+
+
 def an_explicit_first_exception_reports_its_caller():
     """The path that always worked, kept as the control: if BOTH regress the
     cause is the capture walk, not the arming."""
     got = _explicit_frames()
     want = ['_explicit_frames', 'inner']
     return True if got == want else 'explicit gave %r, want %r' % (got, want)
+
+
+def _names(call):
+    """The functions named in the traceback of what call() raises."""
+    try:
+        call()
+    except BaseException as e:
+        return [f.name for f in traceback.extract_tb(e.__traceback__)][1:]
+    return None
+
+
+def _raises_an_existing_exception():
+    raise EXISTING
+
+
+def _raises_from_none():
+    raise EXISTING from None
+
+
+def _raises_what_a_call_answers():
+    raise ValueError('x').with_traceback(None)
+
+
+def _raises_a_class():
+    raise SystemExit
+
+
+def _generator():
+    yield 1
+
+
+def _throws():
+    g = _generator()
+    next(g)
+    g.throw(ValueError('x'))
+
+
+def _check_first(function, *deeper):
+    global EXISTING
+    EXISTING = ValueError('x')
+    got = _names(function)
+    want = [function.__name__, *deeper]
+    return True if got == want else 'got %r, want %r' % (got, want)
+
+
+def raising_an_existing_exception_first():
+    """``raise e'' builds no exception, and only building one turned the
+    capture on (issue #3901)."""
+    return _check_first(_raises_an_existing_exception)
+
+
+def raising_an_existing_exception_from_none_first():
+    return _check_first(_raises_from_none)
+
+
+def raising_what_a_call_answers_first():
+    return _check_first(_raises_what_a_call_answers)
+
+
+def raising_a_class_first():
+    return _check_first(_raises_a_class)
+
+
+def throwing_into_a_generator_first():
+    return _check_first(_throws, '_generator')
 
 
 def both_kinds_agree():
@@ -85,7 +169,13 @@ def both_kinds_agree():
 if __name__ == '__main__':
     checks = [
         an_implicit_first_exception_reports_its_caller,
+        a_spent_iterators_first_exception_reports_its_caller,
         an_explicit_first_exception_reports_its_caller,
+        raising_an_existing_exception_first,
+        raising_an_existing_exception_from_none_first,
+        raising_what_a_call_answers_first,
+        raising_a_class_first,
+        throwing_into_a_generator_first,
         both_kinds_agree,
     ]
     for fn in checks:

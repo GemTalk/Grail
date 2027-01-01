@@ -647,6 +647,11 @@ timed "unicodedata-deploy" tests/scripts/run_unicodedata_deploy_test.sh || EXIT=
 # the same primitives over their session-only entry points.
 timed "gemdb-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSchemaTest.gs < /dev/null || EXIT=$?
 timed "gemdb-class-schema" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassSchemaTest.gs < /dev/null || EXIT=$?
+# A class that leaves the schema (drop_class, forget, an install's drop of a
+# vanished class) leaves the committed self-send override record too, unless a
+# class that stays inherits from it (#2454). Two sessions and commits, so not
+# SUnit.
+timed "override-record-drop" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runOverrideRecordDropTest.gs < /dev/null || EXIT=$?
 # A deployed module name stands for one source file (Persistent_Modules D10):
 # a different file with different source under it is refused, and
 # gemdb.modules.relocate / forget are the two ways past. Commits, so not SUnit.
@@ -830,6 +835,10 @@ timed "namespace-package-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # __defaults__ / __kwdefaults__ read what a call binds, and the body's own
 # assignments to them (same-shape and shape-changing) are in effect. Commits.
 timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFunctionDefaultsBindTest.gs < /dev/null || EXIT=$?
+
+# What a deployed module's body gives to atexit.register() is registered where
+# the module is BOUND, too (#3853). Three sessions and commits, so not SUnit.
+timed "exit-callbacks-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runExitCallbacksBindTest.gs < /dev/null || EXIT=$?
 
 # ...and their def-time names where it is BOUND (#2407): a def under a
 # class-body if, a closure a function returned into a class body, a

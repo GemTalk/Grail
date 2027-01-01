@@ -12,6 +12,9 @@
 ! Output (stdout): exactly one line, e.g.
 !   GRAIL_RESULT|module=test.test_math|status=OK|tests=132|failures=0|errors=0|skipped=8|detail=
 !
+! and, for each test skipped, why (scripts/cpython_skip_reasons.py counts them):
+!   GRAIL_SKIP|requires _testcapi
+!
 ! status is one of: OK FAIL ERROR SKIP IMPORTERROR STERROR
 ! (CRASH / TIMEOUT are assigned by the shell driver, never printed here.)
 
@@ -33,6 +36,13 @@ run
 | modName out clean emit harnessMod mod res tests fails errs skips status |
 modName := (System gemEnvironmentVariable: 'GRAIL_TEST_MODULE') ifNil: ['<unset>'].
 out := GsFile stdout.
+"Descriptors 0, 1 and 2 are this run's own, as they are a script's under
+ ./grail (scripts/grail.tpz; os class >> ___isStandardDescriptor___:).  Without
+ this sys.__stdout__.fileno() raises, and test_shutil asks it at import.  Both
+ channels are the log, so both go through the GsFile that the GRAIL_ lines
+ use and stay in order with them."
+SessionTemps current at: #'GrailConsole' put: (Array with: out with: #'utf8' with: 1).
+SessionTemps current at: #'GrailConsoleErr' put: (Array with: out with: #'utf8' with: 2).
 
 "Strip the delimiter and control characters from a detail string so it
  cannot break the single-line GRAIL_RESULT format.  Also collapse any
@@ -150,7 +160,7 @@ emit := [:st :tt :ff :ee :ss :dd |
      HARD VM death (uncatchable OutOfMemory) that would void the whole
      module's scoring.  scripts/cpython_suite_skips.txt, counted in
      the skip column."
-    skipIds := Set new.
+    skipIds := KeyValueDictionary new.
     skipFile := GsFile openReadOnServer:
       (System gemEnvironmentVariable: 'GRAIL_DIR'), '/scripts/cpython_suite_skips.txt'.
     skipFile ifNotNil: [
@@ -159,7 +169,8 @@ emit := [:st :tt :ff :ee :ss :dd |
         (line isEmpty or: [(line at: 1) == $#]) ifFalse: [
           parts := line subStrings: $|.
           (parts size >= 2 and: [(parts at: 1) = modName]) ifTrue: [
-            skipIds add: (parts at: 2)]]].
+            skipIds at: (parts at: 2)
+              put: (parts size >= 3 ifTrue: [parts at: 3] ifFalse: [''])]]].
       skipFile close].
     "WHICH FLAVOUR OF STACK EXHAUSTION THIS SESSION HAS, recorded before any
      test runs.  Runaway Python recursion is only a catchable RecursionError if
@@ -209,7 +220,7 @@ emit := [:st :tt :ff :ee :ss :dd |
           nextPutAll: (clean value: (ex messageText ifNil: [ex class name asString]));
           lf; flush].
     tests := 0. fails := 0. errs := 0. skips := 0.
-    1 to: n do: [:i | | tc tcId |
+    1 to: n do: [:i | | tc tcId skipId |
       tc := cases @env1:__getitem__: (i - 1).
       tcId := [tc @env1:id asString] on: AbstractException do: [:ex | ''].
       "id() is 'test.test_x.Class.test_m'; the skip file holds the
@@ -223,11 +234,15 @@ emit := [:st :tt :ff :ee :ss :dd |
       SessionTemps current at: #'GrailStackOverflowCount' put: 0;
         at: #'GrailStackOverflowConverted' put: 0;
         at: #'GrailStackOverflowDeepest' put: 0.
-      (skipIds detect: [:sid | tcId endsWith: sid] ifNone: [nil]) notNil ifTrue: [
+      skipId := skipIds keys detect: [:sid | tcId endsWith: sid] ifNone: [nil].
+      skipId notNil ifTrue: [
         tests := tests + 1.
-        skips := skips + 1 ]
+        skips := skips + 1.
+        "The [grail] marks a skip this list asked for, not the test itself."
+        out nextPutAll: 'GRAIL_SKIP|[grail] ';
+          nextPutAll: (clean value: (skipIds at: skipId)); lf; flush ]
       ifFalse: [
-      [ | r detail |
+      [ | r detail reasons |
         "___recursionGuard___ turns runaway Python recursion INSIDE the test into
          a catchable RecursionError, as CPython's own limit does, instead of an
          AlmostOutOfStack notification that escapes into Smalltalk.  Without it
@@ -244,6 +259,11 @@ emit := [:st :tt :ff :ee :ss :dd |
         detail := [(r @env1:__getitem__: 3) asString] on: AbstractException do: [:dx | ''].
         detail isEmpty ifFalse: [
           out nextPutAll: 'GRAIL_DETAIL|'; nextPutAll: (clean value: detail); lf; flush].
+        "Why it was skipped, one line per skip counted above."
+        reasons := harnessMod @env1:skip_reasons.
+        1 to: reasons @env1:__len__ do: [:k |
+          out nextPutAll: 'GRAIL_SKIP|';
+            nextPutAll: (clean value: (reasons @env1:__getitem__: k - 1) asString); lf; flush].
         "Only when this test actually exhausted the stack, so the .out stays
          readable.  enter > converted is the signal worth having: a conversion
          that started and did not finish means the yellow-zone reserve ran out

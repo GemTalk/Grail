@@ -66,7 +66,7 @@ PyThreadRLock >> __enter__ [
 { #category : 'Grail-Lock' }
 PyThreadRLock >> __exit__: excType _: excValue _: tb [
 	self @env0:_drop.
-	^ false
+	^ None
 
 ]
 
@@ -98,6 +98,7 @@ PyThreadRLock >> _acquire_restore: state [
 	self @env0:_sem @env0:wait.
 	owner := self @env0:_caller.
 	count := state @env0:at: 1.
+	PyThreadLock @env0:___hold___: self.
 	^ None
 
 ]
@@ -147,6 +148,7 @@ PyThreadRLock >> _release_save [
 	state := tuple @env0:withAll: { count. owner @env0:asOop }.
 	owner := nil.
 	count := 0.
+	PyThreadLock @env0:___letGo___: self.
 	sem @env0:signal.
 	^ state
 

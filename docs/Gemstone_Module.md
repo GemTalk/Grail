@@ -255,8 +255,9 @@ what a commit carries and §8.4 for the v1 gap.
 ## Session-local storage: `gemstone.sessionDict(name)` (internal)
 
 `sessionDict(name)` returns a per-session Python dict stored in
-`SessionTemps` (never committed). Grail's stdlib uses it (via the
-`SessionDict` proxy in `_grail_session.py`) for caches that hold
+`SessionTemps` (never committed). Grail's stdlib uses it (via
+`_grail_session.SessionDict`, a view that a module can store; the native class
+`PySessionDict`) for caches that hold
 process-bound objects — compiled regex patterns, jinja2 lexers. It is an
 implementation detail rather than a public API, but is safe to use for
 session-lifetime caching.

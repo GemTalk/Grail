@@ -258,10 +258,11 @@ AbstractNode >> ___addCompTargetLeafNames___: aTarget into: aCollection [
 
 	aTarget isNil ifTrue: [^ self].
 	(aTarget isKindOf: NameAst) ifTrue: [
-		"``___unused___'' is Grail's spelling of the ``_'' wildcard.  It is an
-		internal name, not one Python code can read back, so it must not appear
-		in a locals() dict."
-		aTarget id asSymbol == #'___unused___' ifTrue: [^ self].
+		"A ``_'' target is here too, under the parser's spelling
+		``___unused___''.  It used to be left out, because a locals() dict
+		keyed it by that spelling; the snapshots key it ``_'' now (#3087), and
+		leaving it out made ``[locals() for _ in s]'' answer no ``_'' and
+		``[eval('_') for _ in s]'' raise NameError."
 		(aCollection includes: aTarget id asSymbol) ifFalse: [
 			aCollection add: aTarget id asSymbol].
 		^ self].
@@ -1415,6 +1416,15 @@ AbstractNode >> ___emitExecutionRecordOf___: anAnnotation on: e [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+AbstractNode >> ___emitExecutionRecordStoreExpressionOn___: e [
+	"The set that an annotation which has run is added to.  Only an exec() with locals
+	of its own reads it from another place (ModuleAst)."
+
+	^ self ___emitExecutionRecordExpressionOn___: e
+
+]
+
 { #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRCatchingCodeOn___: aBuilder [
 	"The ``PyCode name: ... filename: ... firstlineno: ...'' node naming the
@@ -1593,8 +1603,16 @@ AbstractNode >> ___emitIRDoitGlobalStoreOf___: aNameSymbol from: aValueNode on: 
 	"``global x; x = v'' in a def a DOIT holds (plan P5.1): the exec's scope and
 	the globals dict it was handed, through ``NameError @env0:___storeDoitGlobal___:
 	'x' value: v scope: ___pyGlobals___'' -- AssignAst's text, send for send.
-	Answers the node, as ___emitIRModuleScopeStoreOf___:from:on: does."
+	Answers the node, as ___emitIRModuleScopeStoreOf___:from:on: does.
 
+	At the top level of an exec() with locals of its own, a store through its names
+	(PyDoitNames)."
+
+	self ___storesInDoitNames___ ifTrue: [
+		^ aBuilder
+			send: #dynamicInstVarAt:put: to: aBuilder doitNamesVar
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aNameSymbol). aValueNode }
+			env: 0].
 	^ aBuilder
 		send: #'___storeDoitGlobal___:value:scope:'
 		to: (aBuilder globalNamed: #NameError)
@@ -1767,6 +1785,7 @@ AbstractNode >> ___emitIRModuleReceiverOn___: aBuilder [
 	the DELETE have to name the same object, and a second spelling of that rule
 	is how they would come to disagree."
 
+	self ___storesInDoitNames___ ifTrue: [^ aBuilder doitNamesVar].
 	self ___storesInDoitGlobals___ ifTrue: [
 		^ aBuilder send: #on: to: (aBuilder globalNamed: #PyDoitGlobals)
 			with: { aBuilder doitGlobalsVar } env: 0].
@@ -1844,7 +1863,7 @@ AbstractNode >> ___emitIRModuleStoreOf___: aNode to: aNameAst on: aBuilder [
 	(___emitIRDoitGlobalStoreOf___:from:on:, plan P5.1)."
 
 	(aNameAst ___nameStoreRoutesToDoitGlobals___: aNameAst id) ifTrue: [
-		^ self ___emitIRDoitGlobalStoreOf___: aNameAst id from: aNode on: aBuilder].
+		^ aNameAst ___emitIRDoitGlobalStoreOf___: aNameAst id from: aNode on: aBuilder].
 	^ aBuilder
 		send: #dynamicInstVarAt:put:
 		to: (self ___emitIRModuleReceiverOn___: aBuilder)
@@ -1914,6 +1933,37 @@ AbstractNode >> ___emitIRSequenceElementsOf___: aTarget source: aSourceBlock on:
 							send: #'__getitem__:' to: aSourceBlock value
 							with: { self ___emitIRForLengthLess___: nAfter - (i - starIdx - 1)
 								source: aSourceBlock on: aBuilder }]]]]
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___emitIRShadowsFlagOn___: aBuilder [
+	"___shadowsFlagSource___ as an IR node."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ self ___emitIRShadowsOn___: aBuilder].
+	^ aBuilder
+		send: #'___pyShadows___'
+		to: (self ___shadowsFlagIsAskedOfTheClass___
+			ifTrue: [aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol]
+			ifFalse: [self ___emitIRShadowsOn___: aBuilder])
+		with: { } env: 0
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___emitIRShadowsOn___: aBuilder [
+	"___shadowsSource___ as an IR node."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [
+		^ aBuilder var: (GsComVarLeaf new
+			literalVariable: ModuleAst compilingDoitShadowsAssociation)].
+	self ___readsShadowsWithoutSelf___ ifTrue: [
+		^ aBuilder send: #'___instance___'
+			to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
+			with: { } env: 0].
+	^ CallAst classBeingCompiled isNil
+		ifTrue: [aBuilder selfNode]
+		ifFalse: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
 
 ]
 
@@ -2157,8 +2207,10 @@ AbstractNode >> ___emitModuleStoreReceiverOn___: e [
 	this decision.
 
 	In code an exec() compiled there is no module: the exec's globals stand in
-	for it (PyDoitGlobals)."
+	for it (PyDoitGlobals), or at the top level the names it goes through
+	(PyDoitNames)."
 
+	self ___storesInDoitNames___ ifTrue: [^ e var: '___pyNames___'].
 	self ___storesInDoitGlobals___ ifTrue: [
 		^ e paren: [e send: #on: env: 0 to: [e var: 'PyDoitGlobals']
 			with: {[e var: '___pyGlobals___']}]].
@@ -2227,7 +2279,7 @@ AbstractNode >> ___emitRecordingExecutionOf___: anAnnotation on: e [
 			to: [e var: 'PyAnnotate']
 			with: {
 				[e integer: (self ___executionIndexOf___: anAnnotation)].
-				[self ___emitExecutionRecordExpressionOn___: e]}]
+				[self ___emitExecutionRecordStoreExpressionOn___: e]}]
 
 ]
 
@@ -2343,6 +2395,34 @@ AbstractNode >> ___enclosingFunctionLocalBeyondClass___: aSymbol [
 					ifTrue: [^ passedClass]].
 		node := node parent].
 	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+AbstractNode >> ___enclosingModuleName___ [
+	"The dotted Python name of the module this node, a class definition above all,
+	textually lives in, read from the enclosing ModuleAst (loadModuleFromPath: stamps
+	``moduleAst name:'' before codegen).  '__main__' when there is no named
+	module (plain eval) — CPython's default for exec'd code.  Used to emit
+	``Cls.__module__'' as a compile-time NAME STRING (CPython semantics:
+	__module__ IS a string).  Storing the module INSTANCE (the old emit)
+	made every committed class drag its defining session's module instance
+	— and that instance's entire globals graph — into any commit that
+	reached the class: exactly the ephemeron/commit-conflict shape the
+	session-state refactor removed, resurfacing through class reachability.
+
+	A DOIT's ``__module__'' does not come from here: its ModuleAst carries the
+	parser's default '__main__', so the stamp reads ``__name__'' at run time
+	instead (___readsModuleNameAtRunTime___, GemTalk/Grail#1170).  The
+	canonical-class registry keys still do."
+
+	| node |
+	node := self.
+	[node notNil] whileTrue: [
+		(node isKindOf: ModuleAst) ifTrue: [
+			^ node name ifNil: ['__main__'] ifNotNil: [:n | n asString]].
+		node := node parent].
+	^ '__main__'
 
 ]
 
@@ -3638,6 +3718,25 @@ AbstractNode >> ___isAstLocationName___: aName [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___isAtDoitTopLevel___ [
+	"Is this node evaluated in the source's own scope, and not in a function's, a
+	lambda's or a class body's?  A comprehension or generator expression does not
+	count as one: what can be stored in it, a walrus's target, is the scope's around
+	it."
+
+	| node child |
+	child := self.
+	node := self parent.
+	[node notNil] whileTrue: [
+		(node ___functionBodyHolds___: child) ifTrue: [^ false].
+		((node isKindOf: ClassDefAst) and: [child == node body]) ifTrue: [^ false].
+		child := node.
+		node := node parent].
+	^ true
+
+]
+
 { #category : 'Grail-Class Body' }
 AbstractNode >> ___isClassBodyRuntimeStoreOf___: aSymbol [
 	"Does a store of aSymbol here go to the class being built -- its
@@ -3713,6 +3812,23 @@ AbstractNode >> ___isInAClassMethod___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___isInModuleScope___ [
+	"Does this node run in a module's own scope: in no def, lambda or class, and
+	in source compiled as a module, which exec's is not?"
+
+	| node |
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ false].
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: FunctionDefAst)
+			or: [(node isKindOf: LambdaAst)
+			or: [node isKindOf: ClassDefAst]]) ifTrue: [^ false].
+		node := node parent].
+	^ true
+
+]
+
 { #category : 'Grail-line map' }
 AbstractNode >> ___isLineMapped___ [
 	"Only a ModuleAst can be; see there."
@@ -3743,9 +3859,23 @@ AbstractNode >> ___localsOnlyViewExpr___ [
 	Answers nil outside a doit, where locals() at module scope IS globals()
 	and the existing emit is already right."
 
+	ModuleAst compilingDoitNames notNil ifTrue: [
+		^ '(((Python @env0:at: #builtins) @env0:___instance___) ___doitLocalsView___: ___pyNames___)'].
 	^ ModuleAst compilingDoitScope notNil
 		ifTrue: ['(((Python @env0:at: #builtins) @env0:___instance___) ___doitLocalsView___: ___pyGlobals___)']
 		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___localsViewReceiverExpr___ [
+	"___globalsViewReceiverExpr___ for ``locals()'' in a comprehension at the top
+	level, which lays the comprehension's targets over what this names: an exec()'s
+	own locals, when it has some."
+
+	^ ModuleAst compilingDoitNames notNil
+		ifTrue: ['___pyNames___']
+		ifFalse: [self ___globalsViewReceiverExpr___]
 
 ]
 
@@ -3953,11 +4083,16 @@ AbstractNode >> ___nameStoreRoutesToDoitGlobals___: aNameSymbol [
 	``___pyGlobals___'' handle -- rather than to a leaf?  The doit's half of
 	___nameStoreRoutesToModule___:, which asks this one when there is no module
 	class; the text's AssignAst and DeleteAst doit branches ask the same
-	question."
+	question.
+
+	Nor is there a leaf for a name at the top level of an exec() with locals of its
+	own: ``___pyNames___'' stands for the globals there, and knows which of the two a
+	name belongs to (PyDoitNames)."
 
 	^ ModuleAst compilingDoitScope notNil
 		and: [ModuleAst compilingDoitGlobalsAssociation notNil
-		and: [self ___nearestEnclosingScopeDeclaresGlobal___: aNameSymbol asSymbol]]
+		and: [(self ___nearestEnclosingScopeDeclaresGlobal___: aNameSymbol asSymbol)
+			or: [ModuleAst compilingDoitNames notNil and: [self ___isAtDoitTopLevel___]]]]
 
 ]
 
@@ -4142,8 +4277,7 @@ AbstractNode >> ___nearestEnclosingScopeDeclaresGlobal___: aSymbol [
 		unchanged.  For a real module the answer only ever routes a store to
 		the module, which is where a module-level name already goes."
 		(node isKindOf: ModuleAst) ifTrue: [
-			^ (self ___scopeNodeDeclaresGlobal___: node named: aSymbol)
-				or: [self ___separateLocalsSourceDeclaresGlobal___: aSymbol]].
+			^ self ___scopeNodeDeclaresGlobal___: node named: aSymbol].
 		child := node.
 		node := node parent.
 	].
@@ -4205,7 +4339,7 @@ AbstractNode >> ___printCompTargetLocalsOn___: aStream names: compNames [
 	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___buildLocals___: { '.
 	compNames do: [:each |
 		aStream
-			nextPutAll: '{ '''; nextPutAll: each asString;
+			nextPutAll: '{ '''; nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. '; nextPutAll: each asString;
 			nextPutAll: ' }. '].
 	aStream nextPutAll: '})'
@@ -4384,6 +4518,19 @@ AbstractNode >> ___pythonLocalInEnclosingFunctions___: aSymbol [
 		node := node parent.
 	].
 	^ false
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___readsShadowsWithoutSelf___ [
+	"Is this in a def's annotation, where ``self'' is the module?  The module is
+	named through its class there.  A block that mentions no variable of the
+	method around it is one object for every run of the def, and so is the def's
+	__annotate__.  With ``self'' in it, ``def f(x: int)'' would make one each time
+	(NestedDefIdentityTestCase)."
+
+	^ CallAst annotationOwnerDefNode notNil
+		and: [CallAst classBeingCompiled isNil or: [CallAst moduleReceiver == #self]]
 
 ]
 
@@ -4590,31 +4737,42 @@ AbstractNode >> ___scopeNodeDeclaresGlobal___: aScopeNode named: aSymbol [
 
 ]
 
-{ #category : 'Grail-codegen helpers' }
-AbstractNode >> ___separateLocalsSourceDeclaresGlobal___: aSymbol [
-	"Is this source exec() runs with separate locals, some scope of which declares
-	aSymbol ``global''?
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___shadowsFlagIsAskedOfTheClass___ [
+	"Where the code has the module at hand it asks the module.  In a class's code
+	that would take a lookup (module class >> ___instance___), and the module's
+	class has the same answer."
 
-	Then the name is global at the source's top level as well: CPython notes the
-	declaration in the module's symbols, so the top level's own ``b = 1'' stores
-	in the globals and ``b'' reads them.  With one mapping for both there is
-	nothing to tell apart."
+	self ___readsShadowsWithoutSelf___ ifTrue: [^ true].
+	^ CallAst classBeingCompiled notNil and: [CallAst moduleReceiver isNil]
 
-	| list scope record names |
-	CallAst moduleClassBeingCompiled isNil ifFalse: [^ false].
-	list := ModuleAst compilingDoitScope.
-	list isNil ifTrue: [^ false].
-	scope := list objectNamed: #'___pyGlobals___'.
-	(scope isKindOf: SymbolDictionary) ifFalse: [^ false].
-	(scope includesKey: #'___pyGlobalsView___') ifTrue: [
-		record := scope dynamicInstVarAt: #'___grailDoitLocals___'.
-		"eval()'s source has no statements, and so no set of these."
-		names := record isNil ifTrue: [nil] ifFalse: [record at: 3].
-		^ names notNil and: [names includes: aSymbol asSymbol]].
-	((builtins ___instance___) @env1:___grailLiveLocals___) isNil ifTrue: [^ false].
-	names := IdentitySet new.
-	ModuleAst collectGlobalNamesFrom: self module into: names.
-	^ names includes: aSymbol asSymbol
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___shadowsFlagSource___ [
+	"An expression that is nil as long as no global of the code's module, or of
+	its exec(), hides a builtin the compiler took a name for.  The code tests it at
+	each use of a builtin's name, so it has to be cheap: one send in a module
+	(module >> ___pyShadows___), and one variable in an exec."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ '___pyShadows___'].
+	^ '(' , (self ___shadowsFlagIsAskedOfTheClass___
+			ifTrue: [CallAst moduleClassBeingCompiled name asString]
+			ifFalse: [self ___shadowsSource___]) , ' @env0:___pyShadows___)'
+
+]
+
+{ #category : 'Grail-Global Shadow Probe' }
+AbstractNode >> ___shadowsSource___ [
+	"An expression for what knows the globals that hide builtins, when
+	___shadowsFlagSource___ is not nil.  It answers ___globalNamed___: and
+	___calleeNamed___:else:.  A module does (module >> ___globalNamed___:), and in
+	an exec its ___pyShadows___."
+
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ '___pyShadows___'].
+	self ___readsShadowsWithoutSelf___ ifTrue: [
+		^ '(' , CallAst moduleClassBeingCompiled name asString , ' @env0:___instance___)'].
+	^ self ___moduleStoreReceiverExpr___
 
 ]
 
@@ -4635,6 +4793,23 @@ AbstractNode >> ___storesInDoitGlobals___ [
 	^ CallAst moduleClassBeingCompiled isNil
 		and: [ModuleAst compilingDoitScope notNil
 		and: [ModuleAst compilingDoitGlobalsAssociation notNil]]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___storesInDoitNames___ [
+	"Does a store here, of a name that is not a local of the code around it, go
+	through the names of an exec() with locals of its own (PyDoitNames)?
+
+	The function the parser puts around a generic def or class
+	(PythonParser >> ___rewriteTypeParamStatement___) binds that def's name in the
+	scope it is written in, so it counts as that scope."
+
+	| scope |
+	ModuleAst compilingDoitNames isNil ifTrue: [^ false].
+	self ___isAtDoitTopLevel___ ifTrue: [^ true].
+	scope := self ___frameScope___.
+	^ (CallAst ___isTypeParamScope___: scope) and: [scope ___isAtDoitTopLevel___]
 
 ]
 

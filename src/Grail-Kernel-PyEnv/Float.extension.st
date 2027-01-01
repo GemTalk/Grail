@@ -288,7 +288,7 @@ Float class >> ___new__: positional kw: kwargs [
 	"float itself holds its value in the object, with no slot to store in."
 	cls == Float ifTrue: [^ v].
 	inst := cls @env0:new.
-	inst @env0:dynamicInstVarAt: #value put: v.
+	inst @env0:dynamicInstVarAt: #'___builtinValue___' put: v.
 	^ inst
 
 ]
@@ -406,7 +406,9 @@ Float class >> ___parseFloatBody___: trimmed original: original [
 		v := self ___floatFromNumeral___: cleaned.
 		sign @env0:< 0 ifTrue: [v := v @env0:negated].
 		v
-	] @env0:on: Error do: [:ex | ValueError ___signal___: ('could not convert string to float: ' @env0:, (original __repr__))]
+	] @env0:on: Error do: [:ex |
+		BaseException @env0:___passStackOverflow___: ex.
+		ValueError ___signal___: ('could not convert string to float: ' @env0:, (original __repr__))]
 
 ]
 
@@ -1028,7 +1030,7 @@ Float >> __doc__ [
 	subclass answers its own class's docstring or None.  This answered a
 	hand-written copy of float's text."
 
-	^ self __class__ __doc__
+	^ self ___docstringOfClass___: self __class__
 
 ]
 

@@ -8,6 +8,7 @@ import abc
 import dataclasses
 import enum
 import gc
+import sys
 import weakref
 
 
@@ -175,10 +176,71 @@ def self_reference():
     return C
 
 
+def method_attributes_read():
+    class C:
+        def m(self, a: int = 1):
+            return a
+    f = C.m
+    f.__name__, f.__qualname__, f.__code__, f.__defaults__, f.__annotations__
+    return repr(f) and C
+
+
+def method_attribute_missing():
+    class C:
+        def m(self):
+            return 1
+    hasattr(C.m, '__wrapped__'), hasattr(C().m, '__wrapped__')
+    return C
+
+
+def type_parameters_read():
+    class C:
+        def m[T](self, a: T) -> T:
+            return a
+    C.m.__type_params__, C.m.__annotations__
+    return C
+
+
+def generic_method():
+    class C:
+        def m[T](self, a: T) -> T:
+            return a
+    return C
+
+
+def method_with_a_function_in_it():
+    class C:
+        def m(self):
+            def inner(a: int = 1):
+                return a
+            return inner.__name__, inner.__code__, inner()
+    C().m()
+    return C
+
+
+def descriptors_cleared():
+    class C:
+        pass
+    sys._clear_type_descriptors(C)
+    return C
+
+
+def replaced_by_a_slots_dataclass():
+    @dataclasses.dataclass(slots=True)
+    class C:
+        x: int = 1
+    C(2) == C(2)
+    return C
+
+
 MAKERS = [plain, by_type, method_ran, with_super, multiple_inheritance,
           mixin_from_the_library, with_slots, with_attributes, list_subclass,
           int_subclass, exception, enumeration, abstract, dataclass,
-          with_metaclass, self_reference]
+          with_metaclass, self_reference, method_attributes_read,
+          method_attribute_missing, type_parameters_read, generic_method,
+          method_with_a_function_in_it,
+          descriptors_cleared,
+          replaced_by_a_slots_dataclass]
 
 
 def subclasses_forget_it():
@@ -206,6 +268,54 @@ def subclasses_keep_their_order():
     del made[5], made[2]
     gc.collect()
     return [c.__name__ for c in P.__subclasses__()]
+
+
+def a_slots_dataclass_replaces_the_class():
+    class P:
+        pass
+
+    def make():
+        @dataclasses.dataclass(slots=True)
+        class C(P):
+            x: int
+        return C
+
+    def make_frozen():
+        @dataclasses.dataclass(frozen=True, slots=True)
+        class C(P):
+            x: int
+        return C
+    made = make(), make_frozen()
+    gc.collect()
+    return [c in made for c in P.__subclasses__()], made[1](4).x
+
+
+def function_outlives_its_class():
+    def make():
+        class C:
+            def m(self):
+                def inner(a: int = 1, *, b=2):
+                    'doc'
+                    return a + b
+                return inner
+        return C().m()
+    f = make()
+    code = f.__code__
+    gc.collect()
+    gc.collect()
+    return (f.__name__, f.__qualname__, f.__doc__, f.__defaults__, f.__kwdefaults__,
+            f.__annotations__, f.__code__ is code, f(), f(5, b=6))
+
+
+def survivor_keeps_its_methods_records():
+    class C:
+        def m(self, a: int = 1):
+            'doc'
+            return a
+    before = C.m.__code__, C.m.__annotations__, C.m.__qualname__
+    gc.collect()
+    after = C.m.__code__, C.m.__annotations__, C.m.__qualname__
+    return before[0] is after[0], before == after, C.m.__doc__, C().m()
 
 
 def survivor_is_whole():
@@ -382,6 +492,13 @@ CHECKS += [
      (['A', 'B', 'C'], ['A', 'C'])),
     ('subclasses keep their order', subclasses_keep_their_order,
      ['K0', 'K1', 'K3', 'K4', 'K6', 'K7']),
+    ('a slots dataclass replaces the class', a_slots_dataclass_replaces_the_class,
+     ([True, True], 4)),
+    ('a function outlives its class', function_outlives_its_class,
+     ('inner', 'function_outlives_its_class.<locals>.make.<locals>.C.m.<locals>.inner',
+      'doc', (1,), {'b': 2}, {'a': int}, True, 3, 11)),
+    ('a survivor keeps its methods\' records', survivor_keeps_its_methods_records,
+     (True, True, 'doc', 1)),
     ('survivor is whole', survivor_is_whole,
      (True, 'CA', 7, 8, ['C', 'A', 'B', 'object'], True, ['C'])),
     ('base reached only through a subclass', base_reached_only_through_a_subclass,

@@ -1,6 +1,14 @@
 Extension { #name : 'enumerate' }
 
 { #category : 'Grail-Instance Creation' }
+enumerate class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ enumerate
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 enumerate class >> ___construct___: positional kw: kwargs [
 	"Build an instance of the RECEIVER class over positional/kwargs.
 
@@ -54,7 +62,7 @@ enumerate class >> ___construct___: positional kw: kwargs [
 								@env0:, 'enumerate()']]]].
 	iterable @env0:isNil ifTrue: [
 		^ TypeError ___signal___:
-			'enumerate() missing required argument ''iterable'''].
+			'enumerate() missing required argument ''iterable'' (pos 1)'].
 	start @env0:isNil ifTrue: [start := 0].
 	"``start'' counts, so it must be an integer.  bool IS an int in Python and
 	is deliberately accepted; a str is the case test_argumentcheck names."
@@ -65,6 +73,15 @@ enumerate class >> ___construct___: positional kw: kwargs [
 	instance ___setSource: ((builtins @env0:___instance___)
 		___pyIter___: iterable) start: start.
 	^ instance
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+enumerate class >> ___newOf___: cls args: args kw: kwargs [
+	"enum_new_impl reads the iterable and the start itself
+	(Objects/enumobject.c)."
+
+	^ cls ___construct___: args kw: kwargs
 
 ]
 

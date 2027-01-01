@@ -263,6 +263,15 @@ ShimForeignObject >> ___sq_concat___: other [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignObject >> ___standInForSoleBase___ [
+	"Nothing for a C type, which ___subclass___:... builds on itself."
+
+	(self ___grailForeignTypeCheck___: self subclass: true) @env0:isNil ifFalse: [^ nil].
+	^ super ___standInForSoleBase___
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignObject >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class C(foreignType): ...'' -- C is built on ShimForeignSubclass and
 	records its foreign base.  An object that is not a TYPE keeps object's

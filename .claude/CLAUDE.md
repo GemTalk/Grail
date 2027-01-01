@@ -148,13 +148,20 @@ CI runs it on `main` every six hours if anything has merged since the last run
    machinery (`Object`, `Grail-PythonAst`, `importlib`, builtins, the attribute
    path) name the modules that exercise what changed, not only one.
 2. **Full SUnit**: `./scripts/run_tests.sh`.
-3. **Any new test class on CI's text arm.** PR checks run only the IR arm, and
-   the merge queue runs both, so a text-only failure ejects the PR and restarts
-   every group behind it. A local `GRAIL_IR_CODEGEN=0` run over an IR install
-   does not cover it: the deployed stdlib is still IR-compiled, and the Mac has
-   no native code. About 10 minutes on one runner:
+3. **CI's text arm only for a change that can differ there**: an edit to the
+   text codegen, or to what both paths share. PR checks and the merge queue run
+   the IR arm alone; the text arm runs on `main` every six hours (`ci.yml`), and a
+   new test class does not need a run of its own first. A local
+   `GRAIL_IR_CODEGEN=0` run over an IR install does not cover it: the deployed
+   stdlib is still IR-compiled, and the Mac has no native code. To ask for it,
+   about 10 minutes on one runner:
    `gh workflow run isolated-classes.yml --ref <branch> -f arm=text -f classes="FooTestCase"`.
    Name only `PythonTestCase` subclasses, or the run reads INCOMPLETE.
+
+**Put small related fixes in one PR.** A merged PR cost about 10 runner-hours
+with the text arm in the queue, and costs about 7 without it. Fixes from one area,
+each with its own test, go together, one commit each; three or four is a good
+size. A risky change goes alone, so that its failure holds up nothing else.
 
 **A full run on a branch is for an unusually risky change**: a new GemStone
 version, or a redesign of how calls or classes compile. Use CI
@@ -164,7 +171,9 @@ is measured there, and say in the PR body why the change needed it.
 **When a run on `main` goes red**, find the merge with targeted runs, about 4
 minutes each: `-f modules="test.test_x"` on throwaway branches at chosen
 commits. A regression is about a dozen merges wide at 50 merges a day. Fix it or
-revert it before other work, so the next run can report something new.
+revert it before other work, so the next run can report something new. The same
+goes for a red text run of `ci.yml`: find the merge with `isolated-classes.yml`,
+`-f arm=text -f classes="FooTestCase"`.
 
 * **`gemdb.modules` reads Rowan's source registry, which is newer than that floor.** Grail installs and runs on an older Rowan, but a build records nothing and `deployed()` raises `NotImplementedError` until Rowan has `Rowan sourceUnits` (masterV4 `e567b0139`, GemStone 4.0.0.a9). Per-definition `edits` need masterV4 `c11ed55ea` (4.0.0.a10); before that a module edited in the database is only marked dirty. `runSourceRegistryTest.gs` checks whichever the stone's Rowan has, and skips without a registry.
 Why not a full run per PR, measured on 2026-12-30: from 12-25 there were 54 full

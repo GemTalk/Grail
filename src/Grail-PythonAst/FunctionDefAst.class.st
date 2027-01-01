@@ -636,6 +636,22 @@ FunctionDefAst >> ___decoratorNameIsUnboundInModule___: aSymbol [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___decoratorNameMappingRead___: aSymbol [
+	"A read of this decorator name for source that exec() runs with locals of its own,
+	where its own namespaces answer for the name as the code runs (NameAst >>
+	___readsDoitNames___, ___readsPastDoitLocals___), or nil."
+
+	| read |
+	ModuleAst compilingDoitNames isNil ifTrue: [^ nil].
+	"In the scope the def is written in: a name under the def itself would be one of
+	its body."
+	read := CallAst ___freeVariableReadNode___: aSymbol parent: self parent.
+	^ (read ___readsDoitNames___ or: [read ___readsPastDoitLocals___])
+		ifTrue: [read] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___decoratorNameNeedsRuntimeLookup___: aSymbol [
 	"Would a bare Smalltalk identifier for this decorator name fail to
 	COMPILE?  Mirrors the four things NameAst's doit fallback accepts as
@@ -656,7 +672,7 @@ FunctionDefAst >> ___decoratorNameNeedsRuntimeLookup___: aSymbol [
 	sym := aSymbol asSymbol.
 	"ASK THE SYMBOL LIST FIRST, which is the only test that sees names the
 	CALLER supplied.  exec()/eval() seed their globals and locals into the
-	doit's scope (builtins >> ___seedDoitScope___:from:), so ``@nullval'' with
+	doit's scope (builtins >> ___execScopeFor___:), so ``@nullval'' with
 	``nullval'' in the passed-in globals resolves perfectly well -- while none
 	of the static records below know anything about it: moduleVariableNames
 	holds the module-body variables of the SOURCE, not the caller's namespace.
@@ -962,6 +978,27 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 							to: [e paren: [
 								CallAst ___emitModuleInstanceOn___: e]]
 							with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]]]}]
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___emitDefaultValuesOn___: aStream [
+	"The argument of the def-time wrapper: an array of the positional
+	parameters' defaults in order and, if there are keyword-only parameters,
+	their cell.
+
+	They are evaluated OUTSIDE the wrapper, which is the inner function's
+	lexical parent.  Evaluated inside it, a default that read a local or self
+	tied the wrapper, and so the function, to the enclosing method's variable
+	context: ``def cb(_, q=self.q)'' kept self alive (#3975)."
+
+	aStream nextPutAll: '{ '.
+	(args defaults ifNil: [#()]) do: [:each |
+		aStream nextPut: $(.
+		each printSmalltalkOn: aStream.
+		aStream nextPutAll: '). '].
+	(args kwonlyargs ifNil: [#()]) isEmpty ifFalse: [self emitKwDefaultsCellOn: aStream].
+	aStream nextPutAll: ' }'
 
 ]
 
@@ -1405,12 +1442,40 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 	Tested after the module routes, as the IR does, which answer false in a
 	doit; the text tests it first, and the two agree because nothing before it
 	here fires in one."
+	(self ___decoratorNameMappingRead___: deco) ifNotNil: [:read |
+		^ read ___emitIRValueOn___: aBuilder].
 	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [
-		^ aBuilder
-			send: #'___resolveBuiltinOrSignal___:' to: (aBuilder globalNamed: #NameError)
-			with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) asString } env: 0].
+		^ (CallAst ___freeVariableReadNode___: deco parent: self parent)
+			___emitIRDoitGlobalReadOn___: aBuilder].
 	(aBuilder leafFor: deco asSymbol) ifNotNil: [:l | ^ aBuilder var: l].
 	^ aBuilder globalNamed: deco asSymbol
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___emitIRDefaultTemps___: leaves from: argLeaf on: aBuilder [
+	"``___default_a___ := ___defs___ at: 1. ...'', at the head of the wrapper."
+
+	1 to: leaves size do: [:i |
+		aBuilder add: (aBuilder
+			assign: (leaves at: i)
+			from: (aBuilder send: #at: to: (aBuilder var: argLeaf) with: { aBuilder obj: i } env: 0))]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___emitIRDefaultValuesOn___: aBuilder [
+	"___emitDefaultValuesOn___:'s array, for the IR."
+
+	| values |
+	values := OrderedCollection new.
+	(args defaults ifNil: [#()]) do: [:each |
+		values add: (each ___emitIRValueOn___: aBuilder).
+		aBuilder atNode: self].
+	(args kwonlyargs ifNil: [#()]) isEmpty ifFalse: [
+		values add: (self ___emitIRKwDefaultsCellOn___: aBuilder)].
+	aBuilder atNode: self.
+	^ aBuilder arrayOf: values asArray
 
 ]
 
@@ -1567,13 +1632,11 @@ FunctionDefAst >> ___emitIRKwDefaultLookupOn___: aBuilder name: pname cell: cell
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRKwDefaultsCellOn___: aBuilder into: cellLeaf [
-	"The closure form's keyword-only defaults CELL, built in the def-time
-	wrapper (printSmalltalkOn:'s emitKwDefaultsCellOn:):
+FunctionDefAst >> ___emitIRKwDefaultsCellOn___: aBuilder [
+	"The keyword-only defaults CELL (emitKwDefaultsCellOn:):
 
-	    ___kwdefaults___ := { nil }.                       (no default at all)
-	    ___kwdefaults___ := { (PyDict perform: #new env: 0) }.
-	    (___kwdefaults___ @env0:at: 1) @env0:at: 'j' put: <expr>.
+	    { nil }                                                 (no default at all)
+	    (PyDict ___kwDefaultsCell___: #( 'j' ) values: { <expr> })
 
 	A ONE-SLOT ARRAY, not the dict itself, so ``func.__kwdefaults__ = {...}''
 	can replace the whole mapping and every later call sees the new one.
@@ -1584,27 +1647,22 @@ FunctionDefAst >> ___emitIRKwDefaultsCellOn___: aBuilder into: cellLeaf [
 	The default expressions are evaluated HERE, once per def evaluation, in the
 	enclosing scope -- not per call, and not in the closure's scope."
 
-	| kwDefaults any |
-	kwDefaults := args kw_defaults ifNil: [#()].
-	any := kwDefaults anySatisfy: [:d | d notNil].
+	| defaulted values |
+	defaulted := self ___keywordOnlyDefaults___.
 	aBuilder atNode: self.
-	aBuilder add: (aBuilder assign: cellLeaf from: (aBuilder arrayOf: {
-		any
-			ifTrue: [aBuilder send: #new to: (aBuilder globalNamed: #PyDict) with: { } env: 0]
-			ifFalse: [aBuilder nilLit] })).
-	any ifFalse: [^ self].
-	(args kwonlyargs ifNil: [#()]) doWithIndex: [:each :i |
-		| d v |
-		d := kwDefaults at: i ifAbsent: [nil].
-		d ifNotNil: [
-			v := d ___emitIRValueOn___: aBuilder.
-			aBuilder atNode: self.
-			aBuilder add: (aBuilder
-				send: #at:put:
-				to: (aBuilder send: #at: to: (aBuilder var: cellLeaf)
-					with: { aBuilder obj: 1 } env: 0)
-				with: { aBuilder obj: each pythonName. v }
-				env: 0)]]
+	defaulted isEmpty ifTrue: [^ aBuilder arrayOf: { aBuilder nilLit }].
+	values := defaulted collect: [:pair |
+		| v |
+		v := (pair at: 2) ___emitIRValueOn___: aBuilder.
+		aBuilder atNode: self.
+		v].
+	^ aBuilder
+		send: #'___kwDefaultsCell___:values:'
+		to: (aBuilder globalNamed: #PyDict)
+		with: {
+			aBuilder obj: (defaulted collect: [:pair | (pair at: 1) asString]) asArray.
+			aBuilder arrayOf: values asArray }
+		env: 0
 
 ]
 
@@ -2016,22 +2074,17 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 	aBuilder atNode: self.
 	(hasDefaults or: [hasKwonly])
 		ifTrue: [
-			| positionals numDefaults first names outer |
+			| positionals numDefaults first names values outer |
 			positionals := (args posonlyargs ifNil: [#()]) , (args args ifNil: [#()]).
 			numDefaults := hasDefaults ifTrue: [args defaults size] ifFalse: [0].
 			first := positionals size - numDefaults + 1.
 			names := (1 to: numDefaults) collect: [:i |
 				('___default_' , (positionals at: first + i - 1) name asString , '___') asSymbol].
 			hasKwonly ifTrue: [names := names asArray copyWith: #'___kwdefaults___'].
-			outer := aBuilder blockWithTemps: names do: [:leaves |
+			values := self ___emitIRDefaultValuesOn___: aBuilder.
+			outer := aBuilder blockWithArgs: #( #'___defs___' ) temps: names do: [:argLeaves :leaves |
 				aBuilder withLocals: ((1 to: names size) collect: [:i | (names at: i) -> (leaves at: i)]) do: [
-					1 to: numDefaults do: [:i |
-						| v |
-						v := (args defaults at: i) ___emitIRValueOn___: aBuilder.
-						aBuilder atNode: self.
-						aBuilder add: (aBuilder assign: (leaves at: i) from: v)].
-					hasKwonly ifTrue: [
-						self ___emitIRKwDefaultsCellOn___: aBuilder into: (leaves at: names size)].
+					self ___emitIRDefaultTemps___: leaves from: (argLeaves at: 1) on: aBuilder.
 					"WITH KEYWORD-ONLY PARAMETERS THE shallowCopy MOVES INSIDE, because
 					the cell has to be stamped on the copy the wrapper answers and the
 					cell name is only in scope here:
@@ -2050,14 +2103,15 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 								env: 0]
 						ifFalse: [self ___emitIRNestedBlockOn___: aBuilder])]].
 			aBuilder atNode: self.
-			inner := aBuilder send: #value to: outer with: { } env: 0]
+			inner := aBuilder send: #value: to: outer with: { values } env: 0]
 		ifFalse: [inner := self ___emitIRNestedBlockOn___: aBuilder].
 	aBuilder atNode: self.
 	fn := hasKwonly
 		ifTrue: [inner]
 		ifFalse: [aBuilder send: #shallowCopy to: inner with: { } env: 0].
 	specs := OrderedCollection new.
-	doc := self ___docString___.
+	"No docstring at optimize level 2, as printSmalltalkOn: (plan P5.3)."
+	doc := self ___grailOptimizeLevel___ >= 2 ifFalse: [self ___docString___].
 	"The name stamp is ONE keyword send with the optional annotate: and doc:
 	parts -- ``___pyNamed___:'' / ``:annotate:'' / ``:doc:'' / ``:annotate:doc:''
 	-- as printSmalltalkOn: emits it."
@@ -4466,6 +4520,7 @@ FunctionDefAst >> ___irNestedDecoratorRefusal___: deco locals: localNames [
 	(self ___decoratorNameIsModuleGlobal___: deco) ifTrue: [^ nil].
 	"A doit's name nothing binds is its runtime lookup
 	(___emitIRDecoratorValue___:on:, plan P5.1)."
+	(self ___decoratorNameMappingRead___: deco) ifNotNil: [^ nil].
 	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [^ nil].
 	"A name nothing static binds -- a star import, ``globals().update'', a
 	binding made at run time -- is the text's late module-name read
@@ -5409,6 +5464,20 @@ FunctionDefAst >> ___keywordCheckSpec___: nPos [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___keywordOnlyDefaults___ [
+	"{ name . defaultNode } for each keyword-only parameter that has a default,
+	by the name __kwdefaults__ reports."
+
+	| out |
+	out := OrderedCollection new.
+	(args kwonlyargs ifNil: [#()]) doWithIndex: [:each :i |
+		((args kw_defaults ifNil: [#()]) at: i ifAbsent: [nil]) ifNotNil: [:node |
+			out add: { each pythonName. node }]].
+	^ out
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___kwonlyParamNameStrings___ [
 	"The keyword-only parameter names, as Strings."
 
@@ -5843,9 +5912,11 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 	that: ``eval(compile('@undef\ndef f(): pass\n...'), ctx)'' must raise
 	NameError.
 
-	___resolveBuiltinOrSignal___: is the same emit NameAst's own free-name
-	fallback uses, so the two agree: it resolves a name injected into builtins
-	at run time and raises the identical NameError on a miss.
+	___resolveDoitGlobal___:scope: is the same emit NameAst's own free-name
+	fallback uses, so the two agree: it finds a global bound since the source was
+	compiled, then a name injected into builtins, and raises the identical NameError
+	on a miss.  A doit compiled with no ``___pyGlobals___'' asks the builtins alone
+	(___resolveBuiltinOrSignal___:).
 
 	A name from BEYOND the class whose method this decorator is evaluated in
 	(``def f(deco): class T: def m(self): class A: @deco def g...'') is no temp
@@ -5857,10 +5928,18 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 		and: [self ___headerLocalBeyondClass___: aSymbol]) ifTrue: [
 			CallAst addCapturedClassName: aSymbol.
 			^ e paren: [e classCell: aSymbol]].
+	(self ___decoratorNameMappingRead___: aSymbol) ifNotNil: [:read |
+		^ e parenthesizedNode: read].
 	(self ___decoratorNameNeedsRuntimeLookup___: aSymbol) ifTrue: [
 		^ e paren: [
-			e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
-				with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
+			ModuleAst compilingDoitGlobalsAssociation isNil
+				ifTrue: [
+					e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
+						with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString]}]
+				ifFalse: [
+					e send: #'___resolveDoitGlobal___:scope:' env: 0 to: [e var: 'NameError']
+						with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString].
+							[e var: '___pyGlobals___']}]]].
 	"Compiled module code has the same hole (#1517): a name bound nowhere the
 	compiler can see -- undefined, or bound only at run time through
 	globals() -- made the WHOLE MODULE fail to compile.  It reads the module's
@@ -5932,7 +6011,7 @@ FunctionDefAst >> ___printFunctionValueOn___: aStream [
 		positionals := (args posonlyargs ifNil: [#()]) , (args args ifNil: [#()]).
 		numDefaults := hasPosDefaults ifTrue: [args defaults size] ifFalse: [0].
 		firstWithDefault := positionals size - numDefaults + 1.
-		aStream nextPut: $[; lf; nextPutAll: '| '.
+		aStream nextPutAll: '[:___defs___ |'; lf; nextPutAll: '| '.
 		1 to: numDefaults do: [:i |
 			aStream
 				nextPutAll: '___default_';
@@ -5951,10 +6030,12 @@ FunctionDefAst >> ___printFunctionValueOn___: aStream [
 			read ___default__self___, and the whole method then failed to
 			compile."
 			pname := self transportParamName: (positionals at: firstWithDefault + i - 1) name.
-			aStream nextPutAll: '___default_'; nextPutAll: pname; nextPutAll: '___ := '.
-			(args defaults at: i) printSmalltalkOn: aStream.
-			aStream nextPut: $.; lf].
-		hasKwonly ifTrue: [self emitKwDefaultsCellInitOn: aStream].
+			aStream nextPutAll: '___default_'; nextPutAll: pname;
+				nextPutAll: '___ := ___defs___ @env0:at: '; nextPutAll: i printString;
+				nextPut: $.; lf].
+		hasKwonly ifTrue: [
+			aStream nextPutAll: '___kwdefaults___ := ___defs___ @env0:at: ';
+				nextPutAll: (numDefaults + 1) printString; nextPut: $.; lf].
 	].
 	"For a keyword-only def, the inner block gets its OWN paren so shallowCopy +
 	the ___kwdefaults___ stamp apply to it INSIDE the wrapper (where the cell is
@@ -6129,9 +6210,10 @@ FunctionDefAst >> ___printFunctionValueOn___: aStream [
 	aStream nextPutAll: '.'; lf.
 	aStream decreaseIndent; nextPutAll: ']'.
 	"Close the default-pre-eval outer block if any.  When defaults exist,
-	``name := [ ___default_X___ := X. [inner] ] value`` — the outer block
-	evaluates immediately to capture defaults at def-time, returning the inner
-	block as the actual callable.  With no defaults (and no keyword-only params)
+	``name := [:___defs___ | | ___default_X___ | ___default_X___ := ___defs___ at: 1.
+	[inner]] value: { X }`` — the outer block runs at once and returns the inner
+	block as the actual callable.  The defaults are evaluated OUTSIDE it: one
+	evaluated inside would tie the function to the enclosing frame (#3975).  With no defaults (and no keyword-only params)
 	the outer wrapper is the inner block directly.
 
 	A keyword-only def closes DIFFERENTLY: its inner block got its own paren, so
@@ -6141,9 +6223,13 @@ FunctionDefAst >> ___printFunctionValueOn___: aStream [
 	then cascade onto the block the wrapper returns."
 	hasKwonly ifTrue: [
 		aStream nextPutAll: ') @env0:shallowCopy @env0:___pyKwDefaults___: ___kwdefaults___'; lf.
-		aStream nextPutAll: '] @env0:value)'.
+		aStream nextPutAll: '] @env0:value: '.
+		self ___emitDefaultValuesOn___: aStream.
+		aStream nextPut: $).
 	] ifFalse: [
-		hasPosDefaults ifTrue: [aStream nextPutAll: '] @env0:value'].
+		hasPosDefaults ifTrue: [
+			aStream nextPutAll: '] @env0:value: '.
+			self ___emitDefaultValuesOn___: aStream].
 	].
 	"Every execution of a ``def'' must yield a DISTINCT function object -- that
 	is what CPython does, and Python code depends on it.  GemStone reuses a
@@ -7924,41 +8010,29 @@ FunctionDefAst >> emitKwDefaultLookupFor: nm on: aStream [
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> emitKwDefaultsCellInitOn: aStream [
-	"Emit the def-time keyword-only-defaults CELL inside the def's outer wrapper:
-	``___kwdefaults___ := { <dict-or-nil> }''.  The cell is a one-slot Array the
-	inner block captures for its per-call keyword-only binding AND that
-	``___pyKwDefaults___:'' records on the block, so ``func.__kwdefaults__'' and
-	its assignment both see it.  The slot holds a dict of {name -> evaluated
-	default} for the keyword-only params that HAVE a default, or nil when none do
-	(CPython's ``__kwdefaults__'' is None then).  Each default is evaluated ONCE
-	here, at def-time in the enclosing scope -- the correct point, so a mutable
-	keyword-only default is shared across calls."
+FunctionDefAst >> emitKwDefaultsCellOn: aStream [
+	"The def-time keyword-only-defaults CELL, an element of the array the def's
+	outer wrapper takes (___emitDefaultValuesOn___:): ``{ <dict-or-nil> }''.  The
+	cell is a one-slot Array the inner block captures for its per-call
+	keyword-only binding AND that ``___pyKwDefaults___:'' records on the block, so
+	``func.__kwdefaults__'' and its assignment both see it.  The slot holds a
+	dict of {name -> evaluated default} for the keyword-only params that HAVE a
+	default, or nil when none do (CPython's ``__kwdefaults__'' is None then).
+	Each default is evaluated ONCE, at def-time in the enclosing scope, so a
+	mutable keyword-only default is shared across calls."
 
-	| anyDefault |
-	anyDefault := ((args kw_defaults ifNil: [#()])
-		detect: [:d | d notNil] ifNone: [nil]) notNil.
-	anyDefault ifFalse: [
-		aStream nextPutAll: '___kwdefaults___ := { nil }.'; lf.
-		^ self].
-	aStream nextPutAll: '___kwdefaults___ := { (PyDict perform: #new env: 0) }.'; lf.
-	args kwonlyargs doWithIndex: [:each :i |
-		| def |
-		def := (args kw_defaults ifNil: [#()]) at: i ifAbsent: [nil].
-		def ifNotNil: [
-			aStream
-				nextPutAll: '(___kwdefaults___ @env0:at: 1) @env0:at: ''';
-				nextPutAll: each pythonName;
-				nextPutAll: ''' put: ('.
-			"PARENTHESISED, and it has to be.  A default that emits a KEYWORD
-			send -- a call is ``(f) @env1:value: { } value: nil'' -- runs on
-			unbracketed into this one's keywords, and Smalltalk parses the whole
-			line as a single ``at:put:value:value:'' to the dict.  Measured as
-			``a PyDict does not understand #'at:put:value:value:''' for
-			``def f(*, k=note())'' inside a function, on the TEXT path, before
-			this parenthesis was added; a literal default hid it."
-			def printSmalltalkOn: aStream.
-			aStream nextPutAll: ').'; lf]].
+	| defaulted |
+	defaulted := self ___keywordOnlyDefaults___.
+	defaulted isEmpty ifTrue: [aStream nextPutAll: '{ nil }'. ^ self].
+	aStream nextPutAll: '(PyDict @env0:___kwDefaultsCell___: #('.
+	defaulted do: [:pair |
+		aStream space; nextPut: $'; nextPutAll: (pair at: 1); nextPut: $'].
+	aStream nextPutAll: ' ) values: { '.
+	defaulted do: [:pair |
+		aStream nextPut: $(.
+		(pair at: 2) printSmalltalkOn: aStream.
+		aStream nextPutAll: '). '].
+	aStream nextPutAll: '})'
 
 ]
 

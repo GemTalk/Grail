@@ -1,7 +1,7 @@
 iferr 1 stk
 login
 run
-| args dashDashOfs haveDashD status systemExitStatus describeException reportUncaught writeStderr printable |
+| args dashDashOfs options haveDashD status systemExitStatus describeException reportUncaught writeStderr printable |
 " Search for  --  in command line, expect args before that to be topaz config, etc
 
   If -D is on command line after -- and script is interactive, pass errors to topaz for debugging.
@@ -161,17 +161,23 @@ reportUncaught := [:exc |
 
   Boxed in an Array because that is the #GrailConsole protocol: SessionTemps
   at:put: sends to the value it stores, which a ClientForwarder cannot survive.
+
+  The third slot is the descriptor the sink writes to.  It says that 0, 1 and 2
+  are the program's own here, so sys.stdout.fileno(), os.write(1, b) and the rest
+  use them, which they refuse in a session of somebody else's
+  (os class >> ___isStandardDescriptor___:).
 "
 SessionTemps current at: #'GrailConsole'
-    put: (Array with: GsFile stdout with: #'utf8').
+    put: (Array with: GsFile stdout with: #'utf8' with: 1).
 " The console's ERROR channel, same protocol: sys.stderr and sys.__stderr__
   write here, warnings with them, so they are fd 2 as CPython's are (#1972).
   Without it they share the box above and land on stdout. "
 SessionTemps current at: #'GrailConsoleErr'
-    put: (Array with: GsFile stderr with: #'utf8').
+    put: (Array with: GsFile stderr with: #'utf8' with: 2).
 [
+    options := sys @env1:___interpreterOptions___: args .
     haveDashD := false .
-    dashDashOfs < args size ifTrue:[
+    dashDashOfs + options size < args size ifTrue:[
         " after '--'  we expect optional -D, then -V, or -m <module>, or a filename "
         | anArg path haveDashM moduleName argIdx label argv0 uncaught |
         haveDashM := false .
@@ -182,6 +188,9 @@ SessionTemps current at: #'GrailConsoleErr'
         argIdx := argIdx + 1 .
         anArg := args at: argIdx .
         ].
+        " CPython's own options, which sys has read by itself. "
+        argIdx := argIdx + options size .
+        anArg := argIdx > args size ifTrue:[ nil ] ifFalse:[ args at: argIdx ] .
         (anArg = '-V' or:[ anArg = '--version' ]) ifTrue:[
             " python3 -V starts the interpreter to answer; so do we, and we
               answer sys.version rather than a constant duplicated in the shell
@@ -266,7 +275,12 @@ SessionTemps current at: #'GrailConsoleErr'
         [
             haveDashM
                 ifTrue: [ importlib runModule: moduleName ]
-                ifFalse: [ importlib runPath: path ].
+                ifFalse: [
+                    " -c: its code is in a temporary directory, and the one to
+                      import from is the current directory. "
+                    argv0 = '-c' ifTrue:[
+                        SessionTemps current at: #GrailScriptDirIsCwd put: true ].
+                    importlib runPath: path ].
         ] on: Error, BaseException do: [:ex |
             | msg |
             " Error, BaseException  and not  Error  alone.  Grail's Python
@@ -415,7 +429,17 @@ SessionTemps current at: #'GrailConsoleErr'
             ].
             ].
         ].
-    ]
+    ].
+    " The program has ended: wait for its threads (#3851), then run its atexit
+      callbacks, as CPython does after the report of an uncaught exception.
+      Neither can change the status, and each reports what fails in it.  Here
+      and not after the ensure:, because what they print needs the console.
+      os._exit() never gets here. "
+    [ importlib ___waitForThreadsAtExit___; ___runExitFunctions___ ] on: Error, BaseException do:[:ex |
+        (ex isKindOf: ExitClientError) ifTrue:[ ex pass ].
+        GsFile stdout flush .
+        writeStderr value: (describeException value: ex) , (String with: Character lf) .
+        ex return: nil ].
 ] ensure: [
     SessionTemps current removeKey: #'GrailConsole' ifAbsent: [] .
     SessionTemps current removeKey: #'GrailConsoleErr' ifAbsent: [] ].

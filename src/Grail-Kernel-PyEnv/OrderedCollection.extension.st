@@ -1,5 +1,14 @@
 Extension { #name : 'OrderedCollection' }
 
+{ #category : 'Grail-Instance Creation' }
+OrderedCollection class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: a Python class may have several built-in ancestors."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Generics' }
 OrderedCollection class >> __class_getitem__: item [
 	"``list.__class_getitem__'' -- the hook CPython gives the type, answering the
@@ -437,7 +446,7 @@ OrderedCollection >> __doc__ [
 	subclass answers its own class's docstring or None.  This answered a
 	hand-written copy of list's text, even for a subclass's instance."
 
-	^ self __class__ __doc__
+	^ self ___docstringOfClass___: self __class__
 
 ]
 

@@ -247,6 +247,12 @@ module that registers a reducer at import time, and pickling those types breaks
 silently in the next session. The fix, when it is needed, is the third instance of
 the pattern above: record what the body registered and replay it on bind.
 
+`atexit.register()` is a registration that does: `logging` gives it its
+`shutdown()`. The callbacks are recorded in `GrailCanonicalExitCallbacks`
+(`___noteExitCallback___:`) and registered again on bind
+(`___replayExitCallbacksOf___:`), those of the modules the bound one imports
+included, whether or not the session goes on to bind them.
+
 **Class-attribute stores are the first registration that does this.** A body's
 store on an already-canonical class (its own class after the class statement,
 or another module's) goes to the session overlay by D3, and so it was lost on
@@ -550,6 +556,11 @@ within-session pattern; the session-boundary bind is silent, because it is the
 feature. An entry the machinery itself unloads (D9) is not this pattern: the
 session's hash-state verdict is dropped with it, so the next import is simply
 cold rather than a "you deleted this" raise.
+
+`atexit` is the one exception (`___isBuiltAgainWhenDeleted___:`): it is built
+again for the session, as CPython builds it, and the deployed module is left
+alone. It has no state of its own to discard, because its callbacks belong to
+the session, so two instances share them.
 
 The contract this buys is worth stating plainly: **within a session, Grail either
 behaves as CPython does or raises with instructions. The only silent divergence

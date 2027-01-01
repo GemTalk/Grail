@@ -1,5 +1,21 @@
 Extension { #name : 'set' }
 
+{ #category : 'Grail-Mutation Methods' }
+set >> ___elementProbe___: item [
+	"What remove() and discard() look for: item, or for an unhashable set the
+	equal frozenset.  A set subclass with its own __hash__ is an element like
+	any other, as in Set >> __contains__:.  Anything else unhashable raises
+	CPython's TypeError."
+
+	(item isKindOf: set) ifTrue: [
+		[item @env1:__hash__] @env0:on: TypeError do: [:ex |
+			^ frozenset @env1:__new__: item].
+		^ item].
+	item ___requireHashableAsSetElement___.
+	^ item
+
+]
+
 { #category : 'Grail-Initialization' }
 set >> ___init__: positional kw: keywords [
 	"Varargs set.__init__(*args, **kw).  VALIDATES ONLY -- never populates.
@@ -60,8 +76,7 @@ set >> __dict__ [
 	have no instance dict, as in CPython.  test_pickle's round trips compare
 	subclass instances' __dict__."
 
-	(self @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-		environmentId: 1) @env0:isNil ifTrue: [
+	self ___grailIsPythonMadeInstance___ ifFalse: [
 		^ AttributeError ___signal___:
 			'''set'' object has no attribute ''__dict__'''].
 	^ self ___grailInstanceDictView___
@@ -260,18 +275,8 @@ set >> discard: item [
 	list/dict/bytearray argument raises TypeError."
 
 	| probe |
-	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
-	probe ___requireHashableAsSetElement___.
-	self @env0:do: [:each |
-		"___pyRichEqBool___, not the raw dunder: __eq__ legitimately answers
-		NotImplemented (a str element against a frozenset probe, say), and a
-		Symbol in a Boolean position is an uncatchable ImproperOperation.  The
-		helper does identity-first, then the full rich ==, then coerces."
-		(each ___pyRichEqBool___: probe) ifTrue: [
-			self @env0:remove: each.
-			^ None
-		]
-	].
+	probe := self ___elementProbe___: item.
+	self @env0:___removeEqual___: probe.
 	^ None
 
 ]
@@ -304,22 +309,8 @@ set >> pop [
 	Raises KeyError if the set is empty."
 
 	| item |
-	(self @env0:isEmpty) ifTrue: [
-		KeyError ___signal___: 'pop from an empty set'
-	].
-
-	item := nil.
-	self @env0:do: [:each |
-		"@env0: required — isNil is a configurable optimized selector and
-		compiles as a real (unimplemented) env-1 send on a host extent
-		that deoptimized it."
-		item @env0:isNil ifTrue: [
-			item := each
-		]
-	].
-
-	self @env0:remove: item.
-	^ item
+	(item := self @env0:___popFirst___) @env0:== nil ifFalse: [^ item].
+	^ KeyError ___signal___: 'pop from an empty set'
 
 ]
 
@@ -330,15 +321,8 @@ set >> remove: item [
 	set-membership rule); a list/dict/bytearray argument raises TypeError."
 
 	| probe |
-	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
-	probe ___requireHashableAsSetElement___.
-	self @env0:do: [:each |
-		"See discard: -- the raw dunder can answer NotImplemented."
-		(each ___pyRichEqBool___: probe) ifTrue: [
-			self @env0:remove: each.
-			^ None
-		]
-	].
+	probe := self ___elementProbe___: item.
+	(self @env0:___removeEqual___: probe) ifTrue: [^ None].
 	^ KeyError ___signal___: item
 
 ]

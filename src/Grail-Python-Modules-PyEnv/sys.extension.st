@@ -67,6 +67,7 @@ sys class >> ___argvFromCommandLine___: cmdArgs [
 		tail @env0:add: ((cmdArgs @env0:at: j) @env0:asString)].
 	(tail @env0:isEmpty) ifFalse: [
 		((tail @env0:first) @env0:= '-D') ifTrue: [tail @env0:removeFirst]].
+	(self ___interpreterOptions___: cmdArgs) @env0:size @env0:timesRepeat: [tail @env0:removeFirst].
 	(tail @env0:isEmpty) ifTrue: [^ Array @env0:with: ''].
 	((tail @env0:first) @env0:= '-m') ifTrue: [
 		tail @env0:removeFirst.
@@ -88,6 +89,39 @@ sys class >> ___displayhookArityMessageFor: anArgumentCount [
 { #category : 'Grail-Error Messages' }
 sys class >> ___excepthookArityMessageFor: anArgumentCount [
 	^ 'excepthook expected 3 arguments, got ' @env0:, anArgumentCount @env0:printString
+
+]
+
+{ #category : 'Grail-Initialization' }
+sys class >> ___hasInterpreterOption___: letters [
+	"Was ./grail started with one of these options?  No other session has any."
+
+	^ (self ___interpreterOptions___: System @env0:commandLineArguments)
+		@env0:anySatisfy: [:option | letters @env0:includes: (option @env0:at: 2)]
+
+]
+
+{ #category : 'Grail-Initialization' }
+sys class >> ___interpreterOptions___: cmdArgs [
+	"CPython's own options in a ./grail command line, '-I' and the like, one
+	letter each: ./grail has split a group of them and refused the ones Grail
+	does not have.  They follow the ``--'' ./grail emits, and its -D; a session
+	started any other way has none.  PURE, as ___argvFromCommandLine___: is."
+
+	| i options |
+	options := OrderedCollection @env0:new.
+	i := (cmdArgs @env0:indexOf: '--') @env0:+ 1.
+	i @env0:= 1 ifTrue: [^ options].
+	(i @env0:<= cmdArgs @env0:size and: [(cmdArgs @env0:at: i) @env0:= '-D'])
+		ifTrue: [i := i @env0:+ 1].
+	[i @env0:<= cmdArgs @env0:size
+		and: [(cmdArgs @env0:at: i) @env0:size @env0:= 2
+		and: [((cmdArgs @env0:at: i) @env0:at: 1) @env0:= $-
+		and: ['IEPsSBqu' @env0:includes: ((cmdArgs @env0:at: i) @env0:at: 2)]]]]
+			@env0:whileTrue: [
+				options @env0:add: (cmdArgs @env0:at: i).
+				i := i @env0:+ 1].
+	^ options
 
 ]
 
@@ -308,18 +342,17 @@ sys >> ___callUnraisableHook___: anException object: obj errMsg: errMsg [
 	another reason -- and letting it out would replace the exception the caller
 	IS propagating with one from the reporting machinery.
 
-	An exception with NO traceback is reported with one for the frame running
-	now, as CPython's format_unraisable does: an exception a finalizer catches
-	at the Smalltalk level never passed a Python ``except'' and so never had a
-	traceback built -- close() refusing a generator that ignored GeneratorExit
-	is one -- where CPython's reaches the hook with exc_traceback set."
+	anException is what a Smalltalk handler caught, a carrier too
+	(BaseException class >> ___payloadOf___:), or any exception Python handed
+	over.  A Smalltalk handler attaches no traceback, so the one it has in
+	CPython is made here (___unraisableTracebackOf___:)."
 
-	| args hook tb |
-	tb := [anException @env1:__traceback__]
+	| exc args hook tb |
+	tb := [self ___unraisableTracebackOf___: anException]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	(tb @env0:isNil or: [tb == None]) ifTrue: [tb := self ___currentFrameTraceback___].
-	args := PyUnraisableHookArgs @env0:excType: (anException @env0:class)
-		excValue: anException
+	exc := BaseException @env0:___payloadOf___: anException.
+	args := PyUnraisableHookArgs @env0:excType: (exc @env0:class)
+		excValue: exc
 		excTraceback: tb
 		errMsg: (errMsg @env0:isNil ifTrue: [None] ifFalse: [errMsg])
 		object: (obj @env0:isNil ifTrue: [None] ifFalse: [obj]).
@@ -353,6 +386,59 @@ sys >> ___currentFrameTraceback___ [
 			((ex @env0:isKindOf: AlmostOutOfStack) or: [ex @env0:isKindOf: AlmostOutOfStackError])
 				ifTrue: [ex @env0:pass].
 			ex @env0:return: None]
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___formattedTraceback___: aTraceback [
+	"What CPython's PyTraceBack_Print writes for aTraceback (Python/traceback.c):
+	the header, then each frame's place and source line.  Not the text of the
+	traceback module: this one marks no columns, and writes at most 1000 frames,
+	the innermost.  An int sys.tracebacklimit is that number instead, and one
+	below 1 leaves out the header too."
+
+	| limit nodes out getline blanks last count repeated |
+	limit := [self ___pyAttrLoad___: #tracebacklimit]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: 1000].
+	limit := limit == true ifTrue: [1] ifFalse: [limit == false ifTrue: [0] ifFalse: [
+		(limit @env0:isKindOf: Integer) ifTrue: [limit] ifFalse: [1000]]].
+	limit @env0:<= 0 ifTrue: [^ ''].
+	nodes := OrderedCollection @env0:new.
+	[ | node |
+		node := aTraceback.
+		[node == None] @env0:whileFalse: [
+			nodes @env0:addLast: node.
+			node := node ___pyAttrLoad___: #'tb_next']] @env0:value.
+	getline := (((Python @env0:at: #builtins) @env1:instance)
+		___import__: { 'linecache' } kw: nil) ___pyAttrLoad___: #getline.
+	out := 'Traceback (most recent call last):' @env0:, (String @env0:with: Character @env0:lf).
+	blanks := String @env0:with: Character @env0:space with: Character @env0:tab with: Character @env0:newPage.
+	last := nil.
+	count := 0.
+	repeated := [
+		count @env0:> 3 ifTrue: [
+			out := out @env0:, '  [Previous line repeated ' @env0:, (count @env0:- 3) @env0:printString
+				@env0:, (count @env0:= 4 ifTrue: [' more time]'] ifFalse: [' more times]'])
+				@env0:, (String @env0:with: Character @env0:lf)]].
+	((nodes @env0:size @env0:- limit @env0:+ 1) @env0:max: 1) @env0:to: nodes @env0:size do: [:k | | node code place line |
+		node := nodes @env0:at: k.
+		code := (node ___pyAttrLoad___: #'tb_frame') ___pyAttrLoad___: #'f_code'.
+		place := { code ___pyAttrLoad___: #'co_filename'. node ___pyAttrLoad___: #'tb_lineno'.
+			code ___pyAttrLoad___: #'co_name' }.
+		place @env0:= last ifFalse: [
+			repeated @env0:value.
+			last := place.
+			count := 0].
+		count := count @env0:+ 1.
+		count @env0:<= 3 ifTrue: [
+			out := out @env0:, '  File "' @env0:, (place @env0:at: 1) @env0:, '", line '
+				@env0:, (place @env0:at: 2) __str__ @env0:, ', in ' @env0:, (place @env0:at: 3)
+				@env0:, (String @env0:with: Character @env0:lf).
+			line := getline value: { place @env0:at: 1. place @env0:at: 2 } value: nil.
+			line @env0:isEmpty ifFalse: [
+				out := out @env0:, '    ' @env0:, (line lstrip: blanks)]]].
+	repeated @env0:value.
+	^ out
 
 ]
 
@@ -427,6 +513,22 @@ sys >> ___grailEnvVar___: aName [
 ]
 
 { #category : 'Grail-Initialization' }
+sys >> ___grailExecutable___ [
+	"What sys.executable names: the program that starts Python, which is the
+	checkout's ./grail, so a program can run another Python with it, as
+	``[sys.executable, '-c', code]'' (#3985).  The empty string, as CPython's
+	when it cannot tell, for a session with no checkout."
+
+	| path |
+	path := [importlib @env0:grailDir @env0:, '/grail']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	^ (path ~~ nil and: [(GsFile @env0:existsOnServer: path) == true])
+		ifTrue: [path]
+		ifFalse: ['']
+
+]
+
+{ #category : 'Grail-Initialization' }
 sys >> ___grailLastPathComponent___: aPath [
 	"The final component of a '/'-separated path.  ``GsFile class >>
 	contentsOfDirectory:onClient:'' answers full paths, not bare names, so a
@@ -451,6 +553,7 @@ sys >> ___grailPythonPathDirs___ [
 
 	| out raw |
 	out := OrderedCollection @env0:new.
+	(sys ___hasInterpreterOption___: 'IE') ifTrue: [^ out].
 	raw := self ___grailEnvVar___: 'PYTHONPATH'.
 	raw == nil ifTrue: [^ out].
 	(raw @env0:subStrings: ':') @env0:do: [:each | | s |
@@ -527,6 +630,18 @@ sys >> ___grailVenvSiteDirs___ [
 							@env0:and: [(out @env0:includes: sp) @env0:not])
 								ifTrue: [out @env0:add: sp]]]]]].
 	^ out
+
+]
+
+{ #category : 'Grail-Private' }
+sys >> ___noteExitCallback___: anEntry _: isRegistered [
+	"For src/python/stdlib/atexit.py: it stored anEntry (isRegistered true) or
+	dropped it (importlib class >> ___noteExitCallback___:)."
+
+	isRegistered == true
+		ifTrue: [importlib @env0:___noteExitCallback___: anEntry]
+		ifFalse: [importlib @env0:___noteExitCallbackGone___: anEntry].
+	^ None
 
 ]
 
@@ -670,6 +785,80 @@ sys >> ___requiredAttribute___: aName [
 		do: [:missing | lost := true. missing @env0:return: nil].
 	lost ifTrue: [^ RuntimeError ___signal___: (self @env0:class ___lostAttributeMessageFor: aName)].
 	^ value
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___traceback___: aTraceback isAt: codeAndLine [
+	"Is aTraceback's frame at this place, a running frame's { code. line }?  The
+	code by name and file: a traceback's frame may have a PyCode of its own."
+
+	| code live |
+	(aTraceback ___pyAttrLoad___: #'tb_lineno') @env0:= (codeAndLine @env0:at: 2) ifFalse: [^ false].
+	code := (aTraceback ___pyAttrLoad___: #'tb_frame') ___pyAttrLoad___: #'f_code'.
+	live := codeAndLine @env0:at: 1.
+	^ ((code ___pyAttrLoad___: #'co_name') @env0:= (live ___pyAttrLoad___: #'co_name'))
+		and: [(code ___pyAttrLoad___: #'co_filename') @env0:= (live ___pyAttrLoad___: #'co_filename')]
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___unraisableTracebackOf___: anException [
+	"The traceback of an unraisable exception: from the callback, __del__ or
+	generator that was run, to the raise, as CPython's has it.
+
+	The walk of the raise's stack goes on out to the module
+	(BaseException >> ensurePythonTraceback), through the frames that were
+	running when the callback was called.  They are running still, so they are
+	the ones to leave out: the outermost of the chain that are also the
+	outermost of the live stack, at the same line.
+
+	One with no frame of its own is reported with the frame running now, as
+	CPython's format_unraisable does: close() refusing a generator that ignored
+	GeneratorExit is one."
+
+	| exc before tb live node frame |
+	exc := BaseException @env0:___payloadOf___: anException.
+	(exc @env0:isKindOf: BaseException) ifFalse: [^ self ___currentFrameTraceback___].
+	"A traceback that this raise is not to be put in front of is complete."
+	before := exc __traceback__.
+	(before ~~ None and: [exc == anException and: [exc @env0:___tbUserAttached___ @env0:not]])
+		ifTrue: [^ before].
+	anException @env0:ensurePythonTraceback.
+	tb := exc __traceback__.
+	tb == None ifTrue: [^ self ___currentFrameTraceback___].
+	live := OrderedCollection @env0:new.
+	frame := [self _getframe: 0]
+		@env0:on: BaseException do: [:ex | ex @env0:return: None].
+	[frame == None] @env0:whileFalse: [
+		live @env0:addLast: { frame ___pyAttrLoad___: #'f_code'. frame ___pyAttrLoad___: #'f_lineno' }.
+		frame := frame ___pyAttrLoad___: #'f_back'].
+	node := tb.
+	[node ~~ None and: [live @env0:notEmpty
+		and: [self ___traceback___: node isAt: live @env0:last]]] @env0:whileTrue: [
+			live @env0:removeLast.
+			node := node ___pyAttrLoad___: #'tb_next'].
+	node == tb ifTrue: [^ tb].
+	node == None ifTrue: [^ self ___currentFrameTraceback___].
+	exc @env0:___replaceTraceback___: node.
+	^ node
+
+]
+
+{ #category : 'Grail-Exceptions' }
+sys >> ___unraisableTypeName___: aClass [
+	"The class of an unraisable exception as sys.unraisablehook writes it: its
+	qualified name, after its module's unless that is builtins or __main__."
+
+	| module name |
+	module := [aClass ___pyAttrLoad___: #'__module__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	name := [aClass ___pyAttrLoad___: #'__qualname__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(name @env0:isKindOf: CharacterCollection) ifFalse: [name := '<unknown>'].
+	(module @env0:isKindOf: CharacterCollection) ifFalse: [^ '<unknown>' @env0:, name].
+	((module @env0:= 'builtins') or: [module @env0:= '__main__']) ifTrue: [^ name].
+	^ module @env0:, '.' @env0:, name
 
 ]
 
@@ -834,16 +1023,14 @@ sys >> _breakpointhook: positional kw: kwargs [
 	rather than an error -- a mistyped environment variable must not take the
 	program down at the first breakpoint.
 
-	Read from os.environ rather than the process environment: that is what
-	CPython consults, and it is what test.support's EnvironmentVarGuard
-	mutates.  The VIEW, not the attribute: CPython's hook reads the process
-	environment, so it does not follow ``os.environ = other'' (issue #1973)."
+	Read from the process environment, as CPython's hook does, so it does not
+	follow ``os.environ = other'' (issue #1973)."
 
-	| envDict hookname dotIdx modname funcname mod hook |
-	envDict := ((Python @env0:at: #os) @env0:___instance___) @env1:___environView___.
-	hookname := envDict @env1:get: 'PYTHONBREAKPOINT' _: None.
-	(hookname == nil or: [hookname @env0:== None])
-		ifTrue: [hookname := ''].
+	| hookname dotIdx modname funcname mod hook |
+	hookname := (sys ___hasInterpreterOption___: 'IE')
+		ifTrue: [nil]
+		ifFalse: [PyProcessEnvironment @env0:___envRawGet___: 'PYTHONBREAKPOINT'].
+	hookname == nil ifTrue: [hookname := ''].
 	hookname := hookname @env0:asString.
 	hookname @env0:= '0' ifTrue: [^ None].
 	hookname @env0:isEmpty ifTrue: [hookname := 'pdb.set_trace'].
@@ -1254,6 +1441,22 @@ sys >> _set_asyncgen_hooks: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+sys >> _setprofileallthreads: profilefunc [
+	"Accepted and ignored, as setprofile: is."
+
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+sys >> _settraceallthreads: tracefunc [
+	"Accepted and ignored, as settrace: is."
+
+	^ None
+
+]
+
 { #category : 'Grail-Accessors' }
 sys >> _stdlib_dir [
 	"The directory Grail's standard library is read from, grailDir/src/python/
@@ -1630,8 +1833,10 @@ sys >> getprofile [
 
 { #category : 'Grail-Built-in Functions' }
 sys >> getrecursionlimit [
-	"getrecursionlimit() -> 1000"
-	^ 1000
+	"getrecursionlimit() -> int: CPython's 1000, or what setrecursionlimit was
+	given in this session.  It is not how deep a call can go; see there."
+
+	^ SessionTemps @env0:current @env0:at: #GrailRecursionLimit otherwise: 1000
 
 ]
 
@@ -1870,9 +2075,13 @@ sys >> initialize_path_info [
 	self @env0:at: #exec_prefix put: gemNativeCodePath.
 	self @env0:at: #base_prefix put: gemNativeCodePath.
 	self @env0:at: #base_exec_prefix put: gemNativeCodePath.
-	self @env0:at: #executable put: gemNativeCodePath.
-	sitePackages := self ___grailVenvSiteDirs___.
-	userSite := self ___grailUserSiteDir___.
+	self @env0:at: #executable put: self ___grailExecutable___.
+	sitePackages := (sys ___hasInterpreterOption___: 'S')
+		ifTrue: [#()]
+		ifFalse: [self ___grailVenvSiteDirs___].
+	userSite := (sys ___hasInterpreterOption___: 'IsS')
+		ifTrue: [nil]
+		ifFalse: [self ___grailUserSiteDir___].
 	dirs := OrderedCollection @env0:new.
 	self ___grailPythonPathDirs___ @env0:do: [:d |
 		(dirs @env0:includes: d) ifFalse: [dirs @env0:add: d]].
@@ -2002,8 +2211,8 @@ sys >> initialize_runtime_info [
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
 		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_random'.
 		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_subprocess'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
-		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'itertools'. 'math'.
-		'numbers'. 'posix'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
+		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'grp'. 'html'. 'io'. 'itertools'. 'math'.
+		'numbers'. 'posix'. 'pwd'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
 	the interpreter, not a runtime scan of the stdlib directory, so vendoring the
@@ -2308,27 +2517,32 @@ sys >> setprofile: profilefunc [
 
 { #category : 'Grail-Built-in Functions' }
 sys >> setrecursionlimit: limit [
-	"RAISES, deliberately, rather than accepting the call and doing nothing.
+	"setrecursionlimit(limit).  1000 or more is accepted, and reported by
+	getrecursionlimit; less raises NotImplementedError.
 
-	CPython's limit is a COUNTER checked on every Python call, so setting it takes
-	effect immediately.  Grail has no such counter: the limit is physical Smalltalk
-	stack exhaustion, the VM signals AlmostOutOfStack (or AlmostOutOfStackError,
-	when AlmostOutOfStackError class>>enable has been sent), and the depth actually
+	CPython's limit is a COUNTER checked on every Python call.  Grail has no such
+	counter: the limit is physical Smalltalk stack exhaustion, and the depth
 	available is fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH -- a startup-only
-	parameter, since System configurationAt:put: answers ImproperOperation for it.
-	So there is nothing this method could set.
+	parameter, since System configurationAt:put: answers ImproperOperation for it
+	(GemStone #52046).
 
-	IT USED TO ANSWER None SILENTLY, which is the worse failure: a caller that
-	lowered the limit to bound a recursion got no error and no effect, and then
-	measured whatever the gem's real ceiling happened to be.  An explicit failure
-	is the honest answer to a request Grail cannot satisfy.
+	So the two directions differ.  RAISING the limit asks for permission to
+	recurse deeper, which Grail never refuses, and CPython does not promise that
+	depth either; programs do it when they start, and refusing stopped them.
+	LOWERING it asks for a RecursionError at that depth, which Grail cannot
+	give: a caller bounding a recursion would get no error and no effect.  1000,
+	the default getrecursionlimit answers, is the line, so that a caller can put
+	back what it read."
 
-	NOTE the asymmetry with getrecursionlimit(), which still answers 1000: a READ
-	has a defensible answer (the configured nominal depth) and real code branches on
-	it -- django's query.py divides it by 16 -- while a WRITE has none."
-
-	^ NotImplementedError ___signal___:
-		'sys.setrecursionlimit() is unsupported (see GemStone issue #52046): Grail''s recursion limit is physical Smalltalk stack exhaustion, not a counter, and the depth is fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH'
+	| n |
+	n := (os instance) ___asCInt: limit.
+	n @env0:< 1 ifTrue: [
+		^ ValueError ___signal___: 'recursion limit must be greater or equal than 1'].
+	n @env0:< 1000 ifTrue: [
+		^ NotImplementedError ___signal___:
+			'sys.setrecursionlimit() cannot set a limit below 1000 (see GemStone issue #52046): Grail''s recursion limit is physical Smalltalk stack exhaustion, not a counter, and the depth is fixed at login by GEM_MAX_SMALLTALK_STACK_DEPTH'].
+	SessionTemps @env0:current @env0:at: #GrailRecursionLimit put: n.
+	^ None
 
 ]
 
@@ -2426,40 +2640,58 @@ sys >> stdout [
 { #category : 'Grail-Built-in Functions' }
 sys >> unraisablehook: unraisable [
 	"unraisablehook(args) - the DEFAULT hook: report an exception that had
-	nowhere to propagate to.
+	nowhere to propagate to, on sys.stderr: what was going on, the traceback and
+	the exception, in the words of CPython's write_unraisable_exc_file
+	(Python/errors.c:1449-1583).  No chained exception, no note and no colour, as
+	there.  A None sys.stderr prints nothing.
 
-	CPython writes ``Exception ignored in: <obj>'' plus the traceback to stderr.
-	Grail writes the same line to the GEM LOG, the channel sys.excepthook
-	already uses -- deliberately not to sys.stdout, because an unraisable can
-	surface in the middle of a test run and stdout is where the harness reads
-	its GRAIL_TEST| lines from.
+	It wrote one line in GemStone's wording to the gem log, which is stdout
+	under ./grail (#3852).
 
-	Reporting rather than discarding is the whole point: the exception is
-	already un-propagatable, so a silent hook would erase it completely.
+	A repr, a traceback or a str that cannot be had is replaced or left out, for
+	there is no one to tell.  An error of the stream's own is raised: CPython's
+	hook returns it, and ___callUnraisableHook___:object:errMsg: drops it.
 
-	Any other argument is refused, as CPython refuses it (Python/errors.c,
-	_PyErr_WriteUnraisableDefaultHook)."
+	Any other argument is refused, as CPython refuses it
+	(_PyErr_WriteUnraisableDefaultHook)."
 
-	| obj msg exc line |
+	| obj msg type exc tb file write hasMsg text |
 	(unraisable @env0:isKindOf: PyUnraisableHookArgs) ifFalse: [
 		^ TypeError ___signal___: 'sys.unraisablehook argument type must be UnraisableHookArgs'].
-	obj := [unraisable @env1:___pyAttrLoad___: #'object']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	msg := [unraisable @env1:___pyAttrLoad___: #'err_msg']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	exc := [unraisable @env1:___pyAttrLoad___: #'exc_value']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	"CPython's default prints ``{err_msg}: {object!r}'' when it has a message and
-	``Exception ignored in: {object!r}'' when it does not -- and the two callers
-	fill exactly one of the pair, so appending the object unconditionally would
-	print ``: None'' after every formatted message."
-	line := ((msg @env0:== None) @env0:or: [msg @env0:isNil])
-		ifTrue: ['Exception ignored in: ' @env0:, ([obj @env0:printString]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: '<unprintable>'])]
-		ifFalse: [msg @env0:asString].
-	line := line @env0:, ' -- ' @env0:, ([exc @env0:printString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: '<unprintable>']).
-	GsFile @env0:gciLogServer: line.
+	file := [self ___pyAttrLoad___: #stderr]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: None].
+	file == None ifTrue: [^ None].
+	write := [:aString | (file ___pyAttrLoad___: #write) value: { aString } value: nil].
+	obj := unraisable ___pyAttrLoad___: #'object'.
+	msg := unraisable ___pyAttrLoad___: #'err_msg'.
+	type := unraisable ___pyAttrLoad___: #'exc_type'.
+	exc := unraisable ___pyAttrLoad___: #'exc_value'.
+	tb := unraisable ___pyAttrLoad___: #'exc_traceback'.
+	hasMsg := msg ~~ None.
+	obj == None
+		ifFalse: [
+			text := [(builtins @env1:instance) repr: obj]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: '<object repr() failed>'].
+			write @env0:value: (hasMsg ifTrue: [msg __str__ @env0:, ': '] ifFalse: ['Exception ignored in: ']).
+			write @env0:value: text.
+			write @env0:value: (String @env0:with: Character @env0:lf)]
+		ifTrue: [
+			hasMsg ifTrue: [
+				write @env0:value: msg __str__.
+				write @env0:value: (':' @env0:, (String @env0:with: Character @env0:lf))]].
+	tb == None ifFalse: [
+		text := [self ___formattedTraceback___: tb]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
+		write @env0:value: text].
+	type == None ifTrue: [^ None].
+	write @env0:value: (self ___unraisableTypeName___: type).
+	exc == None ifFalse: [
+		text := [exc __str__]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: '<exception str() failed>'].
+		write @env0:value: ': '.
+		write @env0:value: text].
+	write @env0:value: (String @env0:with: Character @env0:lf).
+	(file ___pyAttrLoad___: #flush) value: #() value: nil.
 	^ None
 
 ]

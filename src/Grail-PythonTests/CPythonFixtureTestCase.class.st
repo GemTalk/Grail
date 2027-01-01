@@ -111,6 +111,7 @@ CPythonFixtureTestCase >> testTheFixtureAgreesWithCPython [
 	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
 	self
 		assert: bad size = 0
-		description: ((1 to: (bad size min: 20)) collect: [:i | (bad at: i) asString]) printString
+		description: ((1 to: (bad size min: 20)) collect: [:i |
+			(builtins @env1:instance @env1:repr: (bad at: i)) asString]) printString
 
 ]

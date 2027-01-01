@@ -59,6 +59,14 @@ FirstExceptionTracebackTestCase >> testAnImplicitFirstExceptionReportsItsCaller 
 ]
 
 { #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testASpentIteratorsFirstExceptionReportsItsCaller [
+	"``next()'' on a spent built-in iterator, as the session's first exception."
+
+	self assertCheckPasses: 'a_spent_iterators_first_exception_reports_its_caller'.
+
+]
+
+{ #category : 'Grail-Tests' }
 FirstExceptionTracebackTestCase >> testNeitherKindOfRaiseIsPrivileged [
 	"Stated as a relation rather than two absolutes: CPython gives an implicit
 	and an explicit raise the same traceback depth, and the whole bug was that
@@ -67,6 +75,36 @@ FirstExceptionTracebackTestCase >> testNeitherKindOfRaiseIsPrivileged [
 	which two independent equality checks would not."
 
 	self assertCheckPasses: 'both_kinds_agree'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingAClassFirst [
+	self assertCheckPasses: 'raising_a_class_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingAnExistingExceptionFirst [
+	self assertCheckPasses: 'raising_an_existing_exception_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingAnExistingExceptionFromNoneFirst [
+	self assertCheckPasses: 'raising_an_existing_exception_from_none_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingWhatACallAnswersFirst [
+	self assertCheckPasses: 'raising_what_a_call_answers_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testThrowingIntoAGeneratorFirst [
+	self assertCheckPasses: 'throwing_into_a_generator_first'.
 
 ]
 

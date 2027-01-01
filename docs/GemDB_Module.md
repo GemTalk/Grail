@@ -288,11 +288,9 @@ invariant (**readonly user actions must not dirty the transaction**):
 2. **A function-level `import` is a repeated write.** Grail binds the
    imported name into the importing module's dict on every call; on a
    committed module that dirties the session. `gemdb/__init__.py` therefore binds
-   everything at module-body time (committed with the module) and calls
-   `gemstone.sessionDict` directly rather than through
-   `_grail_session.SessionDict`, whose lazy `import gemstone` still has
-   this cost (harmless today because nothing observes `needsCommit`
-   around it, but worth fixing upstream eventually).
+   everything at module-body time (committed with the module).
+   `_grail_session.SessionDict` had this cost on every operation until it
+   became a native class (`PySessionDict`).
 3. **Function-attribute reads cache BoundMethods on the module
    instance** (module.gs, for CPython's stable function identity). On a
    committed module the first `gemdb.commit`-style attribute read per

@@ -14,6 +14,7 @@ import unittest
 
 
 _MAY_START_PYTHON = {
+    'test.test_atexit',
     'test.test_source_encoding',
 }
 
@@ -67,8 +68,11 @@ def _refuse_options(args):
 
     Dropped, the option would leave a test that passes without checking what it
     is about.  Only what comes before the script, -c or -m is Python's own."""
-    if args and args[0].startswith('-') and args[0] not in ('-c', '-m'):
-        raise unittest.SkipTest(f"Grail: ./grail does not take {args[0]}")
+    for arg in args:
+        if not arg.startswith('-') or arg in ('-c', '-m'):
+            break
+        if not set(arg[1:]) <= set('IEPsSBqu'):
+            raise unittest.SkipTest(f"Grail: ./grail does not take {arg}")
 
 
 def run_python_until_end(*args, **env_vars):
@@ -139,8 +143,15 @@ def assert_python_failure(*args, **env_vars):
 
 spawn_python = _skip
 kill_python = _skip
-# run_test_script runs the script in a child interpreter (assert_python_ok).
-run_test_script = _skip
+
+
+def run_test_script(script):
+    """Run the file script in a child ./grail, which must succeed.
+
+    CPython's without -u, which only says when output is flushed: all of it is
+    read after the child has ended.  CPython also
+    prints the output between two lines of dashes when the tests are verbose."""
+    assert_python_ok(script, "-v")
 
 
 def make_script(script_dir, script_basename, source, omit_suffix=False):

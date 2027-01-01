@@ -305,7 +305,7 @@ PyFrame class >> ___innermostPythonFrameLocals___ [
 	| snapshot |
 	snapshot := self ___innermostPythonFrameSnapshot___.
 	snapshot isNil ifTrue: [^ nil].
-	^ snapshot at: 1
+	^ self ___frameTempsWithoutTransports___: (snapshot at: 1)
 
 ]
 
@@ -356,9 +356,11 @@ PyFrame class >> ___innermostPythonFrameReceiverAndTemps___ [
 PyFrame class >> ___innermostPythonFrameSnapshot___ [
 	"The innermost Grail-generated frame on the live stack as
 
-	    { localsDictionary. receiverName. receiverValue }
+	    { frameContents. receiverName. receiverValue. pythonName }
 
-	or nil when there is none.  ``receiverName'' is the name the PYTHON SOURCE
+	or nil when there is none.  ___frameTempsWithoutTransports___: makes the
+	variables of the contents, which costs more than this walk, so it is left to
+	whoever needs them (PyPendingLocals).  ``receiverName'' is the name the PYTHON SOURCE
 	gave that frame's receiver parameter (``self'' by convention) and is nil --
 	with the value nil beside it -- whenever the frame is not a method body's.
 
@@ -395,14 +397,20 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 	went on into them, and in a recursive function took the variables of the call
 	that had raised for those of the one whose clause this is (#3684)."
 
-	| lvl sawCallable limit execMeth outerMeth |
+	| lvl sawCallable limit execMeth outerMeth marked |
 	lvl := 1.
+	"Whether a method is marked never changes, and this asks it of every level of
+	every raise (#1399)."
+	marked := SessionTemps current at: #'GrailMarkedMethodCache' otherwise: nil.
+	marked isNil ifTrue: [
+		marked := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailMarkedMethodCache' put: marked].
 	limit := 64.
 	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
 	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 	sawCallable := false.
 	[lvl <= limit] whileTrue: [
-		| fc names meth |
+		| fc names meth isMarked |
 		fc := [GsProcess _frameContentsAt: lvl]
 			on: Error do: [:e |
 			(e isKindOf: AlmostOutOfStackError)
@@ -449,7 +457,11 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 				and: [([meth numArgs] on: AbstractException do: [:e | e return: 0]) = 2]])
 					ifTrue: [sawCallable := true].
 			names := fc size >= 9 ifTrue: [fc at: 9] ifFalse: [nil].
-			(names notNil and: [self ___namesIncludeCodegenMarker___: names])
+			isMarked := marked at: meth otherwise: nil.
+			isMarked isNil ifTrue: [
+				isMarked := names notNil and: [self ___namesIncludeCodegenMarker___: names].
+				meth isNil ifFalse: [marked at: meth put: isMarked]].
+			isMarked
 				ifTrue: [
 					| home rcvrName rcvr probe |
 					home := [self ___bodyHomeMethodOf___: meth]
@@ -507,12 +519,23 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 					 f_locals of {'i': 1} on a frame named 'driver'.  So the push
 					 compares names and declines when they disagree."
 					^ Array
-						with: (self ___frameTempsWithoutTransports___: fc)
+						with: fc
 						with: (rcvr isNil ifTrue: [nil] ifFalse: [rcvrName])
 						with: rcvr
 						with: (self ___pythonNameForFrameMethod___: meth home: home contents: fc)]].
 		lvl := lvl + 1].
 	^ nil
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame class >> ___isGeneratorBody___: aMethod [
+	"Whether the running process belongs to a generator whose body aMethod is:
+	whether ___addGeneratorLocalsTo___:method:process: has anything to add."
+
+	| gen |
+	gen := GsProcess _current environmentAt: #'GrailPyGenerator' ifAbsent: [nil].
+	^ gen notNil and: [aMethod notNil and: [gen @env1:___bodyMethod___ == aMethod]]
 
 ]
 
@@ -546,6 +569,30 @@ PyFrame class >> ___isInternalTempName___: aString [
 	^ (sz >= 7)
 		and: [((aString copyFrom: 1 to: 3) = '___')
 			and: [(aString copyFrom: sz - 2 to: sz) = '___']]
+
+]
+
+{ #category : 'Grail-Live Frames' }
+PyFrame class >> ___liveFrameContentsAtLevels___: someLevels [
+	"___liveFrameContentsByLevel___: for these levels alone, as an Array whose
+	INDEX IS THE LEVEL, nil at every other index.  nil when a level could not be
+	read: the whole sweep has the retry.
+
+	The same caller gets the same level numbers from both, because both read
+	from a block under an on:do:, one method below it."
+
+	| out most |
+	most := 0.
+	1 to: someLevels size do: [:i | most := most max: (someLevels at: i)].
+	out := Array new: most.
+	1 to: someLevels size do: [:i | | lvl fc |
+		lvl := someLevels at: i.
+		fc := [GsProcess _frameContentsAt: lvl] on: Error do: [:e |
+			(e isKindOf: AlmostOutOfStackError) ifTrue: [e pass].
+			e return: nil].
+		fc isNil ifTrue: [^ nil].
+		out at: lvl put: fc].
+	^ out
 
 ]
 
@@ -956,9 +1003,18 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 	shows in f_locals -- and which test_generators' test_modify_f_locals
 	replaces through it.  N is the expression's nesting depth, which keeps the
 	wrapper blocks' parameters apart; each expression is its own frame, so
-	every one of them is that frame's ``.0''."
+	every one of them is that frame's ``.0''.
 
-	| s sz |
+	Two more kinds of variable are spelled like Grail's own ``___x___'' temps
+	(#3143), and are answered under the name the program wrote: ``_'', which
+	the parser renames ``___unused___'' (or ``___unusedN___'' for a later
+	``def _'', NameAst class >> ___isUnderscoreBinding___:), and the six
+	Smalltalk pseudo-variable names, which travel as ``___self___'',
+	``___super___'' and so on (NameAst class >> ___transportIdentifierFor___:).
+	A method's receiver is no temp, so it is not among them: the frame readers
+	add it under the name its def gave it (___withReceiverFrom___:into:class:)."
+
+	| s sz fourth inner |
 	aName isNil ifTrue: [^ nil].
 	s := aName asString.
 	sz := s size.
@@ -967,8 +1023,21 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 		and: [(s copyFrom: sz - 2 to: sz) = '___'
 		and: [(s copyFrom: 9 to: sz - 3) allSatisfy: [:c | c isDigit]]]])
 			ifTrue: [^ '.0'].
-	(self ___isInternalTempName___: s) ifTrue: [^ nil].
-	^ s
+	(self ___isInternalTempName___: s) ifFalse: [^ s].
+	"Every frame read asks this of each of Grail's own temps (``___curPos___'',
+	``___f___'', ...), so the fourth character decides before any copy is
+	made.  ``___nil___'' is the shortest of these spellings, and
+	``___thisContext___'' the longest reserved one."
+	sz < 9 ifTrue: [^ nil].
+	fourth := s at: 4.
+	fourth == $u ifTrue: [
+		^ (NameAst ___isUnderscoreBinding___: s) ifTrue: ['_'] ifFalse: [nil]].
+	(sz <= 17 and: [fourth == $s or: [fourth == $t or: [fourth == $n or: [fourth == $f]]]])
+		ifFalse: [^ nil].
+	inner := s copyFrom: 4 to: sz - 3.
+	^ (#('self' 'super' 'thisContext' 'nil' 'true' 'false') includes: inner)
+		ifTrue: [inner]
+		ifFalse: [nil]
 
 ]
 
@@ -1345,5 +1414,20 @@ PyFrame class >> code: aCode lineno: aLineno back: aBack globals: aGlobals [
 	(aGlobals isNil or: [aGlobals == None]) ifFalse: [
 		inst dynamicInstVarAt: #'f_globals' put: aGlobals].
 	^ inst
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___storedLocals___ [
+	"The variables stored in this frame, making the dict of them if that is still
+	to do (PyPendingLocals), or nil when none are stored."
+
+	| pending made |
+	pending := self dynamicInstVarAt: #'___pendingLocals___'.
+	pending isNil ifTrue: [^ self dynamicInstVarAt: #'f_locals'].
+	self dynamicInstVarAt: #'___pendingLocals___' put: nil.
+	made := pending ___locals___.
+	made isNil ifFalse: [self dynamicInstVarAt: #'f_locals' put: made].
+	^ made
 
 ]

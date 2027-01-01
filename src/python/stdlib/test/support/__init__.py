@@ -36,6 +36,7 @@ verbose = False
 is_wasi = False
 is_emscripten = False
 is_android = False
+unix_shell = '/bin/sh'
 # From sys.platform rather than hardcoded False like the three above, because
 # unlike wasi/emscripten/android this one is REAL here: the dev stones run on
 # macOS and CI runs on Linux, so a test gated on is_apple must see the truth in
@@ -1475,13 +1476,22 @@ class disable_gc:
         return False
 
 
-# Grail has no subprocess / os.spawn support; tests that need one skip.
+# Most of the tests that ask for this start sys.executable, which in Grail is
+# another database session and takes about a second, so they skip.
 has_subprocess_support = False
+
+# The modules whose tests under requires_subprocess() run all the same.  Those of
+# test_shutil start no program, or a short one.
+_MAY_START_PROGRAMS = {
+    'test.test_shutil',
+}
 
 
 def requires_subprocess():
-    """Skip when subprocess support is unavailable (always so in Grail)."""
-    return unittest.skipUnless(has_subprocess_support, "requires subprocess support")
+    """Skip in Grail, except in the modules _MAY_START_PROGRAMS names."""
+    allowed = os.environ.get('GRAIL_TEST_MODULE') in _MAY_START_PROGRAMS
+    return unittest.skipUnless(has_subprocess_support or allowed,
+                               "requires subprocess support")
 
 
 def optim_args_from_interpreter_flags():
@@ -2383,6 +2393,13 @@ def requires_linux_version(*min_version):
     """
     return _requires_unix_version('Linux', min_version)
 
+
+# A constant likely larger than the underlying OS pipe buffer size, to
+# make writes blocking.
+# Windows limit seems to be around 512 B, and many Unix kernels have a
+# 64 KiB pipe buffer size or 16 * PAGE_SIZE: take a few megs to be sure.
+# (see issue #17835 for a discussion of this number).
+PIPE_MAX_SIZE = 4 * 1024 * 1024 + 1
 
 # A size big enough that a send of it blocks (CPython's comment, abridged).
 SOCK_MAX_SIZE = 16 * 1024 * 1024 + 1

@@ -1,5 +1,15 @@
 Extension { #name : 'Set' }
 
+{ #category : 'Grail-Instance Creation' }
+Set class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The class itself does not say
+	which: set and frozenset both inherit their constructor from
+	here, and frozenset reads its argument in __new__."
+
+	^ BoundMethod ___mutableNewTypeOf___: cls
+
+]
+
 { #category : 'Grail-Initialization' }
 Set class >> __new__ [
 	"set() / frozenset() — return an empty instance. `self` is the actual
@@ -81,7 +91,7 @@ Set class >> __new__: a _: b [
 	mis-call ``set(x, y)'' with two values (test_new_or_init:
 	``self.thetype([], 2)'' raises TypeError)."
 
-	(a @env0:isBehavior) ifTrue: [^ a @env1:__new__: b].
+	(a @env0:isBehavior) ifTrue: [^ self ___construct___: a from: b].
 	^ TypeError ___signal___: (self @env0:name @env0:asString
 		@env0:, ' expected at most 1 argument, got 2')
 

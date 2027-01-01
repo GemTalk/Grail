@@ -22,7 +22,7 @@ os_ScandirIterator >> __exit__: excType _: excValue _: excTb [
 	"Answer false so an exception inside the ``with'' still propagates."
 
 	self close.
-	^ false
+	^ None
 
 ]
 
@@ -43,7 +43,7 @@ os_ScandirIterator >> __next__ [
 	entries := self @env0:dynamicInstVarAt: #'___entries___'.
 	index := self @env0:dynamicInstVarAt: #'___index___'.
 	(entries @env0:isNil @env0:or: [index @env0:> entries @env0:size])
-		ifTrue: [StopIteration @env0:signal].
+		ifTrue: [StopIteration @env0:___signalEnd___].
 	self @env0:dynamicInstVarAt: #'___index___' put: index @env0:+ 1.
 	^ entries @env0:at: index
 

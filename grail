@@ -9,6 +9,8 @@
 #   grail --namespace NAME ...  run in GemDB namespace NAME (= GEMDB_NAMESPACE=NAME)
 #   grail -h | -V               this help | the Grail version
 #
+#  CPython's options -I -E -P -s -S -B -q -u go before the script, -m or -c.
+#
 #  For gem configuration, create a gem.conf in current directory
 #  or edit this script to add a -T or -C  argument before the -S .
 #  GRAIL_TEMPOBJ_KB sets the temporary object memory (default 400000 KB).
@@ -49,7 +51,7 @@ if [ ! -f "$INI" ]; then
 fi
 
 usage() {
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 case "$1" in
@@ -82,25 +84,61 @@ if [ "$1" = "-D" ]; then
     shift
 fi
 
+# CPython's own options, which a program that starts another Python with
+# sys.executable passes: one letter each, alone or together (-IS), and -c or -m
+# may end a group (-Ic 'code').  They go on to the session one by one, where sys
+# reads them (sys class >> ___interpreterOptions___:).
+OPTS=()
+usage_error() {
+    echo "$1" >&2
+    echo "usage: $SELF [option] ... [-c cmd | -m mod | file] [arg] ..." >&2
+    echo "Try \`grail -h' for more information." >&2
+    exit 2
+}
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -V|--version) break ;;
+        -[!-]*) LETTERS="${1#-}" ;;
+        *) break ;;
+    esac
+    LAST=""
+    while [ -n "$LETTERS" ]; do
+        LETTER="${LETTERS:0:1}"
+        LETTERS="${LETTERS:1}"
+        case "$LETTER" in
+            [IEPsSBqu]) OPTS+=("-$LETTER") ;;
+            [cm])
+                # What follows in the group is the argument; else the next one.
+                LAST="-$LETTER"
+                shift
+                [ -n "$LETTERS" ] && set -- "$LETTERS" "$@"
+                [ "$#" -gt 0 ] || usage_error "Argument expected for the $LAST option"
+                break ;;
+            [bdhiOvWxXR]) usage_error "grail: the option -$LETTER is not supported" ;;
+            *) usage_error "Unknown option: -$LETTER" ;;
+        esac
+    done
+    if [ -n "$LAST" ]; then
+        set -- "$LAST" "$@"
+        break
+    fi
+    shift
+done
+
 # -c 'code': materialise the code as a file, because runPath: is what gives a
 # real __main__.  In its own directory, so the temp name cannot collide with a
 # module the code imports, and so cleanup is one rm.  CPython leaves '-c' in
-# sys.argv[0]; GRAIL_ARGV0 tells grail.tpz to put it back.
+# sys.argv[0]; GRAIL_ARGV0 tells grail.tpz to put it back, and to put the
+# current directory on sys.path instead of the temporary one.  Unset first: a
+# program that -c runs hands its environment to a ./grail it starts.
+unset GRAIL_ARGV0
 CODE_DIR=""
 cleanup() { [ -n "$CODE_DIR" ] && rm -rf "$CODE_DIR"; }
 trap cleanup EXIT
 if [ "$1" = "-c" ]; then
-    if [ "$#" -lt 2 ]; then
-        echo "grail: -c requires an argument" >&2
-        exit 2
-    fi
     CODE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/grail-c-XXXXXX")"
     printf '%s\n' "$2" > "$CODE_DIR/grail_dash_c.py"
     export GRAIL_ARGV0='-c'
-    # CPython's -c puts the CURRENT directory on sys.path; ours would otherwise
-    # only have the temp directory the code was written into, so `grail -c
-    # 'import mymod'` would not find a module sitting next to the shell.
-    export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
     shift 2
     set -- "$CODE_DIR/grail_dash_c.py" "$@"
 fi
@@ -131,4 +169,10 @@ esac
 # needs more -- FastAPI with its TestClient uses ~300 MB warm, and the first
 # run after install.sh, which compiles every module it imports, runs out at
 # 400 MB (docs/Support_FastAPI.md, Phase 5).  GRAIL_TEMPOBJ_KB overrides it.
-topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;" -- "${PRE[@]}" "$@"
+#
+# The stack, in the VM's units (GRAIL_STACK_DEPTH overrides it).  CPython lets
+# a program recurse 1,000 calls deep.  At the VM's default of 1000 a recursive
+# constructor got 564, and a function that recurses through a ``try'' and an
+# imported name 291; at 16000 they get 4,340 and 2,239 (#3933).  It costs 2 MB.
+# More is not better: a runaway recursion fills it before it raises.
+topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;GEM_MAX_SMALLTALK_STACK_DEPTH=${GRAIL_STACK_DEPTH:-16000};" -- "${PRE[@]}" "${OPTS[@]}" "$@"

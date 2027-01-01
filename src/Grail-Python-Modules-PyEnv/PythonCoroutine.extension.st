@@ -344,7 +344,7 @@ PythonCoroutine >> ___reportUnraisableFinalization___: anException [
 	%R''): the message in err_msg, ``object'' None."
 
 	(sys instance)
-		@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: anException)
+		@env1:___callUnraisableHook___: anException
 		object: nil
 		errMsg: ('Exception ignored while finalizing coroutine '
 			@env0:, (self ___safeReprOf___: self))

@@ -1033,8 +1033,8 @@ test.test_charmapcodec
 #
 # test_stat is CPython 3.14.4's, vendored verbatim (identical in 3.14.8): the
 # stat module's mode constants and predicates, over os.stat/lstat/fstat on
-# real files.  It is listed out of scope with the OS modules, as test_fileio
-# and test_filecmp are, and runs here as they do.  Its import needed one
+# real files.  (In scope since 2026-12-31, as test_fileio and test_filecmp
+# are; until then they ran here though out of scope.)  Its import needed one
 # GRAIL ADAPTATION in test.support.socket_helper: skip_unless_bind_unix_socket
 # made an AF_UNIX socket outside its try, and GemStone's sockets refuse one
 # with OSError.  The C _stat variants skip, as there is no _stat.  Measured on
@@ -1128,7 +1128,7 @@ test.test_pyclbr
 # docs/Grail_CPython_Scope.md were trialed; the results are on #1382.  19 run
 # today (no IMPORTERROR, CRASH or TIMEOUT); these are its six P3 modules.
 # Each is CPython 3.14.8's, vendored verbatim, as is test/_test_atexit.py,
-# the script test_atexit names (its test skips: it needs a subprocess).
+# the script test_atexit runs in a child ./grail.
 # test_csv and test_atexit were 3.14.4's until 2026-12-19 (#2760).
 # Measured on Darwin arm64:
 #
@@ -1148,8 +1148,9 @@ test.test_pyclbr
 #   univnewlines     34t           OK since #2902's fix; it was 12F 4E: a
 #                                  text file had no .newlines (4) and no
 #                                  newline translation (12)
-#   atexit            8t, 8 skip   4 CPython-only, 3 need a subprocess, 1
-#                                  requires_resource('cpu'); CPython runs 7
+#   atexit            8t           OK, 5 skip: 4 CPython-only, 1
+#                                  requires_resource('cpu').  The other 3
+#                                  start ./grail
 test.test_strftime
 test.test_strptime
 test.test_csv
@@ -1936,3 +1937,28 @@ test.test_logging
 # needs __del__ to run as the last reference goes, with no gc.collect().
 #
 test.test_tempfile
+
+# --- test_glob, test_shutil (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own glob.py and shutil.py.
+# test_shutil's TestWhich is under requires_subprocess() and starts no program,
+# so test.support lets this module's run (_MAY_START_PROGRAMS).  Its skips on
+# Linux: Windows (34), macOS (7), no extended attributes in CI's container (3),
+# bz2, lzma and zstd (3), and six that depend on the machine.
+# Measured in CI (Linux x86_64):
+#
+#   test_glob     24t 0F 0E  2 skip, 26 s
+#   test_shutil  224t 0F 0E 53 skip, 96 s
+test.test_glob
+test.test_shutil
+
+# --- test_select and test_selectors (added 2026-12-31) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own selectors.py and a
+# select module that asks the operating system (#3873).  test_select reads
+# sys.__stdout__.fileno(), which run_one_cpython_module.gs now provides.
+# Skipped: test_select's "return values" test, which starts a child process,
+# and in test_selectors the classes for a selector this system lacks (epoll on
+# a Mac, kqueue on Linux, /dev/poll on both).
+test.test_select
+test.test_selectors

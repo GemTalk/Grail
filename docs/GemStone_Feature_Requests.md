@@ -62,7 +62,7 @@ Evidence:
 * Why a broad handler is not an option: catching it with `on: Exception` triggers `UncontinuableError` "return … would cross frame of C primitive" and scores the module CRASH at t=0 — `src/smalltalk/Python/builtins.gs:3298-3312`
 * Session-fatal cases, re-verified 2026-08-05 — `scripts/cpython_suite_skips.txt:282-300` (test_isinstance, CRASH t=0, all 23 results lost), `:172-197` (test_functools, unrecoverable 6011 cascade kills topaz, 0 of 325 scored), `:12-31` (four test_itertools overflow tests)
 * **A running GsProcess has zero addressable frames** — `GsProcess current` answers `stackDepth` 0 at top level and 20 frames deep alike; `_frameContentsAt: 1` answers nil — `docs/Python_Traceback_Design.md:1974`, `:3716`, `:3776-3790`
-* Consequence: `sys.getrecursionlimit()` is a hardcoded 1000 and `setrecursionlimit` a no-op — `src/smalltalk/Python/sys.gs:836-837`, `:975-976`
+* Consequence: `sys.getrecursionlimit()` is a nominal 1000 and `setrecursionlimit` cannot lower it — `src/smalltalk/Python/sys.gs:836-837`, `:975-976`
 * Configuration is external only: the suite runs at `GEM_MAX_SMALLTALK_STACK_DEPTH=80000` to reach ~6,645 Python frames where the 1000 default reaches 187 — `scripts/run_cpython_suite.sh:42-46`, `docs/Python_Traceback_Design.md:1360-1366`
 
 **Measured 2026-08-20 on gs40 (4.0.0), and it revises part (a) of the ask below.**
@@ -1055,7 +1055,7 @@ scored one failure worse than in CI, where a container `PATH` is short. A
 stable local-vs-CI delta of exactly the shape this document elsewhere warns is
 usually native code (§8) — and was not. Grail now keeps values the C
 environment refuses in a session-local overlay
-(`src/smalltalk/Python/os.gs`, `os_Environ class >> ___envRawPut___:value:`),
+(`PyProcessEnvironment class >> ___envRawPut___:value:`),
 which restores the CPython-visible contract but cannot make such a value
 visible to a child process that inherits the gem's environment: it physically
 is not there.

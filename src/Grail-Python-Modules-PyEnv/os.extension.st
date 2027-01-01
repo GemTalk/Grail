@@ -192,10 +192,11 @@ os class >> ___fdCallouts [
 	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd,
 	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
 	to tcgetpgrp, v15: stat, statx and utimensat, v16: the ones that take a
-	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has), so a session that cached the older table does not answer nil for the new one."
+	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has,
+	v19: sendfile), so a session that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v18'
+		@env0:at: #'Grail_os_fd_callouts_v19'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -232,6 +233,7 @@ os class >> ___fdCallouts [
 					#lchmod #int32 #(#ptr #uint32)
 					#mknod #int32 #(#ptr #uint32 #int32)
 					#select #int32 #(#int32 #ptr #ptr #ptr #ptr)
+					#sendfile #int32 #(#int32 #int32 #int64 #ptr #ptr #int32)
 					#statfs #int32 #(#ptr #ptr))]
 				ifFalse: [#(
 					#fdopendir #uint64 #(#int32)
@@ -242,6 +244,7 @@ os class >> ___fdCallouts [
 					#mknod #int32 #(#ptr #uint32 #uint64)
 					#preadv2 #int64 #(#int32 #ptr #int32 #int64 #int32)
 					#pwritev2 #int64 #(#int32 #ptr #int32 #int64 #int32)
+					#sendfile #int64 #(#int32 #int32 #ptr #uint64)
 					#statx #int32 #(#int32 #ptr #int32 #uint32 #ptr)
 					#statvfs #int32 #(#ptr #ptr))])
 				@env0:, #(
@@ -324,8 +327,12 @@ os class >> ___fdCallouts [
 					#(#posix_fallocate #int32 #(#int32 #int64 #int64))
 					#(#removexattr #int32 #(#ptr #ptr))
 					#(#sched_getaffinity #int32 #(#int32 #uint64 #ptr))
+					#(#sched_getparam #int32 #(#int32 #ptr))
 					#(#sched_getscheduler #int32 #(#int32))
 					#(#sched_rr_get_interval #int32 #(#int32 #ptr))
+					#(#sched_setaffinity #int32 #(#int32 #uint64 #ptr))
+					#(#sched_setparam #int32 #(#int32 #ptr))
+					#(#sched_setscheduler #int32 #(#int32 #int32 #ptr))
 					#(#setxattr #int32 #(#ptr #ptr #ptr #uint64 #int32))
 					#(#splice #int64 #(#int32 #ptr #int32 #ptr #uint64 #uint32))
 					#(#syscall #int64 #(#int64 #int32 #uint32)))]) @env0:do: [:each |
@@ -427,6 +434,19 @@ os class >> ___idCallouts [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os class >> ___inheritableFds___ [
+	"The descriptors os.set_inheritable has made inheritable in this session.
+	A file or a socket is not in ___openFds, and a child is to have it only when
+	it is here (PyProcessSpawner class >> ___keepFromChildren___).  One of these
+	may have been closed since."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_os_inheritable_fds'
+		ifAbsentPut: [IdentitySet @env0:new]
+
+]
+
 { #category : 'Grail-Error Messages' }
 os class >> ___isDarwin [
 	"Which platform's errno numbering and libc naming applies.  The errnos a
@@ -434,6 +454,28 @@ os class >> ___isDarwin [
 	below says otherwise."
 
 	^ (System @env0:gemVersionAt: #osName) @env0:= 'Darwin'
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os class >> ___isStandardDescriptor___: n [
+	"Whether n is 0, 1 or 2 and stands for this program's own standard input,
+	output or error, as it does in a script that ./grail runs.  Elsewhere the
+	numbers are the gem's: the log of one a NetLDI started, or the standard
+	streams of the application a linked gem runs in, and os refuses them.
+
+	Whoever installs the console says so, in the third slot of its box: the
+	descriptor the sink writes to (scripts/grail.tpz).  The sink is never asked,
+	since a ClientForwarder forwards every send (builtins >>
+	___consoleWrite___:)."
+
+	| key box |
+	(n @env0:between: 0 and: 2) ifFalse: [^ false].
+	key := n @env0:= 2 ifTrue: [#'GrailConsoleErr'] ifFalse: [#'GrailConsole'].
+	box := SessionTemps @env0:current @env0:at: key otherwise: nil.
+	^ box ~~ nil
+		and: [box @env0:size @env0:> 2
+		and: [(box @env0:at: 3) == (n @env0:max: 1)]]
 
 ]
 
@@ -452,6 +494,15 @@ os class >> ___libcName [
 os class >> ___listingFailedMessage: path [
 
 	^ 'Cannot list directory: ' @env0:, path @env0:printString
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os class >> ___maySessionUse___: n [
+	"Whether os may read, write, copy or close descriptor n: one this session
+	opened (___openFds), or one of the program's own standard streams."
+
+	^ (self ___openFds @env0:includes: n) or: [self ___isStandardDescriptor___: n]
 
 ]
 
@@ -1322,29 +1373,10 @@ os >> ___entriesOfDirectory___: aDescriptor [
 
 { #category : 'Grail-Private' }
 os >> ___environView___ [
-	"The live read-through view of this gem's environment that os.environ
-	answers (see environ), and that C-getenv readers use directly.
+	"posix.environ.  Nothing calls this: it stays because an upgrade cannot remove
+	an env-1 method (rowan/needs-newer-rowan.txt)."
 
-	This used to answer a bare KeyValueDictionary that was created empty
-	at module-init and NEVER populated: the docstring promised a
-	read-through that no code implemented, so ``os.environ.get('HOME')''
-	answered None while ``os.getenv('HOME')'' answered the real value.
-	Anything reading configuration the documented way (Flask's
-	``FLASK_DEBUG'' / ``FLASK_SKIP_DOTENV'', Django's ``DJANGO_SETTINGS_MODULE'')
-	silently saw an unset variable.
-
-	Session-local, per Concurrency.md: the environment belongs to this gem
-	process, so the view must not live anywhere a commit could carry it."
-
-	| temps env |
-	temps := SessionTemps @env0:current.
-	env := temps @env0:at: #'___GrailOsEnviron___' ifAbsent: [nil].
-	env == nil ifTrue: [
-		env := os_Environ @env0:new.
-		env ___seedKnownNames___.
-		temps @env0:at: #'___GrailOsEnviron___' put: env.
-	].
-	^ env
+	^ PyProcessEnvironment @env0:___posixEnviron___
 
 ]
 
@@ -1473,7 +1505,7 @@ os >> ___fd: anObject ifNone: aBlock [
 
 	| fd sockets |
 	fd := self ___asCInt: anObject.
-	(self @env0:class ___openFds @env0:includes: fd) ifTrue: [^ fd].
+	(self @env0:class ___maySessionUse___: fd) ifTrue: [^ fd].
 	"A socket this session created is Grail's as surely as an os.open one, and
 	CPython code reads it by number: ssl's test_makefile_close does
 	``os.read(ss.fileno(), 0)'' and expects EBADF only after ss.close().
@@ -2459,6 +2491,32 @@ os >> ___pathOfType___: aPath for: aFunctionName arg: anArgName accepting: anAcc
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> ___posixSpawn___: aName positional: positional kw: kwargs [
+	"The arguments of posix_spawn and posix_spawnp.  A nil value is one that was
+	not given: an empty setsigmask is not the same as none."
+
+	| names values |
+	names := #('file_actions' 'setpgroup' 'resetids' 'setsid' 'setsigmask' 'setsigdef' 'scheduler').
+	positional @env0:size @env0:= 3 ifFalse: [
+		^ TypeError ___signal___: ((aName @env0:, '() takes exactly 3 positional arguments (')
+			@env0:, positional @env0:size @env0:printString) @env0:, ' given)'].
+	values := Array @env0:new: 7.
+	values @env0:at: 2 put: None; @env0:at: 3 put: false; @env0:at: 4 put: false; @env0:at: 7 put: None.
+	kwargs == nil ifFalse: [
+		kwargs @env0:keysAndValuesDo: [:key :value | | index |
+			index := names @env0:indexOf: key @env0:asString.
+			index @env0:= 0 ifTrue: [
+				^ TypeError ___signal___: ((aName @env0:, '() got an unexpected keyword argument ''')
+					@env0:, key @env0:asString) @env0:, ''''].
+			values @env0:at: index put: value]].
+	^ PyProcessSpawner ___spawn___: aName path: (positional @env0:at: 1)
+		argv: (positional @env0:at: 2) env: (positional @env0:at: 3)
+		actions: (values @env0:at: 1) options: (values @env0:copyFrom: 2 to: 6)
+		scheduler: (values @env0:at: 7)
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___pread___: n count: count at: offset flags: flags [
 	"count bytes of n at most, from offset on.  Only Linux takes flags, in
@@ -2768,6 +2826,77 @@ os >> ___scatter___: buffers reading: aBlock [
 					to: offset @env0:+ count with: data startingAt: done @env0:+ 1].
 			done := done @env0:+ count]].
 	^ done
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___schedParam___: param [
+	"The C struct of param, or the errors of convert_sched_param
+	(Modules/posixmodule.c): exactly a sched_param, whose priority is not
+	looked at before it is used."
+
+	| priority bytes |
+	param @env0:class @env0:== PySchedParam ifFalse: [
+		TypeError ___signal___: 'must have a sched_param object'].
+	priority := (param @env0:at: 1) ___asIndex___.
+	(priority @env0:between: -9223372036854775808 and: 9223372036854775807) ifFalse: [
+		OverflowError ___signal___: 'Python int too large to convert to C long'].
+	(priority @env0:between: -2147483648 and: 2147483647) ifFalse: [
+		OverflowError ___signal___: 'sched_priority out of range'].
+	bytes := CByteArray @env0:gcMalloc: 64.
+	bytes @env0:memset: 0 from: 0 to: 63.
+	bytes @env0:int32At: 0 put: priority.
+	^ bytes
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___sendfile___: in to: out from: offset count: count headers: headers trailers: trailers flags: flags [
+	"macOS's sendfile(2), which answers what it sent through the pointer to
+	count, also when it then fails with EAGAIN, 35, or EBUSY, 16.  Its count
+	takes in the headers, and 0 with none is the whole file."
+
+	| size parts pointer header |
+	size := headers @env0:inject: count into: [:sum :each | sum @env0:+ each @env0:size].
+	pointer := CByteArray @env0:gcMalloc: 8.
+	pointer @env0:int64At: 0 put: size.
+	"struct sf_hdtr: the headers' iovecs and their number, then the trailers'.
+	parts keeps the memory they point to alive through the call."
+	parts := OrderedCollection @env0:new.
+	header := CByteArray @env0:gcMalloc: 32.
+	header @env0:memset: 0 from: 0 to: 31.
+	{ { 0. headers }. { 16. trailers } } @env0:do: [:each | | buffers |
+		buffers := each @env0:at: 2.
+		buffers @env0:isEmpty ifFalse: [ | iovec |
+			iovec := CByteArray @env0:gcMalloc: 16 @env0:* buffers @env0:size.
+			parts @env0:add: iovec.
+			1 @env0:to: buffers @env0:size do: [:i | | bytes |
+				bytes := CByteArray @env0:withAll: (buffers @env0:at: i) nullTerminate: true.
+				parts @env0:add: bytes.
+				iovec @env0:uint64At: (i @env0:- 1) @env0:* 16 put: bytes @env0:memoryAddress.
+				iovec @env0:uint64At: (i @env0:- 1) @env0:* 16 @env0:+ 8
+					put: (buffers @env0:at: i) @env0:size].
+			header @env0:uint64At: (each @env0:at: 1) put: iovec @env0:memoryAddress.
+			header @env0:int32At: (each @env0:at: 1) @env0:+ 8 put: buffers @env0:size]].
+	self ___libc: #sendfile
+		with: { self ___fd: in. self ___fd: out. offset. pointer. header. flags }
+		ifFail: [:errno |
+			((#(35 16) @env0:includes: errno)
+				and: [(pointer @env0:int64At: 0) @env0:~= 0])
+					ifFalse: [^ self ___signalErrno: errno]].
+	^ pointer @env0:int64At: 0
+
+]
+
+{ #category : 'Grail-Private' }
+os >> ___sendfileParts___: anObject named: aName [
+	"The buffers sendfile's headers or trailers hold, as bytes."
+
+	((anObject @env0:isKindOf: Array) and: [anObject @env0:isEmpty]) ifTrue: [^ anObject].
+	(BaseExceptionGroup ___isPySequence___: anObject) ifFalse: [
+		^ TypeError ___signal___: ('sendfile() ' @env0:, aName) @env0:, ' must be a sequence'].
+	^ (tuple __new__: anObject) @env0:asArray @env0:collect: [:each |
+		ByteArray ___bytesOfBuffer___: each]
 
 ]
 
@@ -3305,6 +3434,23 @@ os >> ___waitEvent___: pid for: events [
 
 ]
 
+{ #category : 'Grail-Private' }
+os >> ___waitid___: kind id: id options: options [
+	"waitid(2) itself: an os.waitid_result, or nil when nothing has happened."
+
+	| info fields |
+	info := CByteArray @env0:gcMalloc: 128.
+	info @env0:memset: 0 from: 0 to: 127.
+	self ___libc: #waitid with: { kind. id. info. options }.
+	"si_pid, si_uid, si_signo, si_status and si_code."
+	fields := (self @env0:class ___isDarwin
+		ifTrue: [#(12 16 0 20 8)] ifFalse: [#(16 20 0 24 8)])
+			@env0:collect: [:offset | info @env0:int32At: offset].
+	(fields @env0:at: 1) @env0:= 0 ifTrue: [^ nil].
+	^ PyWaitidResult @env0:___sequence___: fields named: nil
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> ___waitOption___: aName [
 	^ self @env0:class ___waitNumbers___ @env0:at: aName
@@ -3815,6 +3961,15 @@ os >> _copy_file_range: positional kw: kwargs [
 		self ___offsetPointer___: (args @env0:at: 5).
 		count.
 		0 }
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> _create_environ [
+	"posix._create_environ(): the environment as it is now, as a new dict of
+	bytes to bytes.  os.reload_environ() fills os.environ from it."
+
+	^ PyProcessEnvironment @env0:___readBlock___
 
 ]
 
@@ -4444,6 +4599,24 @@ os >> _pidfd_open: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _posix_spawn: positional kw: kwargs [
+	"os.posix_spawn(path, argv, env, /, *, file_actions=(), setpgroup=None,
+	resetids=False, setsid=False, setsigmask=(), setsigdef=(), scheduler=None)
+	-- start the program path and answer its process id."
+
+	^ self ___posixSpawn___: 'posix_spawn' positional: positional kw: kwargs
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _posix_spawnp: positional kw: kwargs [
+	"os.posix_spawnp: posix_spawn, looking for path along $PATH."
+
+	^ self ___posixSpawn___: 'posix_spawnp' positional: positional kw: kwargs
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> _readlink: positional kw: kwargs [
 	"os.readlink(path, *, dir_fd=None)."
@@ -4577,6 +4750,48 @@ os >> _sched_get_priority_min: positional kw: kwargs [
 	args := self ___arguments___: #('policy') defaults: #(#())
 		positional: positional kw: kwargs for: 'sched_get_priority_min'.
 	^ self ___libcAnswer: #sched_get_priority_min with: { self ___asCInt: (args @env0:at: 1) }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _sendfile: positional kw: kwargs [
+	"os.sendfile(out_fd, in_fd, offset, count) -- copy count bytes at most from
+	a file to a socket inside the kernel.  offset is None, on Linux, for the
+	file's own position.  macOS's takes headers and trailers, sequences of
+	buffers to send before and after, and flags.
+
+	A socket of Grail's is never in blocking mode underneath, so one whose
+	buffer is full raises BlockingIOError here, where CPython's waits when it is
+	a blocking socket.  socket.sendfile waits for it either way."
+
+	| darwin args out in offset count |
+	darwin := self @env0:class ___isDarwin.
+	args := self
+		___arguments___: (darwin
+			ifTrue: [#('out_fd' 'in_fd' 'offset' 'count' 'headers' 'trailers' 'flags')]
+			ifFalse: [#('out_fd' 'in_fd' 'offset' 'count')])
+		defaults: (darwin
+			ifTrue: [{ #(). #(). #(). #(). { #() }. { #() }. { 0 } }]
+			ifFalse: [#(#() #() #() #())])
+		positional: positional kw: kwargs for: 'sendfile'.
+	out := self ___asCInt: (args @env0:at: 1).
+	in := self ___asCInt: (args @env0:at: 2).
+	offset := args @env0:at: 3.
+	darwin ifTrue: [
+		offset := self ___offset___: offset.
+		count := self ___offset___: (args @env0:at: 4).
+		^ self ___sendfile___: in to: out from: offset count: count
+			headers: (self ___sendfileParts___: (args @env0:at: 5) named: 'headers')
+			trailers: (self ___sendfileParts___: (args @env0:at: 6) named: 'trailers')
+			flags: (self ___asCInt: (args @env0:at: 7))].
+	count := self ___size___: (args @env0:at: 4).
+	offset := self ___offsetPointer___: offset.
+	out := self ___fd: out.
+	in := self ___fd: in.
+	self ___awaitPipe___: out for: 4.
+	"A negative count is a huge size_t in C."
+	^ self ___libc: #sendfile
+		with: { out. in. offset. count @env0:bitAnd: 16rFFFFFFFFFFFFFFFF }
 
 ]
 
@@ -4935,13 +5150,15 @@ os >> close: fd [
 { #category : 'Grail-File Descriptors' }
 os >> closerange: low _: high [
 	"os.closerange(low, high) -- close every descriptor from low up to high,
-	whatever fails.  Of this session's own (___openFds) and no others: the
-	rest are the gem's, its connection to the database among them."
+	whatever fails.  Of the ones this session may use (___maySessionUse___:)
+	and no others: the rest are the gem's, its connection to the database among
+	them."
 
 	| first last |
 	first := self ___asCInt: low.
 	last := self ___asCInt: high.
-	self @env0:class ___openFds @env0:asArray @env0:do: [:fd |
+	((#(0 1 2) @env0:select: [:fd | self @env0:class ___isStandardDescriptor___: fd])
+		@env0:, self @env0:class ___openFds @env0:asArray) @env0:do: [:fd |
 		(fd @env0:>= first and: [fd @env0:< last]) ifTrue: [
 			[self close: fd] @env0:on: OSError do: [:ex | ex @env0:return: nil]]].
 	^ None
@@ -5048,14 +5265,12 @@ os >> dup2: fd _: fd2 _: inheritable [
 
 { #category : 'Grail-Constants' }
 os >> environ [
-	"os.environ — a live read-through view of this gem's environment (see
-	___environView___), unless Python has assigned the name: the assigned
-	object is then what this answers, as for every reader of a module
-	attribute in CPython (issue #1973).  Readers that stand for C getenv --
-	time's TZ, sys.breakpointhook's PYTHONBREAKPOINT -- read the view itself,
-	since CPython's do not consult the attribute."
+	"posix.environ: this session's copy of the environment, a dict of bytes to
+	bytes (PyProcessEnvironment class >> ___posixEnviron___), unless Python has
+	assigned the name."
 
-	^ self ___assignedGlobalAt___: #environ otherwise: [self ___environView___]
+	^ self ___assignedGlobalAt___: #environ
+		otherwise: [PyProcessEnvironment @env0:___posixEnviron___]
 
 ]
 
@@ -5286,7 +5501,7 @@ os >> getenv: name _: default [
 	"os.getenv(name, default) — get environment variable with default."
 
 	| result |
-	result := os_Environ @env0:___envRawGet___: name.
+	result := PyProcessEnvironment @env0:___envRawGet___: name.
 	result == nil ifTrue: [^ default].
 	^ result
 
@@ -5544,8 +5759,8 @@ os >> initialize [
 	self @env0:class ___isDarwin ifTrue: [
 		#(#'copy_file_range' #eventfd #'eventfd_read' #'eventfd_write' #fdatasync #getrandom #getresgid
 			#getresuid #getxattr #listxattr #'memfd_create' #'pidfd_open' #pipe2 #'posix_fadvise'
-			#'posix_fallocate' #removexattr #'sched_getaffinity' #'sched_getscheduler'
-			#'sched_rr_get_interval' #setxattr #splice)
+			#'posix_fallocate' #removexattr #'sched_getaffinity' #'sched_getparam' #'sched_getscheduler'
+			#'sched_rr_get_interval' #'sched_setaffinity' #'sched_setparam' #'sched_setscheduler' #setxattr #splice)
 				@env0:do: [:each | self ___markGlobalDeleted___: each]].
 	"``os._walk_symlinks_as_files'' is a bare sentinel OBJECT in CPython, and
 	is compared by identity.  Path.walk() passes it as os.walk's followlinks
@@ -5561,12 +5776,6 @@ os >> initialize [
 	"No ``path'' entry: os.path is the posixpath module, which a session has to
 	import, so the os >> path accessor answers it (#2749)."
 	self @env0:at: #PathLike put: os_PathLike.
-	"``os._Environ'' is the TYPE of os.environ.  Private by name, and still
-	used as a type: rich's pretty printer lists it among the mapping
-	containers it knows (``_MAPPING_CONTAINERS = (dict, os._Environ, ...)''),
-	and without it every rich module failed at import -- 17 of pip's
-	submodules in the package census."
-	self @env0:at: #'_Environ' put: os_Environ.
 	"``os.DirEntry'' is a real module attribute in CPython -- code type-tests
 	scandir results against it -- even though nothing can construct one."
 	self @env0:at: #DirEntry put: os_DirEntry.
@@ -5577,7 +5786,9 @@ os >> initialize [
 	self @env0:at: #times_result put: PyTimesResult.
 	self @env0:at: #uname_result put: PyUnameResult.
 	self @env0:at: #statvfs_result put: PyStatvfsResult.
+	self @env0:at: #'waitid_result' put: PyWaitidResult.
 	self @env0:at: #terminal_size put: PyTerminalSize.
+	self @env0:class ___isDarwin ifFalse: [self @env0:at: #'sched_param' put: PySchedParam].
 	"Pre-store fsdecode as a BoundMethod so ``from os import
 	fsdecode'' (werkzeug's file_storage) reads the callable
 	directly via the ImportFromAst __pyAttrLoad path."
@@ -5585,10 +5796,9 @@ os >> initialize [
 	self @env0:dynamicInstVarAt: #fsencode put: (BoundMethod receiver: self selector: #fsencode).
 	self @env0:dynamicInstVarAt: #fspath put: (BoundMethod receiver: self selector: #fspath)
 
-	"``os.environ'' is deliberately NOT initialised here.  It is a live
-	read-through view (os_Environ) held per session in SessionTemps: the
-	environment is per-gem-process runtime state, so it must not sit in a
-	slot that could be committed.  See the `environ' accessor."
+	"``environ'' is deliberately NOT initialised here.  It belongs to this
+	process, so it is kept in SessionTemps and not in a slot that could be
+	committed.  See the `environ' accessor."
 
 ]
 
@@ -5600,7 +5810,7 @@ os >> isatty: fd [
 	| n |
 	n := [self ___asCInt: fd] @env0:on: OverflowError do: [:ex | ex @env0:return: nil].
 	n isNil ifTrue: [^ false].
-	(self @env0:class ___openFds @env0:includes: n) ifFalse: [^ false].
+	(self @env0:class ___maySessionUse___: n) ifFalse: [^ false].
 	^ ((self @env0:class ___fdCallouts @env0:at: #isatty) @env0:callWith: { n }) @env0:= 1
 
 ]
@@ -6068,9 +6278,11 @@ os >> process_cpu_count [
 
 { #category : 'Grail-Environment Variables' }
 os >> putenv: name _: value [
-	"os.putenv(name, value) — set environment variable."
+	"os.putenv(name, value) -- setenv(3).  os.environ does not show it: its copy is
+	made before the first change."
 
-	os_Environ @env0:___envRawPut___: name value: value.
+	PyProcessEnvironment @env0:___posixEnviron___.
+	PyProcessEnvironment @env0:___envRawPut___: name value: value.
 	^ None
 
 ]
@@ -6301,6 +6513,18 @@ os >> sched_getaffinity: pid [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+os >> sched_getparam: pid [
+	"os.sched_getparam(pid) -- the scheduling parameters of pid; 0 is this
+	process.  The struct is one int, the priority."
+
+	| param |
+	param := CByteArray @env0:gcMalloc: 64.
+	self ___libc: #sched_getparam with: { self ___asCInt: pid. param }.
+	^ PySchedParam __new__: (param @env0:int32At: 0)
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 os >> sched_getscheduler: pid [
 	"os.sched_getscheduler(pid) -- the scheduling policy of pid; 0 is this
 	process."
@@ -6318,6 +6542,64 @@ os >> sched_rr_get_interval: pid [
 	time := CByteArray @env0:gcMalloc: 16.
 	self ___libc: #sched_rr_get_interval with: { self ___asCInt: pid. time }.
 	^ (time @env0:int64At: 0) @env0:asFloat @env0:+ ((time @env0:int64At: 8) @env0:/ 1.0e9)
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_setaffinity: pid _: mask [
+	"os.sched_setaffinity(pid, mask) -- let pid run on the processors mask
+	iterates over, and no other; 0 is this process.  The errors are those of
+	os_sched_setaffinity_impl (Modules/posixmodule.c)."
+
+	| n cpus size bits |
+	n := self ___asCInt: pid.
+	cpus := (Array @env0:withAll: (list __new__: mask)) @env0:collect: [:each | | cpu |
+		each ___hasIndexDunder___ ifFalse: [
+			TypeError ___signal___: 'expected an iterator of ints, but iterator yielded '
+				@env0:, (builtins instance type: each) __repr__].
+		cpu := each ___asIndex___.
+		cpu @env0:< 0 ifTrue: [ValueError ___signal___: 'negative CPU number'].
+		cpu @env0:> 2147483646 ifTrue: [
+			OverflowError ___signal___: (cpu @env0:> 9223372036854775807
+				ifTrue: ['Python int too large to convert to C long']
+				ifFalse: ['CPU number too large'])].
+		cpu].
+	"As CPython's mask: 64 processors, doubled until the largest number fits."
+	size := 8.
+	cpus @env0:do: [:cpu | [size @env0:* 8 @env0:<= cpu] @env0:whileTrue: [size := size @env0:* 2]].
+	bits := CByteArray @env0:gcMalloc: size.
+	bits @env0:memset: 0 from: 0 to: size @env0:- 1.
+	cpus @env0:do: [:cpu | | at |
+		at := cpu @env0:// 8.
+		bits @env0:uint8At: at
+			put: ((bits @env0:uint8At: at) @env0:bitOr: (1 @env0:bitShift: cpu @env0:\\ 8))].
+	self ___libc: #sched_setaffinity with: { n. size. bits }.
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_setparam: pid _: param [
+	"os.sched_setparam(pid, param) -- give pid the priority of param, a
+	sched_param; 0 is this process."
+
+	| n |
+	n := self ___asCInt: pid.
+	self ___libc: #sched_setparam with: { n. self ___schedParam___: param }.
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_setscheduler: pid _: policy _: param [
+	"os.sched_setscheduler(pid, policy, param) -- give pid a scheduling policy
+	and the priority of param, a sched_param; 0 is this process."
+
+	| n p |
+	n := self ___asCInt: pid.
+	p := self ___asCInt: policy.
+	self ___libc: #sched_setscheduler with: { n. p. self ___schedParam___: param }.
+	^ None
 
 ]
 
@@ -6375,6 +6657,9 @@ os >> set_inheritable: fd _: inheritable [
 		ifFalse: [flags @env0:bitAnd: 1 @env0:bitInvert].
 	wanted @env0:= flags ifTrue: [^ None].
 	self ___libc: #fcntl with: { n. 2. #'int32'. wanted }.
+	flag @env0:= 0
+		ifTrue: [self @env0:class ___inheritableFds___ @env0:remove: n ifAbsent: []]
+		ifFalse: [self @env0:class ___inheritableFds___ @env0:add: n].
 	^ None
 
 ]
@@ -6563,7 +6848,8 @@ os >> unsetenv: name [
 	(falling back to an empty string if the platform rejects nil).  numpy's
 	_core init relies on this to undo a transient OPENBLAS_MAIN_FREE putenv."
 
-	os_Environ @env0:___envRawRemove___: name.
+	PyProcessEnvironment @env0:___posixEnviron___.
+	PyProcessEnvironment @env0:___envRawRemove___: name.
 	^ None
 
 ]
@@ -6614,6 +6900,64 @@ os >> wait [
 	"os.wait() -- waitpid(-1, 0): the next child to end."
 
 	^ self waitpid: -1 _: 0
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> waitid: idtype _: id _: options [
+	"os.waitid(idtype, id, options) -- what has happened to a child: it ended,
+	or it stopped or went on, as options ask.  None with WNOHANG when nothing
+	has.
+
+	As waitpid does, it looks without reaping, and leaves the reaping of a
+	child of subprocess's to the object that made it."
+
+	| kind which opts events pause children |
+	kind := self ___asCInt: idtype.
+	which := self ___asCInt: id.
+	opts := self ___asCInt: options.
+	events := opts @env0:bitAnd: (((self ___waitOption___: #WEXITED)
+		@env0:bitOr: (self ___waitOption___: #WSTOPPED))
+		@env0:bitOr: (self ___waitOption___: #WCONTINUED)).
+	pause := 1.
+	"Another kind, Linux's P_PIDFD, says which child it was once something has
+	happened.  What the system refuses, it refuses here: an unknown kind, or no
+	event to wait for.  Options of 0 go to it as they are, because macOS takes
+	WNOHANG alone."
+	(events @env0:= 0 or: [(kind @env0:between: 0 and: 2) @env0:not]) ifTrue: [
+		[true] @env0:whileTrue: [ | info |
+			info := self ___waitid___: kind id: which
+				options: (opts @env0:= 0 ifTrue: [0] ifFalse: [
+					(opts @env0:bitOr: 1) @env0:bitOr: (self ___waitOption___: #WNOWAIT)]).
+			info == nil ifFalse: [
+				^ self waitid: 1 _: (info @env0:at: 1) _: opts].
+			(opts @env0:bitAnd: 1) @env0:= 0 ifFalse: [^ None].
+			(Delay @env0:forMilliseconds: pause) @env0:wait.
+			pause := (pause @env0:* 2) @env0:min: 8]].
+	[true] @env0:whileTrue: [
+		children := self ___childrenFor___: (kind @env0:= 0 ifTrue: [-1]
+			ifFalse: [kind @env0:= 1 ifTrue: [which] ifFalse: [which @env0:negated]]).
+		children @env0:isEmpty ifTrue: [ | info |
+			(kind @env0:= 1 and: [which @env0:> 0])
+				ifFalse: [^ self ___signalErrno: 10 ].
+			info := self ___waitid___: 1 id: which options: (opts @env0:bitOr: 1).
+			info == nil ifFalse: [^ info]].
+		children @env0:do: [:each | | info |
+			info := self ___waitid___: 1 id: each ___pid___
+				options: ((events @env0:bitOr: 1) @env0:bitOr: (self ___waitOption___: #WNOWAIT)).
+			info == nil ifFalse: [
+				(opts @env0:bitAnd: (self ___waitOption___: #WNOWAIT)) @env0:= 0 ifTrue: [
+					"CLD_EXITED, CLD_KILLED and CLD_DUMPED are 1, 2 and 3."
+					(info @env0:at: 5) @env0:<= 3
+						ifTrue: [each @env0:___rawPoll___]
+						ifFalse: [
+							self ___waitid___: 1 id: each ___pid___ options: ((events
+								@env0:bitAnd: (self ___waitOption___: #WEXITED) @env0:bitInvert)
+								@env0:bitOr: 1)]].
+				^ info]].
+		(opts @env0:bitAnd: 1) @env0:= 0 ifFalse: [^ None].
+		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		pause := (pause @env0:* 2) @env0:min: 8]
 
 ]
 

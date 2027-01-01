@@ -593,6 +593,17 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 			valueNew @env0:notNil ifTrue: [
 				valueNew := Enum ___grailUnwrapStatic: valueNew].
 			hasUserNew := true]].
+	"A data type that makes its own members does so with the __new__ and __init__
+	CPython would call (see ___grailMakesOwnMembers:)."
+	(Enum ___grailMakesOwnMembers: (Enum ___grailMemberTypeFor: cls)) ifTrue: [
+		| dataType |
+		dataType := Enum ___grailMemberTypeFor: cls.
+		hasUserNew ifFalse: [
+			valueNew := dataType ___pyAttrLoad___: #'__new__'.
+			hasUserNew := true].
+		(hasUserInit not and: [Enum ___grailIsContainerType: dataType]) ifTrue: [
+			valueInit := dataType ___pyAttrLoad___: #'__init__'.
+			hasUserInit := true]].
 	tupleClass := Python @env0:at: #tuple otherwise: Array.
 	"An MI enum whose storage base is Enum (``cls inheritsFrom: Enum'') but
 	which mixes in a FOREIGN data type -- ``class E(date, Enum)'', where date is
@@ -939,7 +950,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 						| mask |
 						mask := 0.
 						members @env0:do: [:m | | mv |
-							mv := m @env0:dynamicInstVarAt: #value.
+							mv := m @env0:dynamicInstVarAt: #'_value_'.
 							(mv isKindOf: Integer) ifTrue: [
 								mask := mask @env0:bitOr: mv]].
 						((rawValue @env0:bitAnd: mask) @env0:= rawValue) ifTrue: [
@@ -965,7 +976,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 									(a scalar -> a 1-tuple); the receiver is cls (the __new__
 									self-param).  A __new__ that delegates to super().__new__
 									raises the guard in Enum>>___new__:kw: here."
-									newArgs := Enum ___grailSpreadArgs: rawValue.
+									newArgs := Enum ___grailSpreadArgs: rawValue for: (Enum ___grailMemberTypeFor: cls).
 									member := valueNew @env0:notNil
 										ifTrue: [valueNew ___pyCallValue___: ({ cls } @env0:, newArgs) kw: nil]
 										ifFalse: [(UnboundMethod definingClass: newDefClass selector: #'__new__')
@@ -1014,6 +1025,11 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 									foreign-mixin enum (else the raw value)."
 									memberValue := effVal].
 							built := true.
+							"The enum value.  The number or text an int, float or str
+							member is has a slot of its own (AbstractPyInt >> value),
+							which int.__new__ set and which need not be _value_:
+							``o = int.__new__(cls, x); o._value_ = x + 100''
+							makes a member that is the number x (#3922)."
 							member @env0:dynamicInstVarAt: #value put: memberValue.
 							member @env0:dynamicInstVarAt: #name put: nameStr.
 							"CPython's canonical sunder attributes; stored as dynamic
@@ -1040,7 +1056,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 							what gets skipped instead."
 							(hasUserInit) ifTrue: [
 								| initArgs |
-								initArgs := Enum ___grailSpreadArgs: rawValue.
+								initArgs := Enum ___grailSpreadArgs: rawValue for: (Enum ___grailMemberTypeFor: cls).
 								valueInit @env0:notNil
 									ifTrue: [valueInit ___pyCallValue___: ({ member } @env0:, initArgs) kw: nil]
 									ifFalse: [member @env0:perform: #'___init__:kw:' env: 1
@@ -1256,19 +1272,12 @@ Enum class >> ___grailClassHasGnv: cls [
 	Str/ReprEnum class defines either, so a hit is always a user gnv.  Lets the
 	functional builder invoke the same gnv the class-syntax builder does."
 
-	| sm |
 	(self ___grailGnvValueHook: cls) @env0:notNil ifTrue: [^ true].
 	(cls @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:'
 			environmentId: 1) @env0:notNil ifTrue: [^ true].
 	(cls @env0:class @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:_:'
 			environmentId: 1) @env0:notNil ifTrue: [^ true].
-	"A FUNCTIONAL gnv (Enum('et', {'_generate_next_value_':fn}, ...)) has no
-	compiled selector; it lives in the session gnv-static store, inherited by
-	subclasses.  Honour it only when the stored callable is actually invocable
-	staticmethod-style (see ___grailStoredGnvInvocable:) -- a receiver-less
-	plain-def BoundMethod is not, so those enums keep their default numbering."
-	sm := self ___grailStoredGnvFor: cls.
-	^ sm @env0:notNil and: [self ___grailStoredGnvInvocable: sm]
+	^ false
 
 ]
 
@@ -1342,10 +1351,10 @@ Enum class >> ___grailCompositeNameFor: m [
 	cls := m @env0:class.
 	nm := m @env0:dynamicInstVarAt: #name.
 	(nm @env0:isNil or: [nm == None]) ifFalse: [^ nm @env0:asString].
-	v := m @env0:dynamicInstVarAt: #value.
+	v := m @env0:dynamicInstVarAt: #'_value_'.
 	parts := OrderedCollection @env0:new.
 	(Enum ___grailAllNamedMembers: cls) @env0:do: [:mm | | mv |
-		mv := mm @env0:dynamicInstVarAt: #value.
+		mv := mm @env0:dynamicInstVarAt: #'_value_'.
 		((mv isKindOf: Integer)
 			and: [mv @env0:~= 0
 			and: [(v @env0:bitAnd: mv) @env0:= mv]]) ifTrue: [
@@ -1368,7 +1377,7 @@ Enum class >> ___grailConstructMemberValue: memberType args: rawValue [
 	Enum).  Best-effort: on any failure keep the raw class-body value."
 
 	| args |
-	args := Enum ___grailSpreadArgs: rawValue.
+	args := Enum ___grailSpreadArgs: rawValue for: memberType.
 	"str(bytes, encoding[, errors]) -- the ONLY multi-argument spelling of str(),
 	and the reason a member value can legitimately be a tuple whose first element
 	is bytes:
@@ -1414,7 +1423,7 @@ Enum class >> ___grailConstructMemberValueStrict: memberType args: rawValue [
 	reports it as ``_value_ not set in __new__''."
 
 	| args |
-	args := Enum ___grailSpreadArgs: rawValue.
+	args := Enum ___grailSpreadArgs: rawValue for: memberType.
 	^ memberType @env0:perform: #'value:value:' env: 1
 		withArguments: { args. KeyValueDictionary @env0:new }
 
@@ -2055,11 +2064,11 @@ Enum class >> ___grailFlagComponents: aMember [
 	out twice; __len__ would have made it four."
 
 	| v parts |
-	v := aMember @env0:dynamicInstVarAt: #value.
+	v := aMember @env0:dynamicInstVarAt: #'_value_'.
 	parts := OrderedCollection @env0:new.
 	(v isKindOf: Integer) ifTrue: [
 		(Enum ___grailMembers: aMember @env0:class) @env0:do: [:mm | | mv |
-			mv := mm @env0:dynamicInstVarAt: #value.
+			mv := mm @env0:dynamicInstVarAt: #'_value_'.
 			((mv isKindOf: Integer)
 				and: [mv @env0:~= 0
 				and: [(mv @env0:bitAnd: (mv @env0:- 1)) @env0:= 0
@@ -2085,7 +2094,7 @@ Enum class >> ___grailFlagComposite: cls value: intValue [
 		covered := 0.
 		(rec @env0:at: 3) @env0:do: [:m |
 			| mv |
-			mv := m @env0:dynamicInstVarAt: #value.
+			mv := m @env0:dynamicInstVarAt: #'_value_'.
 			(mv isKindOf: Integer) ifTrue: [
 				((intValue @env0:bitAnd: mv) @env0:= mv) ifTrue: [
 					covered := covered @env0:bitOr: mv]]].
@@ -2112,11 +2121,11 @@ Enum class >> ___grailFlagDecomposePieces: m [
 
 	| v parts covered |
 	parts := OrderedCollection @env0:new.
-	v := m @env0:dynamicInstVarAt: #value.
+	v := m @env0:dynamicInstVarAt: #'_value_'.
 	(v isKindOf: Integer) ifFalse: [^ parts].
 	covered := 0.
 	(Enum ___grailAllNamedMembers: m @env0:class) @env0:do: [:mm | | mv |
-		mv := mm @env0:dynamicInstVarAt: #value.
+		mv := mm @env0:dynamicInstVarAt: #'_value_'.
 		((mv isKindOf: Integer)
 			and: [mv @env0:~= 0
 			and: [(v @env0:bitAnd: mv) @env0:= mv]]) ifTrue: [
@@ -2155,7 +2164,7 @@ Enum class >> ___grailFlagInverse: aMember [
 
 	| cls v singles boundary |
 	cls := aMember @env0:class.
-	v := aMember @env0:dynamicInstVarAt: #value.
+	v := aMember @env0:dynamicInstVarAt: #'_value_'.
 	boundary := self ___grailFlagBoundaryOf: cls.
 	(boundary @env0:= #'KEEP' or: [boundary @env0:= #'EJECT']) ifTrue: [
 		^ self ___grailLookupValue: cls value: v @env0:bitInvert].
@@ -2175,7 +2184,7 @@ Enum class >> ___grailFlagMask: cls [
 	mask := 0.
 	(rec @env0:at: 3) @env0:do: [:m |
 		| mv |
-		mv := m @env0:dynamicInstVarAt: #value.
+		mv := m @env0:dynamicInstVarAt: #'_value_'.
 		(mv isKindOf: Integer) ifTrue: [mask := mask @env0:bitOr: mv]].
 	^ mask
 
@@ -2268,7 +2277,7 @@ Enum class >> ___grailFlagNamedMask: cls [
 	mask := 0.
 	(rec @env0:at: 2) @env0:do: [:m |
 		| mv |
-		mv := m @env0:dynamicInstVarAt: #value.
+		mv := m @env0:dynamicInstVarAt: #'_value_'.
 		(mv isKindOf: Integer) ifTrue: [mask := mask @env0:bitOr: mv]].
 	^ mask
 
@@ -2306,7 +2315,7 @@ Enum class >> ___grailFlagSingleBitMask: cls [
 	mask := 0.
 	(rec @env0:at: 3) @env0:do: [:m |
 		| mv |
-		mv := m @env0:dynamicInstVarAt: #value.
+		mv := m @env0:dynamicInstVarAt: #'_value_'.
 		((mv isKindOf: Integer)
 			and: [mv @env0:> 0
 			and: [(mv @env0:bitAnd: (mv @env0:- 1)) @env0:= 0]])
@@ -2322,7 +2331,7 @@ Enum class >> ___grailFlagUnnamedBits: aValue for: cls [
 	| covered |
 	covered := 0.
 	((self ___grailRecordFor: cls) @env0:at: 2) @env0:do: [:m | | mv |
-		mv := m @env0:dynamicInstVarAt: #value.
+		mv := m @env0:dynamicInstVarAt: #'_value_'.
 		((mv isKindOf: Integer) and: [(aValue @env0:bitAnd: mv) @env0:= mv])
 			ifTrue: [covered := covered @env0:bitOr: mv]].
 	^ aValue @env0:bitXor: covered
@@ -2493,6 +2502,7 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 	___dynInstVars___ := ___1.'.
 		[newCls @env0:class ___compileMethod: holderSrc category: 'Grail-Class Attrs']
 			@env0:on: AbstractException do: [:e | nil]]] @env0:value.
+	newCls ___grailOwnModuleAccessor___.
 	"With no ``module='' the module is the CALLER's, which is what CPython's
 	_create_ reads through sys._getframemodulename.  Without the fallback
 	``Enum('F', 'A B')'' had no __module__ at all -- an AttributeError, and a
@@ -2641,7 +2651,7 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 					class-statement builder gives it (see ___grailNewMember:content:).
 					This builder only ever did the str case, so ``Enum('Octet', {...},
 					type=bytes)'' built every member as b''."
-					member := Enum ___grailNewMember: newCls content: effVal.
+					member := Enum ___grailNewMember: newCls from: rawValue content: effVal.
 					member @env0:dynamicInstVarAt: #value put: effVal.
 					member @env0:dynamicInstVarAt: #name put: nameStr.
 					"CPython's canonical sunder attributes, as the class-statement builder
@@ -2716,6 +2726,26 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailFunctionalGnvFor: cls [
+	"The function of a functional gnv (Enum('et', {'_generate_next_value_':
+	fn}, ...)) that cls or an ancestor has, or nil.  It has no compiled
+	selector; it lives in the session gnv-static store.  nil too when a class of
+	the chain compiled a gnv, and when the stored callable cannot be invoked
+	staticmethod-style (see ___grailStoredGnvInvocable:): a receiver-less
+	plain-def BoundMethod cannot, and that enum keeps its default numbering."
+
+	| sm |
+	((cls @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:'
+			environmentId: 1) @env0:notNil
+		or: [(cls @env0:class @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:_:'
+			environmentId: 1) @env0:notNil]) ifTrue: [^ nil].
+	sm := self ___grailStoredGnvFor: cls.
+	(sm @env0:notNil and: [self ___grailStoredGnvInvocable: sm]) ifFalse: [^ nil].
+	^ self ___grailUnwrapStatic: sm
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailGlobalEnumMap [
 	"Per-SESSION map: enum class -> its SHORT module name, for classes decorated
 	``@enum.global_enum'' (or built via ``_convert_(..., as_global=True)'').  CPython
@@ -2777,7 +2807,7 @@ Enum class >> ___grailGlobalMemberRepr: m [
 	nm := m @env0:dynamicInstVarAt: #name.
 	(Enum ___grailIsFlagClass: cls) ifTrue: [
 		| val pieces named out |
-		val := m @env0:dynamicInstVarAt: #value.
+		val := m @env0:dynamicInstVarAt: #'_value_'.
 		"A plain named member formats directly; a COMPOSITE pseudo-member
 		decomposes, so that each named piece can carry the module prefix.  Marked
 		at construction rather than inferred from a missing name: a composite
@@ -2840,7 +2870,7 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 	so one of the two selectors always resolves.  Mirrors the class-syntax
 	builder's invocation in ___grailBuildMembers:."
 
-	| gnvClass sm valueGnv |
+	| gnvClass valueGnv |
 	valueGnv := self ___grailGnvValueHook: cls.
 	valueGnv @env0:notNil ifTrue: [
 		^ valueGnv ___pyCallValue___: { nameStr. 1. count. lv } kw: nil].
@@ -2854,13 +2884,6 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 		environmentId: 1) @env0:notNil ifTrue: [
 		^ cls @env0:perform: #'_generate_next_value_:_:_:_:' env: 1
 			withArguments: { nameStr. 1. count. lv }].
-	"Functional gnv: invoke the stored staticmethod with the four positional
-	args (name, start=1, count, last_values) -- name is the FIRST arg, not a
-	receiver (PyStaticMethod>>value:value: does not bind).  ___grailClassHasGnv:
-	guarantees the stored callable is invocable before we get here."
-	sm := self ___grailStoredGnvFor: cls.
-	sm @env0:notNil ifTrue: [
-		^ sm value: { nameStr. 1. count. lv } value: nil].
 	^ nil
 
 ]
@@ -2869,13 +2892,17 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 Enum class >> ___grailGnvValueHook: cls [
 	"The function cls's body, or a user enum base's, bound to
 	``_generate_next_value_'' as a value -- a function or a staticmethod,
-	which CPython calls alike -- or nil (#3035).  A nearer def wins."
+	which CPython calls alike -- or nil (#3035).  A nearer def wins.
+
+	The functional API binds one as a value too, and keeps it in a store of its
+	own.  A class statement on such an enum did not look there, and numbered its
+	auto() members 1, 2, 3."
 
 	| hook fn |
 	hook := self ___grailValueHook: cls named: '_generate_next_value_'
 		unlessCompiled: #(#'_generate_next_value_:_:_:')
 		classSide: #(#'_generate_next_value_:_:_:_:').
-	hook @env0:isNil ifTrue: [^ nil].
+	hook @env0:isNil ifTrue: [^ self ___grailFunctionalGnvFor: cls].
 	fn := self ___grailUnwrapStatic: (hook @env0:at: 2).
 	"The staticmethod ___grailBuildMembers:names: stores in each enum's dict
 	for a COMPILED gnv -- a base's, which a subclass's dict holds too, as in
@@ -3040,7 +3067,16 @@ Enum class >> ___grailInstallClassDescriptor: cls name: nm descriptor: aDescript
 	^ AttributeError ___signal___: ''property ''''' @env0:, nm @env0:asString
 		@env0:, ''''' has no setter'''.
 	[cls ___compileMethod: src category: 'Grail-Property-ReadOnly']
-		@env0:on: AbstractException do: [:e | nil]
+		@env0:on: AbstractException do: [:e | nil].
+	"object >> ___pyAttrLoad___: reads a pair through its getter on a Python
+	class of any base, and tells one by the mark a class statement leaves, which
+	a functional enum has not got.  So ``Enum('B', {'first': enum.property(f)},
+	type=date)'' gave its members' ``first'' as the class has it.  Answered by
+	an override here, since every attribute read of a str or a list asks."
+	cls ___compileMethod: '___grailPyDefinedAccessorPair___: getterSym setter: setterSym
+	^ (super ___grailPyDefinedAccessorPair___: getterSym setter: setterSym)
+		or: [Enum ___grailIsClassDescriptor: getterSym setter: setterSym on: self @env0:class]'
+		category: 'Grail-Enum Descriptor'
 
 ]
 
@@ -3141,6 +3177,7 @@ Enum class >> ___grailInstallEnumOutput: cls [
 	(Enum ___grailUserProvides: cls selector: #'__dir__') ifFalse: [
 		cls ___compileMethod: '__dir__
 	^ Enum ___grailMemberDir: self' category: 'Grail-Enum Member'].
+	Enum ___grailInstallReduceEx: cls.
 	"A user __str__ override (a class-body def, one inherited from a user base,
 	or a functional-API forwarder) with NO matching __format__ override makes
 	format() follow str(): CPython's EnumType replaces __format__ with the
@@ -3292,6 +3329,25 @@ Enum class >> ___grailInstallMemberPropertiesOn: cls [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailInstallReduceEx: cls [
+	"A member pickles as its class and its _value_, not as its data type does:
+	EnumType.__new__ puts Enum's __reduce_ex__ over one the class only inherits
+	from that type (Lib/enum.py).  ``class E(time, Enum)'' is built on time,
+	whose own __reduce_ex__ answered its packed bytes, and unpickling called
+	E(b'...')."
+
+	| provider dataType |
+	provider := cls @env0:whichClassIncludesSelector: #'__reduce_ex__:' environmentId: 1.
+	(provider == nil or: [provider == cls or: [provider == Object]]) ifTrue: [^ self].
+	dataType := Enum ___grailMemberTypeFor: cls.
+	(dataType @env0:isKindOf: Behavior) ifFalse: [^ self].
+	(dataType == provider or: [dataType @env0:inheritsFrom: provider]) ifFalse: [^ self].
+	cls ___compileMethod: (Enum @env0:sourceCodeAt: #'__reduce_ex__:' environmentId: 1)
+		category: 'Grail-Enum Member'
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailIntFlagValue: cls value: intValue [
 	"Resolve an IntFlag bitwise-op RESULT: the named member when intValue
 	matches one, else a cached composite pseudo-member.  Unlike
@@ -3424,11 +3480,38 @@ Enum class >> ___grailIsBytesType: mt [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailIsClassDescriptor: getterSym setter: setterSym on: cls [
+	"Is the pair one ___grailInstallClassDescriptor: compiled, and not
+	overridden in part since?"
+
+	| owner |
+	owner := cls @env0:whichClassIncludesSelector: getterSym environmentId: 1.
+	^ owner ~~ nil
+		and: [(owner @env0:categoryOfSelector: getterSym environmentId: 1) == #'Grail-Enum Descriptor'
+		and: [(cls @env0:whichClassIncludesSelector: setterSym environmentId: 1) == owner]]
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailIsContainerType: aClass [
+	"Is aClass list, set or dict, or derived from one?  Their __new__ makes an
+	empty one and their __init__ fills it."
+
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	#(#'list' #'set' #'dict') @env0:do: [:each | | type |
+		type := Python @env0:at: each otherwise: nil.
+		(type ~~ nil and: [aClass == type or: [aClass @env0:inheritsFrom: type]])
+			ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailIsDataTypeBase: b [
 	"True when base b contributes instance STORAGE to an enum -- a data type in
 	CPython's _find_data_type_ sense: rooted at int/float/str storage, or
 	carrying its own constructor (date/time via ___new__:kw:), or bytes /
-	bytearray, whose constructor is the ByteArray class's own.  The universal
+	bytearray, whose constructor is the ByteArray class's own, or tuple.  The universal
 	roots (object/PythonInstance/Object), ENUM classes (IntEnum inherits Integer
 	but is an enum, not a data-type mixin), and pure behaviour mixins (methods
 	only, no storage) are NOT data types."
@@ -3441,7 +3524,9 @@ Enum class >> ___grailIsDataTypeBase: b [
 		or: [(b == Float) or: [(b @env0:inheritsFrom: Float)
 		or: [(b == CharacterCollection) or: [(b @env0:inheritsFrom: CharacterCollection)
 		or: [(self ___grailIsBytesType: b)
-		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]
+		or: [(self ___grailMakesOwnMembers: b)
+		or: [(b == (Python @env0:at: #tuple otherwise: Array))
+		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]]]
 
 ]
 
@@ -3783,7 +3868,7 @@ Enum class >> ___grailLookupValue: cls value: aValue [
 	their own value shapes.  ___pyRichEqBool___ is identity-first, so a member
 	whose value IS aValue short-circuits without invoking a custom __eq__."
 	(rec @env0:at: 3) @env0:do: [:m |
-		((m @env0:dynamicInstVarAt: #value) ___pyRichEqBool___: aValue)
+		((m @env0:dynamicInstVarAt: #'_value_') ___pyRichEqBool___: aValue)
 			ifTrue: [^ m]].
 	"CPython Enum.__new__: an unknown value gets one last chance through a
 	user-defined _missing_ classmethod (compiled class-side as _missing_:)
@@ -3793,7 +3878,25 @@ Enum class >> ___grailLookupValue: cls value: aValue [
 	(self ___grailHasUserMissing: cls)
 		ifTrue: [^ self ___grailMissing: cls value: aValue].
 	^ ValueError ___signal___: (Enum ___grailValueRepr: aValue)
-		@env0:, ' is not a valid ' @env0:, cls @env0:name @env0:asString
+		@env0:, ' is not a valid ' @env0:, cls __qualname__ @env0:asString
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailMakesOwnMembers: aClass [
+	"Is aClass a data type whose __new__, and __init__ where it has one, make the
+	members of an enum built on it (#3922, #3912)?  A list, set, dict, frozenset
+	or complex, a date, time, datetime or timedelta: each knows how it holds its
+	items or fields.  An int, float, str, bytes or tuple member is made by
+	___grailNewMember:content: instead."
+
+	(Enum ___grailIsContainerType: aClass) ifTrue: [^ true].
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	#(#'frozenset' #'complex') @env0:do: [:each | | type |
+		type := Python @env0:at: each otherwise: nil.
+		(type ~~ nil and: [aClass == type or: [aClass @env0:inheritsFrom: type]])
+			ifTrue: [^ true]].
+	^ importlib @env0:___isDatetimeValueClass___: aClass
 
 ]
 
@@ -3908,7 +4011,7 @@ Enum class >> ___grailMemberRepr: m [
 			@env0:on: AbstractException do: [:e | v @env0:printString]].
 	(Enum ___grailIsFlagClass: cls) ifTrue: [
 		| v nm |
-		v := m @env0:dynamicInstVarAt: #value.
+		v := m @env0:dynamicInstVarAt: #'_value_'.
 		nm := m @env0:dynamicInstVarAt: #name.
 		((nm @env0:isNil or: [nm == None])
 			and: [(v isKindOf: Integer) and: [v @env0:= 0]]) ifTrue: [
@@ -3923,13 +4026,13 @@ Enum class >> ___grailMemberRepr: m [
 	dataclasses installs it with setattr and Grail compiles a protocol
 	forwarder for it."
 	(Enum ___grailFindDataRepr: cls) == #dataclass ifTrue: [
-		(Enum ___grailDataclassRepr: (m @env0:dynamicInstVarAt: #value)) @env0:ifNotNil: [:dc |
+		(Enum ___grailDataclassRepr: (m @env0:dynamicInstVarAt: #'_value_')) @env0:ifNotNil: [:dc |
 			^ '<' @env0:, cls @env0:name @env0:asString @env0:, '.'
 				@env0:, (m @env0:dynamicInstVarAt: #name) @env0:asString @env0:, ': '
 				@env0:, dc @env0:, '>']].
 	^ '<' @env0:, cls @env0:name @env0:asString @env0:, '.'
 		@env0:, (m @env0:dynamicInstVarAt: #name) @env0:asString @env0:, ': '
-		@env0:, (valRepr @env0:value: (m @env0:dynamicInstVarAt: #value)) @env0:, '>'
+		@env0:, (valRepr @env0:value: (m @env0:dynamicInstVarAt: #'_value_')) @env0:, '>'
 
 ]
 
@@ -3961,7 +4064,7 @@ Enum class >> ___grailMemberStr: m [
 		nm := m @env0:dynamicInstVarAt: #name.
 		(nm @env0:isNil or: [nm == None]) ifTrue: [
 			^ cls @env0:name @env0:asString
-				@env0:, '(' @env0:, (m @env0:dynamicInstVarAt: #value) @env0:printString @env0:, ')'].
+				@env0:, '(' @env0:, (m @env0:dynamicInstVarAt: #'_value_') @env0:printString @env0:, ')'].
 		^ cls @env0:name @env0:asString @env0:, '.' @env0:, (Enum ___grailCompositeNameFor: m)].
 	^ cls @env0:name @env0:asString @env0:, '.' @env0:, (m @env0:dynamicInstVarAt: #name) @env0:asString
 
@@ -4049,7 +4152,7 @@ Enum class >> ___grailMissing: cls value: aValue [
 	veExc := ValueError @env0:new.
 	veExc @env0:perform: #'__init__:' env: 1 withArguments: {
 		(Enum ___grailValueRepr: aValue)
-			@env0:, ' is not a valid ' @env0:, cls @env0:name @env0:asString }.
+			@env0:, ' is not a valid ' @env0:, cls __qualname__ @env0:asString }.
 	"A _missing_ bound as a value is called as CPython calls it, through the
 	class's attribute; a value need not be behind any compiled selector
 	(#3035)."
@@ -4241,6 +4344,26 @@ Enum class >> ___grailNewMember: cls content: effVal [
 	member := cls @env0:new: els @env0:size.
 	els @env0:size @env0:> 0 ifTrue: [
 		member @env0:replaceFrom: 1 to: els @env0:size with: els startingAt: 1].
+	^ member
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailNewMember: cls from: rawValue content: effVal [
+	"___grailNewMember:content: for the functional API, where no body can have a
+	__new__ or __init__: a data type that makes its own members is called with the
+	value's arguments."
+
+	| dataType args member |
+	dataType := Enum ___grailMemberTypeFor: cls.
+	(Enum ___grailMakesOwnMembers: dataType) ifFalse: [
+		^ Enum ___grailNewMember: cls content: effVal].
+	args := Enum ___grailSpreadArgs: rawValue for: dataType.
+	member := (dataType ___pyAttrLoad___: #'__new__')
+		___pyCallValue___: ({ cls } @env0:, args) kw: nil.
+	(Enum ___grailIsContainerType: dataType) ifTrue: [
+		(dataType ___pyAttrLoad___: #'__init__')
+			___pyCallValue___: ({ member } @env0:, args) kw: nil].
 	^ member
 
 ]
@@ -4507,7 +4630,7 @@ Enum class >> ___grailReduceOf: aMember [
 	tupleClass := Python @env0:at: #tuple otherwise: Array.
 	^ tupleClass @env0:withAll: {
 		aMember @env0:class.
-		(tupleClass @env0:withAll: { aMember @env0:dynamicInstVarAt: #value }) }
+		(tupleClass @env0:withAll: { aMember @env0:dynamicInstVarAt: #'_value_' }) }
 
 ]
 
@@ -4796,6 +4919,21 @@ Enum class >> ___grailSpreadArgs: rawValue [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailSpreadArgs: rawValue for: memberType [
+	"The arguments a member of this data type is made with.  A tuple takes its
+	items as ONE argument, so CPython wraps them once more: ``if _member_type_ is
+	tuple: args = (args, )'' (#3922).  Not for a namedtuple, which takes one
+	argument an item."
+
+	| args tupleClass |
+	args := Enum ___grailSpreadArgs: rawValue.
+	tupleClass := Python @env0:at: #tuple otherwise: Array.
+	memberType == tupleClass ifFalse: [^ args].
+	^ Array @env0:with: (tupleClass @env0:withAll: args)
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailStashedMembersOf: cls [
 	"The previous build's members of cls, by name, as the reset before a rebuild
 	that reuses cls found them in its holder (Object >> ___grailEmptyClassHolder___),
@@ -4970,46 +5108,37 @@ Enum class >> ___grailStrEnumValueFor: rawValue [
 
 { #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailSuperNewGuard: cls [
-	"CPython forbids a member ``def __new__'' from delegating to
-	``super().__new__'' while the enum is being built (test_bad_new_super) --
-	it must call the appropriate data-type __new__ DIRECTLY.  A class whose
-	members are mid-construction is in ___grailBuildingSet.  Called from
-	SuperBoundMethod>>value:value: (the super().__new__ dispatch point) BEFORE
-	the parent-method walk, so it fires uniformly no matter which storage
-	__new__ the walk would land on -- Enum's for a pure enum, Integer/
-	AbstractPyInt/AbstractPyFloat/str's for a mixed one.  Raise CPython's error
-	when cls is building; no-op otherwise, so a legitimate super().__new__ on a
-	non-enum subclass, and a direct member_type.__new__, proceed untouched.
+	"``super().__new__(...)'' in the __new__ of an enum being built.  CPython's
+	refusal comes out of Enum.__new__, so what decides is which class after cls in
+	the MRO has a __new__ first.  EnumType stores Enum's on every enum class it
+	makes, so an enum class refuses: ``class E(Enum)'', ``class E(IntEnum)''
+	(test_bad_new_super).  A data type, or a mixin with a __new__ of its own, that
+	comes before one is called: ``class E(int, Enum)'' (#3913).
 
-	Restricted to a __new__ defined in the ENUM CLASS'S OWN body, which is what
-	CPython actually rejects: the error comes out of Enum.__new__, so it needs
-	the super() walk to reach Enum in the first place.  A DATA MIXIN's __new__
-	delegating upward is the legitimate shape --
+	Called from SuperBoundMethod >> value:value: before the parent-method walk,
+	which lands on whichever storage __new__ the enum's base has (Integer's,
+	AbstractPyInt's, AbstractPyFloat's, str's) and cannot tell.  The MRO can.
 
-	    class MyInt(int):
-	        def __new__(cls, value):
-	            return super().__new__(cls, value)
-	    class MyIntEnum(HexMixin, MyInt, enum.Enum): ...
-	    class Foo(MyIntEnum): TEST = 1
+	Only for a __new__ in cls's OWN body: one that a mixin defines has its own
+	place in the MRO, and its super() starts after it (MyInt in
+	test_multiple_mixin_inherited)."
 
-	-- where super() reaches int.__new__, never Enum's.  Once
-	___grailFindMemberNew: began running the mixin's __new__ to build members
-	(CPython _find_new_ clause 2), the unrestricted guard fired on Foo and took
-	out test_multiple_mixin_inherited.
-
-	The owner test is deliberately ``defined ON cls'' rather than the resolved
-	walk target: guarding the individual storage constructors was tried and is
-	incomplete, because IntEnum/StrEnum/Flag each expose a different one and
-	the walk from a BadSuper(IntEnum) lands on AbstractPyInt's, not Enum's."
-
-	| owner |
+	| owner family mro |
 	((cls @env0:isKindOf: Behavior)
 		and: [Enum ___grailBuildingSet @env0:includes: cls]) ifFalse: [^ nil].
 	owner := cls @env0:whichClassIncludesSelector: #'___new__:kw:'
 		environmentId: 1.
-	owner == cls ifTrue: [
-		^ TypeError ___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
+	owner == cls ifFalse: [^ nil].
+	family := importlib @env0:___pythonNameFamilyOf___: #'__new__'.
+	mro := importlib @env0:___visibleMroOf___: cls.
+	2 @env0:to: mro @env0:size do: [:i | | each |
+		each := mro @env0:at: i.
+		(self ___grailIsEnumBase: each) ifTrue: [
+			^ TypeError ___signal___:
+				'do not use `super().__new__; call the appropriate __new__ directly'].
+		((each @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil
+			or: [each ___grailOwnsPythonDef___: #'__new__' family: family forwarders: true])
+				ifTrue: [^ nil]].
 	^ nil
 
 ]
@@ -5186,7 +5315,9 @@ Enum class >> ___grailValueMixinFor: cls [
 		((mt == Integer)
 			or: [(mt == Float)
 			or: [(Enum ___grailIsStringType: mt)
-			or: [Enum ___grailIsBytesType: mt]]]) ifTrue: [^ mt]].
+			or: [(Enum ___grailIsBytesType: mt)
+			or: [(Enum ___grailMakesOwnMembers: mt)
+			or: [mt == (Python @env0:at: #tuple otherwise: Array)]]]]]) ifTrue: [^ mt]].
 	"Only a data type WRITTEN IN PYTHON widens.  _find_data_type_ can also answer
 	one of Grail's own storage roots -- a plain ``class Book(StrEnum)'' resolves
 	to AbstractPyStr -- and those are not Python data types at all, they are how
@@ -5700,36 +5831,20 @@ Enum class >> value: positional value: keywords [
 	((positional @env0:size @env0:>= 2)
 		and: [(keywords == nil or: [keywords @env0:isEmpty])
 		and: [(Enum ___grailMembers: self) @env0:notEmpty]])
-		ifTrue: [ | packed mt |
-			packed := (Python @env0:at: #tuple otherwise: Array) @env0:withAll: positional.
-			^ [Enum ___grailLookupValue: self value: packed]
-				@env0:on: AbstractException do: [:e |
-					"A MIXED-IN enum stores member_type(*args) as the value, not the
-					argument tuple, so the several positionals have to be run through
-					the constructor before the lookup can match: ``class NEI(NamedInt,
-					Enum): y = ('the-y', 2)'' has _value_ NamedInt('the-y', 2), and
-					unpickling a member whose mixin supplies its own __reduce_ex__
-					calls NEI('the-y', 2) (test_subclasses_with_reduce_ex).  The tuple
-					lookup is tried FIRST so a plain multi-value member -- Cardinal(1,
-					0), whose value IS the tuple -- keeps its existing answer."
-					mt := Enum ___grailMemberTypeFor: self.
-					(mt @env0:notNil and: [mt ~~ object])
-						ifTrue: [
-							"A member type that cannot take these arguments at all
-							(``str('NewSE', [...])'' -> ``decoding str is not supported'')
-							means the retry has nothing to say; the ORIGINAL ``not a valid''
-							ValueError is still the right answer and must not be replaced by
-							the constructor's complaint."
-							[Enum ___grailLookupValue: self
-								value: (Enum ___grailConstructMemberValueStrict: mt args: packed)]
-								@env0:on: AbstractException do: [:ctorErr |
-									(ctorErr isKindOf: ValueError)
-										ifTrue: [ctorErr @env0:pass]
-										ifFalse: [e @env0:pass]]]
-						ifFalse: [e @env0:pass]]].
+		ifTrue: [
+			"The arguments packed, and only that: ``class D(date, Enum)'' refuses
+			D(2026, 1, 2) in CPython, whose __call__ builds the tuple and looks it
+			up.  They were run through the data type's constructor as a second
+			try, for a member that pickled as its data type does; it pickles by
+			its value now (___grailInstallReduceEx:)."
+			^ Enum ___grailLookupValue: self
+				value: ((Python @env0:at: #tuple otherwise: Array) @env0:withAll: positional)].
 	((positional @env0:size @env0:>= 2)
 		or: [keywords ~~ nil and: [keywords @env0:size @env0:> 0]])
 		ifTrue: [^ Enum ___grailFunctional: self positional: positional keywords: keywords].
+	positional @env0:isEmpty ifTrue: [
+		^ TypeError ___signal___:
+			'EnumType.__call__() missing 1 required positional argument: ''value'''].
 	^ Enum ___grailLookupValue: self value: (positional @env0:at: 1)
 
 ]
@@ -5926,7 +6041,7 @@ Enum >> __reduce_ex__: proto [
 	tupleClass := Python @env0:at: #tuple otherwise: Array.
 	^ tupleClass @env0:withAll: {
 		self @env0:class.
-		(tupleClass @env0:withAll: { self @env0:dynamicInstVarAt: #value }) }
+		(tupleClass @env0:withAll: { self @env0:dynamicInstVarAt: #'_value_' }) }
 
 ]
 
@@ -5941,7 +6056,7 @@ Enum >> __repr__ [
 	A nil (Smalltalk UndefinedObject) value -- a partially reconstructed member
 	-- has no Python __repr__ that returns a sane string, so keep printString
 	(``nil'') there; fall back to printString on any __repr__ error too."
-	val := (self @env0:dynamicInstVarAt: #value).
+	val := (self @env0:dynamicInstVarAt: #'_value_').
 	val := val @env0:isNil
 		ifTrue: ['nil']
 		ifFalse: [ | dcRepr |
@@ -6048,7 +6163,7 @@ Enum >> _name_ [
 
 { #category : 'Grail-Enum Member' }
 Enum >> _value_ [
-	^ self @env0:dynamicInstVarAt: #value
+	^ self @env0:dynamicInstVarAt: #'_value_'
 
 ]
 
@@ -6060,6 +6175,6 @@ Enum >> name [
 
 { #category : 'Grail-Enum Member' }
 Enum >> value [
-	^ self @env0:dynamicInstVarAt: #value
+	^ self @env0:dynamicInstVarAt: #'_value_'
 
 ]

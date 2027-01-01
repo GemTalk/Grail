@@ -37,7 +37,8 @@ gemstone >> ___cleanupFramesIn___: aContinuation [
 	empty when none).
 
 	stdlib durable refuses such a checkpoint.  A cleanup or handler block --
-	the argument of ensure:, ifCurtailed: or ___ensureFinally___:finally:, or
+	the argument of ensure:, ifCurtailed:, ___ensureFinally___:finally: or
+	___leaveWith___:exit:, or
 	the handler of on:do: -- is created before the capture and valued after
 	the resume, and GemStone gives it the home VariableContext of the
 	capture, not of the resumed frame (Kermit 52132; measured on 4.0.0-a2
@@ -65,7 +66,7 @@ gemstone >> ___cleanupFramesIn___: aContinuation [
 						home := nil.
 						((sel == #'ensure:') or: [ sel == #'ifCurtailed:' ])
 							ifTrue: [ home := linkHome @env0:value: (f @env0:at: 10) ].
-						sel == #'___ensureFinally___:finally:'
+						((sel == #'___ensureFinally___:finally:') or: [ sel == #'___leaveWith___:exit:' ])
 							ifTrue: [ home := linkHome @env0:value: (f @env0:at: 11) ].
 						"A Python except clause: on: a PyLazyExceptSelector, or on:
 						BaseException ___catchAll___ for a bare except (TryAst >>
@@ -327,8 +328,9 @@ gemstone >> describe_session: aSerial [
 
 { #category : 'Grail-Initialization' }
 gemstone >> initialize [
-	"No-op. The `module>>instance` class method still calls `initialize`
-	on the newly-created instance, so this stub keeps that contract."
+	"``SessionDict'' is the class of the views that _grail_session.py describes."
+
+	self @env0:at: #SessionDict put: PySessionDict
 
 ]
 
@@ -418,10 +420,7 @@ gemstone >> sessionDict: name [
 	concurrent sessions.  Python callers go through the `SessionDict` proxy
 	in stdlib `_grail_session.py`, which forwards every dict operation here."
 
-	| temps key |
-	temps := SessionTemps @env0:current.
-	key := ('___GrailSessionDict___' @env0:, name @env0:asString) @env0:asSymbol.
-	^ temps @env0:at: key ifAbsentPut: [dict ___new___]
+	^ (PySessionDict @env0:named: name) @env0:_dict
 
 ]
 
