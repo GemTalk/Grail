@@ -20898,7 +20898,12 @@ Object >> ___pyAttrLoad___: aSym [
 			the compiled method, so a later rebinding wins, as in CPython's one
 			namespace."
 			hook @env0:isNil ifTrue: [
-				hook := self @env0:dynamicInstVarAt: #'__getattr__'].
+				hook := self @env0:dynamicInstVarAt: #'__getattr__'.
+				"A def the module's body has not reached yet is no hook: asyncio's
+				submodules import one another while its __init__ is still at its
+				imports, above ``def __getattr__''."
+				hook @env0:___isGrailUnboundDef___ ifTrue: [
+					^ self ___unboundDefAttrLoad___: s]].
 			(hook @env0:isNil
 				and: [self ___respondsTo___: #'__getattr__:'])
 					ifTrue: [hook := BoundMethod
