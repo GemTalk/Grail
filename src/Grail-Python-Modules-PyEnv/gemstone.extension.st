@@ -37,7 +37,8 @@ gemstone >> ___cleanupFramesIn___: aContinuation [
 	empty when none).
 
 	stdlib durable refuses such a checkpoint.  A cleanup or handler block --
-	the argument of ensure:, ifCurtailed: or ___ensureFinally___:finally:, or
+	the argument of ensure:, ifCurtailed:, ___ensureFinally___:finally: or
+	___leaveWith___:exit:, or
 	the handler of on:do: -- is created before the capture and valued after
 	the resume, and GemStone gives it the home VariableContext of the
 	capture, not of the resumed frame (Kermit 52132; measured on 4.0.0-a2
@@ -65,7 +66,7 @@ gemstone >> ___cleanupFramesIn___: aContinuation [
 						home := nil.
 						((sel == #'ensure:') or: [ sel == #'ifCurtailed:' ])
 							ifTrue: [ home := linkHome @env0:value: (f @env0:at: 10) ].
-						sel == #'___ensureFinally___:finally:'
+						((sel == #'___ensureFinally___:finally:') or: [ sel == #'___leaveWith___:exit:' ])
 							ifTrue: [ home := linkHome @env0:value: (f @env0:at: 11) ].
 						"A Python except clause: on: a PyLazyExceptSelector, or on:
 						BaseException ___catchAll___ for a bare except (TryAst >>
