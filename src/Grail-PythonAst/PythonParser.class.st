@@ -79,6 +79,42 @@ Class {
 }
 
 { #category : 'Grail-parsing' }
+PythonParser class >> ___byteOffsetOf___: anOffset onLine: aLineno in: aSource [
+	"CPython's column for the 1-based character offset anOffset of line aLineno
+	of aSource: 1-based too, and in UTF-8 bytes.  A column past the line's end
+	counts one byte each, and one that is no column (0, -1) stands."
+
+	| start end before |
+	anOffset < 2 ifTrue: [^ anOffset].
+	start := self ___indexIn___: aSource line: aLineno offset: 1.
+	end := start + anOffset - 2.
+	before := start > aSource size
+		ifTrue: ['']
+		ifFalse: [aSource copyFrom: start to: (end min: aSource size)].
+	^ before encodeAsUTF8 size + (anOffset - 1 - before size) + 1
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser class >> ___charactersIn___: aLineText beforeByte: aByteOffset [
+	"CPython's _PyPegen_byte_offset_to_character_offset: how many characters
+	the first aByteOffset UTF-8 bytes of aLineText hold, one cut in two
+	counted whole.  It reads one byte past the line's end at most."
+
+	| bytes chars |
+	aByteOffset < 1 ifTrue: [^ aByteOffset].
+	bytes := aByteOffset.
+	chars := 0.
+	[bytes > 0 and: [chars < aLineText size]] whileTrue: [ | code |
+		chars := chars + 1.
+		code := (aLineText at: chars) codePoint.
+		bytes := bytes - (code < 16r80 ifTrue: [1] ifFalse: [
+			code < 16r800 ifTrue: [2] ifFalse: [code < 16r10000 ifTrue: [3] ifFalse: [4]]])].
+	^ bytes > 0 ifTrue: [chars + 1] ifFalse: [chars]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser class >> ___endOfInputLocationIn___: aSource offset: anOffset endOffset: anEndOffset [
 	"The (filename, lineno, offset, text, end_lineno, end_offset) of an error
 	at a token the END of aSource supplies, not its text: the NEWLINE ending
@@ -293,29 +329,15 @@ PythonParser class >> ___locationIn___: aSource from: aStart to: anEnd [
 PythonParser class >> ___locationIn___: aSource from: aStart upToTheEndOf: aLast [
 	"The location, as ___locationIn___:from:to: answers one, of CPython's
 	RAISE_SYNTAX_ERROR_STARTING_FROM: from aStart to where the tokenizer
-	stands, after the token whose last character is at aLast.
+	stands, after the token whose last character is at aLast."
 
-	When that is on a later line than aStart, CPython still turns its byte
-	offset there into characters by the text of the FIRST line, the one the
-	error shows, and counts to one past that line's end at most
-	(_PyPegen_byte_offset_to_character_offset).  So ``f(**k,\n *b, not c\n)''
-	ends at column 7 of line 2, not at 8, where its ``not'' ends."
-
-	| loc endLoc line bytes chars |
+	| loc endLoc |
 	aLast > aSource size ifTrue: [^ self ___locationIn___: aSource from: aStart to: aLast].
 	loc := self ___locationIn___: aSource from: aStart to: nil.
 	endLoc := self ___sourceLocationIn___: aSource at: aLast.
 	(loc isNil or: [endLoc isNil]) ifTrue: [^ loc].
 	loc @env0:at: 5 put: (endLoc @env0:at: 1).
 	loc @env0:at: 6 put: (endLoc @env0:at: 2).
-	(endLoc @env0:at: 1) = (loc @env0:at: 2) ifTrue: [^ loc].
-	bytes := (aSource copyFrom: aLast - (endLoc @env0:at: 2) + 1 to: aLast) encodeAsUTF8 size.
-	line := self ___withoutNewline___: (loc @env0:at: 4).
-	chars := 0.
-	[bytes > 0 and: [chars < line size]] whileTrue: [
-		chars := chars + 1.
-		bytes := bytes - (line copyFrom: chars to: chars) encodeAsUTF8 size].
-	loc @env0:at: 6 put: (bytes > 0 ifTrue: [chars + 1] ifFalse: [chars]).
 	^ loc
 
 ]
@@ -326,8 +348,9 @@ PythonParser class >> ___parse___: aString with: parser [
 	(parse:evalInput:, parseFuncTypeInput:): the module, or the SyntaxError
 	located as parse:evalInput: describes."
 
-	| given text |
+	| given text fresh |
 	given := PythonTokenizer translateNewlines: aString.
+	fresh := parser copy.
 	text := self ___execInputText___: given
 		evalInput: (parser ___parsingEvalInput___ or: [parser ___parsingFuncTypeInput___]).
 	^ [ | module |
@@ -353,6 +376,7 @@ PythonParser class >> ___parse___: aString with: parser [
 			self ___fillSyntaxErrorLocation___: ex
 				source: text
 				at: parser ___currentSourcePosition___.
+			parser ___noteTextReadFor___: ex with: fresh.
 			[ex dynamicInstVarAt: #'_metadata' put: parser ___syntaxErrorMetadata___]
 				on: Error do: [:metadataError | metadataError return: nil].
 			ex pass]
@@ -375,6 +399,25 @@ PythonParser class >> ___signal___: aClass message: aMessage in: aSource from: a
 		___signal___: aClass
 		message: aMessage
 		located: (self ___locationIn___: aSource from: aStart to: anEnd)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser class >> ___signal___: aClass message: aMessage in: aSource from: aStart upToTheEndOf: aLast [
+	"Raise aClass from aStart to where CPython's tokenizer stands
+	(___locationIn___:from:upToTheEndOf:).  The column there is the last
+	character's own, in bytes, not the one after it (#'___endByte___')."
+
+	| location line endByte |
+	location := self ___locationIn___: aSource from: aStart upToTheEndOf: aLast.
+	location ifNotNil: [
+		line := location @env0:at: 5.
+		endByte := (self ___byteOffsetOf___: (location @env0:at: 6) + 1 onLine: line in: aSource) - 1].
+	^ [self ___signal___: aClass message: aMessage located: location]
+		on: SyntaxError
+		do: [:ex |
+			ex dynamicInstVarAt: #'___endByte___' put: endByte.
+			ex pass]
 
 ]
 
@@ -2916,6 +2959,22 @@ PythonParser >> ___funcTypeInput___: aBoolean [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___furthestReadOf___: aParser [
+	"How far a parse of aParser's tokens reads them (furthestRead), for a
+	parse that did not record it.  The receiver is told what kind of input it
+	reads and has parsed nothing."
+
+	source := aParser ___source___.
+	tokens := aParser ___sourceTokens___.
+	sourceTokens := tokens.
+	self ___startParse___.
+	self ___noteReads___.
+	[self parseModule] on: SyntaxError do: [:ex | ex return: nil].
+	^ furthestRead
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___hasTopLevelLambda___: anExpressionText [
 	"Whether anExpressionText, the text of a replacement field up to its
@@ -3866,6 +3925,33 @@ PythonParser >> ___legacyOperandReadsToTheEndFrom___: anIndex memoized: aBoolean
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___lineReadToIn___: aSource movedBy: anOffset [
+	"The line of aSource this parse of a replacement field's expression read
+	to, when a position in the expression plus anOffset is one in aSource: 0
+	when it is not known.  The parenthesis that ends the expression is Grail's
+	own, and stands for what follows the field's text, past any blanks, line
+	ends and comments."
+
+	| furthest token at |
+	(anOffset isNil or: [sourceTokens isNil]) ifTrue: [^ 0].
+	furthest := PythonParser basicNew ___furthestReadOf___: self.
+	furthest < 1 ifTrue: [^ 0].
+	token := sourceTokens at: furthest.
+	token position isNil ifTrue: [^ 0].
+	at := token position + anOffset.
+	token position >= source size ifTrue: [ | char |
+		[at <= aSource size and: [
+			char := aSource at: at.
+			char == $# or: [PythonTokenizer ___isLayoutCharacter___: char]]] whileTrue: [
+				char == $#
+					ifTrue: [[at <= aSource size and: [(aSource at: at) ~~ Character lf]]
+						whileTrue: [at := at + 1]]
+					ifFalse: [at := at + 1]]].
+	^ (PythonParser ___sourceLocationIn___: aSource at: at) @env0:at: 1
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___locate___: aNode span: aSpan [
 	"Give aNode the span ___fstringSpanFrom___:to:in: answered."
@@ -4423,6 +4509,52 @@ PythonParser >> ___noteScopeReadsIn___: node bound: boundNames [
 	node class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			self ___noteScopeReadsIn___: (node instVarAt: i) bound: boundNames]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___noteTextReadFor___: anError with: aFreshParser [
+	"Record with anError, a parser error, what CPython makes its text and
+	columns from (_PyPegen_raise_error_known_location), for ModuleAst class >>
+	___resignalSyntaxError___:, which knows the file it is reported in:
+
+	- whether the tokenizer had read past the line the error starts on.  The
+	  text is then that line without its newline;
+	- the columns in UTF-8 bytes.  CPython turns BOTH into characters by the
+	  text of the first line, so an end on a later line stops one past the
+	  first line's end: ``f(a\n          yy)'' ends at 2, 4, not 2, 13;
+	- whether this is a module's source, whose line CPython reads back from
+	  the file when there is one.
+
+	Not for an error of the compiler, which has its own text, nor for one of
+	the lexer (___signalLexical___:message:in:from:to:), whose text is already
+	without the newline.
+
+	aFreshParser parses the tokens again when it is not known how far they
+	were read."
+
+	| lineno text endLine endByte |
+	(anError dynamicInstVarAt: #'___compileStage___') == true ifTrue: [^ self].
+	lineno := anError dynamicInstVarAt: #'lineno'.
+	endLine := anError dynamicInstVarAt: #'end_lineno'.
+	text := anError dynamicInstVarAt: #'text'.
+	((lineno isKindOf: Integer) and: [(endLine isKindOf: Integer)
+		and: [(text isKindOf: CharacterCollection)
+		and: [text notEmpty and: [text last == Character lf]]]])
+			ifFalse: [^ self].
+	endByte := anError dynamicInstVarAt: #'___endByte___'.
+	endByte isNil ifTrue: [
+		endByte := PythonParser ___byteOffsetOf___: (anError dynamicInstVarAt: #'end_offset')
+			onLine: endLine in: source].
+	anError dynamicInstVarAt: #'___textRead___' put: {
+		endLine > lineno
+			or: [(anError dynamicInstVarAt: #'___linePassed___')
+				ifNil: [self ___readPastLine___: lineno for: anError with: aFreshParser]].
+		PythonParser ___byteOffsetOf___: (anError dynamicInstVarAt: #'offset')
+			onLine: lineno in: source.
+		endByte.
+		(self ___parsingEvalInput___ or: [self ___parsingSingleInput___
+			or: [self ___parsingFuncTypeInput___]]) not }
 
 ]
 
@@ -6090,6 +6222,31 @@ PythonParser >> ___readInvalidComprehension___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readPastLine___: aLineno for: anError with: aFreshParser [
+	"Had CPython's tokenizer read a token past line aLineno when its parser
+	raised anError?  Only where that line ends inside a bracket: no rule that
+	raises an error on one line reads past a NEWLINE.  Plain invalid syntax is
+	raised at the last token read.  The end of the source is on no line of its
+	own: to read it is to have read the last line there is."
+
+	| index token |
+	"An error the tokenizer raised leaves no tokens."
+	(sourceTokens isNil or: [(aLineno isKindOf: Integer) not
+		or: [(self ___messageOf___: anError) = 'invalid syntax']])
+			ifTrue: [^ false].
+	index := sourceTokens findFirst: [:tok | (tok line isKindOf: Integer) and: [tok line > aLineno]].
+	index < 2 ifTrue: [^ false].
+	(sourceTokens at: index - 1) type == #NEWLINE ifTrue: [^ false].
+	token := sourceTokens at: index.
+	(token position isNil or: [token position > source size]) ifTrue: [
+		(PythonParser ___sourceLocationIn___: source at: source size) first > aLineno
+			ifFalse: [^ false]].
+	unclosedBrackets isNil ifFalse: [^ furthestRead >= index].
+	^ (aFreshParser ___furthestReadOf___: self) >= index
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readsComprehensionAt___: anIndex within: aStart [
 	"Where a parse from the token at aStart failed at the token at anIndex,
 	would one of CPython's comprehension rules read to the end of the input
@@ -7682,6 +7839,36 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 ]
 
 { #category : 'Grail-parsing - atoms' }
+PythonParser >> ___signalFieldError___: anError of: aChildParser in: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart [
+	"___signalFieldError___:in:token:field:at:, and record with the error it
+	raises whether CPython's tokenizer had read past the line that error is
+	on (___noteTextReadFor___:with:), which only the child parse can tell.
+
+	The innermost field the error is in settles it, for it takes parsing that
+	field again: settled at each level, an error 150 f-strings deep doubled the
+	work at every one (test_fstring test_fstring_nested_too_deeply)."
+
+	| passed readTo |
+	passed := anError dynamicInstVarAt: #'___linePassed___'.
+	readTo := (passed notNil or: [aChildParser isNil])
+		ifTrue: [0]
+		ifFalse: [aChildParser ___lineReadToIn___: source
+			movedBy: ((self ___fieldOffset___: aFieldStart of: aTok)
+				ifNotNil: [:offset | offset + anExpressionStart - 2])].
+	^ [self ___signalFieldError___: anError in: aWrappedSource
+			token: aTok field: aFieldStart at: anExpressionStart]
+		on: SyntaxError
+		do: [:moved | | line |
+			line := moved dynamicInstVarAt: #'lineno'.
+			"``expecting '!', or ':', or '}''' names the last token read."
+			moved dynamicInstVarAt: #'___linePassed___' put: (passed ifNil: [
+				(line isKindOf: Integer) and: [readTo > line
+					and: [((self ___messageOf___: moved) endsWith: 'expecting ''!'', or '':'', or ''}''') not]]]).
+			moved pass]
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
 PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFieldStart at: anExpressionStart [
 	"CPython's errors for a replacement field whose expression is not one
 	(Grammar/python.gram:1510-1527, invalid_fstring_replacement_field): the
@@ -8124,8 +8311,9 @@ PythonParser >> ___signalStarredDictValue___: starTok [
 	self ___noteRead___.
 	^ PythonParser ___signal___: SyntaxError
 		message: 'cannot use a starred expression in a dictionary value'
-		located: (PythonParser ___locationIn___: source
-			from: starTok position upToTheEndOf: (tokens at: position) endPosition)
+		in: source
+		from: starTok position
+		upToTheEndOf: (tokens at: position) endPosition
 
 ]
 
@@ -8458,9 +8646,9 @@ PythonParser >> ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok rea
 			end isNil ifFalse: [last := last max: (tokens indexOf: end) + 1]]].
 	^ PythonParser ___signal___: SyntaxError
 		message: 'iterable argument unpacking follows keyword argument unpacking'
-		located: (PythonParser ___locationIn___: source
-			from: commaTok position
-			upToTheEndOf: (tokens at: (last min: tokens size)) endPosition)
+		in: source
+		from: commaTok position
+		upToTheEndOf: (tokens at: (last min: tokens size)) endPosition
 
 ]
 
@@ -8504,11 +8692,25 @@ PythonParser >> ___singleInput___: aBoolean [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___source___ [
+
+	^ source
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___sourceText___: aString [
 	"The text this parser locates its errors in, for a parse of one token cut
 	from it rather than of all of it (___fstringSpecExprFor:at:)."
 
 	source := aString
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___sourceTokens___ [
+
+	^ sourceTokens
 
 ]
 
@@ -8659,6 +8861,41 @@ PythonParser >> ___starSubjectOpensMatchAt___: anIndex [
 	| stop |
 	stop := self ___endOfParseBy___: #parseBitwiseOr from: anIndex + 1 withErrorRules: false.
 	^ stop notNil and: [stop <= tokens size and: [(tokens at: stop) isOp: ',']]
+
+]
+
+{ #category : 'Grail-initialization' }
+PythonParser >> ___startParse___ [
+	"Stand before the first token, with no scope but the module's."
+
+	furthestRead := 0.
+	typeCommentCursor := 1.
+	position := 1.
+	walrusAllowed := false.
+	variableStack := Array new.
+	variableStack add: IdentitySet new.
+	writeStack := Array new.
+	writeStack add: IdentitySet new.
+	blockingStack := Array new.
+	blockingStack add: false.
+	nonlocalStack := Array new.
+	nonlocalStack add: IdentitySet new.
+	globalStack := Array new.
+	globalStack add: IdentitySet new.
+	readStack := Array new.
+	readStack add: IdentitySet new.
+	childFreeStack := Array new.
+	childFreeStack add: IdentitySet new.
+	underscoreScopeStack := OrderedCollection new.
+	classNesting := 0.
+	mangleClassStack := OrderedCollection new.
+	inCompTarget := false.
+	futureImports := OrderedCollection new.
+	hasDeclarations := false.
+	expressionHead := 1 to: 0.
+	expressionHeadNode := nil.
+	openExpressions := OrderedCollection new.
+	specFieldStarts := IdentityKeyValueDictionary new.
 
 ]
 
@@ -11875,7 +12112,7 @@ PythonParser >> parseFStringLiteral [
 										and: [(self ___messageOf___: error) = 'expected ''else'' after ''if'' expression']])
 											ifTrue: [^ self ___signalFieldStrayIn___: innerSource
 												token: tok field: exprStart at: exprStart + lead]].
-							self ___signalFieldError___: error in: innerSource
+							self ___signalFieldError___: error of: innerParser in: innerSource
 								token: tok field: exprStart at: exprStart + lead].
 				self ___noteErrorsOf___: innerParser movedBy: ((self ___fieldOffset___: exprStart of: tok)
 					ifNotNil: [:offset | offset + exprStart + lead - 2]).
@@ -14630,38 +14867,11 @@ PythonParser >> source: aString [
 			ex pass].
 	unclosedBrackets := tokenizer unclosedBrackets.
 	sourceTokens := tokens.
-	furthestRead := 0.
 	tabErrorPosition := tokenizer tabErrorPosition.
 	typeComments := tokenizer typeComments.
 	(typeComments notNil and: [typeComments isEmpty]) ifTrue: [typeComments := nil].
 	typeIgnores := tokenizer typeIgnores.
-	typeCommentCursor := 1.
-	position := 1.
-	walrusAllowed := false.
-	variableStack := Array new.
-	variableStack add: IdentitySet new.
-	writeStack := Array new.
-	writeStack add: IdentitySet new.
-	blockingStack := Array new.
-	blockingStack add: false.
-	nonlocalStack := Array new.
-	nonlocalStack add: IdentitySet new.
-	globalStack := Array new.
-	globalStack add: IdentitySet new.
-	readStack := Array new.
-	readStack add: IdentitySet new.
-	childFreeStack := Array new.
-	childFreeStack add: IdentitySet new.
-	underscoreScopeStack := OrderedCollection new.
-	classNesting := 0.
-	mangleClassStack := OrderedCollection new.
-	inCompTarget := false.
-	futureImports := OrderedCollection new.
-	hasDeclarations := false.
-	expressionHead := 1 to: 0.
-	expressionHeadNode := nil.
-	openExpressions := OrderedCollection new.
-	specFieldStarts := IdentityKeyValueDictionary new.
+	self ___startParse___
 
 ]
 

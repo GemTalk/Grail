@@ -471,6 +471,31 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 ]
 
 { #category : 'Grail-parsing' }
+ModuleAst class >> ___placeByTextRead___: aRecord in: aLocation [
+	"Give aLocation, a parser error's (filename, lineno, offset, text,
+	end_lineno, end_offset), the text and the columns CPython's parser gives
+	it, from what the parse recorded (PythonParser >>
+	___noteTextReadFor___:with:).
+
+	The text is the line read back from the file the error names, when a
+	module's source was parsed and there is such a file; else the line parsed,
+	without its newline once the tokenizer had read past it.  Both columns are
+	then characters of that text, whichever line the end is on."
+
+	| text |
+	text := (aRecord at: 4)
+		ifTrue: [self ___programText___: (aLocation at: 1) line: (aLocation at: 2)]
+		ifFalse: [None].
+	text == None ifTrue: [
+		text := aLocation at: 4.
+		(aRecord at: 1) ifTrue: [text := PythonParser ___withoutNewline___: text]].
+	aLocation at: 4 put: text.
+	aLocation at: 3 put: (PythonParser ___charactersIn___: text beforeByte: (aRecord at: 2)).
+	aLocation at: 6 put: (PythonParser ___charactersIn___: text beforeByte: (aRecord at: 3))
+
+]
+
+{ #category : 'Grail-parsing' }
 ModuleAst class >> ___programText___: aFilename line: aLineno [
 	"Line aLineno of the file aFilename, its newline kept, or None -- what
 	CPython's PyErr_ProgramTextObject gives a SyntaxError its compiler raises:
@@ -706,11 +731,15 @@ ModuleAst class >> ___resignalSyntaxError___: ex message: msg [
 	 ___syntaxError___:node: -- has the text CPython's compiler gives it, read
 	 back from the file the error is reported in: none for '<string>', so
 	 compile('return 1', '<string>', 'exec').text is None (test_exceptions
-	 test_string_source).  A parser error keeps the line it was found on."
+	 test_string_source).  A parser error's text is settled by
+	 ___placeByTextRead___:in:, and a lexer error keeps the line it is on."
 	([ex @env0:dynamicInstVarAt: #'___compileStage___']
 		@env0:on: AbstractException do: [:e2 | e2 @env0:return: nil]) == true
 			ifTrue: [loc @env0:at: 4 put:
 				(self ___programText___: (loc @env0:at: 1) line: (loc @env0:at: 2))].
+	([ex @env0:dynamicInstVarAt: #'___textRead___']
+		@env0:on: AbstractException do: [:e2 | e2 @env0:return: nil]) ifNotNil: [:read |
+			self ___placeByTextRead___: read in: loc].
 	"``ex class'', not SyntaxError: an indentation problem is an
 	 IndentationError and the class is observable -- test_bad_indentation asks for
 	 it by name, and ``except IndentationError'' is a thing people write.  A
