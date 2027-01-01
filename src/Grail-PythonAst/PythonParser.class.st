@@ -1750,6 +1750,27 @@ PythonParser >> ___endOfExpressionFrom___: anIndex withErrorRules: aBoolean [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endOfFStringStart___: aTok [
+	"One past the last character of the prefix and the opening quote of the
+	f-string or t-string aTok, CPython's FSTRING_START token, or nil when aTok
+	is none, or not written in the source."
+
+	| index quote |
+	(aTok notNil and: [(aTok isFString or: [aTok isTString]) and: [aTok position notNil]])
+		ifFalse: [^ nil].
+	index := aTok position.
+	[index <= source size and: [(source at: index) isLetter]] whileTrue: [index := index + 1].
+	index > source size ifTrue: [^ nil].
+	quote := source at: index.
+	(#(39 34) includes: quote codePoint) ifFalse: [^ nil].
+	^ (index + 2 <= source size
+		and: [(source at: index + 1) == quote and: [(source at: index + 2) == quote]])
+			ifTrue: [index + 3]
+			ifFalse: [index + 1]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___endOfInputColumn___ [
 	"Where CPython's tokenizer stands in the last line at the end of the input
 	(p->tok->cur - p->tok->line_start, in characters): the line's length,
@@ -5410,6 +5431,23 @@ PythonParser >> ___py2StatementKeywordOf___: aStmt [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___raise___: aClass message: aMessage at: aToken [
+	"Raise aClass over the whole of aToken.
+
+	An f-string or a t-string is one token here and several in CPython, which
+	stopped at the first, FSTRING_START: the prefix and the opening quote
+	(``x = 1 f'y''' is columns 7 to 9, #3473)."
+
+	| opened |
+	opened := self ___endOfFStringStart___: aToken.
+	opened isNil ifTrue: [
+		^ self ___raise___: aClass message: aMessage from: aToken to: aToken].
+	^ PythonParser ___signal___: aClass message: aMessage in: source
+		from: aToken position to: opened
+
+]
+
 { #category : 'Grail-type comments' }
 PythonParser >> ___raise___: aClass message: aMessage atIndent: anIndent [
 	"Raise aClass where CPython's parser locates an error at an INDENT token:
@@ -5478,7 +5516,7 @@ PythonParser >> ___raiseIndentedBlockExpected___: aMessage at: aToken [
 				ifTrue: [
 					^ PythonParser ___signalLocated___: IndentationError
 						message: aMessage in: source at: source size endOffset: -1].
-	^ self ___raise___: IndentationError message: aMessage from: aToken to: aToken
+	^ self ___raise___: IndentationError message: aMessage at: aToken
 
 ]
 
@@ -8165,7 +8203,7 @@ PythonParser >> ___syntaxError___: aMessage at: aTok [
 	(___refuseTypeCommentBefore___:)."
 
 	self ___refuseTypeCommentBefore___: aTok.
-	^ self ___syntaxError___: aMessage from: aTok to: aTok
+	^ self ___raise___: SyntaxError message: aMessage at: aTok
 
 ]
 
