@@ -1798,7 +1798,7 @@ importlib class >> ___builtSubclassOf: aParent name: aSymbol pyName: aName modul
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___builtThisLoad___: aModuleName [
 	"What the current body run of aModuleName has built by a claim: { the keys
-	claimed. the classes reused, a class statement's among them }.  Session-local, reset with ___mintedThisLoad___:
+	claimed. the classes reused }.  Session-local, reset with ___mintedThisLoad___:
 	right before the body runs; separate from it, because a key in that set is a
 	class STATEMENT the body bound, which ___grailRefuseVanishedClasses___: reads."
 
@@ -2755,15 +2755,9 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 					[bag includes: existing] whileTrue: [bag remove: existing]].
 				"...and marked as rebuilding until then, so what the body and its
 				decorators compile onto it is compiled as for a new class: see
-				object >> ___grailClassIsRebuilding___.  Noted for the end of the
-				module's body too (___finishBuiltClasses___:): a statement that
-				raises never reaches the register, and a class still marked is not
-				reused, so the next build of the module replaced it and left its
-				stored instances on the old one (asyncio.Lock, upgrading from
-				c8cbc92: its first rebuild could not copy a mixin's method)."
+				object >> ___grailClassIsRebuilding___."
 				(SessionTemps current at: #'GrailRebuildingClasses' ifAbsentPut: [IdentitySet new])
 					add: existing.
-				((self ___builtThisLoad___: aModuleName) at: 2) add: existing.
 				"Re-register the subclass link.  This branch does NOT go through
 				___subclass___, which is where creation normally records it, and
 				the body re-run has just had its previous registrations dropped
@@ -4748,8 +4742,8 @@ importlib class >> ___finalTypesModuleNames___ [
 
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___finishBuiltClasses___: aModuleName [
-	"The end of a body run, whether it completed or raised: the classes it rebuilt,
-	by a claim or by a class statement that raised, are built, so they stop being marked rebuilding (which let the build
+	"The end of a body run, whether it completed or raised: the classes it rebuilt
+	by a claim are built, so they stop being marked rebuilding (which let the build
 	compile onto a committed class, object >> ___grailClassIsRebuilding___) and
 	under construction (the mark a nested class statement opens and nothing at
 	function scope closes, object >> ___grailBeginClassBuild___)."
