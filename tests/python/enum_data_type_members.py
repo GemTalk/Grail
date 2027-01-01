@@ -189,6 +189,19 @@ class Triples(Pair, Enum):
 
 r['a tuple subclass member'] = (repr(Pairs.A), tuple(Pairs.A), type(Pairs.A.value).__name__,
                                 tuple(Triples.A), Triples.A.value, Triples(3) is Triples.A, Pairs._member_type_.__name__)
+
+
+class Encoded(str, Enum):
+    A = b'x', 'ascii'
+
+
+class Based(int, Enum):
+    A = '11', 2
+
+
+r['called with several arguments'] = [show(f) for f in (
+    lambda: C(1, 2), lambda: T(1, 2), lambda: Encoded(b'x', 'ascii'), lambda: Based('11', 2),
+    lambda: Named(1, 2), lambda: L('a', 'b'), lambda: Based(3))]
 r['a tuple member'] = (T.A[1], len(T.B), T.B.value, T.A + (3,), T.A == (1, 2), T((1, 2)) is T.A)
 
 
@@ -202,6 +215,8 @@ r['a list with an __init__'] = (Own.A.got, list(Own.A), show(lambda: Own.A.value
 r['a list of two arguments'] = show(lambda: contents(list, (1, 2), 3))
 
 EXPECTED = {
+    'called with several arguments':
+        ['ValueError: (1, 2) is not a valid contents.<locals>.E', '<E.A: (1, 2)>', "ValueError: (b'x', 'ascii') is not a valid Encoded", "ValueError: ('11', 2) is not a valid Based", 'ValueError: (1, 2) is not a valid Named', "ValueError: ('a', 'b') is not a valid contents.<locals>.E", '<Based.A: 3>'],
     'a tuple subclass member':
         ("<Pairs.A: ('a', 'b')>", ('a', 'b'), 'Pair', (1, 2, 3), 3, True, 'Pair'),
     'plain int 1':

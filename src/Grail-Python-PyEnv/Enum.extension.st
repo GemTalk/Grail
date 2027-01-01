@@ -5798,33 +5798,14 @@ Enum class >> value: positional value: keywords [
 	((positional @env0:size @env0:>= 2)
 		and: [(keywords == nil or: [keywords @env0:isEmpty])
 		and: [(Enum ___grailMembers: self) @env0:notEmpty]])
-		ifTrue: [ | packed mt |
-			packed := (Python @env0:at: #tuple otherwise: Array) @env0:withAll: positional.
-			^ [Enum ___grailLookupValue: self value: packed]
-				@env0:on: AbstractException do: [:e |
-					"A MIXED-IN enum stores member_type(*args) as the value, not the
-					argument tuple, so the several positionals have to be run through
-					the constructor before the lookup can match: ``class NEI(NamedInt,
-					Enum): y = ('the-y', 2)'' has _value_ NamedInt('the-y', 2), and
-					unpickling a member whose mixin supplies its own __reduce_ex__
-					calls NEI('the-y', 2) (test_subclasses_with_reduce_ex).  The tuple
-					lookup is tried FIRST so a plain multi-value member -- Cardinal(1,
-					0), whose value IS the tuple -- keeps its existing answer."
-					mt := Enum ___grailMemberTypeFor: self.
-					(mt @env0:notNil and: [mt ~~ object])
-						ifTrue: [
-							"A member type that cannot take these arguments at all
-							(``str('NewSE', [...])'' -> ``decoding str is not supported'')
-							means the retry has nothing to say; the ORIGINAL ``not a valid''
-							ValueError is still the right answer and must not be replaced by
-							the constructor's complaint."
-							[Enum ___grailLookupValue: self
-								value: (Enum ___grailConstructMemberValueStrict: mt args: packed)]
-								@env0:on: AbstractException do: [:ctorErr |
-									(ctorErr isKindOf: ValueError)
-										ifTrue: [ctorErr @env0:pass]
-										ifFalse: [e @env0:pass]]]
-						ifFalse: [e @env0:pass]]].
+		ifTrue: [
+			"The arguments packed, and only that: ``class D(date, Enum)'' refuses
+			D(2026, 1, 2) in CPython, whose __call__ builds the tuple and looks it
+			up.  They were run through the data type's constructor as a second
+			try, for a member that pickled as its data type does; it pickles by
+			its value now (___grailInstallReduceEx:)."
+			^ Enum ___grailLookupValue: self
+				value: ((Python @env0:at: #tuple otherwise: Array) @env0:withAll: positional)].
 	((positional @env0:size @env0:>= 2)
 		or: [keywords ~~ nil and: [keywords @env0:size @env0:> 0]])
 		ifTrue: [^ Enum ___grailFunctional: self positional: positional keywords: keywords].
