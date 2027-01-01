@@ -3148,9 +3148,10 @@ UnboundMethod >> __signature_spec__ [
 	___methodSignatureTable___ is BOUND-shaped -- ClassDefAst drops the receiver,
 	because that is what a bound access reports -- so the receiver is put back
 	here from the companion ___methodReceiverTable___.  Its kind is 1
-	(POSITIONAL_OR_KEYWORD), or 0 (POSITIONAL_ONLY) when the first parameter
-	after it is positional-only: a ``/'' later in the list makes everything
-	before it positional-only, the receiver included.  As 1, ``def m(self, x,
+	(POSITIONAL_OR_KEYWORD), or 0 (POSITIONAL_ONLY) when a ``/'' follows it: one
+	later in the list makes everything before it positional-only, the receiver
+	included, and ``def only(self, /)'' has just the receiver before it, which
+	only the code object counts.  As 1, ``def m(self, x,
 	/)'' had a positional-or-keyword parameter before a positional-only one,
 	which inspect's Signature refuses as a wrong parameter order (#2640).  It
 	never carries a default, which is a two-element entry.  A @staticmethod
@@ -3163,8 +3164,9 @@ UnboundMethod >> __signature_spec__ [
 	receiver := self ___receiverNameForClass___: cls.
 	receiver == nil ifTrue: [^ spec].
 	kind := 1.
-	(spec @env0:notEmpty and: [((spec @env0:at: 1) @env0:at: 2) @env0:= 0])
-		ifTrue: [kind := 0].
+	((spec @env0:notEmpty and: [((spec @env0:at: 1) @env0:at: 2) @env0:= 0])
+		or: [self __code__ co_posonlyargcount @env0:> 0])
+			ifTrue: [kind := 0].
 	^ (Array @env0:with: (Array @env0:with: receiver with: kind)) @env0:, spec
 
 ]

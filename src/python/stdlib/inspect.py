@@ -1493,6 +1493,11 @@ def _signature_get_user_defined_method(cls, method_name, *, follow_wrapper_chain
     return meth
 
 
+# EnumType.__new__, less the metaclass the call supplies (Lib/enum.py).
+_ENUM_TYPE_TEXT = ('(cls, bases, classdict, *, boundary=None, '
+                   '_simple=False, **kwds)')
+
+
 def _signature_from_class(cls, **kwargs):
     """The signature of CALLING a class, or None to fall through.
 
@@ -1536,6 +1541,9 @@ def _signature_from_class(cls, **kwargs):
         cls, '__init__', follow_wrapper_chains=follow)
     mro = cls.__mro__
     for base in mro:
+        if base is enum.EnumType:
+            # Native in Grail, so its __new__ tells nothing of what it takes.
+            return _signature_fromstr(Signature, base, _ENUM_TYPE_TEXT)
         if new is not None and '__new__' in base.__dict__:
             return _known(_signature_bound_method(signature(new, **kwargs)))
         elif init is not None and '__init__' in base.__dict__:
