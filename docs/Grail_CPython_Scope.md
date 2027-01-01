@@ -551,7 +551,7 @@ Grail runs inside the GemStone object server; these need what it does not offer:
 | `test_pwd` | Unix password database. |
 | `test_resource` | Unix resource limits. |
 | `test_site` | site — startup/site-packages setup. |
-| `test_subprocess` | subprocess — child processes.  *(Was excluded because Grail had no child processes; it now does, over `GsHostProcess`.  The module is a re-scoping candidate — the blocker is no longer the capability but the fd/signal control the test exercises.)* |
+| `test_subprocess` | subprocess — child processes.  *(Was excluded because Grail had no child processes; it now does: CPython's `subprocess` over posix_spawn(3).  The module is a re-scoping candidate; what is left is `preexec_fn`, the user and group options, and the time its many children take.)* |
 | `test_syslog` | syslog. |
 | `test_termios` | termios — terminal I/O control. |
 | `test_threadedtempfile` | Threads + temp files. |

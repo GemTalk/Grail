@@ -1,3 +1,4 @@
+import os
 import subprocess
 
 R = {}
@@ -14,7 +15,9 @@ R['input_bytes'] = subprocess.run(['cat'], input=b'xyz', capture_output=True).st
 R['input_text'] = subprocess.run(['cat'], input='abc', capture_output=True,
                                  text=True).stdout == 'abc'
 R['shell'] = subprocess.run('echo shelled', shell=True, capture_output=True).stdout == b'shelled\n'
-R['cwd'] = subprocess.run(['pwd'], cwd='/tmp', capture_output=True).stdout == b'/tmp\n'
+# /tmp is a link on macOS, and pwd prints the directory itself.
+R['cwd'] = subprocess.run(['pwd'], cwd='/tmp', text=True,
+                          capture_output=True).stdout == os.path.realpath('/tmp') + '\n'
 R['env'] = subprocess.run(['sh', '-c', 'echo $ZZ'], env={'ZZ': 'val'},
                           capture_output=True).stdout == b'val\n'
 R['getoutput'] = subprocess.getoutput('echo go') == 'go'

@@ -317,7 +317,7 @@ importlib grailDir: (System gemEnvironmentVariable: ''GRAIL_DIR'').
 "Pure-Smalltalk modules — registered unconditionally."
 importlib registerModule: ''grail'' with: grail ___instance___.
 importlib registerModule: ''_weakref'' with: _weakref ___instance___.
-importlib registerModule: ''_subprocess'' with: _subprocess ___instance___.
+importlib registerModule: ''_posixsubprocess'' with: _posixsubprocess ___instance___.
 "os.path is not registered here: it is the posixpath module, which each
 session imports, and os >> path puts it in sys.modules as ''os.path'' (#2749)."
 libPath := System gemEnvironmentVariable:''SHIM_LIB_PATH''.
