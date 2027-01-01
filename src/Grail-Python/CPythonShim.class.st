@@ -3253,7 +3253,7 @@ CPythonShim >> PyFloat_AsDouble: anObject [
 				hook isNil ifTrue: [^ #type].
 				f := self ___guardCallback: [hook @env1:value: #() value: nil]].
 		f isNil ifTrue: [^ nil]].
-	^ [f isFloat ifTrue: [f] ifFalse: [
+	^ [(f isKindOf: BinaryFloat) ifTrue: [f] ifFalse: [
 		f := f asFloat.
 		f abs = PlusInfinity ifTrue: [#overflow] ifFalse: [f]]]
 			on: AbstractException do: [:ex | ex return: #type]
