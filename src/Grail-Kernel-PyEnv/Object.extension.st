@@ -3314,7 +3314,12 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 						'	| ___i |' @env0:, lf @env0:,
 						'	___i := self ___pySlotIndexFor___: #''' @env0:, n @env0:, '''.' @env0:, lf @env0:,
-						'	___i == 0 ifTrue: [self @env0:dynamicInstVarAt: #''' @env0:, n @env0:,
+						'	___i == 0 ifTrue: [self ' @env0:,
+						"The checked store, for an instance that holds elements too:
+						it can be too close to a page in size for one more (#4084)."
+						(self @env0:isIndexable
+							ifTrue: ['___pyStoreDynamic___: #''']
+							ifFalse: ['@env0:dynamicInstVarAt: #''']) @env0:, n @env0:,
 						''' put: ___1] ifFalse: [self @env0:instVarAt: ___i put: ___1]']]]]].
 	"A __transient__ or __session_local__ name gets the DYNAMIC pair whatever it
 	had before -- an inherited indexed pair, or this class's own from a build
@@ -3334,8 +3339,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 			setattrHookInChain
 				ifTrue: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 					'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']
-				ifFalse: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
-					'	self @env0:dynamicInstVarAt: #''' @env0:, n @env0:, ''' put: ___1']]].
+				ifFalse: [
+					"An instance that holds elements too can be too close to a
+					page in size for another attribute (#4084): the checked store."
+					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
+						(self @env0:isIndexable
+							ifTrue: ['	self ___pyStoreDynamic___: #''']
+							ifFalse: ['	self @env0:dynamicInstVarAt: #''']) @env0:, n @env0:, ''' put: ___1']]].
 	"The owner may be this class itself, on a rebuild: its pair is then the one
 	the previous body needed, or the one its parent's rebuild handed down
 	(___grailPropagateSlotLayoutToSubclasses___), and reads a slot."
@@ -23628,7 +23638,15 @@ Object >> ___pyStoreDynamic___: aSym put: aValue [
 						@env0:or: [(why @env0:indexOfSubCollection: 'Attempt to modify invariant object') @env0:> 0])
 						ifTrue: [
 							AttributeError @env0:___signalNoDict___: aSym on: self]
-						ifFalse: [ex @env0:pass]]]
+						ifFalse: [
+							"A list, dict, str or bytes instance close to a page in
+							size has no room for another attribute until it takes the
+							form of a larger object (#4084)."
+							(why @env0:indexOfSubCollection: 'exceed max small object size') @env0:> 0
+								ifTrue: [
+									self @env0:___storeWithRoom___: aSym put: aValue.
+									aValue]
+								ifFalse: [ex @env0:pass]]]]
 
 ]
 

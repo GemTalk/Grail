@@ -30,6 +30,43 @@ bytearray class >> ___grailInstancesHaveNoDict___ [
 ]
 
 { #category : 'Grail-Buffer Protocol' }
+bytearray >> ___addPastAttributes___: aByte [
+	"add: with the attributes taken off.  A method of its own, as the two
+	below are, so that the block costs the common path nothing."
+
+	^ self ___withoutAttributesDo___: [super add: aByte]
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+bytearray >> ___insertPastAttributes___: aCollection at: anIndex [
+	"insertAll:at: with the attributes taken off."
+
+	^ self ___withoutAttributesDo___: [super insertAll: aCollection at: anIndex]
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+bytearray >> ___mustGrowPastAttributes___: count [
+	"___attributesBlockGrowthBy___:, asked only near the size it is about: a
+	page is 16272 bytes, and 255 attributes take 4080."
+
+	| size |
+	size := self size.
+	^ size <= 16272 and: [size + count > 12000
+		and: [self ___attributesBlockGrowthBy___: count]]
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+bytearray >> ___sizePastAttributes___: anInteger [
+	"size: with the attributes taken off."
+
+	^ self ___withoutAttributesDo___: [super size: anInteger]
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
 bytearray >> add: aByte [
 	"Append one byte, refusing while a buffer export is live.
 
@@ -42,6 +79,8 @@ bytearray >> add: aByte [
 	reason."
 
 	self @env1:___refuseIfBufferExported___.
+	(self ___mustGrowPastAttributes___: 1)
+		ifTrue: [^ self ___addPastAttributes___: aByte].
 	^ super add: aByte
 
 ]
@@ -56,6 +95,8 @@ bytearray >> insertAll: aCollection at: anIndex [
 	refuses.  Inserting nothing is no resize (see size:)."
 
 	aCollection isEmpty ifFalse: [self @env1:___refuseIfBufferExported___].
+	(self ___mustGrowPastAttributes___: aCollection size)
+		ifTrue: [^ self ___insertPastAttributes___: aCollection at: anIndex].
 	^ super insertAll: aCollection at: anIndex
 
 ]
@@ -114,6 +155,8 @@ bytearray >> size: anInteger [
 	change, so ``b[0:2] = b'zz''' writes in place under a live export."
 
 	anInteger = self size ifFalse: [self @env1:___refuseIfBufferExported___].
+	(self ___mustGrowPastAttributes___: anInteger - self size)
+		ifTrue: [^ self ___sizePastAttributes___: anInteger].
 	^ super size: anInteger
 
 ]
