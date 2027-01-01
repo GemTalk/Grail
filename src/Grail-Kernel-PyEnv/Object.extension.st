@@ -3334,8 +3334,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 			setattrHookInChain
 				ifTrue: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 					'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']
-				ifFalse: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
-					'	self @env0:dynamicInstVarAt: #''' @env0:, n @env0:, ''' put: ___1']]].
+				ifFalse: [
+					"An instance that holds elements too can be too close to a
+					page in size for another attribute (#4084): the checked store."
+					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
+						(self @env0:isIndexable
+							ifTrue: ['	self ___pyStoreDynamic___: #''']
+							ifFalse: ['	self @env0:dynamicInstVarAt: #''']) @env0:, n @env0:, ''' put: ___1']]].
 	"The owner may be this class itself, on a rebuild: its pair is then the one
 	the previous body needed, or the one its parent's rebuild handed down
 	(___grailPropagateSlotLayoutToSubclasses___), and reads a slot."
