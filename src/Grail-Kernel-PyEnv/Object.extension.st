@@ -22096,6 +22096,9 @@ Object >> ___pyAttrLoadForeignKeys___: aSym else: aBlock [
 	(self @env0:dynamicInstVarAt: aSym) == nil ifFalse: [^ aBlock value].
 	((self ___respondsTo___: #'___pyHasSlots___')
 		and: [(self ___pySlotIndexFor___: aSym) @env0:~= 0]) ifTrue: [^ aBlock value].
+	"A declared slot with no position is a data descriptor too, set or not."
+	(self ___pyDeclaresSlots___
+		and: [self @env0:class ___pyDeclaredSlotInChain___: aSym]) ifTrue: [^ aBlock value].
 	"A compiled data descriptor -- a decorator @property is a getter and
 	setter pair, a read-only one included -- answers before the dict too."
 	((self ___respondsTo___: aSym)
@@ -22744,6 +22747,16 @@ Object >> ___pyContains___: item [
 				(self ___pyTypeNameForError___) @env0:,
 				''' is not a container or iterable')]].
 	^ self __contains__: item
+
+]
+
+{ #category : 'Grail-Slots' }
+Object >> ___pyDeclaresSlots___ [
+	"Whether the receiver's class, or a base, has a __slots__.  A class that
+	declares one compiles its own, answering true (ClassDefAst;
+	object class >> ___grailLayOutSlots___:bases:)."
+
+	^ false
 
 ]
 
@@ -25664,7 +25677,7 @@ Object >> __getstate__ [
 	when there are none, matching CPython (an empty __dict__ with no slots
 	getstates to None so the reconstructor skips restoring state)."
 
-	| names d slotDict inferredPairs hidden explicit slotStored |
+	| names d slotDict inferredPairs hidden explicit slotStored overflow |
 	"__slots__ values do not live in dynamicInstanceVariables, so they were
 	absent from the state entirely and a slotted instance came back from a
 	pickle with every slot unset -- utcoffset() answered None after a round
@@ -25759,6 +25772,11 @@ Object >> __getstate__ [
 		names := names @env0:reject: [:nm | hidden @env0:includes: nm]].
 	slotStored @env0:isNil ifFalse: [
 		names := names @env0:reject: [:nm | slotStored @env0:includes: nm @env0:asSymbol]].
+	"The __dict__ entries kept apart from the attributes -- a non-string key's, or
+	one under a slot's name -- are in the dict half under their own keys."
+	overflow := self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___'.
+	overflow @env0:isNil ifFalse: [
+		names := names @env0:reject: [:nm | nm @env0:asSymbol == #'___nonStringNamespaceKeys___']].
 	d := nil.
 	names @env0:isEmpty ifFalse: [
 		d := dict ___new___.
@@ -25772,6 +25790,9 @@ Object >> __getstate__ [
 		d @env0:isNil ifTrue: [d := dict ___new___].
 		d __setitem__: ((inferredPairs @env0:at: i) @env0:asString @env0:asUnicodeString)
 			_: (inferredPairs @env0:at: i @env0:+ 1)].
+	(overflow @env0:isNil or: [overflow @env0:isEmpty]) ifFalse: [
+		d @env0:isNil ifTrue: [d := dict ___new___].
+		overflow @env0:keysAndValuesDo: [:k :v | d __setitem__: k _: v]].
 	slotDict @env0:isNil ifTrue: [
 		"The LIVE __dict__ where it holds exactly what the copy would: CPython's
 		object.__getstate__ answers the instance's own dict, not a copy, and
