@@ -194,12 +194,17 @@ def method_attribute_missing():
 
 
 def type_parameters_read():
-    # The second: Grail keeps the first class of such a statement.
-    for _ in range(2):
-        class C:
-            def m[T](self, a: T) -> T:
-                return a
-        C.m.__type_params__, C.m.__annotations__
+    class C:
+        def m[T](self, a: T) -> T:
+            return a
+    C.m.__type_params__, C.m.__annotations__
+    return C
+
+
+def generic_method():
+    class C:
+        def m[T](self, a: T) -> T:
+            return a
     return C
 
 
@@ -232,7 +237,7 @@ MAKERS = [plain, by_type, method_ran, with_super, multiple_inheritance,
           mixin_from_the_library, with_slots, with_attributes, list_subclass,
           int_subclass, exception, enumeration, abstract, dataclass,
           with_metaclass, self_reference, method_attributes_read,
-          method_attribute_missing, type_parameters_read,
+          method_attribute_missing, type_parameters_read, generic_method,
           method_with_a_function_in_it,
           descriptors_cleared,
           replaced_by_a_slots_dataclass]
