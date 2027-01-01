@@ -397,14 +397,20 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 	went on into them, and in a recursive function took the variables of the call
 	that had raised for those of the one whose clause this is (#3684)."
 
-	| lvl sawCallable limit execMeth outerMeth |
+	| lvl sawCallable limit execMeth outerMeth marked |
 	lvl := 1.
+	"Whether a method is marked never changes, and this asks it of every level of
+	every raise (#1399)."
+	marked := SessionTemps current at: #'GrailMarkedMethodCache' otherwise: nil.
+	marked isNil ifTrue: [
+		marked := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailMarkedMethodCache' put: marked].
 	limit := 64.
 	execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
 	outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 	sawCallable := false.
 	[lvl <= limit] whileTrue: [
-		| fc names meth |
+		| fc names meth isMarked |
 		fc := [GsProcess _frameContentsAt: lvl]
 			on: Error do: [:e |
 			(e isKindOf: AlmostOutOfStackError)
@@ -451,7 +457,11 @@ PyFrame class >> ___innermostPythonFrameSnapshot___ [
 				and: [([meth numArgs] on: AbstractException do: [:e | e return: 0]) = 2]])
 					ifTrue: [sawCallable := true].
 			names := fc size >= 9 ifTrue: [fc at: 9] ifFalse: [nil].
-			(names notNil and: [self ___namesIncludeCodegenMarker___: names])
+			isMarked := marked at: meth otherwise: nil.
+			isMarked isNil ifTrue: [
+				isMarked := names notNil and: [self ___namesIncludeCodegenMarker___: names].
+				meth isNil ifFalse: [marked at: meth put: isMarked]].
+			isMarked
 				ifTrue: [
 					| home rcvrName rcvr probe |
 					home := [self ___bodyHomeMethodOf___: meth]
