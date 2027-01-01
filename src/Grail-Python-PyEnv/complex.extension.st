@@ -989,8 +989,7 @@ complex >> __dict__ [
 	have no instance dict, as in CPython.  test_pickle's round trips compare
 	subclass instances' __dict__."
 
-	(self @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-		environmentId: 1) @env0:isNil ifTrue: [
+	self ___grailIsPythonMadeInstance___ ifFalse: [
 		^ AttributeError ___signal___:
 			'''complex'' object has no attribute ''__dict__'''].
 	^ self ___grailInstanceDictView___
