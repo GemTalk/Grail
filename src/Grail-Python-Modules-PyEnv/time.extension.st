@@ -1813,10 +1813,10 @@ time >> sleep: seconds [
 	| secs ms |
 	secs := self ___sleepSecondsOf___: seconds.
 	ms := (secs @env0:* 1000) @env0:truncated.
-	ms @env0:<= 0 ifTrue: [
-		Processor @env0:yield.
-		^ None].
-	(Delay @env0:forMilliseconds: ms) @env0:wait.
+	ms @env0:<= 0
+		ifTrue: [Processor @env0:yield]
+		ifFalse: [(Delay @env0:forMilliseconds: ms) @env0:wait].
+	_thread @env0:___runPendingSignals___.
 	^ None
 
 ]
