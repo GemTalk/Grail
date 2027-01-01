@@ -194,10 +194,12 @@ def method_attribute_missing():
 
 
 def type_parameters_read():
-    class C:
-        def m[T](self, a: T) -> T:
-            return a
-    C.m.__type_params__, C.m.__annotations__
+    # The second: Grail keeps the first class of such a statement.
+    for _ in range(2):
+        class C:
+            def m[T](self, a: T) -> T:
+                return a
+        C.m.__type_params__, C.m.__annotations__
     return C
 
 
