@@ -559,16 +559,44 @@ static const char *descr_owner_name(PyObject *descr) {
     return (t != NULL && t->tp_name != NULL) ? t->tp_name : "?";
 }
 
+static const char *descr_def_name(PyObject *descr) {
+    PyTypeObject *dt = Py_TYPE(descr);
+    return dt == &PyMethodDescr_Type ? ((GrailMethodDescr *)descr)->d_method->ml_name
+         : dt == &PyGetSetDescr_Type ? ((GrailGetSetDescr *)descr)->d_getset->name
+         : ((GrailMemberDescr *)descr)->d_member->name;
+}
+
+/* CPython's descr_check: a descriptor works on an instance of its own type
+   only.  Its C function reads that type's fields, so ``ndarray.sum(3)'' read
+   an int as an array. */
+extern "C" int PyType_IsSubtype(PyTypeObject *, PyTypeObject *);
+static int descr_check(PyObject *descr, PyObject *obj) {
+    PyTypeObject *t = ((GrailDescrCommon *)descr)->d_type;
+    if (t == NULL || PyType_IsSubtype(Py_TYPE(obj), t)) return 1;
+    PyErr_Format(PyExc_TypeError, "descriptor '%s' for '%.100s' objects doesn't apply to a '%.100s' object",
+                 descr_def_name(descr), descr_owner_name(descr), Py_TYPE(obj)->tp_name);
+    return 0;
+}
+
+static PyObject *descr_repr(PyObject *descr) {
+    PyTypeObject *dt = Py_TYPE(descr);
+    const char *kind = dt == &PyMethodDescr_Type ? "method" : dt == &PyGetSetDescr_Type ? "attribute" : "member";
+    return PyUnicode_FromFormat("<%s '%s' of '%s' objects>", kind, descr_def_name(descr), descr_owner_name(descr));
+}
+
 /* descriptor(self, *args, **kwargs): bind the first argument and call. */
 static PyObject *gmd_call(PyObject *descr, PyObject *args, PyObject *kwargs) {
     GrailMethodDescr *d = (GrailMethodDescr *)descr;
     Py_ssize_t n = PyTuple_Size(args);
     if (n < 1) {
-        PyErr_Format(PyExc_TypeError, "descriptor '%s' of '%s' object needs an argument",
-                     d->d_method->ml_name, descr_owner_name(descr));
+        const char *owner = descr_owner_name(descr), *dot = strrchr(owner, '.');
+        PyErr_Format(PyExc_TypeError, "unbound method %s.%s() needs an argument",
+                     dot ? dot + 1 : owner, d->d_method->ml_name);
         return NULL;
     }
-    PyObject *bound = PyCMethod_New(d->d_method, PyTuple_GetItem(args, 0), NULL, d->c.d_type);
+    PyObject *self = PyTuple_GetItem(args, 0);
+    if (self == NULL || !descr_check(descr, self)) return NULL;
+    PyObject *bound = PyCMethod_New(d->d_method, self, NULL, d->c.d_type);
     if (bound == NULL) return NULL;
     PyObject *rest = PyTuple_GetSlice(args, 1, n);
     if (rest == NULL) return NULL;
@@ -580,6 +608,7 @@ static PyObject *gmd_get(PyObject *descr, PyObject *obj, PyObject *type) {
     (void)type;
     GrailMethodDescr *d = (GrailMethodDescr *)descr;
     if (obj == NULL || obj == Py_None) { Py_INCREF(descr); return descr; }
+    if (!descr_check(descr, obj)) return NULL;
     return PyCMethod_New(d->d_method, obj, NULL, d->c.d_type);
 }
 
@@ -587,6 +616,7 @@ static PyObject *ggs_get(PyObject *descr, PyObject *obj, PyObject *type) {
     (void)type;
     GrailGetSetDescr *d = (GrailGetSetDescr *)descr;
     if (obj == NULL || obj == Py_None) { Py_INCREF(descr); return descr; }
+    if (!descr_check(descr, obj)) return NULL;
     if (d->d_getset->get == NULL) {
         PyErr_Format(PyExc_AttributeError, "attribute '%s' of '%s' objects is not readable",
                      d->d_getset->name, descr_owner_name(descr));
@@ -597,6 +627,7 @@ static PyObject *ggs_get(PyObject *descr, PyObject *obj, PyObject *type) {
 
 static int ggs_set(PyObject *descr, PyObject *obj, PyObject *value) {
     GrailGetSetDescr *d = (GrailGetSetDescr *)descr;
+    if (!descr_check(descr, obj)) return -1;
     if (d->d_getset->set == NULL) {
         PyErr_Format(PyExc_AttributeError, "attribute '%s' of '%s' objects is not writable",
                      d->d_getset->name, descr_owner_name(descr));
@@ -609,10 +640,12 @@ static PyObject *gmb_get(PyObject *descr, PyObject *obj, PyObject *type) {
     (void)type;
     GrailMemberDescr *d = (GrailMemberDescr *)descr;
     if (obj == NULL || obj == Py_None) { Py_INCREF(descr); return descr; }
+    if (!descr_check(descr, obj)) return NULL;
     return PyMember_GetOne((const char *)obj, d->d_member);
 }
 
 static int gmb_set(PyObject *descr, PyObject *obj, PyObject *value) {
+    if (!descr_check(descr, obj)) return -1;
     return PyMember_SetOne((char *)obj, ((GrailMemberDescr *)descr)->d_member, value);
 }
 
@@ -666,6 +699,7 @@ static void init_descr_type(PyTypeObject *t, const char *name, Py_ssize_t size) 
     t->tp_basicsize = size;
     t->tp_base = &PyBaseObject_Type;
     t->tp_getattro = descr_getattro;
+    t->tp_repr = descr_repr;
     t->tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_READY;
 }
 
