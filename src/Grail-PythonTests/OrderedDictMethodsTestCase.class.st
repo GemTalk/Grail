@@ -42,8 +42,16 @@ dict.__setitem__(s, "c", 2)
 s._order = ["c", "b"]
 out.append(",".join(s))
 out.append(str(s._order))
+class Link:
+    pass
+root, one, two = Link(), Link(), Link()
+root.next, one.next, two.next = one, two, root
+one.key, two.key = "c", "b"
+s._OrderedDict__root = root
+out.append(",".join(s))
+out.append(f"{s._order} {hasattr(s, ''_OrderedDict__root'')}")
 " | ".join(out)')
-		equals: 'a=2,z=1,m=3 | False | m,a,q | m=3 | nope True False | b,c | [''c'', ''b'']'
+		equals: 'a=2,z=1,m=3 | False | m,a,q | m=3 | nope True False | b,c | [''c'', ''b''] | c,b | [''c'', ''b''] False'
 
 ]
 

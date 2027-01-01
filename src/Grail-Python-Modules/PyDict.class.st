@@ -105,7 +105,8 @@ PyDict >> ___odictAdopt___ [
 			keys := self dynamicInstVarAt: #'_order'.
 			((keys isKindOf: OrderedCollection) and: [self class superclass == PyDict
 				and: [self class name = #'OrderedDict']]) ifFalse: [^ self].
-			keys := keys copy]
+			keys := keys copy.
+			self removeDynamicInstVar: #'_order']
 		ifFalse: [
 			keys := OrderedCollection new.
 			link := root @env1:___pyAttrLoad___: #'next'.
@@ -113,7 +114,7 @@ PyDict >> ___odictAdopt___ [
 				keys add: (link @env1:___pyAttrLoad___: #'key').
 				link := link @env1:___pyAttrLoad___: #'next']].
 	self ___odictOrderBy___: keys.
-	#(#'_OrderedDict__root' #'_OrderedDict__hardroot' #'_OrderedDict__map' #'_order') do: [:name |
+	#(#'_OrderedDict__root' #'_OrderedDict__hardroot' #'_OrderedDict__map') do: [:name |
 		(self dynamicInstVarAt: name) == nil ifFalse: [self removeDynamicInstVar: name]]
 
 ]
