@@ -300,6 +300,14 @@ NameAst class >> with: aSymbol [
 
 ]
 
+{ #category : 'Grail-code generation' }
+NameAst >> ___addModuleSlotNamesTo___: aSet [
+	"The target of a ``for'', a ``with'', a walrus or a ``del''."
+
+	((ctx isKindOf: StoreAst) or: [ctx isKindOf: DelAst]) ifTrue: [aSet add: id asSymbol]
+
+]
+
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___annotationScopeClass___ [
 	"The class whose namespace this read sees through a PEP 695 annotation
