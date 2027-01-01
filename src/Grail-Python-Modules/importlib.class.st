@@ -11387,6 +11387,20 @@ importlib class >> ___isHiddenBase___: k of: aClass [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___isKernelClass___: aSubclass pythonSubclassOf: aClass [
+	"Is aSubclass, a class the kernel has under aClass or under the class that
+	stands in for it, a subclass of aClass in Python too?  SmallInteger is no
+	class of Python's, and bytearray is no subclass of bytes.  Its __bases__
+	says."
+
+	(self ___exposedBuiltinFor___: aSubclass) == nil ifFalse: [^ false].
+	^ ([aSubclass @env1:__bases__]
+		on: AbstractException
+		do: [:ex | ex return: #()]) includesIdentical: aClass
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___isLeftoverGlobalName___: aSymbol value: aValue in: aModuleName [
 	"May a rebuild drop global aSymbol, holding aValue, of module aModuleName
 	(___dropGlobalsNotRebound___:name:ast:path:rebound:staleDefs:)?  Not one
@@ -16672,6 +16686,20 @@ importlib class >> ___rootForBases___: bases of: aClass [
 					, ''' object layout differs from '''
 					, (old @env1:___grailPyNameForError___) asString , ''''].
 	^ root
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___rootsOfSubclassesOf___: aClass [
+	"The classes that a Python subclass of aClass may have as its Smalltalk
+	superclass: aClass, and where Grail builds one on a class of its own
+	(Behavior >> ___subclass___:), that class."
+
+	aClass == Integer ifTrue: [^ { aClass. AbstractPyInt }].
+	aClass == Float ifTrue: [^ { aClass. AbstractPyFloat }].
+	aClass == Object ifTrue: [^ { aClass. PythonInstance }].
+	aClass == (Python at: #str) ifTrue: [^ { aClass. AbstractPyStr }].
+	^ { aClass }
+
 ]
 
 { #category : 'Grail-Module Loading' }

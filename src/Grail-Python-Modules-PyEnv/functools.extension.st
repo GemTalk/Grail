@@ -426,6 +426,10 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 	    identity-keyed MI registry has no order, so where such a class falls
 	    among the others is the one place this departs from CPython.
 
+	Both are asked of aClass and of the class a subclass of it is really built
+	on (importlib class >> ___rootsOfSubclassesOf___:): a subclass of int is
+	under AbstractPyInt, and so int.__subclasses__() had none of them (#3925).
+
 	A METACLASS, EnumType, has no kernel scan: a Smalltalk metaclass does not
 	answer ``subclasses'', which was an uncatchable MessageNotUnderstood out of
 	``EnumType.__subclasses__()'' (pydoc asks it of every class it documents),
@@ -433,17 +437,23 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 	Flag class and the rest, which are no Python classes.  A Python subclass of
 	it is still found in the registries."
 
-	| out mi il reg |
+	| out mi il reg roots |
 	out := OrderedCollection @env0:new.
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+	roots := il @env0:___rootsOfSubclassesOf___: aClass.
 	aClass @env0:isMeta ifFalse: [
-		(il @env0:___kernelSubclassesOf___: aClass) @env0:do: [:s |
-			(self ___pyModuleOf___: s) @env0:notNil ifTrue: [out @env0:add: s]]].
+		roots @env0:do: [:root |
+			(il @env0:___kernelSubclassesOf___: root) @env0:do: [:s |
+				((self ___pyModuleOf___: s) @env0:notNil
+					and: [il @env0:___isKernelClass___: s pythonSubclassOf: aClass])
+						ifTrue: [out @env0:add: s]]]].
+	aClass == int ifTrue: [out @env0:add: bool].
 	out := self ___sortByPyName___: out.
-	(il @env0:___registeredSubclassesOf___: aClass) @env0:do: [:s |
-		((out @env0:includesIdentical: s) @env0:not
-			and: [(self ___pyModuleOf___: s) @env0:notNil])
-				ifTrue: [out @env0:add: s]].
+	roots @env0:do: [:root |
+		(il @env0:___registeredSubclassesOf___: root) @env0:do: [:s |
+			((out @env0:includesIdentical: s) @env0:not
+				and: [(self ___pyModuleOf___: s) @env0:notNil])
+					ifTrue: [out @env0:add: s]]].
 	mi := OrderedCollection @env0:new.
 	reg := il @env0:___miRegistry___.
 	reg @env0:keysAndValuesDo: [:sub :entry |

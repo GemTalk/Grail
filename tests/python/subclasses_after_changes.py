@@ -46,6 +46,28 @@ r['a built-in'] = (MyList in list.__subclasses__(), MyList in object.__subclasse
                    OSError in Exception.__subclasses__())
 
 
+class MyInt(int):
+    pass
+
+
+class MyStr(str):
+    pass
+
+
+class MyFloat(float):
+    pass
+
+
+r['int, str and float'] = [
+    [c.__name__ for c in b.__subclasses__()
+     if c in (bool, MyInt, MyStr, MyFloat, int, float, str)]
+    for b in (int, str, float)]
+r['not a subclass'] = (bytearray in bytes.__subclasses__(),
+                       bool in object.__subclasses__(),
+                       dict in dict.__subclasses__())
+r['object'] = [c in object.__subclasses__() for c in (Base, One, MyList, MyInt)]
+
+
 class Plain:
     pass
 
@@ -117,6 +139,12 @@ EXPECTED = {
         True,
     'a built-in':
         (True, False, True),
+    'int, str and float':
+        [['bool', 'MyInt'], ['MyStr'], ['MyFloat']],
+    'not a subclass':
+        (False, False, False),
+    'object':
+        [True, False, False, False],
     'a plain object':
         ['Hashable'],
     '__hash__ = None':
