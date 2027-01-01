@@ -94,10 +94,11 @@ PyGeneratorBase >> ___addCapturedLocalsTo___: aDict [
 	names.  So one that only an ``except'' clause, a loop or a try inside the
 	body names was missing whenever that code was not running, and the name of
 	an ``except ... as e'' even while it was, because the clause runs in a block
-	with an argument."
+	with an argument.  So was a generator expression's free variable that only an
+	expression nested in it reads (#4124)."
 
 	block @env0:isNil ifTrue: [^ aDict].
-	(self ___capturedSlots___: self ___localNameFilter___) @env0:do: [:each | | nm v |
+	(self ___capturedSlots___: self ___localNameFilter___ free: self ___expressionFreeNames___) @env0:do: [:each | | nm v |
 		nm := each @env0:at: 3.
 		v := (each @env0:at: 1) @env0:at: (each @env0:at: 2).
 		(v @env0:notNil @env0:and: [(aDict @env0:includesKey: nm) @env0:not])

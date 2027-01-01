@@ -1,6 +1,5 @@
 "
-A generator expression's frame lists its free variables before it starts
-(issue #3155).
+A generator expression's frame lists its free variables (issues #3155 and #4124).
 "
 Class {
 	#name : 'UnstartedExpressionFreeVariablesTestCase',
@@ -11,7 +10,7 @@ Class {
 { #category : 'Grail-Fixture' }
 UnstartedExpressionFreeVariablesTestCase >> fixtureCheckCount [
 
-	^ 28
+	^ 43
 
 ]
 

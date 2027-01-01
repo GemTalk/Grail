@@ -1,5 +1,6 @@
 # Fixture for UnstartedExpressionFreeVariablesTestCase: the frame of a generator
-# expression before its first next() lists its free variables (#3155).
+# expression lists its free variables before its first next() (#3155), and after
+# it those that only a nested expression reads (#4124).
 #
 # EXPECTED is CPython 3.14.8's.
 import inspect
@@ -99,7 +100,9 @@ for f, args in ((one, ()), (several, (9,)), (two_deep, (8,)), (not_in_between, (
                 (in_a_lambda, (3,)), (in_a_loop, (3,)), (nothing, ()), (C().m, (4,))):
     g = f(*args)
     r[f.__name__] = unstarted(g)
-    r[f.__name__ + ': values'] = list(g)
+    first = next(g)
+    r[f.__name__ + ': started'] = sorted(inspect.getgeneratorlocals(g))
+    r[f.__name__ + ': values'] = [first] + list(g)
 
 
 def unbound():
@@ -121,35 +124,60 @@ def written():
 
 r['written through f_locals'] = written()
 
+
+def deeper(k, m):
+    return ([(j + k for j in range(2)), lambda: m + i][1]() for i in range(2))
+
+
+g = deeper(1, 2)
+r['two nested'] = unstarted(g)
+next(g)
+r['two nested: started'] = sorted(inspect.getgeneratorlocals(g))
+
 EXPECTED = {
     'one': ([('y', 5)], ['.0'], ('y',)),
+    'one: started': ['.0', 'i', 'y'],
     'one: values': [5, 6, 7],
     'several': ([('a', 1), ('b', 2), ('z', 9)], ['.0'], ('a', 'b', 'z')),
+    'several: started': ['.0', 'a', 'b', 'i', 'z'],
     'several: values': [12, 13, 14],
     'two_deep': ([('q', 8), ('v', 6), ('w', 4)], ['.0'], ('q', 'v', 'w')),
+    'two_deep: started': ['.0', 'i', 'q', 'v', 'w'],
     'two_deep: values': [18, 19, 20],
     'not_in_between': ([('q', 8), ('w', 4)], ['.0'], ('q', 'w')),
+    'not_in_between: started': ['.0', 'i', 'q', 'w'],
     'not_in_between: values': [12, 13, 14],
     'three_deep': ([('a', 1), ('b', 2), ('c', 3)], ['.0'], ('a', 'b', 'c')),
+    'three_deep: started': ['.0', 'a', 'b', 'c', 'i'],
     'three_deep: values': [6, 7, 8],
     'shadowed': ([('x', 'inner')], ['.0'], ('x',)),
+    'shadowed: started': ['.0', 'i', 'x'],
     'shadowed: values': ['inner', 'inner', 'inner'],
     'same_name': ([('v', 'mine')], ['.0'], ('v',)),
+    'same_name: started': ['.0', 'i', 'v'],
     'same_name: values': ['mine', 'mine', 'mine'],
     'nested': ([('k', 3)], ['.0'], ('k',)),
+    'nested: started': ['.0', 'i', 'k'],
     'nested: values': [7, 9],
     'in_a_list': ([('i', 1), ('k', 3)], ['.0'], ('i', 'k')),
+    'in_a_list: started': ['.0', 'i', 'j', 'k'],
     'in_a_list: values': [4, 5],
     'in_a_lambda': ([('k', 3), ('m', 7)], ['.0'], ('k', 'm')),
+    'in_a_lambda: started': ['.0', 'i', 'k', 'm'],
     'in_a_lambda: values': [10, 11],
     'in_a_loop': ([('k', 6), ('n', 2)], ['.0'], ('k', 'n')),
+    'in_a_loop: started': ['.0', 'i', 'k', 'n'],
     'in_a_loop: values': [8, 9],
     'nothing': ([], ['.0'], ()),
+    'nothing: started': ['.0', 'i'],
     'nothing: values': [0, 1],
     'm': ([('p', 4)], ['.0'], ('p',)),
+    'm: started': ['.0', 'i', 'p'],
     'm: values': [4, 5],
     'bound later': (['.0'], ([('late', 2)], ['.0'], ('late',)), [2, 3, 4]),
     'written through f_locals': (50, [50, 51, 52]),
+    'two nested': ([('k', 1), ('m', 2)], ['.0'], ('k', 'm')),
+    'two nested: started': ['.0', 'i', 'k', 'm'],
 }
 
 
