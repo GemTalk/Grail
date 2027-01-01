@@ -1066,8 +1066,12 @@ class deque:
     def __rmul__(self, n):
         # Asked last: n's class has declined already.
         if not hasattr(type(n), '__index__'):
+            if isinstance(n, (str, bytes, bytearray, tuple, list)):
+                # Its own repeat comes first, and refuses the deque.
+                n = self
             raise TypeError("can't multiply sequence by non-int of type %r"
-                            % type(n).__name__)
+                            % ('collections.deque' if type(n) is deque
+                               else type(n).__name__))
         return deque.__mul__(self, n)
 
     def __imul__(self, n):
