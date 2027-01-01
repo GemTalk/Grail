@@ -9779,6 +9779,13 @@ PythonParser >> parseCallArgList [
 					"Check for keyword argument: name=value"
 					(self atOp: '=') ifTrue: [
 						| name value eqTok |
+						"A walrus is no ``expression'', so invalid_kwarg does not
+						match it: ``f(b := 1 = 2)'' is plain invalid syntax at the
+						``=''.  After a keyword or ``**'' the first pass read no
+						further than the ``:='' (#3504)."
+						((expr isKindOf: NamedExprAst) and: [(tokens at: exprStart + 1) isOp: ':=']) ifTrue: [
+							^ self ___syntaxError___: 'invalid syntax'
+								at: (firstPositional ifTrue: [tokens at: exprStart + 1] ifFalse: [self peek])].
 						eqTok := self advance.
 						"CPython's invalid_kwarg: only a bare name takes a keyword
 						value.  True/False/None, any other expression, and a missing
