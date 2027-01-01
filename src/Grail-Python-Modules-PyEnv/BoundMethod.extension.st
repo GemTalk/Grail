@@ -412,7 +412,10 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	is committed, and it is the one any module built against this one holds,
 	so ``os.path.exists is genericpath.exists'' holds in every session, not
 	only the one that built them (#3033).  The record is only peeked, so the
-	miss still writes nothing but SessionTemps."
+	miss still writes nothing but SessionTemps.
+
+	A @staticmethod that a class inherits reads as its definer's handle, which is
+	kept under the definer alone: the class may be given other bases."
 
 	| tbl per inst |
 	tbl := SessionTemps @env0:current
@@ -421,9 +424,11 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	per := tbl @env0:at: aReceiver ifAbsentPut: [KeyValueDictionary @env0:new].
 	inst := per @env0:at: aSymbol otherwise: nil.
 	inst == nil ifFalse: [^ inst].
-	inst := (aReceiver @env0:isKindOf: Behavior)
-		ifTrue: [self ___staticHandleOf___: aReceiver selector: aSymbol]
-		ifFalse: [importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
+	(aReceiver @env0:isKindOf: Behavior)
+		ifTrue: [
+			inst := self ___staticHandleOf___: aReceiver selector: aSymbol.
+			inst == nil ifFalse: [^ inst]]
+		ifFalse: [inst := importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
 	inst == nil ifTrue: [
 		inst := self @env0:new.
 		inst @env0:_setReceiver: aReceiver selector: aSymbol.
