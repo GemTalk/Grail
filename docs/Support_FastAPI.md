@@ -208,9 +208,8 @@ is gone. What runs today:
 | `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier` | **done** | vendored from upstream; `test_asyncio.test_locks` 64/75 |
 | `Queue`, `PriorityQueue`, `LifoQueue` | **done** | vendored from upstream; `test_asyncio.test_queues` 51/59, the other 8 all need `TaskGroup` |
 | `TaskGroup` | **done** | vendored from upstream; `test_asyncio.test_taskgroups` 40/48, plus 48 more that need `eager_task_factory` |
-| `eager_task_factory` | **missing** | half of `test_taskgroups` reruns itself under it; needs eager Task start |
-| `timeout` / `timeout_at` | **missing** | `test_timeouts` (411 lines) |
-| `TaskGroup`, `timeout`, `to_thread` | **missing** | — |
+| `eager_task_factory` | done | CPython's `tasks.py` |
+| `timeout` / `timeout_at`, `to_thread` | done | CPython's `timeouts.py` and `threads.py` |
 
 Two of the three things that "needed care" turned out fine, and the third
 resolved itself:
