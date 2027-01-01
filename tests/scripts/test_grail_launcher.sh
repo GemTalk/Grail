@@ -1218,6 +1218,106 @@ else
     bad "standard descriptors" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
 fi
 
+# --- standard input that is not a terminal is read as bytes (#4078) --------
+#
+# It was read a line at a time by GsFile stdin nextLine: a pipe's last line was
+# lost when it had no newline, a file's gained one, and sys.stdin.buffer got the
+# bytes decoded and encoded again.  What is wanted here is python3 3.14's.
+
+# stdin_case NAME INPUT PROGRAM WANTED, INPUT and WANTED as printf formats
+stdin_case() {
+    local want
+    want=$(printf "$4")
+    printf "$2" | ./grail -c "$3" >"$OUT_FILE" 2>"$ERR_FILE"
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then
+        ok
+    else
+        bad "stdin: $1" "got: [$(cat "$OUT_FILE")]" "want: [$want]" "stderr: $(cat "$ERR_FILE")"
+    fi
+}
+stdin_case "every text read, and no newline at the end" 'one\ntwo\nthr\xc3\xa9e\nf\r\nve' \
+    'import sys
+print([input(), sys.stdin.read(2), sys.stdin.readline(), sys.stdin.readline(4), list(sys.stdin), sys.stdin.read()])' \
+    "['one', 'tw', 'o\\\\n', 'thr\xc3\xa9', ['e\\\\n', 'f\\\\r\\\\n', 've'], '']"
+stdin_case "input() of a last line, and then the end" 'ab' \
+    'print(input())
+try: input()
+except EOFError as e: print(e)' 'ab\nEOF when reading a line'
+stdin_case "every binary read" 'abcdefgh\n\xff\x00\xfe' \
+    'import sys
+b = sys.stdin.buffer
+print(b.read(3), b.read1(2), b.readline(1), b.readline(), b.read(), b.read())' \
+    "b'abc' b'de' b'f' b'gh\\\\n' b'\\\\xff\\\\x00\\\\xfe' b''"
+stdin_case "bytes that are not UTF-8" 'a\xffb' \
+    'import sys
+try: sys.stdin.read()
+except UnicodeDecodeError as e: print(e)' \
+    "'utf-8' codec can't decode byte 0xff in position 1: invalid start byte"
+
+# Binary data goes through unchanged, from a file and from a pipe.
+head -c 300000 /dev/urandom > "$TMP/random"
+./grail -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())' < "$TMP/random" > "$OUT_FILE"
+if cmp -s "$TMP/random" "$OUT_FILE"; then ok; else bad "stdin: a binary file is copied"; fi
+./grail -c 'import sys
+while d := sys.stdin.buffer.read(70000): sys.stdout.buffer.write(d)' < <(cat "$TMP/random") > "$OUT_FILE"
+if cmp -s "$TMP/random" "$OUT_FILE"; then ok; else bad "stdin: a binary pipe is copied"; fi
+
+# A read of a number of characters counts characters, across many reads.
+yes $'\xc3\xa9\xe2\x82\xac1' | head -n 100000 > "$TMP/letters"
+./grail -c 'import sys
+text = [sys.stdin.read(n) for n in (0, 250001, 1, 2)]
+print([len(part) for part in text], ascii(text[2:]), len(sys.stdin.read()))' < "$TMP/letters" >"$OUT_FILE" 2>"$ERR_FILE"
+if [ "$(cat "$OUT_FILE")" = "[0, 250001, 1, 2] ['\\u20ac', '1\\n'] 149996" ]; then
+    ok
+else
+    bad "stdin: read(n) of many characters" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
+# A read takes what there is: the writer goes on only once it has the answer.
+mkfifo "$TMP/question" "$TMP/answer"
+(
+    exec 3>"$TMP/question" 4<"$TMP/answer"
+    printf 'four' >&3
+    read -r -t 60 reply <&4 && printf '%s' "$reply" >&3
+) &
+writer=$!
+./grail -c 'import sys
+print(sys.stdin.buffer.read(4).decode(), flush=True)
+sys.stderr.write(sys.stdin.read(1) + sys.stdin.read())' <"$TMP/question" >"$TMP/answer" 2>"$ERR_FILE"
+wait "$writer"
+if [ "$(cat "$ERR_FILE")" = four ]; then
+    ok
+else
+    bad "stdin: a read does not wait for more than it asked for" "stderr: $(cat "$ERR_FILE")"
+fi
+
+# The program's other threads run while a read waits.
+mkfifo "$TMP/late"
+( exec 3>"$TMP/late"; sleep 2; printf 'late' >&3 ) &
+writer=$!
+./grail -c 'import sys, threading, time
+ticks = []
+def tick():
+    while len(ticks) < 5: ticks.append(time.sleep(0.05))
+thread = threading.Thread(target=tick); thread.start()
+print(sys.stdin.read(), len(ticks))' <"$TMP/late" >"$OUT_FILE" 2>"$ERR_FILE"
+wait "$writer"
+if [ "$(cat "$OUT_FILE")" = "late 5" ]; then
+    ok
+else
+    bad "stdin: other threads run during a read" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
+# The prompt takes a last line without a newline as well, and input() in the
+# program it reads gets the line after.  (python3 runs a piped program as a
+# script instead, and its input() is at the end of the file.)
+printf 'print(input())\nnext\nprint(6 * 7)' | ./grail >"$OUT_FILE" 2>"$ERR_FILE"
+if grep -q 'next$' "$OUT_FILE" && grep -q '42$' "$OUT_FILE"; then
+    ok
+else
+    bad "stdin: the prompt's last line" "stdout: $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
 # --- report ----------------------------------------------------------------
 
 echo "grail launcher: $pass passed, $fail failed"

@@ -174,6 +174,9 @@ SessionTemps current at: #'GrailConsole'
   Without it they share the box above and land on stdout. "
 SessionTemps current at: #'GrailConsoleErr'
     put: (Array with: GsFile stderr with: #'utf8' with: 2).
+" Standard input that is not a terminal is read as bytes: GsFile stdin nextLine
+  loses a last line without a newline, and changes binary data (#4078). "
+GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
 " The descriptors the caller passed are the program's (#3990).  A standard one it
   closed is closed to the program, and its stream is None, as in CPython. "
 (System gemEnvironmentVariable: 'GRAIL_INHERITED_FDS') ifNotNil:[:text |
@@ -358,9 +361,13 @@ SessionTemps current at: #'GrailConsoleErr'
         [running] whileTrue: [
             | prompt line uncaught |
             prompt := inContinuation ifTrue: ['... '] ifFalse: ['>>> '].
-            line := GsFile stdin
-                nextLineTo: lfCodepoint
-                prompt: prompt.
+            PyConsoleInput current == nil ifTrue:[
+                line := GsFile stdin nextLineTo: lfCodepoint prompt: prompt.
+            ] ifFalse:[
+                GsFile stdout nextPutAll: prompt ; flush .
+                line := PyConsoleInput current nextLine .
+                line isEmpty ifTrue:[ line := nil ].
+            ].
             " EOF (Ctrl-D) ends the session with status 0, as CPython's REPL
               does.  It used to  Error signal: 'EOF from stdin!' , which nothing
               caught, so a clean Ctrl-D printed a topaz stack and exited 1. "
@@ -450,7 +457,8 @@ SessionTemps current at: #'GrailConsoleErr'
         ex return: nil ].
 ] ensure: [
     SessionTemps current removeKey: #'GrailConsole' ifAbsent: [] .
-    SessionTemps current removeKey: #'GrailConsoleErr' ifAbsent: [] ].
+    SessionTemps current removeKey: #'GrailConsoleErr' ifAbsent: [] .
+    SessionTemps current removeKey: #'GrailConsoleIn' ifAbsent: [] ].
 " Topaz ends standard output with a newline when what GsFile stdout wrote does
   not end in one, which a program reading it would see (#3990).  The program has
   nothing more to write, so that goes to /dev/null.  Not for -D, where topaz may
