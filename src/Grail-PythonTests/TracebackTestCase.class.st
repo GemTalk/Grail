@@ -681,6 +681,36 @@ TracebackTestCase >> testEmbeddingNeverRaisesWithoutACapture [
 ]
 
 { #category : 'Grail-Tests - Embedding' }
+TracebackTestCase >> testEmbeddingPutsASecondRaiseInFrontOfTheFirst [
+	"``raise e'' of an exception caught before, and with_traceback() with its
+	traceback: the frames of this raise, then those e had (issue #3905).  A
+	Smalltalk catcher got those e had alone.  A second ensure adds nothing."
+
+	#( 'raise e' 'raise ValueError("new").with_traceback(e.__traceback__)' ) do: [:statement |
+		| caught frames |
+		caught := self ___catchInSmalltalk___: 'def g(e):
+    raise e
+
+def before():
+    e = ValueError("bare")
+    try:
+        g(e)
+    except ValueError:
+        return e
+
+def last(e):
+    ' , statement , '
+
+last(before())
+'.
+		frames := self ___namesAndLines___: caught pythonTracebackFrames.
+		self assert: frames = #( #('<module>' 14) #('last' 12) #('before' 7) #('g' 2) )
+			description: statement , ': ' , frames printString.
+		self assert: (self ___namesAndLines___: caught pythonTracebackFrames) = frames]
+
+]
+
+{ #category : 'Grail-Tests - Embedding' }
 TracebackTestCase >> testEmbeddingReleasePythonCapture [
 	"The raw capture goes; the PyTraceback chain built from it stays, and the
 	text still renders."
