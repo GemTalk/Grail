@@ -23813,6 +23813,37 @@ Object >> ___pySlotIndexFor___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___pyStoreAsBefore___: aName value: aValue [
+	"Store aValue as my attribute aName if PyKnownCall's table says that no
+	property, descriptor or refusal of my class has a say in it, and answer true.
+	False says that one may have, and nil that nobody has looked
+	(PyKnownCall class >> noteStore:of:)."
+
+	| table stores classes known sym idx |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifTrue: [^ nil].
+	stores := (table @env0:at: 1) @env0:at: #stores otherwise: nil.
+	stores == nil ifTrue: [^ nil].
+	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	sym := aName @env0:asSymbol.
+	classes := stores @env0:at: sym otherwise: nil.
+	classes == nil ifTrue: [^ nil].
+	known := classes @env0:at: self @env0:class otherwise: nil.
+	(known == nil or: [known == false]) ifTrue: [^ known].
+	idx := self ___pySlotIndexFor___: sym.
+	idx == 0
+		ifTrue: [self ___pyStoreDynamic___: sym put: aValue]
+		ifFalse: [
+			self ___pySlotAt___: idx put: aValue.
+			(self @env0:dynamicInstVarAt: sym) == nil
+				ifFalse: [self @env0:removeDynamicInstVar: sym]].
+	known == #noMethod
+		ifFalse: [self @env0:___grailNoteInstanceOverride___: sym value: aValue].
+	^ true
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___pyStoreDynamic___: aSym put: aValue [
 	"Store a Python attribute, turning GemStone's dynamic-instVar ceiling into a
@@ -26615,7 +26646,10 @@ Object >> __setattr__: name _: value [
 	conversion, audit, etc.); to bypass the override and hit the
 	default behavior, call ``super().__setattr__(name, value)''."
 
-	| sym setterSym enumCls rec |
+	| sym setterSym enumCls rec known |
+	"A name that an earlier store on an instance of my class put in me."
+	known := self ___pyStoreAsBefore___: name value: value.
+	known == true ifTrue: [^ None].
 	"A name that is no str is CPython's TypeError (Objects/object.c:
 	1945-1952, typeobject.c:6247-6254); it stored an attribute under the
 	name its printString spells."
@@ -26707,6 +26741,7 @@ Object >> __setattr__: name _: value [
 	"Every path answers None, as CPython's slot wrapper does
 	(Objects/typeobject.c:9592-9607, wrap_setattr); it answered the value."
 	self ___pyAttrStore___: name put: value.
+	known == nil ifTrue: [PyKnownCall @env0:noteStore: sym of: self].
 	^ None
 
 ]

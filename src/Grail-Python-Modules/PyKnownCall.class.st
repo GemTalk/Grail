@@ -53,10 +53,16 @@ asked for each: under #plain, the classes whose instances object.__new__ makes
 and no __del__ watches -> whether it takes arguments; under #noInit, those that
 no program has assigned an __init__ to.
 
+So is WHERE ``o.x = v'' PUTS ITS VALUE, under #stores: name -> class -> true for
+an instance that takes it itself, #noMethod when the class has no method of the
+name either, and false where a property, a descriptor or a refusal may have a
+say, which the store asks each time.
+
 WHAT KEEPS A PLAN TRUE.  It is made only from a full load that has just answered
 a plain bound method (noteLoad:of:name:).  A value of the instance's own is
 asked for at each load.  A store on any class under the name empties the table
-(forget:), and so do a store to __bases__, __class__ or __getattribute__, a pin
+(forget:), and so do a store to __bases__, __class__ or
+__getattribute__, a __set__ or __delete__ given to a descriptor's class, a pin
 (BoundMethod class >> ___grailPinSelector___:in:, which every dispatcher and
 deletion makes) and gc.collect(), since the table holds its classes.  And the
 call checks that the VM still finds the selector where the plan says.
@@ -96,13 +102,15 @@ PyKnownCall class >> forget: aName [
 	table := System __sessionStateAt: 29.
 	table == nil ifTrue: [^ self].
 	sym := aName asString asSymbol.
+	((table at: 1) at: #stores otherwise: nil)
+		ifNotNil: [:stores | stores removeKey: sym otherwise: nil].
 	marks := (table at: 1) at: #marks otherwise: nil.
 	marks == nil ifFalse: [
 		(marks removeKey: sym otherwise: nil) ifNotNil: [:classes |
 			classes do: [:each |
 				((table at: 1) at: each otherwise: nil)
 					ifNotNil: [:byName | byName removeKey: sym otherwise: nil]]]].
-	((sym == #'__bases__' or: [sym == #'__getattribute__'])
+	((#( #'__bases__' #'__class__' #'__getattribute__' #'__set__' #'__delete__' ) includesIdentical: sym)
 		or: [((table at: 1) at: #names) includes: sym])
 		ifTrue: [self forgetAll]
 
@@ -411,6 +419,39 @@ PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 	(self metaclassOf: aClass leaves: aSym) ifFalse: [^ self].
 	((aTable at: 1) at: #names) add: aSym.
 	((aTable at: 1) at: aClass class) at: aSym put: aHandle
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteStore: aSym of: anObject [
+	"object.__setattr__ has just stored anObject's attribute aSym.  Note for its
+	class whether the value went into the object and nothing else had a say: no
+	property, no data descriptor, no name of Python's own."
+
+	| cls stores classes plain |
+	cls := anObject class.
+	plain := (self takesMarks: cls name: aSym)
+		and: [aSym size > 0
+		and: [(aSym size > 2 and: [(aSym at: 1) == $_ and: [(aSym at: 2) == $_]]) not
+		and: [((anObject @env1:___respondsTo___: aSym)
+				and: [anObject @env1:___respondsTo___: (aSym asString , ':') asSymbol]) not
+		and: [(anObject @env1:___instanceDataDescriptorFor___: aSym) == nil
+		and: [(anObject @env1:___pySlotIndexFor___: aSym) ~= 0
+			or: [(anObject dynamicInstVarAt: aSym) ~~ nil]]]]]].
+	stores := (self tableToFill at: 1) at: #stores otherwise: nil.
+	(stores == nil or: [stores size > 1000]) ifTrue: [
+		stores := IdentityKeyValueDictionary new.
+		(self tableToFill at: 1) at: #stores put: stores].
+	classes := stores at: aSym otherwise: nil.
+	(classes == nil or: [classes size > 500]) ifTrue: [
+		classes := IdentityKeyValueDictionary new.
+		stores at: aSym put: classes].
+	"#noMethod: the value cannot stand over a method either, for there is none."
+	classes at: cls put: (plain and: [
+		((cls ___grailAttributeHidesMethod___: aSym)
+			or: [((Array with: aSym) , (cls @env1:___selectorFamilyFor___: aSym string: aSym asString))
+				anySatisfy: [:sel | (cls class whichClassIncludesSelector: sel environmentId: 1) ~~ nil]])
+				ifTrue: [true] ifFalse: [#noMethod]])
 
 ]
 
