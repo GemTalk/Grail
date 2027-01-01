@@ -589,6 +589,66 @@ run "-c carries the exit status" 4 -- -c 'import sys; sys.exit(4)' && ok
 
 run "-c with no argument exits 2" 2 -- -c && ok
 
+# CPython's own options, before the script, -m or -c (#3985).  What each prints
+# is python3 3.14.10's, but for sys.path's entries.
+cat > "$TMP/flags.py" <<'EOF'
+import os, sys
+f = sys.flags
+print(f.isolated, f.ignore_environment, f.no_user_site, f.no_site, f.safe_path,
+      f.dont_write_bytecode, f.quiet, sys.argv[1:], '/laned' in sys.path,
+      bool(sys.path) and sys.path[0] in (os.getcwd(), os.path.dirname(os.path.abspath(__file__))),
+      os.environ.get('PYTHONPATH'))
+EOF
+mkdir -p "$TMP/laned"
+LANED=$(cd "$TMP/laned" && pwd -P)
+sed -i.bak "s|/laned|$LANED|" "$TMP/flags.py"
+options_case() { # NAME WANT grail-args...
+    local name="$1" want="$2"; shift 2
+    PYTHONPATH="$LANED" run "options $name" 0 -- "$@" || return
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "options $name" "want: $want" "got:  $(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+    fi
+}
+options_case "none" "0 0 0 0 False 0 0 ['-I'] True True $LANED" "$TMP/flags.py" -I
+options_case "-I" "1 1 1 0 True 0 0 ['a'] False False $LANED" -I "$TMP/flags.py" a
+options_case "-E -s" "0 1 1 0 False 0 0 [] False True $LANED" -E -s "$TMP/flags.py"
+options_case "-PSB" "0 0 0 1 True 1 0 [] True False $LANED" -PSB "$TMP/flags.py"
+options_case "-uq" "0 0 0 0 False 0 1 [] True True $LANED" -uq "$TMP/flags.py"
+options_case "-Ic" "['-c', 'x', '-E'] True" \
+    -Ic 'import sys; print(sys.argv, sys.flags.safe_path)' x -E
+options_case "-sctext" "2" -s '-cprint(1 + 1)'
+if run "options -Im" 0 -- -Im calendar 2024 2; then
+    if [ "$(head -1 "$OUT_FILE")" = "   February 2024" ]; then ok; else
+        bad "options -Im" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
+options_refused() { # NAME FIRST-LINE grail-args...
+    local name="$1" want="$2"; shift 2
+    run "refused $name" 2 -- "$@" || return
+    if [ "$(head -1 "$ERR_FILE")" = "$want" ]; then ok; else
+        bad "refused $name" "want: $want" "got:  $(head -1 "$ERR_FILE")"
+    fi
+}
+options_refused "an unknown option" "Unknown option: -Z" -Z
+options_refused "-I -m alone" "Argument expected for the -m option" -I -m
+options_refused "an option Grail lacks" "grail: the option -O is not supported" -O "$TMP/flags.py"
+
+# sys.executable starts another one, which gets nothing of the launcher's own:
+# a program -c started saw '-c' as its argv[0], and the caller's directory in
+# its PYTHONPATH.
+printf 'import os, sys\nprint(sys.argv[1:], sys.argv[0] == __file__, os.environ.get("PYTHONPATH"))\n' > "$TMP/argv0.py"
+if PYTHONPATH="$LANED" run "sys.executable starts a Python" 0 -- -c "import subprocess, sys
+def out(*args):
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True).stdout
+print(out('$TMP/argv0.py', 'a') + out('-I', '-S', '-c', 'print(6 * 7)'), end='')"; then
+    want="['a'] True $LANED
+42"
+    if [ "$(cat "$OUT_FILE")" = "$want" ]; then ok; else
+        bad "sys.executable starts a Python" "want: $want" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
 if run "-V prints a version" 0 -- -V; then
     if grep -q '^Grail ' "$OUT_FILE"; then ok; else
         bad "-V output" "want a line starting 'Grail ', got: $(cat "$OUT_FILE")"

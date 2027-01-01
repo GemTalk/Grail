@@ -11674,6 +11674,7 @@ importlib class >> ___isPossiblyShadowing___: aPath [
 
 	| home dir i |
 	aPath isNil ifTrue: [^ false].
+	(sys @env1:___hasInterpreterOption___: 'IP') ifTrue: [^ false].
 	home := (System gemEnvironmentVariable: 'GRAIL_ARGV0') = '-c'
 		ifTrue: [[(os @env1:instance) @env1:getcwd]
 			on: AbstractException do: [:ex | ex return: nil]]
