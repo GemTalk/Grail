@@ -20,6 +20,7 @@ import enum
 import fractions
 import logging
 import queue
+import struct
 import threading
 import types
 import typing
@@ -339,6 +340,11 @@ def build():
         'date': datetime.date(2024, 2, 29),
         'datetime': datetime.datetime(2024, 2, 29, 13, 45, 6, 789),
         'timedelta': datetime.timedelta(days=3, seconds=5),
+        # The names these keep their fields under changed in January 2027 (#3952).
+        'datetime_zone': datetime.datetime(2024, 10, 27, 1, 30, fold=1,
+                                           tzinfo=datetime.timezone.utc),
+        'time': datetime.time(13, 45, 6, 789, fold=1),
+        'struct': struct.Struct('<ih'),
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
         'counter': collections.Counter('abracadabra'),
         'deque': collections.deque([1, 2, 3]),
@@ -443,6 +449,8 @@ def expected_types():
         'tuple': tuple, 'list': list, 'dict': dict, 'set': set, 'frozenset': frozenset,
         'decimal': decimal.Decimal, 'fraction': fractions.Fraction,
         'date': datetime.date, 'datetime': datetime.datetime,
+        'datetime_zone': datetime.datetime, 'time': datetime.time,
+        'struct': struct.Struct,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
         'defaultdict': collections.defaultdict, 'chainmap': collections.ChainMap,
@@ -506,6 +514,9 @@ def describe(stored):
         'date': s['date'].isoformat(),
         'datetime': s['datetime'].isoformat(),
         'timedelta': s['timedelta'].total_seconds(),
+        'datetime_zone': [s['datetime_zone'].isoformat(), s['datetime_zone'].fold],
+        'time': [s['time'].isoformat(), s['time'].fold],
+        'struct': [s['struct'].format, s['struct'].size, s['struct'].pack(1, 2).hex()],
         'ordereddict': list(s['ordereddict'].items()),
         'counter': [sorted(s['counter'].items()), s['counter']['zz'],
                     s['counter'].most_common(1), sorted((s['counter'] + s['counter']).items())],

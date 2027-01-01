@@ -73,11 +73,11 @@ PyTime >> _hour: h _minute: mi _second: s _microsecond: us _tzinfo: tz [
 	(us @env0:< 0 or: [us @env0:> 999999]) ifTrue: [
 		^ ValueError @env1:___signal___:
 			'microsecond must be in 0..999999, not ' @env0:, us @env0:printString].
-	self dynamicInstVarAt: #_hour put: h.
-	self dynamicInstVarAt: #_minute put: mi.
-	self dynamicInstVarAt: #_second put: s.
-	self dynamicInstVarAt: #_microsecond put: us.
-	self dynamicInstVarAt: #_tzinfo put: tz.
+	self dynamicInstVarAt: #'___hour___' put: h.
+	self dynamicInstVarAt: #'___minute___' put: mi.
+	self dynamicInstVarAt: #'___second___' put: s.
+	self dynamicInstVarAt: #'___microsecond___' put: us.
+	self dynamicInstVarAt: #'___tzinfo___' put: tz.
 	^ self
 
 ]

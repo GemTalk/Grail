@@ -1,6 +1,15 @@
 Extension { #name : 'zip_iterator' }
 
 { #category : 'Grail-Instance Creation' }
+zip_iterator class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ zip_iterator
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 zip_iterator class >> ___construct___: positional kw: kwargs [
 	"An instance of the RECEIVER class -- so ``class Z(zip)'' builds a Z --
 	from zip's iterables, each iter()-ed now, and its ``strict'' keyword

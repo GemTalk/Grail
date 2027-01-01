@@ -6776,6 +6776,15 @@ Object class >> ___new__: positional kw: kwargs [
 		cls := positional @env0:at: 1.
 		self ___checkStaticNewClass___: cls.
 		self ___refuseUnsafeNewOf___: cls].
+	"A cls that is no class is refused by the type whose __new__ this is: a
+	built-in's own, or object's for a class written in Python (#3893)."
+	(positional @env0:isEmpty or: [((positional @env0:at: 1) @env0:isKindOf: Behavior) not]) ifTrue: [
+		| type |
+		type := (self @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil
+			ifTrue: [self] ifFalse: [object].
+		^ positional @env0:isEmpty
+			ifTrue: [type ___staticNewWithoutClass___]
+			ifFalse: [type ___checkStaticNewClass___: (positional @env0:at: 1)]].
 	"...EXCEPT when the class is a built-in whose own class-side __new__
 	CONSTRUCTS from those arguments (str, bytes, bytearray, tuple, ...).
 	``T.__new__(cls, value)'' is how a hand-written subclass __new__ forwards
@@ -6830,9 +6839,15 @@ Object class >> ___new__: positional kw: kwargs [
 { #category : 'Grail-Instance Creation' }
 Object class >> ___newOf___: cls args: args kw: kwargs [
 	"An instance of cls from the arguments after it.  A mutable built-in
-	ignores them: its __init__ is what fills the object (#3672)."
+	ignores them: its __init__ is what fills the object (#3672).  A type that
+	keeps the __new__ a subclass's call runs on its instance side
+	(___new__:kw:) runs that, with cls as the receiver."
 
-	^ self ___staticNewOf___: cls
+	| new |
+	new := self @env0:compiledMethodAt: #'___new__:kw:' environmentId: 1 otherwise: nil.
+	^ new == nil
+		ifTrue: [self ___staticNewOf___: cls]
+		ifFalse: [cls @env0:with: args with: kwargs performMethod: new]
 
 ]
 
@@ -8122,6 +8137,25 @@ Object class >> ___staticNewOf___: cls [
 ]
 
 { #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls _: arg [
+	"``X.__new__(cls, arg)'' for a built-in value type X (BoundMethod >>
+	_setStaticNew).  Its __new__:_: judges whether cls is a subtype."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ self ___checkStaticNewClass___: cls].
+	^ self __new__: cls _: arg
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls _: arg1 _: arg2 [
+	"``X.__new__(cls, arg1, arg2)''; see ___staticNewOf___:_:."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ self ___checkStaticNewClass___: cls].
+	^ self __new__: cls _: arg1 _: arg2
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 Object class >> ___staticNewWithoutClass___ [
 	"``X.__new__()'' for a built-in value type X (BoundMethod >> _setStaticNew)."
 
@@ -8701,6 +8735,18 @@ Object >> ___allocateInstance___: positional kw: keywords [
 ]
 
 { #category : 'Grail-Numeric Protocol' }
+Object >> ___asCInt___ [
+	"An integer argument CPython reads as a C int: ___asIndex___, and an
+	OverflowError for one that does not fit."
+
+	| v |
+	v := self ___asIndex___.
+	(v @env0:between: -2147483648 and: 2147483647) ifTrue: [^ v].
+	OverflowError ___signal___: 'Python int too large to convert to C int'
+
+]
+
+{ #category : 'Grail-Numeric Protocol' }
 Object >> ___asIndex___ [
 	"This object as an integer index, honoring __index__ (PEP 357) -- CPython's
 	PyNumber_AsSsize_t / operator.index().
@@ -8806,6 +8852,20 @@ Object >> ___asSliceIndex___ [
 	((self isKindOf: Integer) or: [self ___hasIndexDunder___]) ifFalse: [
 		^ TypeError ___signal___: TypeError @env0:___sliceIndexMessage___].
 	^ self ___asIndex___
+
+]
+
+{ #category : 'Grail-Numeric Protocol' }
+Object >> ___asSsizeT___ [
+	"An integer argument CPython reads as a Py_ssize_t, as a str method's width,
+	count and maxsplit are: ___asIndex___, and an OverflowError for one that
+	does not fit.  Handed on uncoerced, a str ended the process in the first
+	comparison and a float was accepted (#3009)."
+
+	| v |
+	v := self ___asIndex___.
+	(v @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifTrue: [^ v].
+	OverflowError ___signal___: 'Python int too large to convert to C ssize_t'
 
 ]
 
@@ -10400,6 +10460,22 @@ Object >> ___classBodyOpenBindingRecord___ [
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: { seq. 4 }.
 	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___classBodyOwnRead___: aSym [
+	"A class-body read of a name the body binds and somewhere deletes: the
+	receiver class's own value, by the accessor pair while the class has one and
+	by its holder otherwise, or nil -- the caller then reads the globals, as
+	CPython's LOAD_NAME does (#2392)."
+
+	| meta |
+	meta := self @env0:class.
+	((meta @env0:whichClassIncludesSelector: aSym environmentId: 1) == meta
+		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifTrue: [^ self @env0:perform: aSym env: 1].
+	^ self ___classBodyDynamicRead___: aSym
 
 ]
 
@@ -21105,7 +21181,12 @@ Object >> ___pyAttrLoad___: aSym [
 			the compiled method, so a later rebinding wins, as in CPython's one
 			namespace."
 			hook @env0:isNil ifTrue: [
-				hook := self @env0:dynamicInstVarAt: #'__getattr__'].
+				hook := self @env0:dynamicInstVarAt: #'__getattr__'.
+				"A def the module's body has not reached yet is no hook: asyncio's
+				submodules import one another while its __init__ is still at its
+				imports, above ``def __getattr__''."
+				hook @env0:___isGrailUnboundDef___ ifTrue: [
+					^ self ___unboundDefAttrLoad___: s]].
 			(hook @env0:isNil
 				and: [self ___respondsTo___: #'__getattr__:'])
 					ifTrue: [hook := BoundMethod

@@ -72,9 +72,10 @@ PyThreadLock class >> ___yieldIfSliceSpent___ [
 		st at: #GrailSliceStartNs put: now.
 		^ self].
 	interval := ((st at: #GrailSwitchInterval otherwise: 0.005) * 1.0e9) asInteger.
-	now - start < interval ifTrue: [^ self].
-	st at: #GrailSliceStartNs put: now.
-	Processor yield
+	now - start < interval ifFalse: [
+		st at: #GrailSliceStartNs put: now.
+		Processor yield].
+	_thread ___runPendingSignals___
 
 ]
 

@@ -671,10 +671,7 @@ Integer class >> __new__: obj _: base [
 	non-int operand (test_int.py: int('101', base=MyIndexable(2)))."
 	baseInt := (base isKindOf: int)
 		ifTrue: [base]
-		ifFalse: [
-			(base ___hasIndexDunder___)
-				ifTrue: [base __index__]
-				ifFalse: [TypeError ___signal___: 'int() base must be an integer']].
+		ifFalse: [base ___asIndex___].
 
 	"base must be 0 or 2-36"
 	((baseInt == 0) not and: [
@@ -936,8 +933,10 @@ Integer >> ___intToBytes___: length _: byteorder _: signed [
 	Return an array of bytes representing an integer."
 
 	| numBytes isBigEndian isSigned val bytes |
-	numBytes := length.
+	numBytes := length ___asSsizeT___.
 	isBigEndian := int ___isBigEndian___: byteorder.
+	(numBytes @env0:< 0) ifTrue: [
+		ValueError ___signal___: 'length argument must be non-negative'].
 	isSigned := (signed == true) or: [signed == true].
 	val := self.
 

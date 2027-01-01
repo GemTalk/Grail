@@ -1063,6 +1063,17 @@ NameAst >> ___emitClassBodyValueWith___: e [
 			and: [CallAst classBodyBoundNames isNil
 				or: [CallAst classBodyBoundNames includes: mangled asSymbol]]]))
 			ifTrue: [
+				"A name the body also deletes: whether the class has it now is a
+				run-time fact (#2392)."
+				(CallAst classBodyDeletedNames notNil
+					and: [CallAst classBodyDeletedNames includes: mangled asSymbol])
+						ifTrue: [
+							^ e paren: [
+								e send: #'ifNil:' env: 0
+									to: [e paren: [
+										e send: #'___classBodyOwnRead___:' env: 1 to: [e var: clsVar]
+											with: {[e symbol: self ___classBodyKey___]}]]
+									with: {[e block: [self ___emitModuleInstanceLoadOf___: id with: e]]}]].
 				^ e paren: [
 					e send: #'ifNil:' env: 0
 						to: [e paren: [e send: mangled env: nil to: [e var: clsVar]]]

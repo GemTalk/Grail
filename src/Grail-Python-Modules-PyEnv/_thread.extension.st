@@ -22,6 +22,23 @@ _thread >> ___localTypeTakes___: aSym of: aLocal [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+_thread >> ___postSignal___: signum [
+	"_signal's way to the main thread: see the class method."
+
+	_thread @env0:___postSignal___: signum.
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> ___takePendingSignal___ [
+	"A signal number, or None: see the class method."
+
+	^ (_thread @env0:___takePendingSignal___) ifNil: [None]
+
+]
+
 { #category : 'Grail-Threading' }
 _thread >> _at_thread_end: callback [
 	"Grail-only, for threading: call callback as the calling thread ends,
@@ -226,6 +243,22 @@ _thread >> _make_thread_handle: ident [
 	^ ident @env0:= (_thread @env0:___mainThreadIdent___)
 		ifTrue: [PyThreadHandle @env0:mainThreadHandle]
 		ifFalse: [PyThreadHandle @env0:forIdent: ident]
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread >> _release_to_wait: aLock [
+	"Grail-only, for threading's Condition.wait(): release aLock, a lock, and do
+	no more.  lock.release() also switches threads and runs the handler of a
+	signal another thread has raised, which wait() is not ready for: what the
+	handler raised left ``with condition:'' to release the lock a second time.
+	The wait that follows at once does both."
+
+	aLock @env0:_sem @env0:isLocked ifFalse: [
+		^ RuntimeError ___signal___: 'release unlocked lock'].
+	PyThreadLock @env0:___letGo___: aLock.
+	aLock @env0:_sem @env0:signal.
+	^ None
 
 ]
 

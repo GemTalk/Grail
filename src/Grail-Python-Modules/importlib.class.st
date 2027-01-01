@@ -3536,19 +3536,29 @@ importlib class >> ___compilingFile___: pathString do: aBlock [
 	the module it names (expandStarImports:), whose errors its own
 	astForPath: has named already.  The previous filename is back before any
 	handler of the error runs, because a Python ``except'' body runs before
-	the ensure: does."
+	the ensure: does.
 
-	| previousFilename |
+	The module is compiled at the interpreter's optimize level, as CPython's
+	loader compiles it, whatever level compile() gave the code that imports
+	it: a module first imported by optimize=2 code had lost its docstrings
+	(#3877)."
+
+	| previousFilename previousLevel |
 	previousFilename := SessionTemps current at: #'GrailCompileFilename' ifAbsent: [nil].
+	previousLevel := SessionTemps current at: #'GrailOptimizeLevel' otherwise: -1.
 	SessionTemps current at: #'GrailCompileFilename' put: pathString.
+	SessionTemps current at: #'GrailOptimizeLevel' put: -1.
 	^ [aBlock
 		on: SyntaxError
 		do: [:ex |
 			self ___restoreCompileFilename___: previousFilename.
+			SessionTemps current at: #'GrailOptimizeLevel' put: previousLevel.
 			(self ___namesNoFile___: ex) ifFalse: [ex pass].
 			ex dynamicInstVarAt: #'filename' put: pathString.
 			ModuleAst ___resignalSyntaxError___: ex]]
-		ensure: [self ___restoreCompileFilename___: previousFilename]
+		ensure: [
+			self ___restoreCompileFilename___: previousFilename.
+			SessionTemps current at: #'GrailOptimizeLevel' put: previousLevel]
 
 ]
 
@@ -7845,8 +7855,8 @@ importlib class >> ___inferredSlotsEnabledForSource___: aPathOrNil [
 	slots: the flag is on AND the file is not one of Grail's bundled Python
 	sources (grailDir/src/python/...).  Those are excluded for now because
 	the Smalltalk runtime reads a number of THEIR instance attributes
-	straight out of dynamic-instVar storage (``dynamicInstVarAt: #_year'' in
-	the datetime helpers, ``#_value_'' for Enum members, ``#_buffer'' in io,
+	straight out of dynamic-instVar storage (``___valueField___: #'___year___'''
+	in the datetime helpers, ``#_value_'' for Enum members, ``#_buffer'' in io,
 	``#func'' / ``#args'' on partial, ...); a slot would hide the value from
 	every such read.  Making those reads slot-aware (or dropping them) is the
 	stage-2 sweep; until then inference is a user-code feature.  nil (an
@@ -11782,6 +11792,20 @@ importlib class >> ___isHiddenBase___: k of: aClass [
 	^ ba notNil
 		and: [k == ba superclass
 		and: [aClass == ba or: [aClass inheritsFrom: ba]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isKernelClass___: aSubclass pythonSubclassOf: aClass [
+	"Is aSubclass, a class the kernel has under aClass or under the class that
+	stands in for it, a subclass of aClass in Python too?  SmallInteger is no
+	class of Python's, and bytearray is no subclass of bytes.  Its __bases__
+	says."
+
+	(self ___exposedBuiltinFor___: aSubclass) == nil ifFalse: [^ false].
+	^ ([aSubclass @env1:__bases__]
+		on: AbstractException
+		do: [:ex | ex return: #()]) includesIdentical: aClass
 
 ]
 
@@ -17225,6 +17249,20 @@ importlib class >> ___rootForBases___: bases of: aClass [
 					, ''' object layout differs from '''
 					, (old @env1:___grailPyNameForError___) asString , ''''].
 	^ root
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___rootsOfSubclassesOf___: aClass [
+	"The classes that a Python subclass of aClass may have as its Smalltalk
+	superclass: aClass, and where Grail builds one on a class of its own
+	(Behavior >> ___subclass___:), that class."
+
+	aClass == Integer ifTrue: [^ { aClass. AbstractPyInt }].
+	aClass == Float ifTrue: [^ { aClass. AbstractPyFloat }].
+	aClass == Object ifTrue: [^ { aClass. PythonInstance }].
+	aClass == (Python at: #str) ifTrue: [^ { aClass. AbstractPyStr. Unicode32 }].
+	^ { aClass }
+
 ]
 
 { #category : 'Grail-Module Loading' }

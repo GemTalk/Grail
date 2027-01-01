@@ -39,47 +39,6 @@ GeneratorExpAst >> ___annotationScopeOffender___ [
 
 ]
 
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___bindingsOf___: aTarget into: aSet [
-	"Add to aSet, as Symbols, the names a clause's target binds: a name, or the
-	names in a tuple, list or starred target.  The wildcard is one of them --
-	CPython reports ``_'' in co_varnames like any other target -- which is why
-	this is not ___addCompTargetLeafNames___:into:, which leaves the parser's
-	``___unused___'' out of a locals() snapshot."
-
-	aTarget isNil ifTrue: [^ self].
-	(aTarget isKindOf: NameAst) ifTrue: [^ aSet add: aTarget id asSymbol].
-	(aTarget isKindOf: StarredAst) ifTrue: [^ self ___bindingsOf___: aTarget value into: aSet].
-	((aTarget isKindOf: TupleAst) or: [aTarget isKindOf: ListAst]) ifTrue: [
-		(aTarget elts ifNil: [#()]) do: [:each | self ___bindingsOf___: each into: aSet]]
-
-]
-
-{ #category : 'Grail-code generation' }
-GeneratorExpAst >> ___cellVariableSymbols___ [
-	"This generator expression's CELL VARIABLES, as Symbols: the names its own
-	scope binds (___ownScopeBoundNames___) that a scope nested directly in it
-	reads without binding -- a lambda's body, or another generator expression's
-	own scope.  A comprehension inlined in it is not a scope of its own (PEP
-	709), so its targets are this scope's, and a lambda that captures one makes
-	it a cell here.  Measured on CPython 3.14: ``((lambda: x) for x in xs)''
-	has co_cellvars ('x',) and co_varnames ('.0',)."
-
-	| owned captured |
-	owned := self ___ownScopeBoundNames___.
-	captured := IdentitySet new.
-	self ___ownScopeNodesDo___: [:n |
-		(n isKindOf: LambdaAst) ifTrue: [ | params |
-			params := IdentitySet new.
-			n ___coParameterNames___ do: [:p | params add: p asSymbol].
-			(n writes ifNil: [#()]) do: [:w | params add: w asSymbol].
-			self ___readsIn___: n body bound: params into: captured].
-		(n isKindOf: GeneratorExpAst) ifTrue: [
-			self ___readsInScopeOf___: n bound: IdentitySet new into: captured]].
-	^ owned select: [:each | captured includes: each]
-
-]
-
 { #category : 'code generation' }
 GeneratorExpAst >> ___checkedSourceFor___: aTempName [
 	"The expression the loop takes a SYNC first clause's iterator through:
@@ -93,12 +52,13 @@ GeneratorExpAst >> ___checkedSourceFor___: aTempName [
 
 ]
 
-{ #category : 'Grail-code generation' }
+{ #category : 'Grail-generator code' }
 GeneratorExpAst >> ___coCellvars___ [
-	"``co_cellvars'': ___cellVariableSymbols___, as CPython spells and sorts
-	them (___pythonSpellingsOf___:)."
+	"``co_cellvars'': the targets of its own clauses, and of a comprehension
+	inlined in it, that a scope nested in it reads
+	(CompileOrderLocals >> cellsAmong:in:)."
 
-	^ self ___pythonSpellingsOf___: self ___cellVariableSymbols___
+	^ self ___coVarnamesAndCells___ last
 
 ]
 
@@ -135,14 +95,25 @@ GeneratorExpAst >> ___comprehensionScopeName___ [
 
 ]
 
-{ #category : 'Grail-code generation' }
+{ #category : 'Grail-generator code' }
 GeneratorExpAst >> ___coVarnames___ [
 	"``co_varnames'': ``.0'' -- the one parameter, the outermost iterator, which
 	CPython evaluates outside and passes in -- then the names its own scope
-	binds, in compile order and less its cells (CompileOrderLocals class >>
+	binds, in compile order and less its cells (CompileOrderLocals >>
 	localsOfGenexp:)."
 
-	^ #('.0') , (CompileOrderLocals localsOfGenexp: self)
+	^ self ___coVarnamesAndCells___ first
+
+]
+
+{ #category : 'Grail-generator code' }
+GeneratorExpAst >> ___coVarnamesAndCells___ [
+	"co_varnames and co_cellvars, from one walk."
+
+	| walk names |
+	walk := CompileOrderLocals new.
+	names := #('.0') , (walk localsOfGenexp: self).
+	^ { names. walk cellsAmong: self ___capturedTargets___ in: names }
 
 ]
 
@@ -420,52 +391,10 @@ GeneratorExpAst >> ___isAsyncGenexp___ [
 
 ]
 
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___isComprehension___: aNode [
-	"Is aNode a comprehension or generator expression -- a node whose clauses'
-	targets bind in a scope of its own (or, inlined, in the function's)?"
-
-	^ (aNode isKindOf: ListCompAst)
-		or: [(aNode isKindOf: SetCompAst)
-		or: [(aNode isKindOf: DictCompAst)
-		or: [aNode isKindOf: GeneratorExpAst]]]
-
-]
-
 { #category : 'Grail-declaration checks' }
 GeneratorExpAst >> ___noteNamesIn___: aScope [
 
 	aScope visitComprehension: self
-
-]
-
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___ownScopeBoundNames___ [
-	"The names this generator expression's own scope binds, as Symbols: its
-	clauses' targets, and those of every list, set or dict comprehension
-	inlined in it, which PEP 709 gives this scope's slots.  A walrus target is
-	not one: it binds in the enclosing function."
-
-	| names |
-	names := self ___targetNamesOf___: self.
-	self ___ownScopeNodesDo___: [:n |
-		((self ___isComprehension___: n) and: [(n isKindOf: GeneratorExpAst) not])
-			ifTrue: [names addAll: (self ___targetNamesOf___: n)]].
-	^ names
-
-]
-
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___ownScopeNodesDo___: aBlock [
-	"Evaluate aBlock with every node that runs in this generator expression's
-	OWN scope: its clauses but the first iterable, which runs outside it, and
-	its element (___scopeNodesIn___:do:)."
-
-	generators doWithIndex: [:g :i |
-		i > 1 ifTrue: [self ___scopeNodesIn___: g iter do: aBlock].
-		self ___scopeNodesIn___: g target do: aBlock.
-		self ___scopeNodesIn___: g ifs do: aBlock].
-	self ___scopeNodesIn___: elt do: aBlock
 
 ]
 
@@ -481,93 +410,6 @@ GeneratorExpAst >> ___pythonSpellingsOf___: aCollection [
 			ifTrue: ['_']
 			ifFalse: [each asString]])
 				asSortedCollection: [:a :b | (a @env1:___codePointCompare___: b) <= 0]) asArray
-
-]
-
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___readsIn___: aNode bound: boundNames into: aSet [
-	"Add to aSet, as Symbols, the names read (or stored) anywhere in aNode that
-	no scope between this generator expression and the mention binds;
-	boundNames are the ones bound on the way so far.  A lambda's defaults run
-	where it stands and its body with its parameters and walrus targets bound;
-	a comprehension's first iterable runs where it stands and the rest with its
-	targets bound (___readsInScopeOf___:bound:into:)."
-
-	| ivars |
-	aNode isNil ifTrue: [^ self].
-	(aNode isKindOf: AbstractNode) ifFalse: [
-		((aNode isKindOf: Collection) and: [(aNode isKindOf: CharacterCollection) not])
-			ifTrue: [aNode do: [:each | self ___readsIn___: each bound: boundNames into: aSet]].
-		^ self].
-	(aNode isKindOf: NameAst) ifTrue: [
-		(boundNames includes: aNode id asSymbol) ifFalse: [aSet add: aNode id asSymbol].
-		^ self].
-	(aNode isKindOf: LambdaAst) ifTrue: [ | inner |
-		aNode args ifNotNil: [:a |
-			self ___readsIn___: a defaults bound: boundNames into: aSet.
-			self ___readsIn___: a kw_defaults bound: boundNames into: aSet].
-		inner := boundNames copy.
-		aNode ___coParameterNames___ do: [:p | inner add: p asSymbol].
-		(aNode writes ifNil: [#()]) do: [:w | inner add: w asSymbol].
-		^ self ___readsIn___: aNode body bound: inner into: aSet].
-	(self ___isComprehension___: aNode) ifTrue: [
-		(aNode generators ifNil: [#()]) isEmpty ifFalse: [
-			self ___readsIn___: aNode generators first iter bound: boundNames into: aSet].
-		^ self ___readsInScopeOf___: aNode bound: boundNames into: aSet].
-	ivars := aNode class allInstVarNames.
-	1 to: ivars size do: [:i |
-		(ivars at: i) == #'parent' ifFalse: [
-			self ___readsIn___: (aNode instVarAt: i) bound: boundNames into: aSet]]
-
-]
-
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___readsInScopeOf___: aComprehension bound: boundNames into: aSet [
-	"___readsIn___:bound:into: over the parts of aComprehension that run in its
-	own scope -- everything but its first iterable -- with its targets added to
-	boundNames."
-
-	| inner ivars |
-	inner := boundNames copy.
-	inner addAll: (self ___targetNamesOf___: aComprehension).
-	(aComprehension generators ifNil: [#()]) doWithIndex: [:g :i |
-		i > 1 ifTrue: [self ___readsIn___: g iter bound: inner into: aSet].
-		self ___readsIn___: g target bound: inner into: aSet.
-		self ___readsIn___: g ifs bound: inner into: aSet].
-	ivars := aComprehension class allInstVarNames.
-	1 to: ivars size do: [:i | | iv |
-		iv := ivars at: i.
-		(iv == #'parent' or: [iv == #'generators']) ifFalse: [
-			self ___readsIn___: (aComprehension instVarAt: i) bound: inner into: aSet]]
-
-]
-
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___scopeNodesIn___: aNode do: aBlock [
-	"Evaluate aBlock with aNode and every node under it that runs in the same
-	scope.  A nested lambda or generator expression is passed to aBlock, but
-	only the parts of it that run where it stands are entered: a lambda's
-	defaults, a generator expression's first iterable.  A list, set or dict
-	comprehension is entered whole: it is inlined (PEP 709)."
-
-	| ivars |
-	aNode isNil ifTrue: [^ self].
-	(aNode isKindOf: AbstractNode) ifFalse: [
-		((aNode isKindOf: Collection) and: [(aNode isKindOf: CharacterCollection) not])
-			ifTrue: [aNode do: [:each | self ___scopeNodesIn___: each do: aBlock]].
-		^ self].
-	aBlock value: aNode.
-	(aNode isKindOf: LambdaAst) ifTrue: [
-		^ aNode args ifNotNil: [:a |
-			self ___scopeNodesIn___: a defaults do: aBlock.
-			self ___scopeNodesIn___: a kw_defaults do: aBlock]].
-	(aNode isKindOf: GeneratorExpAst) ifTrue: [
-		^ (aNode generators ifNil: [#()]) isEmpty ifFalse: [
-			self ___scopeNodesIn___: aNode generators first iter do: aBlock]].
-	ivars := aNode class allInstVarNames.
-	1 to: ivars size do: [:i |
-		(ivars at: i) == #'parent' ifFalse: [
-			self ___scopeNodesIn___: (aNode instVarAt: i) do: aBlock]]
 
 ]
 
@@ -591,19 +433,6 @@ GeneratorExpAst >> ___subtreeHasAsyncConstruct___: node [
 			(self ___subtreeHasAsyncConstruct___: (node instVarAt: i))
 				ifTrue: [^ true]]].
 	^ false
-
-]
-
-{ #category : 'Grail-scoping' }
-GeneratorExpAst >> ___targetNamesOf___: aComprehension [
-	"The names aComprehension's clauses bind, as an IdentitySet of Symbols
-	(___bindingsOf___:into:)."
-
-	| names |
-	names := IdentitySet new.
-	(aComprehension generators ifNil: [#()]) do: [:g |
-		self ___bindingsOf___: g target into: names].
-	^ names
 
 ]
 

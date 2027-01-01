@@ -35,6 +35,8 @@ spelling              - each id's name as CPython reports it: the wildcard
                         again; a mangled private name stays mangled
 comprehensionTargets  - the ids an inlined comprehension has claimed
 plainNames            - the ids met any other way
+capturedTargets       - the ids of the targets of the inlined comprehensions
+                        that a scope nested in one reads, or nil before a walk
 "
 Class {
 	#name : 'CompileOrderLocals',
@@ -43,37 +45,39 @@ Class {
 		'order',
 		'spelling',
 		'comprehensionTargets',
-		'plainNames'
+		'plainNames',
+		'capturedTargets'
 	],
 	#category : 'Grail-Parser'
 }
 
 { #category : 'Grail-co_varnames' }
-CompileOrderLocals class >> localsOf: aFunctionDefAst [
-	"The locals of aFunctionDefAst other than its parameters, as Strings, in
-	co_varnames' order (see the class comment)."
+CompileOrderLocals >> cellsAmong: aSetOrNil in: varnames [
+	"The names ``co_cellvars'' reports for the scope just walked, as Strings:
+	those in aSetOrNil, its own cells, and the targets its inlined
+	comprehensions' closures capture (PEP 709, #2881).  Those in varnames come
+	first, in its order, and the rest by code point -- Python's string order,
+	where GemStone's own compares by collation.  That is CPython's order: a
+	cell that is a fast local too, as a parameter or such a target is, keeps
+	its slot among them, and the others come after them sorted
+	(Python/compile.c, dictbytype).  Measured: ``def f(zz, aa): yy = 1; bb = 2;
+	def g(): return bb, yy, zz'' has co_cellvars ('zz', 'bb', 'yy')."
 
-	^ self new localsOf: aFunctionDefAst
-
-]
-
-{ #category : 'Grail-co_varnames' }
-CompileOrderLocals class >> localsOfGenexp: aGeneratorExpAst [
-	"The locals of aGeneratorExpAst other than its ``.0'', as Strings, in
-	co_varnames' order: its clauses' targets, less its cells, and the targets
-	of a comprehension it inlines."
-
-	^ self new localsOfGenexp: aGeneratorExpAst
-
-]
-
-{ #category : 'Grail-co_varnames' }
-CompileOrderLocals class >> localsOfLambda: aLambdaAst [
-	"The locals of aLambdaAst other than its parameters, as Strings, in
-	co_varnames' order: the targets of a walrus in its body, and of a
-	comprehension it inlines."
-
-	^ self new localsOfLambda: aLambdaAst
+	| cells out rest |
+	cells := IdentitySet new.
+	{ aSetOrNil. capturedTargets } do: [:names |
+		(names ifNil: [#()]) do: [:each |
+			cells add: (NameAst ___writtenSpellingOf___: each) asSymbol]].
+	cells isEmpty ifTrue: [^ #()].
+	out := OrderedCollection new.
+	varnames do: [:each | | name |
+		name := (NameAst ___writtenSpellingOf___: each) asSymbol.
+		(cells includes: name) ifTrue: [
+			cells remove: name.
+			out add: name asString]].
+	rest := (cells asArray collect: [:each | each asString])
+		asSortedCollection: [:a :b | (a @env1:___codePointCompare___: b) <= 0].
+	^ out asArray , rest asArray
 
 ]
 
@@ -89,6 +93,7 @@ CompileOrderLocals >> localsIn: aNode binding: boundNames parameters: parameterN
 	spelling := IdentityDictionary new.
 	comprehensionTargets := IdentitySet new.
 	plainNames := IdentitySet new.
+	capturedTargets := IdentitySet new.
 	self visit: aNode.
 	bound := IdentitySet new.
 	boundNames do: [:each | bound add: each asSymbol].
@@ -136,7 +141,7 @@ CompileOrderLocals >> localsOfGenexp: aGeneratorExpAst [
 
 	| bound parts |
 	bound := aGeneratorExpAst ___targetNamesOf___: aGeneratorExpAst.
-	aGeneratorExpAst ___cellVariableSymbols___ do: [:each |
+	aGeneratorExpAst ___capturedTargets___ do: [:each |
 		bound remove: each ifAbsent: []].
 	parts := OrderedCollection new.
 	aGeneratorExpAst generators doWithIndex: [:g :i |
@@ -244,9 +249,9 @@ CompileOrderLocals >> visit: aNode [
 		"Only its first iterable is evaluated here; the rest is its own scope."
 		^ aNode generators isEmpty ifFalse: [self visit: aNode generators first iter]].
 	((aNode isKindOf: ListCompAst) or: [aNode isKindOf: SetCompAst]) ifTrue: [
-		^ self visitComprehension: aNode generators element: aNode elt].
+		^ self visitComprehension: aNode elements: aNode elt].
 	(aNode isKindOf: DictCompAst) ifTrue: [
-		^ self visitComprehension: aNode generators element: { aNode key. aNode value }].
+		^ self visitComprehension: aNode elements: { aNode key. aNode value }].
 	(aNode isKindOf: AssignAst) ifTrue: [^ self visit: aNode value; visit: aNode targets].
 	(aNode isKindOf: AugAssignAst) ifTrue: [^ self visit: aNode target; visit: aNode value].
 	(aNode isKindOf: AnnAssignAst) ifTrue: [^ self visitAnnAssign: aNode].
@@ -312,13 +317,16 @@ CompileOrderLocals >> visitAnnAssign: aNode [
 ]
 
 { #category : 'Grail-co_varnames' }
-CompileOrderLocals >> visitComprehension: generators element: elements [
+CompileOrderLocals >> visitComprehension: aComprehension elements: elements [
 	"An inlined comprehension: its first iterable, then all its targets at
 	once, then the first clause's conditions, each later clause's iterable,
 	target and conditions, and the element."
 
-	| first |
+	| generators first |
+	generators := aComprehension generators.
 	generators isEmpty ifTrue: [^ self visit: elements].
+	capturedTargets isNil
+		ifFalse: [capturedTargets addAll: aComprehension ___capturedTargets___].
 	first := generators first.
 	self visit: first iter.
 	generators do: [:g | self noteTargetNamesIn: g target].

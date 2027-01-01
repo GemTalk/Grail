@@ -1259,6 +1259,22 @@ CallAst class >> classBodyDecoratorScope: anAssociationOrNil [
 ]
 
 { #category : 'Grail-Class Compile Context' }
+CallAst class >> classBodyDeletedNames [
+	"The names the class body being emitted deletes somewhere (ClassDefAst >>
+	___classBodyDeletedNames___), which a read looks up at run time (#2392);
+	nil outside a class body."
+
+	^ self ___compileContext___ at: #'classBodyDeletedNames' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> classBodyDeletedNames: aSetOrNil [
+	self ___compileContext___ at: #'classBodyDeletedNames' put: aSetOrNil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
 CallAst class >> classBodyDynamicLocals [
 	"True while emitting a class body that can bind a name BEHIND codegen's
 	back -- one that calls locals() or vars(), whose answer is a live

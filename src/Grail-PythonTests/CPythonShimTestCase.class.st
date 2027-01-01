@@ -937,6 +937,55 @@ repr(t())') equals: '"Grail cannot yet make an Enum of the C type ''Dual''"'
 
 ]
 
+{ #category : 'Grail-Tests - Dynamic Loading' }
+CPythonShimTestCase >> testAnErrorSetAsATypeAndAValueIsAnInstance [
+	"An error C sets as a type and a value is that type's instance, made as
+	CPython makes it, for an extension's own type, a Python class over it, a
+	Python exception class and a built-in one.  The first three were raised as
+	their nearest built-in base, so ``except'' with the type itself caught
+	nothing (#4063).  The expected text is what CPython 3.14 prints for this
+	extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, copy
+try: d.error_as(''object'', None, ''x'')
+except Exception as e: C = type(e)
+P = d.PlainError
+class Sub(C): pass
+class Mine(ValueError):
+    pass
+class Init(Exception):
+    def __init__(self, a, b=2): self.a = a; self.b = b; super().__init__(a)
+    def __str__(self): return ''Init %r %r'' % (self.a, self.b)
+class Quiet(C):
+    def __init__(self, a): self.a = a
+class New(C):
+    def __new__(cls, a): return super().__new__(cls, a + ''!'', 1)
+def made(f):
+    try: e = f()
+    except Exception as x: return (type(x).__name__, str(x))
+    return (type(e).__name__, e.args, str(e), repr(e), getattr(e, ''code'', None), e.__dict__)
+def t(how, c, v):
+    try: d.error_as(how, c, v)
+    except BaseException as e:
+        return (how, type(e).__name__, type(e) is (c if c not in (None, True) else P if c else C), isinstance(e, ValueError), e.args, str(e), getattr(e, ''code'', None), getattr(e, ''b'', None), repr(e.__cause__))
+def rows():
+    r = []
+    for c in (None, True, Sub, Mine, Init, KeyError):
+        for how, v in ((''object'', ''text''), (''object'', (''a'', 5)), (''object'', None), (''object'', 3), (''none'', None), (''string'', ''text''), (''format'', ''x''), (''restore'', ''back''), (''cause'', ''c'')):
+            r.append(t(how, c, v))
+    r.append(t(''object'', None, ''refused'')); r.append(t(''string'', None, ''refused'')); r.append(t(''object'', None, C(''given''))); r.append(t(''object'', Mine, Mine(1, 2)))
+    r += [made(lambda: C(''a'')), made(lambda: C(''a'', 5)), made(lambda: C(''refused'')), made(lambda: Sub()), made(lambda: Quiet(''q'')), made(lambda: New(''n'')), made(lambda: copy.copy(Sub(''s'', 1))), made(lambda: P(''p'', 1))]
+    r.append((''__repr__'' in C.__dict__, ''__str__'' in C.__dict__))
+    try: d.error_as(''object'', None, ''text'')
+    except C as e: r.append(''caught'')
+    return r
+repr(rows())') equals: '[(''object'', ''CodedError'', True, True, (''text'',), ''text'', 43, None, ''None''), (''object'', ''CodedError'', True, True, (''a'', 5), "(''a'', 5)", 44, None, ''None''), (''object'', ''CodedError'', True, True, (), '''', 42, None, ''None''), (''object'', ''CodedError'', True, True, (3,), ''3'', 43, None, ''None''), (''none'', ''CodedError'', True, True, (), '''', 42, None, ''None''), (''string'', ''CodedError'', True, True, (''text'',), ''text'', 43, None, ''None''), (''format'', ''CodedError'', True, True, (''x and 7'',), ''x and 7'', 43, None, ''None''), (''restore'', ''CodedError'', True, True, (''back'',), ''back'', 43, None, ''None''), (''cause'', ''CodedError'', True, True, (''c'',), ''c'', 43, None, "KeyError(''why'')"), (''object'', ''PlainError'', True, True, (''text'',), "plain (''text'',)", None, None, ''None''), (''object'', ''PlainError'', True, True, (''a'', 5), "plain (''a'', 5)", None, None, ''None''), (''object'', ''PlainError'', True, True, (), ''plain ()'', None, None, ''None''), (''object'', ''PlainError'', True, True, (3,), ''plain (3,)'', None, None, ''None''), (''none'', ''PlainError'', True, True, (), ''plain ()'', None, None, ''None''), (''string'', ''PlainError'', True, True, (''text'',), "plain (''text'',)", None, None, ''None''), (''format'', ''PlainError'', True, True, (''x and 7'',), "plain (''x and 7'',)", None, None, ''None''), (''restore'', ''PlainError'', True, True, (''back'',), "plain (''back'',)", None, None, ''None''), (''cause'', ''PlainError'', True, True, (''c'',), "plain (''c'',)", None, None, "KeyError(''why'')"), (''object'', ''Sub'', True, True, (''text'',), ''text'', 43, None, ''None''), (''object'', ''Sub'', True, True, (''a'', 5), "(''a'', 5)", 44, None, ''None''), (''object'', ''Sub'', True, True, (), '''', 42, None, ''None''), (''object'', ''Sub'', True, True, (3,), ''3'', 43, None, ''None''), (''none'', ''Sub'', True, True, (), '''', 42, None, ''None''), (''string'', ''Sub'', True, True, (''text'',), ''text'', 43, None, ''None''), (''format'', ''Sub'', True, True, (''x and 7'',), ''x and 7'', 43, None, ''None''), (''restore'', ''Sub'', True, True, (''back'',), ''back'', 43, None, ''None''), (''cause'', ''Sub'', True, True, (''c'',), ''c'', 43, None, "KeyError(''why'')"), (''object'', ''Mine'', True, True, (''text'',), ''text'', None, None, ''None''), (''object'', ''Mine'', True, True, (''a'', 5), "(''a'', 5)", None, None, ''None''), (''object'', ''Mine'', True, True, (), '''', None, None, ''None''), (''object'', ''Mine'', True, True, (3,), ''3'', None, None, ''None''), (''none'', ''Mine'', True, True, (), '''', None, None, ''None''), (''string'', ''Mine'', True, True, (''text'',), ''text'', None, None, ''None''), (''format'', ''Mine'', True, True, (''x and 7'',), ''x and 7'', None, None, ''None''), (''restore'', ''Mine'', True, True, (''back'',), ''back'', None, None, ''None''), (''cause'', ''Mine'', True, True, (''c'',), ''c'', None, None, "KeyError(''why'')"), (''object'', ''Init'', True, False, (''text'',), "Init ''text'' 2", None, 2, ''None''), (''object'', ''Init'', True, False, (''a'',), "Init ''a'' 5", None, 5, ''None''), (''object'', ''TypeError'', False, False, ("Init.__init__() missing 1 required positional argument: ''a''",), "Init.__init__() missing 1 required positional argument: ''a''", None, None, ''None''), (''object'', ''Init'', True, False, (3,), ''Init 3 2'', None, 2, ''None''), (''none'', ''TypeError'', False, False, ("Init.__init__() missing 1 required positional argument: ''a''",), "Init.__init__() missing 1 required positional argument: ''a''", None, None, ''None''), (''string'', ''Init'', True, False, (''text'',), "Init ''text'' 2", None, 2, ''None''), (''format'', ''Init'', True, False, (''x and 7'',), "Init ''x and 7'' 2", None, 2, ''None''), (''restore'', ''Init'', True, False, (''back'',), "Init ''back'' 2", None, 2, ''None''), (''cause'', ''Init'', True, False, (''c'',), "Init ''c'' 2", None, 2, "KeyError(''why'')"), (''object'', ''KeyError'', True, False, (''text'',), "''text''", None, None, ''None''), (''object'', ''KeyError'', True, False, (''a'', 5), "(''a'', 5)", None, None, ''None''), (''object'', ''KeyError'', True, False, (), '''', None, None, ''None''), (''object'', ''KeyError'', True, False, (3,), ''3'', None, None, ''None''), (''none'', ''KeyError'', True, False, (), '''', None, None, ''None''), (''string'', ''KeyError'', True, False, (''text'',), "''text''", None, None, ''None''), (''format'', ''KeyError'', True, False, (''x and 7'',), "''x and 7''", None, None, ''None''), (''restore'', ''KeyError'', True, False, (''back'',), "''back''", None, None, ''None''), (''cause'', ''KeyError'', True, False, (''c'',), "''c''", None, None, "KeyError(''why'')"), (''object'', ''LookupError'', False, False, (''no such CodedError'',), ''no such CodedError'', None, None, ''None''), (''string'', ''LookupError'', False, False, (''no such CodedError'',), ''no such CodedError'', None, None, ''None''), (''object'', ''CodedError'', True, True, (''given'',), ''given'', 43, None, ''None''), (''object'', ''Mine'', True, True, (1, 2), ''(1, 2)'', None, None, ''None''), (''CodedError'', (''a'',), ''a'', "<coded 43 (''a'',)>", 43, {}), (''CodedError'', (''a'', 5), "(''a'', 5)", "<coded 44 (''a'', 5)>", 44, {}), (''LookupError'', ''no such CodedError''), (''Sub'', (), '''', ''<coded 42 ()>'', 42, {}), (''Quiet'', (''q'',), ''q'', "<coded 42 (''q'',)>", 42, {''a'': ''q''}), (''New'', (''n'',), ''n'', "<coded 43 (''n'',)>", 43, {}), (''Sub'', (''s'', 1), "(''s'', 1)", "<coded 44 (''s'', 1)>", 44, {}), (''PlainError'', (''p'', 1), "plain (''p'', 1)", "PlainError(''p'', 1)", None, {}), (True, False), ''caught'']'
+
+]
+
 { #category : 'Grail-Tests - Cython' }
 CPythonShimTestCase >> testAnExceptionCMakesIsTheOneRaised [
 	"C makes an exception of one of Python's own types, raises it and lets go of
@@ -969,7 +1018,7 @@ def coded():
             d.Buf()
             made(ValueError, ''x'')
         return (type(e).__name__, e.code)
-repr((made(ValueError, ''a <= 0''), made(ValueError), made(KeyError, 5), made(OverflowError, ''a'', 2), renamed(), coded()))') equals: '((True, (''a <= 0'',)), (True, ()), (True, (5,)), (True, (''a'', 2)), (True, 2), (''CodedError'', 42))'
+repr((made(ValueError, ''a <= 0''), made(ValueError), made(KeyError, 5), made(OverflowError, ''a'', 2), renamed(), coded()))') equals: '((True, (''a <= 0'',)), (True, ()), (True, (5,)), (True, (''a'', 2)), (True, 2), (''CodedError'', 43))'
 
 ]
 
@@ -2689,6 +2738,82 @@ repr((Sub(1).describe(), SubSub(2).describe(), SubSub(2).doubled()))') equals: '
 
 ]
 
+{ #category : 'Grail-Tests - Dynamic Loading' }
+CPythonShimTestCase >> testCSeesAClassesMetaclass [
+	"Py_TYPE of a class is its metaclass in C too (#4058).  It was ``type'' for
+	every class, so pydantic_core, which knows an enum member by its class's
+	metaclass, took any object for one.  Each row: the metaclass C sees, whether
+	it is the object the metaclass itself crosses as, whether the class is a
+	type, and whether the metaclass is a subtype of the one named.  Then
+	PyObject_IsInstance and PyObject_IsSubclass, which ask a metaclass's hooks.
+	The last two rows name the iterators PyIter_Check denies, and the others it
+	accepts: both empty.  It answered yes for every object.
+	The expected text is what CPython 3.14 prints for this extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, abc, enum, collections.abc, decimal, collections, itertools, io, re, csv
+class Meta(type): pass
+class Hook(type):
+    def __instancecheck__(cls, x): return x == ''yes''
+    def __subclasscheck__(cls, c): return c is int
+class MetaMeta(type): pass
+class Meta2(type, metaclass=MetaMeta): pass
+class SubMeta(Meta): pass
+class Plain: pass
+class M(metaclass=Meta): pass
+class N(M): pass
+class S(metaclass=SubMeta): pass
+class H(metaclass=Hook): pass
+class K(H): pass
+class T(metaclass=Meta2): pass
+class A(abc.ABC): pass
+class B(A): pass
+A.register(Plain)
+class E(enum.Enum): X = 1
+class IE(enum.IntEnum): X = 1
+class Err(Exception, metaclass=Meta): pass
+def n(c): return [(x.__name__ if isinstance(x, type) else x) for x in c]
+def t(f, *a):
+    try: return f(*a)
+    except Exception as e: return type(e).__name__
+def rows():
+    r = []
+    for c, m in ((Plain, type), (M, Meta), (N, Meta), (S, Meta), (S, SubMeta), (T, Meta2), (A, abc.ABCMeta), (B, abc.ABCMeta),
+                 (E, enum.EnumType), (E, type(enum.Enum)), (IE, enum.EnumMeta), (enum.Enum, enum.EnumType), (Err, Meta),
+                 (Meta, type), (enum.EnumType, type), (abc.ABCMeta, type), (int, type), (type, type), (object, type),
+                 (ValueError, type), (collections.OrderedDict, type), (decimal.Decimal, type), (collections.abc.Sized, abc.ABCMeta),
+                 (d.Cell, type), (Plain, enum.EnumType), (M, type)):
+        r.append((c.__name__, m.__name__, n(d.metaclass_in_c(c, m))))
+    for x, c in ((M(), M), (N(), M), (N(), N), (M(), N), (K(), H), (H(), H), (''yes'', H), (Plain(), A), (B(), A), (A(), B), (E.X, E), (E.X, enum.Enum),
+                 (IE.X, int), (IE.X, enum.Enum), ([], collections.abc.Sized), (M, Meta), (E, enum.EnumType), (Plain, type), (Err(), Exception), (Err(), Err)):
+        r.append((c.__name__, t(d.instance_in_c, x, c, False)))
+    for x, c in ((N, M), (M, M), (M, N), (M, object), (K, H), (H, H), (int, H), (Plain, A), (B, A), (IE, int), (IE, enum.Enum), (Meta, type), (list, collections.abc.Sized), (Err, Exception), (bool, int)):
+        r.append((c.__name__, t(d.instance_in_c, x, c, True)))
+    class Nx:
+        def __next__(self): return 1
+    class Sub(Nx): pass
+    class Got:
+        def __getattr__(self, n): return lambda: 1
+    class MNx(type):
+        def __next__(cls): return 1
+    class OfM(metaclass=MNx): pass
+    class Off: pass
+    o = Off(); o.__next__ = lambda: 1
+    def gen(): yield 1
+    async def agen(): yield 1
+    its = [iter(x) for x in ([1], (1,), {1: 2}, {1}, frozenset([1]), ''a'', b''a'', bytearray(b''a''), range(2), {1: 2}.items(), {1: 2}.values(), collections.deque([1]), collections.OrderedDict(a=1), memoryview(b''a''))]
+    its += [zip(), map(str, []), filter(None, []), enumerate([]), reversed([1]), reversed((1,)), iter(int, 0), itertools.count(), itertools.chain(), itertools.cycle([1]),
+            itertools.islice([1], 1), itertools.repeat(1), itertools.product([1]), itertools.groupby([1]), gen(), (x for x in []), io.StringIO(''a''), io.BytesIO(b''a''), re.finditer(''a'', ''a''), csv.reader([]), Nx(), Sub(), OfM]
+    nots = [1, 1.5, ''a'', b''a'', None, [], (), {}, set(), range(2), {}.items(), collections.deque(), collections.OrderedDict(), object(), Plain(), Plain, int, Nx, Got(), o, gen, print, len, M, M(), E, E.X, agen(), slice(1), memoryview(b''a''), decimal.Decimal(1), d.Plain if hasattr(d, ''Plain'') else 0, d.Cell(1), re.compile(''a''), NotImplemented]
+    r.append((''iterators'', [type(x).__name__ for x in its if not d.iter_check(x)]))
+    r.append((''others'', [type(x).__name__ for x in nots if d.iter_check(x)]))
+    return r
+repr(rows())') equals: '[(''Plain'', ''type'', [''type'', 1, 1, 1]), (''M'', ''Meta'', [''Meta'', 1, 1, 1]), (''N'', ''Meta'', [''Meta'', 1, 1, 1]), (''S'', ''Meta'', [''SubMeta'', 0, 1, 1]), (''S'', ''SubMeta'', [''SubMeta'', 1, 1, 1]), (''T'', ''Meta2'', [''Meta2'', 1, 1, 1]), (''A'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''B'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''E'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''IE'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Enum'', ''EnumType'', [''EnumType'', 1, 1, 1]), (''Err'', ''Meta'', [''Meta'', 1, 1, 1]), (''Meta'', ''type'', [''type'', 1, 1, 1]), (''EnumType'', ''type'', [''type'', 1, 1, 1]), (''ABCMeta'', ''type'', [''type'', 1, 1, 1]), (''int'', ''type'', [''type'', 1, 1, 1]), (''type'', ''type'', [''type'', 1, 1, 1]), (''object'', ''type'', [''type'', 1, 1, 1]), (''ValueError'', ''type'', [''type'', 1, 1, 1]), (''OrderedDict'', ''type'', [''type'', 1, 1, 1]), (''Decimal'', ''type'', [''type'', 1, 1, 1]), (''Sized'', ''ABCMeta'', [''ABCMeta'', 1, 1, 1]), (''Cell'', ''type'', [''type'', 1, 1, 1]), (''Plain'', ''EnumType'', [''type'', 0, 1, 0]), (''M'', ''type'', [''Meta'', 0, 1, 1]), (''M'', True), (''M'', True), (''N'', True), (''N'', False), (''H'', False), (''H'', True), (''H'', True), (''A'', True), (''A'', True), (''B'', False), (''E'', True), (''Enum'', True), (''int'', True), (''Enum'', True), (''Sized'', True), (''Meta'', True), (''EnumType'', True), (''type'', True), (''Exception'', True), (''Err'', True), (''M'', True), (''M'', True), (''N'', False), (''object'', True), (''H'', False), (''H'', False), (''H'', True), (''A'', True), (''A'', True), (''int'', True), (''Enum'', True), (''type'', True), (''Sized'', True), (''Exception'', True), (''int'', True), (''iterators'', []), (''others'', [])]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testCSubscriptsAGrailContainerThroughItsMappingSlot [
 	"str, bytes, list, tuple and dict have the mapping slots, which Cython calls
@@ -3342,9 +3467,9 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 	self assert: (methodNames isKindOf: Array).
 	self assert: methodNames asSortedCollection asArray
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
-			'dict_values_inline' 'dot_product' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
-			'inherits_init' 'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
-			'make_plain' 'match_kw'
+			'dict_values_inline' 'dot_product' 'error_as' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
+			'inherits_init' 'instance_in_c' 'interp_matches' 'is_cell' 'iter_check' 'keep' 'kept' 'kw_conv'
+			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'match_kw' 'metaclass_in_c'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
 			'sum_inline' 'type_names' 'unicode_compare').
 
@@ -4834,6 +4959,57 @@ repr((d.singletons(NotImplemented, ...), d.singletons(None, None), d.give_single
 
 ]
 
+{ #category : 'Grail-Tests - C API' }
+CPythonShimTestCase >> testNumbersConvertInC [
+	"Numbers between C and Python: PyNumber_Long and PyNumber_Float of a C
+	object that is a str or bytes (#4068), the tp_new of int, list, dict and
+	tuple, PyIndex_Check, ints wider than 64 bits (#2693), a callback that
+	leaves the floating-point flags alone (#2697), and a call of more than 16
+	arguments (#2698).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+C = d.capi
+class I(int): pass
+class F(float): pass
+class Ix:
+    def __index__(self): return 7
+class In:
+    def __int__(self): return 8
+    def __float__(self): return 8.5
+class Bad:
+    def __int__(self): raise KeyError(''mine'')
+def t(*a):
+    try: r = C(*a)
+    except Exception as e: return type(e).__name__ + '': '' + str(e)
+    return (type(r).__name__, r)
+def rows():
+    r = []
+    vals = [5, True, I(6), 2 ** 80, 1.9, F(2.5), ''12'', '' 3 '', ''x'', b''14'', bytearray(b''15''), d.GenericStr(''16''), d.GenericStr(''x''),
+            d.GenericBytes(b''17''), d.GenericStr(''1.5''), d.GenericStr(str(3 ** 60)), Ix(), In(), Bad(), None, [1], d.Generic()]
+    for v in vals:
+        r.append((t(''number_long'', v), t(''number_float'', v)))
+    for T, a in ((int, (''12'',)), (int, (''ff'', 16)), (int, ()), (int, (''x'',)), (bool, ([],)), (bool, (3,)), (list, (''ab'',)), (dict, ([(1, 2)],)), (tuple, ([1, 2],)), (tuple, ())):
+        r.append(t(''type_new'', T, a))
+    for v in vals + [1.5, int, d.GenericStr, Ix]:
+        r.append(t(''index_check'', v))
+    for v in (0, 5, -1, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1, 2 ** 64, -2 ** 63, I(6), I(2 ** 63), True, ''x'', 1.5, [1], None, Ix(), d.GenericStr(''16'')):
+        r.append((t(''as_ulong'', v), t(''long_as_double'', v), t(''as_ulonglong'', v), t(''as_ulonglong_mask'', v)))
+    for v in (2 ** 70, -2 ** 1000, 2 ** 1023, 10 ** 400, -10 ** 400, 2 ** 53 + 1, 2 ** 64 + 2 ** 11, 2 ** 64 + 2 ** 11 + 1):
+        r.append(t(''long_as_double'', v))
+    for v in (1.5, -1.5, 1e25, -2.0 ** 63, 2.0 ** 63, 2.0 ** 64, 1e308, float(''inf''), float(''nan''), F(3.5)):
+        r.append(t(''long_from_double'', v))
+    for f in (lambda: str(1.5), lambda: int(''12''), lambda: str(2 ** 70), lambda: float(''1.5''), lambda: int(2.0 ** 70), lambda: ''%.3f'' % 2.5, lambda: round(2.567, 1), lambda: [3, 1, 2].sort(), lambda: 7 // 2, lambda: 7.5 % 2):
+        r.append(t(''raises_invalid'', f))
+    for n in (3, 15, 16, 17, 40, 300):
+        r.append(t(''last_argument'', *range(n)))
+    return r
+ascii(rows())') equals: '[((''int'', 5), (''float'', 5.0)), ((''int'', 1), (''float'', 1.0)), ((''int'', 6), (''float'', 6.0)), ((''int'', 1208925819614629174706176), (''float'', 1.2089258196146292e+24)), ((''int'', 1), (''float'', 1.9)), ((''int'', 2), (''float'', 2.5)), ((''int'', 12), (''float'', 12.0)), ((''int'', 3), (''float'', 3.0)), ("ValueError: invalid literal for int() with base 10: ''x''", "ValueError: could not convert string to float: ''x''"), ((''int'', 14), (''float'', 14.0)), ((''int'', 15), (''float'', 15.0)), ((''int'', 16), (''float'', 16.0)), ("ValueError: invalid literal for int() with base 10: ''x''", "ValueError: could not convert string to float: ''x''"), ((''int'', 17), (''float'', 17.0)), ("ValueError: invalid literal for int() with base 10: ''1.5''", (''float'', 1.5)), ((''int'', 42391158275216203514294433201), (''float'', 4.23911582752162e+28)), ((''int'', 7), (''float'', 7.0)), ((''int'', 8), (''float'', 8.5)), ("KeyError: ''mine''", "TypeError: float() argument must be a string or a real number, not ''Bad''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''NoneType''", "TypeError: float() argument must be a string or a real number, not ''NoneType''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''list''", "TypeError: float() argument must be a string or a real number, not ''list''"), ("TypeError: int() argument must be a string, a bytes-like object or a real number, not ''NoneType''", "TypeError: float() argument must be a string or a real number, not ''NoneType''"), (''int'', 12), (''int'', 255), (''int'', 0), "ValueError: invalid literal for int() with base 10: ''x''", (''bool'', False), (''bool'', True), (''list'', []), (''dict'', {}), (''tuple'', (1, 2)), (''tuple'', ()), (''bool'', True), (''bool'', True), (''bool'', True), (''bool'', True), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', True), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), ((''int'', 0), (''float'', 0.0), (''int'', 0), (''int'', 0)), ((''int'', 5), (''float'', 5.0), (''int'', 5), (''int'', 5)), ("OverflowError: can''t convert negative value to unsigned int", (''float'', -1.0), "OverflowError: can''t convert negative int to unsigned", (''int'', 18446744073709551615)), ((''int'', 9223372036854775807), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775807), (''int'', 9223372036854775807)), ((''int'', 9223372036854775808), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775808), (''int'', 9223372036854775808)), ((''int'', 18446744073709551615), (''float'', 1.8446744073709552e+19), (''int'', 18446744073709551615), (''int'', 18446744073709551615)), (''OverflowError: Python int too large to convert to C unsigned long'', (''float'', 1.8446744073709552e+19), ''OverflowError: int too big to convert'', (''int'', 0)), ("OverflowError: can''t convert negative value to unsigned int", (''float'', -9.223372036854776e+18), "OverflowError: can''t convert negative int to unsigned", (''int'', 9223372036854775808)), ((''int'', 6), (''float'', 6.0), (''int'', 6), (''int'', 6)), ((''int'', 9223372036854775808), (''float'', 9.223372036854776e+18), (''int'', 9223372036854775808), (''int'', 9223372036854775808)), ((''int'', 1), (''float'', 1.0), (''int'', 1), (''int'', 1)), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''str'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''float'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''list'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''NoneType'' object cannot be interpreted as an integer"), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', (''int'', 7)), (''TypeError: an integer is required'', ''TypeError: an integer is required'', ''TypeError: an integer is required'', "TypeError: ''_grail_demo.GenericStr'' object cannot be interpreted as an integer"), (''float'', 1.1805916207174113e+21), (''float'', -1.0715086071862673e+301), (''float'', 8.98846567431158e+307), ''OverflowError: int too large to convert to float'', ''OverflowError: int too large to convert to float'', (''float'', 9007199254740992.0), (''float'', 1.8446744073709552e+19), (''float'', 1.8446744073709556e+19), (''int'', 1), (''int'', -1), (''int'', 10000000000000000905969664), (''int'', -9223372036854775808), (''int'', 9223372036854775808), (''int'', 18446744073709551616), (''int'', 100000000000000001097906362944045541740492309677311846336810682903157585404911491537163328978494688899061249669721172515611590283743140088328307009198146046031271664502933027185697489699588559043338384466165001178426897626212945177628091195786707458122783970171784415105291802893207873272974885715430223118336), ''OverflowError: cannot convert float infinity to integer'', ''ValueError: cannot convert float NaN to integer'', (''int'', 3), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''bool'', False), (''tuple'', (4, 2)), (''tuple'', (16, 14)), (''tuple'', (17, 15)), (''tuple'', (18, 16)), (''tuple'', (41, 39)), (''tuple'', (301, 299))]'
+
+]
+
 { #category : 'Grail-Tests - Generic Calling' }
 CPythonShimTestCase >> testObjectCallNoArgs [
 	"PyObject_CallNoArgs calls a zero-arg callable."
@@ -5826,6 +6002,72 @@ CPythonShimTestCase >> testSliceUnpackDefaults [
 	result := CPythonShim current
 		callModule: '_shimtest' method: 'test_slice_defaults'.
 	self assert: result equals: 1.
+
+]
+
+{ #category : 'Grail-Tests - Dynamic Loading' }
+CPythonShimTestCase >> testSpecialMethodsOfACType [
+	"The special methods a C type keeps in its method table, where a proxy has
+	no Smalltalk method to find: ``with'', round(), math.trunc() and bytes(),
+	for the type and for Python classes over it (#4045, #2684).  Then the
+	arithmetic and the hash of a type over complex (#2686), and bytes() of an
+	object whose __index__ raises TypeError.  The expected text is what CPython
+	3.14 prints for this extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import json, math, _grail_demo as d
+def t(f, *a):
+    try: return f(*a)
+    except Exception as e: return type(e).__name__ + '': '' + str(e)
+def w(g, e=None):
+    with g as x:
+        if e: raise e
+    return x is g, [getattr(v, ''__name__'', type(v).__name__) for v in g.seen]
+class Sub(d.Guard): pass
+class Own(d.Guard):
+    def __enter__(self): return super().__enter__()
+    def __exit__(self, *a): return super().__exit__(*a)
+    def __round__(self, n=None): return ''own'', n
+    def __bytes__(self): return b''own''
+class Arr:
+    def __index__(self): raise TypeError(''no count'')
+    def __iter__(self): return iter([1, 2])
+class NoIter:
+    def __index__(self): raise TypeError(''no count'')
+class Bad:
+    def __index__(self): raise ValueError(''bad'')
+G = d.Guard
+def rows():
+    for k in (G, Sub, Own):
+        g = k()
+        yield k.__name__, k.__qualname__, t(w, g), t(w, g, KeyError(''k'')), t(w, g, ValueError(''v'')), t(round, g), t(round, g, 2), t(math.trunc, g), t(bytes, g), t(math.floor, g)[:9], g.__name__
+    yield t(w, d.Cell(1)), t(w, G), t(w, d.Dual(1.5)), t(round, d.Cell(1)), t(math.trunc, d.Cell(1))
+    class Box(d.Init): pass
+    class Half(d.Init):
+        def __enter__(self): return self
+    for g in (G(), Sub(), Own(), d.Cell(1), Box(), Half()):
+        yield type(g).__name__, hasattr(g, ''__enter__''), hasattr(g, ''__exit__''), str(t(lambda: g.__enter__() is g))[:14], str(t(w, g))[-26:]
+    class Get(d.Init):
+        def __getattr__(self, n): return ''got '' + n
+    class Len(d.Init):
+        def __len__(self): return 3
+    for g in (Box(), Get(), Len()):
+        yield type(g).__name__, [(n, hasattr(g, n), hasattr(type(g), n)) for n in (''__len__'', ''__iter__'', ''__getitem__'', ''__add__'', ''__int__'', ''__next__'', ''__bool__'', ''__eq__'', ''__hash__'', ''__repr__'', ''__init__'')]
+        yield t(lambda: g.__len__())[:14] if type(g) is Box else t(lambda: g.__len__()), t(lambda: type(g).__add__), t(len, g), t(lambda: g + 1)
+    f, c = d.Dual(2.5), d.Cplx(1+2j)
+    yield t(round, f), t(round, d.Dual(1.25), 1), t(math.trunc, f), t(math.floor, f), t(math.ceil, f)
+    yield hash(c) == hash(1+2j), {1+2j: 5}.get(c), len({c, 1+2j}), c == 1+2j, 1+2j == c, c != 1j, t(hash, d.make_nohash()), c + 1, 2 * c, -c, t(lambda: c < 1), t(int, c), bool(d.DualC(1j)), d.DualC(1j) == 1j, d.DualC(1j) + 1, bool(d.Cplx(0j))
+    class SubGrid(d.Grid): pass
+    for g in (d.Grid(), SubGrid()):
+        yield t(bytes, g), t(bytearray, g), t(lambda: b''-''.join([g, b''x''])), t(bytes, d.Cell(1))
+    class F(d.Dual): pass
+    for x in (f, F(1.25), d.Dual(float(''inf'')), d.MyFloat(0.5)):
+        yield t(json.dumps, x), t(json.dumps, [x, {x: x}]), t(float.__repr__, x), t(lambda: json.dumps(x, allow_nan=False))[:10], t(float.is_integer, x)
+    yield t(json.dumps, c), t(json.dumps, {c: 1}), t(complex.__repr__, c), t(json.dumps, d.Cell(1))
+    yield t(bytes, Arr()), t(bytearray, Arr()), t(bytes, NoIter()), t(bytearray, NoIter()), t(bytes, Bad()), t(bytearray, Bad())
+repr(list(rows()))') equals: '[(''Guard'', ''Guard'', (True, [''NoneType'', ''NoneType'', ''NoneType'']), (True, [''KeyError'', ''KeyError'', ''traceback'']), ''ValueError: v'', (''round'', ()), (''round'', (2,)), ''trunc'', b''guard'', ''TypeError'', ''a guard''), (''Sub'', ''Sub'', (True, [''NoneType'', ''NoneType'', ''NoneType'']), (True, [''KeyError'', ''KeyError'', ''traceback'']), ''ValueError: v'', (''round'', ()), (''round'', (2,)), ''trunc'', b''guard'', ''TypeError'', ''a guard''), (''Own'', ''Own'', (True, [''NoneType'', ''NoneType'', ''NoneType'']), (True, [''KeyError'', ''KeyError'', ''traceback'']), ''ValueError: v'', (''own'', None), (''own'', 2), ''trunc'', b''own'', ''TypeError'', ''a guard''), ("TypeError: ''_grail_demo.Cell'' object does not support the context manager protocol (missed __exit__ method)", "TypeError: ''type'' object does not support the context manager protocol (missed __exit__ method)", "TypeError: ''_grail_demo.Dual'' object does not support the context manager protocol (missed __exit__ method)", "TypeError: type _grail_demo.Cell doesn''t define __round__ method", "TypeError: type _grail_demo.Cell doesn''t define __trunc__ method"), (''Guard'', True, True, ''True'', ", ''NoneType'', ''NoneType''])"), (''Sub'', True, True, ''True'', ", ''NoneType'', ''NoneType''])"), (''Own'', True, True, ''True'', ", ''NoneType'', ''NoneType''])"), (''Cell'', False, False, ''AttributeError'', ''l (missed __exit__ method)''), (''Box'', False, False, ''AttributeError'', ''l (missed __exit__ method)''), (''Half'', True, False, ''True'', ''l (missed __exit__ method)''), (''Box'', [(''__len__'', False, False), (''__iter__'', False, False), (''__getitem__'', False, False), (''__add__'', False, False), (''__int__'', False, False), (''__next__'', False, False), (''__bool__'', False, False), (''__eq__'', True, True), (''__hash__'', True, True), (''__repr__'', True, True), (''__init__'', True, True)]), (''AttributeError'', "AttributeError: type object ''Box'' has no attribute ''__add__''", "TypeError: object of type ''Box'' has no len()", "TypeError: unsupported operand type(s) for +: ''Box'' and ''int''"), (''Get'', [(''__len__'', True, False), (''__iter__'', True, False), (''__getitem__'', True, False), (''__add__'', True, False), (''__int__'', True, False), (''__next__'', True, False), (''__bool__'', True, False), (''__eq__'', True, True), (''__hash__'', True, True), (''__repr__'', True, True), (''__init__'', True, True)]), ("TypeError: ''str'' object is not callable", "AttributeError: type object ''Get'' has no attribute ''__add__''", "TypeError: object of type ''Get'' has no len()", "TypeError: unsupported operand type(s) for +: ''Get'' and ''int''"), (''Len'', [(''__len__'', True, True), (''__iter__'', False, False), (''__getitem__'', False, False), (''__add__'', False, False), (''__int__'', False, False), (''__next__'', False, False), (''__bool__'', False, False), (''__eq__'', True, True), (''__hash__'', True, True), (''__repr__'', True, True), (''__init__'', True, True)]), (3, "AttributeError: type object ''Len'' has no attribute ''__add__''", 3, "TypeError: unsupported operand type(s) for +: ''Len'' and ''int''"), (2, 1.2, 2, 2, 3), (True, 5, 1, True, True, True, "TypeError: unhashable type: ''_grail_demo.NoHash''", (2+2j), (2+4j), (-1-2j), "TypeError: ''<'' not supported between instances of ''complex'' and ''int''", "TypeError: int() argument must be a string, a bytes-like object or a real number, not ''_grail_demo.Cplx''", True, True, (1+1j), False), (b''\x01\x00\x03\x00\x05\x00\x02\x00\x04\x00\x06\x00'', bytearray(b''\x01\x00\x03\x00\x05\x00\x02\x00\x04\x00\x06\x00''), ''TypeError: sequence item 0: expected a bytes-like object, _grail_demo.Grid found'', "TypeError: cannot convert ''_grail_demo.Cell'' object to bytes"), (b''\x01\x00\x03\x00\x05\x00\x02\x00\x04\x00\x06\x00'', bytearray(b''\x01\x00\x03\x00\x05\x00\x02\x00\x04\x00\x06\x00''), ''TypeError: sequence item 0: expected a bytes-like object, SubGrid found'', "TypeError: cannot convert ''_grail_demo.Cell'' object to bytes"), (''2.5'', ''[2.5, {"2.5": 2.5}]'', ''2.5'', ''2.5'', False), (''1.25'', ''[1.25, {"1.25": 1.25}]'', ''1.25'', ''1.25'', False), (''Infinity'', ''[Infinity, {"Infinity": Infinity}]'', ''inf'', ''ValueError'', False), (''0.5'', ''[0.5, {"0.5": 0.5}]'', ''0.5'', ''0.5'', False), (''TypeError: Object of type Cplx is not JSON serializable'', ''TypeError: keys must be str, int, float, bool or None, not _grail_demo.Cplx'', ''(1+2j)'', ''TypeError: Object of type Cell is not JSON serializable''), (b''\x01\x02'', bytearray(b''\x01\x02''), "TypeError: cannot convert ''NoIter'' object to bytes", "TypeError: cannot convert ''NoIter'' object to bytearray", ''ValueError: bad'', ''ValueError: bad'')]'
 
 ]
 

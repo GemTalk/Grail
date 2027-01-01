@@ -2056,9 +2056,12 @@ ClassDefAst >> ___docString___ [
 	FunctionDefAst>>___docString___ (which returns the string value; here the
 	NODE is wanted so it rides the class-attribute value emit, escaping and
 	all).  Used to stamp ``__doc__'' so a class no longer inherits object's
-	docstring through Object>>__doc__."
+	docstring through Object>>__doc__.
+
+	nil at optimize level 2, which drops docstrings (#3877)."
 
 	| stmts first inner |
+	self ___grailOptimizeLevel___ >= 2 ifTrue: [^ nil].
 	body isNil ifTrue: [^ nil].
 	stmts := body body.
 	(stmts isNil or: [stmts isEmpty]) ifTrue: [^ nil].
@@ -8853,7 +8856,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  slotPropertyNames accessorInferredNames accessorPairsWanted renamedPairsOrdered declaresTransient
 	  savedInBodyEmit savedBoundNames savedNestedNames
 	  savedCapturedNames savedCapturedWriteNames
-	  siblings savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
+	  siblings savedDeletedNames savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
 	  metaclassKw savedAliasTargets savedNeedsClassCell savedNeedsClassDict savedCellMethodNames
 	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey savedModuleReceiver bodyModuleReceiver savedBodyModuleReceiver
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
@@ -10237,6 +10240,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	CallAst classNestedClassNames: self ___standingNestedClassNames___.
 	savedConditionalNames := CallAst classBodyConditionalNames.
 	CallAst classBodyConditionalNames: self ___classBodyConditionalNames___.
+	savedDeletedNames := CallAst classBodyDeletedNames.
+	CallAst classBodyDeletedNames: self ___classBodyDeletedNames___.
 	savedDynamicLocals := CallAst classBodyDynamicLocals.
 	CallAst classBodyDynamicLocals: self ___classBodyCanBindDynamically___.
 	CallAst inClassBodyValueEmit: true.
@@ -11158,6 +11163,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst classBodyBoundNames: savedBoundNames.
 		CallAst classNestedClassNames: savedNestedNames.
 		CallAst classBodyConditionalNames: savedConditionalNames.
+		CallAst classBodyDeletedNames: savedDeletedNames.
 		CallAst classMethodAliasTargets: savedAliasTargets.
 		CallAst classBodyDynamicLocals: (savedDynamicLocals == true).
 	].

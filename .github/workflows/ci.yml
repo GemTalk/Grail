@@ -16,10 +16,9 @@ name: CI
 # rebuild ci-base from.
 #
 # `test-main` is a MATRIX that splits the SUnit shards across parallel runners (each
-# does its own ~10s install against its own extent and runs two of the eight
-# shards), so the dominant shard phase is roughly a quarter of the serial time.
-# The count of SHARDS (eight) is a memory budget rather than a speed one -- see
-# the matrix comment and run_tests.sh.  This is the authoritative
+# does its own install against its own extent and runs two of the sixteen
+# shards), and the checks run_tests.sh makes after the shards are split over the
+# same runners, each run by one of them.  See the matrix comment.  This is the authoritative
 # pass/fail gate.  The heavier CPython conformance scoreboard (~20-30 min on CI)
 # is too slow for the per-push path and lives in .github/workflows/
 # cpython-conformance.yml (nightly + on-demand).
@@ -221,6 +220,11 @@ jobs:
       - name: shard-timings refresh self-test
         run: tests/scripts/test_refresh_shard_timings.sh
 
+      # No test-main job sees what the others run, so a shard or a follow-up
+      # part missing from the matrix would be tests missing from a green run.
+      - name: the test-main matrix runs every shard once
+        run: python3 scripts/check_ci_matrix.py
+
       # The fixture gate runs tests/python's self-running fixtures under real
       # CPython, so it needs the version the fixtures were written against --
       # the runner's system python3 is 3.10 and predates ExceptionGroup.  This
@@ -269,9 +273,10 @@ jobs:
     needs: [queue-current, text-needed]
     if: ${{ !cancelled() && needs.queue-current.result != 'failure' && needs.text-needed.outputs.needed != 'false' }}
     runs-on: ubuntu-22.04
-    # These take 37 minutes at the median and 48 at the 99th percentile (1,696
-    # passing jobs, 2026-12-30 and 31), and a slow runner takes about 1.7 times
-    # as long.  At 60 that cost #3857 its place in the queue twice on
+    # With eight jobs these take 9 to 18 minutes (one run, 2027-01-01).  The
+    # limit dates from four jobs, when they took 37 minutes at the median and
+    # 48 at the 99th percentile, and a slow runner about 1.7 times as long.  At
+    # 60 that cost #3857 its place in the queue twice on
     # 2026-12-31, with no test failed.  The queue gives up on a check after
     # check_response_timeout_minutes, a setting of the repository's merge queue
     # rule: raise that too, or it still ends the job first.
@@ -286,10 +291,18 @@ jobs:
       # Don't let one shard's failure cancel the others -- we want them all.
       fail-fast: false
       matrix:
-        # FOUR RUNNERS OVER EIGHT SHARDS.  Two things changed together and
-        # only one of them is this list.
+        # EIGHT RUNNERS, TWO SHARDS EACH.  The number of shards is
+        # GRAIL_TEST_WORKERS in the step below; run_tests.sh's own default, for
+        # a run on one machine, is eight.  Until 2027-01-01 it was eight here
+        # too, over four runners: the slowest job took 37 to 47 minutes, which a
+        # merge group waits for and every group behind a failed one waits for
+        # again, and a run took 2.5 runner-hours.  The first run of this layout
+        # took 18 minutes and 1.9 runner-hours: a session slows down with
+        # every class it has loaded, and the follow-up checks are not repeated.  Two shards to a runner because it has four CPUs,
+        # and the classes that run in a fresh session use the other two.
         #
-        # The failure was AlmostOutOfMemory (notification 6013, "Session's
+        # MORE SHARDS ALSO MEANS LESS MEMORY IN EACH, which is why there are
+        # not four.  The failure was AlmostOutOfMemory (notification 6013, "Session's
         # temporary object memory is almost full"), and its signature is what
         # made it hard to place: the session runs out wherever it happens to
         # be, so the reported failure was a different, innocent test every
@@ -302,13 +315,12 @@ jobs:
         # is the obvious move.  run_tests.sh already gives every shard its own
         # session, so which runner hosts which shard changes wall-clock and
         # nothing else; the cap is per session.  What moves it is the
-        # partition COUNT, now 8 (GRAIL_TEST_WORKERS default in
-        # run_tests.sh) -- measured, the heaviest shard goes from 96% of the
-        # cap to 75%.
+        # partition COUNT: from 4 to 8, the heaviest shard went from 96% of
+        # the cap to 75%.
         #
-        # Four runners of two shards each keeps the runner count where it was
-        # while every session compiles half as much.  `name` gives
-        # collision-free artifact names (matrix.shards contains a space).
+        # `name` gives collision-free artifact names (matrix.shards contains a
+        # space).  `part` is the runner's share of the checks that follow the
+        # shards (GRAIL_FOLLOWUP_PART); every one of the N parts must be here.
         #
         # WHICH CLASSES a shard runs is GrailShardPlan's call: whole classes,
         # longest first, by the measured times in
@@ -344,12 +356,16 @@ jobs:
         # so the arm list itself is computed from the event and the flag value
         # is derived from the arm (GRAIL_IR_CODEGEN in the steps below).
         arm: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('["ir"]') || (github.event_name == 'schedule' && github.event.schedule != '47 6 * * *') && fromJSON('["text"]') || fromJSON('["ir", "text"]') }}
-        name: [a, b, c, d]
+        name: [a, b, c, d, e, f, g, h]
         include:
-          - { name: a, shards: "0 1" }
-          - { name: b, shards: "2 3" }
-          - { name: c, shards: "4 5" }
-          - { name: d, shards: "6 7" }
+          - { name: a, shards: "0 1", part: "0/8" }
+          - { name: b, shards: "2 3", part: "1/8" }
+          - { name: c, shards: "4 5", part: "2/8" }
+          - { name: d, shards: "6 7", part: "3/8" }
+          - { name: e, shards: "8 9", part: "4/8" }
+          - { name: f, shards: "10 11", part: "5/8" }
+          - { name: g, shards: "12 13", part: "6/8" }
+          - { name: h, shards: "14 15", part: "7/8" }
     # --shm-size lifts the container's default 64 MB /dev/shm so GemStone's
     # shared page cache fits. GEMSTONE/PATH come from the image ENV.
     container:
@@ -400,7 +416,9 @@ jobs:
             GEMSTONE_NAME=gs64stone \
             GRAIL_NETLDI=gs64ldi \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            GRAIL_TEST_WORKERS=16 \
             GRAIL_TEST_SHARDS="${{ matrix.shards }}" \
+            GRAIL_FOLLOWUP_PART="${{ matrix.part }}" \
             GRAIL_IR_CODEGEN="${{ matrix.arm == 'text' && '0' || '' }}" \
             GRAIL_SHARD_CLASS_MEM="${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}" \
             bash -ex -c '
@@ -440,10 +458,11 @@ jobs:
       # A SIGUSR1 makes a logged-in gem print its C stack through pstack, the
       # same path a failed VM assertion takes; gdb's frames start "#0".  It
       # needs the stone, so it runs after the suite.  It warns rather than
-      # failing: a missing stack is a reason to look, not a red run.  NO
-      # APOSTROPHES INSIDE THE bash -c BODY: it is one single-quoted string.
+      # failing: a missing stack is a reason to look, not a red run.  One
+      # runner is enough, and it takes half a minute.  NO APOSTROPHES INSIDE
+      # THE bash -c BODY: it is one single-quoted string.
       - name: prove gdb can print a gem's C stack
-        if: always()
+        if: always() && matrix.name == 'a'
         run: |
           command -v gdb > /dev/null || { echo "::warning::no gdb, so no C stack probe"; exit 0; }
           runuser -u ci -- env -u GITHUB_ENV -u GITHUB_PATH \
