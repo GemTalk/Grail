@@ -308,9 +308,9 @@ PyTime class >> fromisoformat: s [
 		str := str @env0:copyFrom: 2 to: str @env0:size].
 	^ [| parsed |
 		parsed := PyTime ___parseIsoformatTime___: str.
-		"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
+		"___callClass___:with:kw: (not ___fromFields___:) so a subclass's
 		overridden __new__ runs (test_fromisoformat_subclass)."
-		self @env1:___allocateInstance___:
+		PyDate ___callClass___: self with:
 			{ parsed @env0:at: 1. parsed @env0:at: 2. parsed @env0:at: 3.
 			  parsed @env0:at: 4. parsed @env0:at: 5 } kw: nil]
 		@env0:on: ValueError
@@ -557,7 +557,7 @@ PyTime >> ___timeReplace___: positional kw: kwargs [
 	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
 	take no fold, and every replace() of theirs raised TypeError), the
 	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
 		kw: (fold @env0:= 0
 			ifTrue: [nil]
