@@ -337,8 +337,16 @@ its `__mro_entries__` says what to subclass. So `dict[str, int]` edited to
 while `class Account:` edited to `class Account(Generic[T])` is one and is
 refused, as `class Account(Base)` is. Before that fix, the alias itself was
 compared, so every rebuild replaced such a class without a word and left its
-stored instances on the old one. A PEP 695 `class Stack[T]` is still replaced
-(#2509).
+stored instances on the old one.
+
+**So does a class with type parameters** (#2509). `class Stack[T]` at module
+level is a canonical class, kept and refused by the same rules as `class
+Stack`. Its type parameters are no base: `class Stack:` edited to `class
+Stack[T]:` is a base change only because it adds `Generic`. The parser puts the
+statement inside a function it writes, so before that fix no key was recorded
+and every rebuild made a new class. A database committed then has no key for
+such a class; its first rebuild finds the class through the module's global of
+that name and keeps it.
 
 **An install rebuilds a base change that strands nothing.** The refusal exists
 for stored instances, so a class with none (none of it, and none of any class

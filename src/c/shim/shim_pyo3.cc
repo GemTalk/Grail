@@ -71,28 +71,30 @@ int Py_IsFinalizing(void) {
    for a builtin.  The three getters answer the parts CPython does: the text
    after the last dot (__name__, and __qualname__ for anything not nested),
    and the text before it (__module__, "builtins" when there is no dot).
-   A subtype mirror -- a Python class over a C type -- is a heap type, whose
-   tp_name is the bare __name__; CPython reads its qualname and module off
-   the class, and so do these. */
-int _grail_is_subtype_mirror(PyTypeObject *t);   /* cpython.cc */
+   A mirror -- the C type of a Grail class -- stands for a heap type, whose
+   tp_name is the bare __name__; CPython reads its name, qualname and module
+   off the class, and so do these. */
+int _grail_is_mirror(PyTypeObject *t);   /* cpython.cc */
 static const char *tp_name_of(PyTypeObject *t) {
     return (t && t->tp_name) ? t->tp_name : "?";
 }
 
 PyObject *PyType_GetName(PyTypeObject *t) {
+    if (_grail_is_mirror(t))
+        return PyObject_GetAttrString((PyObject *)t, "__name__");
     const char *n = tp_name_of(t);
     const char *dot = strrchr(n, '.');
     return PyUnicode_FromString(dot ? dot + 1 : n);
 }
 
 PyObject *PyType_GetQualName(PyTypeObject *t) {
-    if (t != NULL && _grail_is_subtype_mirror(t))
+    if (_grail_is_mirror(t))
         return PyObject_GetAttrString((PyObject *)t, "__qualname__");
     return PyType_GetName(t);
 }
 
 PyObject *PyType_GetModuleName(PyTypeObject *t) {
-    if (t != NULL && _grail_is_subtype_mirror(t))
+    if (_grail_is_mirror(t))
         return PyObject_GetAttrString((PyObject *)t, "__module__");
     const char *n = tp_name_of(t);
     const char *dot = strrchr(n, '.');
@@ -879,16 +881,17 @@ const char *_grail_raised_message(PyObject *o) {
     return r ? r->msg : NULL;
 }
 
+int _grail_is_c_exception(PyObject *o);
 PyObject *PyException_GetCause(PyObject *exc) {
-    GrailRaisedException *r = as_raised(exc);
-    if (r && r->cause) { Py_INCREF(r->cause); return r->cause; }
-    return NULL;
+    if (exc == NULL || !_grail_is_c_exception(exc)) return NULL;
+    PyObject *cause = ((GrailRaisedException *)exc)->cause;
+    Py_XINCREF(cause);
+    return cause;
 }
 
 /* A C-level exception object (a token, or a wheel's own instance) keeps its
    traceback in the struct, where Cython reads it; the shim makes none, so
    this answers what was stored, usually NULL. */
-int _grail_is_c_exception(PyObject *o);
 PyObject *PyException_GetTraceback(PyObject *exc) {
     if (exc != NULL && _grail_is_c_exception(exc)) {
         PyObject *tb = ((GrailRaisedException *)exc)->traceback;

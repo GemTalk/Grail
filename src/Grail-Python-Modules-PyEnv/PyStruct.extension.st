@@ -32,19 +32,37 @@ PyStruct class >> __new__: fmt [
 	(test_struct test_operations_on_half_initialized_Struct)."
 	((fmt isKindOf: Behavior) and: [fmt == self or: [fmt @env0:inheritsFrom: PyStruct]])
 		ifTrue: [^ fmt == self ifTrue: [inst] ifFalse: [fmt @env0:new]].
-	inst @env0:dynamicInstVarAt: #_format put: (struct instance _validatedFormat: fmt).
-	^ inst
+	^ inst ___format___: (struct instance _validatedFormat: fmt)
+
+]
+
+{ #category : 'Grail-Accessors' }
+PyStruct >> ___format___: aFormat [
+	"Store the format.  A Struct of an earlier Grail's has it under _format,
+	which is the program's from now on."
+
+	((self @env0:dynamicInstVarAt: #'___format___') == nil and: [self @env0:isCommitted])
+		ifTrue: [self @env0:removeDynamicInstVar: #_format].
+	self @env0:dynamicInstVarAt: #'___format___' put: aFormat.
+	^ self
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyStruct >> ___formatOrNil___ [
 	"The stored format, or nil for a Struct that __init__ never ran on --
-	``Struct.__new__(Struct)'' allocates one.  Guarded, because the slot is
-	simply absent then, and an absent dynamic instVar is not a nil one."
+	``Struct.__new__(Struct)'' allocates one.  An earlier Grail kept it as
+	_format (Object >> ___valueField___:), so a committed Struct may have it
+	there.  In one that is not, _format is an attribute of the program's, which
+	a subclass's __init__ may store before it calls this one's; a Struct can be
+	neither copied nor pickled, so no old one is without its commit."
 
-	^ [self @env0:dynamicInstVarAt: #_format]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+	| fmt |
+	fmt := self @env0:dynamicInstVarAt: #'___format___'.
+	fmt == nil ifFalse: [^ fmt].
+	^ self @env0:isCommitted
+		ifTrue: [self @env0:dynamicInstVarAt: #_format]
+		ifFalse: [nil]
 
 ]
 
@@ -65,7 +83,7 @@ PyStruct >> ___init__: positional kw: kwargs [
 		ifTrue: [kwargs == nil ifTrue: [nil] ifFalse: [kwargs @env0:at: 'format' otherwise: nil]].
 	fmt == nil ifTrue: [
 		^ TypeError ___signal___: 'Struct() missing required argument ''format'' (pos 1)'].
-	self @env0:dynamicInstVarAt: #_format put: (struct instance _validatedFormat: fmt).
+	self ___format___: (struct instance _validatedFormat: fmt).
 	^ None
 
 ]
@@ -75,7 +93,9 @@ PyStruct >> ___pyHiddenStateNames___ [
 	"The Struct's format, which CPython keeps in C fields: a subclass's
 	instance does not list them in its __dict__ (#3892)."
 
-	^ #( #_format )
+	^ (self @env0:isCommitted and: [(self @env0:dynamicInstVarAt: #'___format___') == nil])
+		ifTrue: [#( #'___format___' #_format )]
+		ifFalse: [#( #'___format___' )]
 
 ]
 
@@ -95,7 +115,7 @@ PyStruct >> __init__: fmt [
 
 	| normalized |
 	normalized := struct instance _validatedFormat: fmt.
-	self @env0:dynamicInstVarAt: #_format put: normalized.
+	self ___format___: normalized.
 	^ None
 
 ]

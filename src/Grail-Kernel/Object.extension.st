@@ -882,7 +882,7 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	definer answers the definer to whichClassIncludesSelector:."
 	(target @env0:includesSelector: shadowSel environmentId: 1)
 		ifFalse: [^ self].
-	BoundMethod @env1:___grailPinSelector___: aSelector in: target.
+	BoundMethod @env1:___grailPinDispatched___: aSelector in: target.
 	"A VARARGS def ``_m: pos kw: kw'' ends in the forward ``^ self m: a b'' to its
 	fixed-arity twin.  In the shadow that forward must reach the twin's SHADOW,
 	not the dispatcher now answering to ``m:'' -- otherwise a decorator that
@@ -939,7 +939,9 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 		ifTrue: [
 			ws nextPutAll: (classSide
 				ifTrue: ['self @env0:___grailClassSideOverrideFor___: #''']
-				ifFalse: ['self @env0:___grailSelfSendOverrideFor___: #''']).
+				ifFalse: [(object @env0:___grailIsSpecialName___: aSymbol)
+					ifTrue: ['self @env0:___grailTypeOverrideFor___: #''']
+					ifFalse: ['self @env0:___grailSelfSendOverrideFor___: #''']]).
 			ws nextPutAll: aSymbol @env0:asString.
 			ws nextPutAll: '''']
 		ifFalse: [ws nextPutAll: '___grailFastOverride___'].
@@ -2288,6 +2290,14 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 ]
 
 { #category : 'Grail-Testing' }
+Object >> ___foreignBufferProxy___ [
+	"The proxy of the C object whose buffer I export, or nil."
+
+	^ self ___foreignProxy___
+
+]
+
+{ #category : 'Grail-Testing' }
 Object >> ___foreignProxy___ [
 	"The ShimForeignObject that asks C about the receiver, when the receiver
 	stands for a C extension's own object; nil for everything else.
@@ -2504,6 +2514,27 @@ Object >> ___grailDataDescriptorStored___: aSym [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailIsSpecialName___: aSymbol [
+	"Is aSymbol a special method, which the syntax that uses it looks up on the
+	type and not on the instance?"
+
+	(#( #'__eq__' #'__ne__' #'__lt__' #'__le__' #'__gt__' #'__ge__' #'__hash__'
+		#'__add__' #'__sub__' #'__mul__' #'__matmul__' #'__truediv__' #'__floordiv__'
+		#'__mod__' #'__divmod__' #'__pow__' #'__lshift__' #'__rshift__' #'__and__'
+		#'__xor__' #'__or__'
+		#'__radd__' #'__rsub__' #'__rmul__' #'__rmatmul__' #'__rtruediv__' #'__rfloordiv__'
+		#'__rmod__' #'__rdivmod__' #'__rpow__' #'__rlshift__' #'__rrshift__' #'__rand__'
+		#'__rxor__' #'__ror__'
+		#'__iadd__' #'__isub__' #'__imul__' #'__imatmul__' #'__itruediv__' #'__ifloordiv__'
+		#'__imod__' #'__ipow__' #'__ilshift__' #'__irshift__' #'__iand__' #'__ixor__' #'__ior__'
+		#'__getattr__' #'__getattribute__' #'__setattr__' #'__delattr__' #'__dir__' #'__sizeof__'
+		#'__get__' #'__set__' #'__delete__' #'__del__')
+			includesIdentical: aSymbol) ifTrue: [^ true].
+	^ (self @env1:___typeDunderBaseOf___: aSymbol) ~~ nil
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
 	"aValue has just become this object's own attribute aSymbol, by whichever
 	route: ``obj.m = f'', ``self.m = f'' in a method, ``obj.__dict__['m'] = f''.
@@ -2574,7 +2605,7 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	re-enters the override.  Pinning the selector at install time removes the
 	re-entrance itself, so nothing has to be declined."
 
-	| sym v cls ov start idx dispatched |
+	| sym v idx |
 	sym := aSymbol @env0:asSymbol.
 	"The attribute's slot, when its class gives it one (``self.m = f'' in a
 	method of the class), else the dynamic instVar -- where the attribute load
@@ -2594,6 +2625,44 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 		and: [object @env0:___grailSelectorMatchesPythonName___: v @env0:selector name: sym]]])
 			ifTrue: [v := nil].
 	v == nil ifFalse: [^ { false. v }].
+	^ self @env0:___grailTypeOverrideFor___: sym
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailTypeAnswersFor___: aSymbol [
+	"Does CPython find aSymbol on my TYPE, whatever my own __dict__ holds under
+	that name?
+
+	A SPECIAL METHOD is looked up there by the syntax that uses it (#1481):
+	len(o), -o, o == p and o + 1 send #__len__, #__neg__, #__eq__: and
+	#__add__:, and an instance's own ``o.__eq__ = f'' must not reach them.
+
+	A DATA DESCRIPTOR of the type comes before the instance's __dict__
+	(Objects/object.c, _PyObject_GenericGetAttrWithDict).  ``self.__dict__['p']
+	= v'' in the setter of a property p is the usual way to store its value,
+	and ``self.p'' must go on running the getter."
+
+	(self ___grailIsSpecialName___: aSymbol) ifTrue: [^ true].
+	^ self class ___grailDataDescriptorTakes___: aSymbol
+		in: ((Python at: #importlib) ___mroOf___: self class)
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailTypeOverrideFor___: sym [
+	"The override my TYPE holds for sym, a Symbol, as object >>
+	___grailSelfSendOverrideFor___: answers it, or nil when a compiled method
+	is nearer.
+
+	The dispatchers of a SPECIAL method ask this one (object >>
+	___grailIsSpecialName___:): CPython looks such a name up on the type and
+	never asks the instance or __getattribute__.  They asked the other, so
+	once a class was ASSIGNED a __len__ over a def, len(o) called an
+	instance's own o.__len__; and in a class with a __getattribute__ it asked
+	that, which called itself when the name was __getattribute__ (#3932)."
+
+	| v cls ov start dispatched |
 	start := cls := self @env0:class.
 	"WITH A SECONDARY BASE the chain is not the MRO.  The dispatcher may stand
 	over a copy of that base's method, and the store it must find is on the
@@ -2626,38 +2695,6 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 			^ { true. v }].
 		cls := cls @env0:superclass].
 	^ nil
-
-]
-
-{ #category : 'Grail-Self-Send Overrides' }
-Object >> ___grailTypeAnswersFor___: aSymbol [
-	"Does CPython find aSymbol on my TYPE, whatever my own __dict__ holds under
-	that name?
-
-	A SPECIAL METHOD is looked up there by the syntax that uses it (#1481):
-	len(o), -o, o == p and o + 1 send #__len__, #__neg__, #__eq__: and
-	#__add__:, and an instance's own ``o.__eq__ = f'' must not reach them.
-
-	A DATA DESCRIPTOR of the type comes before the instance's __dict__
-	(Objects/object.c, _PyObject_GenericGetAttrWithDict).  ``self.__dict__['p']
-	= v'' in the setter of a property p is the usual way to store its value,
-	and ``self.p'' must go on running the getter."
-
-	(#( #'__eq__' #'__ne__' #'__lt__' #'__le__' #'__gt__' #'__ge__' #'__hash__'
-		#'__add__' #'__sub__' #'__mul__' #'__matmul__' #'__truediv__' #'__floordiv__'
-		#'__mod__' #'__divmod__' #'__pow__' #'__lshift__' #'__rshift__' #'__and__'
-		#'__xor__' #'__or__'
-		#'__radd__' #'__rsub__' #'__rmul__' #'__rmatmul__' #'__rtruediv__' #'__rfloordiv__'
-		#'__rmod__' #'__rdivmod__' #'__rpow__' #'__rlshift__' #'__rrshift__' #'__rand__'
-		#'__rxor__' #'__ror__'
-		#'__iadd__' #'__isub__' #'__imul__' #'__imatmul__' #'__itruediv__' #'__ifloordiv__'
-		#'__imod__' #'__ipow__' #'__ilshift__' #'__irshift__' #'__iand__' #'__ixor__' #'__ior__'
-		#'__getattr__' #'__getattribute__' #'__setattr__' #'__delattr__' #'__dir__' #'__sizeof__'
-		#'__get__' #'__set__' #'__delete__' #'__del__')
-			includesIdentical: aSymbol) ifTrue: [^ true].
-	(self @env1:___typeDunderBaseOf___: aSymbol) == nil ifFalse: [^ true].
-	^ self class ___grailDataDescriptorTakes___: aSymbol
-		in: ((Python at: #importlib) ___mroOf___: self class)
 
 ]
 
@@ -3610,6 +3647,52 @@ Object >> ___unaryOperandErrorMessage___: aSelector [
 	aSelector == #'__abs__' ifTrue: [
 		^ 'bad operand type for abs(): ''' , self ___pyDnuTypeName___ , ''''].
 	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueField___: aName [
+	"The field aName (#'___year___') of a date, datetime, time or timedelta.
+	CPython keeps these in C fields, out of Python's reach; under
+	``_year'' a subclass that stored self._year changed the value (#3952).  On
+	Object, as the fields are: an enum with a date mixin holds them too.
+
+	An object committed by an earlier Grail holds them as _year, and keeps
+	them.  It is one with none of the fields its constructor always stores: a
+	nil alone does not say so, as tzinfo is nil for a naive time, and storing
+	nil stores nothing."
+
+	| value |
+	(value := self dynamicInstVarAt: aName) == nil ifFalse: [^ value].
+	^ self ___valueFieldsHaveOldNames___
+		ifTrue: [
+			| s |
+			s := aName asString.
+			self dynamicInstVarAt: ('_' , (s copyFrom: 4 to: s size - 3)) asSymbol]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueFieldNames___: names [
+	"The names of this object's fields, for ___pyHiddenStateNames___: names, and
+	the ones an earlier Grail gave them in an object that it committed."
+
+	self ___valueFieldsHaveOldNames___ ifFalse: [^ names].
+	^ names , (names collect: [:each | | s |
+		s := each asString.
+		('_' , (s copyFrom: 4 to: s size - 3)) asSymbol])
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___valueFieldsHaveOldNames___ [
+	"Whether the fields are under the names an earlier Grail gave them, or are
+	absent: see ___valueField___:."
+
+	^ (self dynamicInstVarAt: #'___hour___') == nil
+		and: [(self dynamicInstVarAt: #'___year___') == nil
+		and: [(self dynamicInstVarAt: #'___days___') == nil]]
 
 ]
 

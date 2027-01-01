@@ -141,6 +141,7 @@ Foundation License Version 2.
 | `src/python/stdlib/logging/config.py` | `Lib/logging/config.py` | Verbatim from 3.14.8. Replaces Grail's stub |
 | `src/python/stdlib/test/test_logging.py`, `test/support/logging_helper.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/test/test_select.py`, `test/test_selectors.py` | `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/test/test_thread.py` | `Lib/test/test_thread.py` | Verbatim from 3.14.8 |
 | `src/python/stdlib/tempfile.py`, `src/python/stdlib/test/test_tempfile.py` | `Lib/tempfile.py`, `Lib/test/test_tempfile.py` | Verbatim from 3.14.8. The module replaces Grail's earlier small `tempfile`, which always used `/tmp` (#3596) |
 | `src/python/stdlib/test/test_glob.py`, `test/test_shutil.py` | `Lib/test/` | Verbatim from 3.14.8 |
 

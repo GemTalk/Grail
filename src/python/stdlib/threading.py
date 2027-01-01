@@ -71,6 +71,7 @@ _local_delattr = _thread._local_delattr
 _main_thread_handle = _thread._main_thread_handle
 _at_thread_end = _thread._at_thread_end
 _local_reads_directly = _thread._local_reads_directly
+_release_to_wait = _thread._release_to_wait
 del _thread
 
 # Each method below runs for EVERY attribute read, store or delete, a
@@ -378,7 +379,12 @@ class Condition:
 
     def _release_save(self):
         lock = self._lock
-        if type(lock) is not _LockType and hasattr(lock, '_release_save'):
+        # GRAIL: a handler of another thread's interrupt_main() runs when release()
+        # lets threads switch.  Raising here, wait() has given the lock up and not
+        # begun the try that takes it back; this leaves it to waiter.acquire().
+        if type(lock) is _LockType:
+            return _release_to_wait(lock)
+        if hasattr(lock, '_release_save'):
             return lock._release_save()
         lock.release()                 # No state to save
 

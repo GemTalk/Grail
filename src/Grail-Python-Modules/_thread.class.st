@@ -79,6 +79,29 @@ _thread class >> ___mainThreadIdent___ [
 ]
 
 { #category : 'Grail-Threading' }
+_thread class >> ___onMainThread___ [
+	"Whether the caller runs on the main thread: any process that
+	start_new_thread did not start, or a generator's body that one resumed."
+
+	^ ((importlib ___pythonThreadOf___: GsProcess current)
+		environmentAt: #'GrailPyThread' ifAbsent: [false]) not
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread class >> ___postSignal___: signum [
+	"Python signal signum was raised on a thread that is not the main one.  The
+	main thread is to run its handler (#3965): ___runPendingSignals___."
+
+	| st |
+	st := SessionTemps current.
+	(st at: #GrailPendingSignals otherwise: nil) == nil ifTrue: [
+		st at: #GrailPendingSignals put: IdentitySet new].
+	(st at: #GrailPendingSignals) add: signum
+
+]
+
+{ #category : 'Grail-Threading' }
 _thread class >> ___reprForReport___: anObject [
 	"repr(anObject) for the message of a thread's uncaught exception.  Guarded,
 	as PyGeneratorBase >> ___safeReprOf___: is: the report must not raise a
@@ -87,6 +110,45 @@ _thread class >> ___reprForReport___: anObject [
 	^ [(((Python at: #builtins) @env1:instance) @env1:repr: anObject) asString]
 		on: AbstractException
 		do: [:ex | ex return: '<unprintable object>']
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread class >> ___runPendingSignals___ [
+	"On the main thread, run the handlers of the signals that other threads have
+	raised.  _signal has been imported by whoever raised one.
+
+	CPython's main thread does this between two bytecodes, so as soon as it runs
+	again: a wait it is in is not cut short.  Grail's threads change only where
+	one waits, yields or releases a lock, so this is sent where the main thread
+	comes back from one of those: a lock's acquire() and release, a join, a
+	sleep, select and poll.  Not by a lock's __enter__: a handler that raised
+	there would leave the lock held by a ``with'' that was never entered, which
+	CPython 3.14 lets happen.  The release at the end of the ``with'' looks.
+
+	Nor by Condition.wait()'s release of its lock, for the same reason; the wait
+	it then begins looks first (_thread >> _release_to_wait:)."
+
+	(SessionTemps current at: #GrailPendingSignals otherwise: nil) == nil ifTrue: [^ self].
+	self ___onMainThread___ ifFalse: [^ self].
+	((importlib @env0:___instance___) @env1:import_module: '_signal') @env1:_run_pending
+
+]
+
+{ #category : 'Grail-Threading' }
+_thread class >> ___takePendingSignal___ [
+	"The lowest signal number raised and not handled yet, which is then no
+	longer pending; nil if there is none."
+
+	| st pending signum |
+	st := SessionTemps current.
+	pending := st at: #GrailPendingSignals otherwise: nil.
+	pending == nil ifTrue: [^ nil].
+	signum := pending inject: nil into: [:low :each |
+		low == nil ifTrue: [each] ifFalse: [low min: each]].
+	signum == nil ifFalse: [pending remove: signum].
+	pending isEmpty ifTrue: [st at: #GrailPendingSignals put: nil].
+	^ signum
 
 ]
 
