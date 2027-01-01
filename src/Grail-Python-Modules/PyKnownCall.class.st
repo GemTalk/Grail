@@ -107,7 +107,10 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 	None for a class or a module, whose attributes are not their class's
 	methods; for a class that takes attribute reads over; for a name the
 	instance may hold in a slot; or for a method something has been stored
-	over."
+	over.  Nor for a dunder any form of which is a built-in type's: the full load
+	answers many of those itself, and may answer differently for the next
+	instance.  Nor for the three dunders whose def binds the class, called from an
+	instance or not."
 
 	| cls varargs varargsHome unaryHome plan known byName |
 	(aBoundMethod receiver == anObject
@@ -152,6 +155,13 @@ PyKnownCall class >> noteLoad: aBoundMethod of: anObject name: aSym [
 		(sel ~~ nil and: [(plan at: i + 5)
 			includesSelector: ('___grailOrig_' , sel asString) asSymbol environmentId: 1])
 				ifTrue: [^ self]].
+	(aSym size > 2 and: [(aSym at: 1) == $_ and: [(aSym at: 2) == $_]]) ifTrue: [
+		(aSym == #'__new__' or: [aSym == #'__init_subclass__' or: [aSym == #'__class_getitem__']])
+			ifTrue: [^ self].
+		6 to: 10 do: [:i | | home |
+			home := plan at: i.
+			(home == nil or: [(home @env1:___grailIsPythonClass___) == true])
+				ifFalse: [^ self]]].
 	known := self tableToFill at: 1.
 	(known at: #names) add: aSym.
 	byName := known at: cls otherwise: nil.
