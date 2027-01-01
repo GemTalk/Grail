@@ -2036,34 +2036,33 @@ static int64 oopToLongWithIndex(OopType oop, const char *ctype) {
     if (GCI_OOP_IS_SMALL_INT(oop)) {
         return GciOopToI64(oop);
     }
+    if (oop == OOP_TRUE || oop == OOP_FALSE) return oop == OOP_TRUE;
     /* A STR is not an integer, and asking it is not free: CPython's
        PyLong_AsLong raises TypeError for one, and PyO3 extracts with exactly
        that to tell an int from anything else -- pydantic_core's literal
        serializer tries ``item.extract::<i64>()'' on every expected value
-       before trying it as a str.  The probe below DNU'd on each, which is
-       noisy and, under a deep stack, was where the gem ran out of it. */
+       before trying it as a str. */
     if (GciIsKindOfClass(oop, OOP_CLASS_CHARACTER_COLLECTION)) {
         PyErr_SetString(PyExc_TypeError, "'str' object cannot be interpreted as an integer");
         return -1;
     }
-    OopType indexed = GciPerform_(oop, "__index__", NULL, 0, 1);
-    /* Same shape as the encodeAsUTF8 probes: "no __index__" is an expected
-       answer for this send, but __index__ EXISTING AND RAISING is not.
-       Without the split, a raising __index__ fell through to GciOopToI64(nil),
-       which fails in turn and REPLACES the pending error -- so the caller was
-       told "Argument to GciOopToLong ... is not an Integer" instead of
-       whatever __index__ actually raised.  -1 is the CPython convention for
-       these conversions (PyLong_AsLong and friends) and every caller here
-       reaches one of them. */
-    if (probe_failed_for_real("__index__")) return -1;
-    /* No __index__ at all -- the expected DNU, which probe_failed_for_real
-       lets through -- is CPython's TypeError.  It used to fall through to
-       GciOopToI64(nil), which answered 0 with no Python error set, so PyO3
-       read the object as the integer 0: pydantic_core counted a str literal
-       as ``Literal[0]''. */
-    if (indexed == OOP_NIL) {
-        PyErr_SetString(PyExc_TypeError, "object cannot be interpreted as an integer");
-        return -1;
+    OopType indexed = oop;
+    if (!GciIsKindOfClass(oop, OOP_CLASS_INTEGER)) {
+        /* operator.index through the GUARDED server method, which answers
+           every error as a pending Python one.  This sent __index__ itself,
+           from C: an object without it, or with one that raised, signalled an
+           error whose handler -- ./grail has one around the whole program --
+           lies below this C frame.  The VM refuses to unwind past the frame,
+           the refusal is an error the same handler takes, and that went on
+           until the gem was out of memory: PyLong_AsLong of a float ended the
+           process. */
+        OopType args[5] = { GciNewString("index"), oop, OOP_NIL, OOP_NIL, GciI64ToOop(1) };
+        OopType r = GciPerform(server, "PyNumber_Op:a:b:c:n:", args, 5);
+        if (check_gci_error()) return -1;
+        PyObject *i = new_ref_from(r);
+        if (i == NULL) return -1;
+        indexed = pyobj_oop(i);
+        Py_DECREF(i);
     }
     if (GCI_OOP_IS_SMALL_INT(indexed)) return GciOopToI64(indexed);
     /* An int too big for 64 bits is CPython's OverflowError.  The failed
