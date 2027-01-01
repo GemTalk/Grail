@@ -1093,6 +1093,24 @@ repr((made(ValueError, ''a <= 0''), made(ValueError), made(KeyError, 5), made(Ov
 ]
 
 { #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testAnExceptionIsNotTakenForATokenByWhatLiesBesideIt [
+	"The shim's token for a pending error has a tag at offset 68, and a Grail
+	exception's wrapper is 32 bytes.  The test for a token read past the
+	wrapper's end, and the tag was the start of every Grail object's own: an
+	exception beside one in memory stood for its neighbour's reference count,
+	1, and so for None (#4140)."
+
+	| shim |
+	shim := CPythonShim current.
+	shim loadModule: '_shimtest'.
+	self
+		assert: (shim callModule: '_shimtest' method: 'test_exception_beside_other_memory'
+			with: (self eval: 'KeyError("k", 2)')) @env1:__repr__
+		equals: '["(''k'', 2)", "(''k'', 2)", "(''k'', 2)"]'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testAnExtensionCanBeTheParentOfADottedImport [
 	"An extension module can be the PARENT of a dotted import, and a submodule it
 	makes the way PyO3 does -- PyModule_FromDefAndSpec, PyModule_ExecDef, bound on

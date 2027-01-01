@@ -179,6 +179,9 @@ extern "C" PyObject *_grail_raised_token_exc(PyObject *o);   /* shim_pyo3.cc */
 static inline int is_grail_wrapper_magic(uint64_t m) {
     return m == GRAIL_WRAP_MAGIC || m == GRAIL_FLOAT_MAGIC || m == GRAIL_DICT_MAGIC;
 }
+extern "C" int _grail_is_wrapper(PyObject *o) {
+    return is_grail_wrapper_magic(*(uint64_t *)((char *)o + 24));
+}
 /* "GRAILPX1": an int or str in CPython 3.14's OWN layout, with its OOP in a
    hidden PREFIX -- [magic][oop] at ptr-16 / ptr-8, before the object, as
    CPython hides its PyGC_Head (docs/Shim_Object_Model.md, section 2).  A

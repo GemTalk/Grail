@@ -754,6 +754,38 @@ test_call_one(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
 }
 
 /* ------------------------------------------------------------------ */
+/* test_exception_beside_other_memory(exc) -> a list of str(exc)       */
+/* A Grail exception's 32-byte wrapper, copied in front of what can    */
+/* lie after one: another Grail object's tag, then a freed token's.    */
+/* ------------------------------------------------------------------ */
+
+static PyObject *
+test_exception_beside_other_memory(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "test_exception_beside_other_memory expected 1 arg");
+        return NULL;
+    }
+    static const uint32_t after[][2] = {    /* the words at offsets 64 and 68 */
+        {0x4C505831u, 0x47524149u},         /* "GRAILPX1", an int's or str's tag */
+        {0x4C575031u, 0x47524149u},         /* "GRAILWP1", a wrapper's */
+        {0, 0x54454b4eu},                   /* GRAIL_RAISED_MAGIC (shim_pyo3.cc) */
+    };
+    PyObject *out = PyList_New(0);
+    for (size_t i = 0; out != NULL && i < sizeof(after) / sizeof(after[0]); i++) {
+        union { PyObject ob; uint32_t w[32]; } block;
+        memset(&block, 0, sizeof(block));
+        memcpy(&block, args[0], 32);
+        memcpy(&block.w[16], after[i], sizeof(after[i]));
+        block.w[20] = 1;                    /* offset 80: a neighbour's count */
+        PyObject *text = PyObject_Str(&block.ob);
+        if (text == NULL || PyList_Append(out, text) < 0) Py_CLEAR(out);
+        Py_XDECREF(text);
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------------ */
 /* test_call_noargs(callable) -> callable()                            */
 /* ------------------------------------------------------------------ */
 
@@ -2288,6 +2320,8 @@ static PyMethodDef shimtest_methods[] = {
      METH_FASTCALL, "test_module_dict_attr() -> 7"},
     {"test_real_tuple_roundtrip", (PyCFunction)(void *)test_real_tuple_roundtrip,
      METH_FASTCALL, "test_real_tuple_roundtrip(d) -> 1"},
+    {"test_exception_beside_other_memory", (PyCFunction)(void *)test_exception_beside_other_memory,
+     METH_FASTCALL, "test_exception_beside_other_memory(exc) -> str(exc), once for each thing beside it"},
     {"test_type_descriptors", (PyCFunction)(void *)test_type_descriptors,
      METH_FASTCALL, "test_type_descriptors() -> 31"},
     {"test_dict_unhashable", (PyCFunction)(void *)test_dict_unhashable,

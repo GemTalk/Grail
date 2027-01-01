@@ -786,7 +786,9 @@ PyObject *PyDescr_NewMember(PyTypeObject *type, PyMemberDef *m) {
  * with real exception instances.
  * ==================================================================== */
 
-#define GRAIL_RAISED_MAGIC 0x47524149u   /* "GRAI" */
+/* Not the top half of any tag Grail puts in its own objects.  It was "GRAI",
+   which begins them all (GRAIL_WRAP_MAGIC and its kin, cpython.cc). */
+#define GRAIL_RAISED_MAGIC 0x54454b4eu   /* "TEKN" */
 
 /* Laid out as CPython 3.14's PyBaseExceptionObject (72 bytes), because the
    token is also what the thread state's current_exception slot holds
@@ -812,8 +814,12 @@ typedef struct {
     char          msg[1024];
 } GrailRaisedException;
 
+/* The magic is only there to read in a C exception.  A Grail exception crosses
+   as a 32-byte wrapper, so its offset 68 is some other block, or what a freed
+   token left: taken for a token, it stood for whatever lay at offset 80. */
+int _grail_is_wrapper(PyObject *o);   /* cpython.cc */
 static GrailRaisedException *as_raised(PyObject *o) {
-    if (o == NULL || o->ob_type == NULL) return NULL;
+    if (o == NULL || o->ob_type == NULL || _grail_is_wrapper(o)) return NULL;
     if (!(o->ob_type->tp_flags & Py_TPFLAGS_BASE_EXC_SUBCLASS)) return NULL;
     GrailRaisedException *r = (GrailRaisedException *)o;
     return r->magic == GRAIL_RAISED_MAGIC ? r : NULL;
