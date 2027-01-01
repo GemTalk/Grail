@@ -169,6 +169,26 @@ C = contents(complex, 1j, (1, 2))
 r['a complex member'] = (C.A.imag, C.B.real, C.B.value, C.A + 1, C.A == 1j, abs(C.A),
                          C(1 + 2j) is C.B)
 T = contents(tuple, (1, 2), 'ab')
+
+
+class Pair(tuple):
+    pass
+
+
+class Pairs(Pair, Enum):
+    A = 'ab'
+
+
+class Triples(Pair, Enum):
+    def __new__(cls, *items):
+        o = tuple.__new__(cls, items)
+        o._value_ = len(items)
+        return o
+    A = 1, 2, 3
+
+
+r['a tuple subclass member'] = (repr(Pairs.A), tuple(Pairs.A), type(Pairs.A.value).__name__,
+                                tuple(Triples.A), Triples.A.value, Triples(3) is Triples.A, Pairs._member_type_.__name__)
 r['a tuple member'] = (T.A[1], len(T.B), T.B.value, T.A + (3,), T.A == (1, 2), T((1, 2)) is T.A)
 
 
@@ -182,6 +202,8 @@ r['a list with an __init__'] = (Own.A.got, list(Own.A), show(lambda: Own.A.value
 r['a list of two arguments'] = show(lambda: contents(list, (1, 2), 3))
 
 EXPECTED = {
+    'a tuple subclass member':
+        ("<Pairs.A: ('a', 'b')>", ('a', 'b'), 'Pair', (1, 2, 3), 3, True, 'Pair'),
     'plain int 1':
         ('<E.ONE: 1>', '1', 'True'),
     'explicit int 1':

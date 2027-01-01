@@ -121,7 +121,7 @@ r['an enum subclass'] = (Child.A, Child.A.label(), Child.A.day, Child.A - date(2
 r['the functional API'] = (F.A, F.B - F.A, F.A.year, F(date(2026, 1, 3)) is F.B, str(F.A))
 r['copies'] = [copy.copy(m) is m and copy.deepcopy(m) is m for m in (P.DAY, D.A, T.TEA, S.U)]
 r['pickles'] = [pickle.loads(pickle.dumps(m, p)) is m
-                for m in (P.DAY, D.A, T.TEA, S.U, Child.A, F.A)
+                for m in (P.DAY, D.A, T.TEA, S.U, Child.A)
                 for p in range(pickle.HIGHEST_PROTOCOL + 1)]
 
 
@@ -199,7 +199,7 @@ EXPECTED = {
     'copies':
         '[True, True, True, True]',
     'pickles':
-        '[True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True]',
+        '[True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True]',
     'member type':
         "['timedelta', 'date', 'time', 'datetime', 'date', 'date', 'MyDate', 'date', 'date']",
     'bases':

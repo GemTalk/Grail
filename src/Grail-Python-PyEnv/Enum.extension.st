@@ -3478,7 +3478,7 @@ Enum class >> ___grailIsDataTypeBase: b [
 	"True when base b contributes instance STORAGE to an enum -- a data type in
 	CPython's _find_data_type_ sense: rooted at int/float/str storage, or
 	carrying its own constructor (date/time via ___new__:kw:), or bytes /
-	bytearray, whose constructor is the ByteArray class's own.  The universal
+	bytearray, whose constructor is the ByteArray class's own, or tuple.  The universal
 	roots (object/PythonInstance/Object), ENUM classes (IntEnum inherits Integer
 	but is an enum, not a data-type mixin), and pure behaviour mixins (methods
 	only, no storage) are NOT data types."
@@ -3492,7 +3492,8 @@ Enum class >> ___grailIsDataTypeBase: b [
 		or: [(b == CharacterCollection) or: [(b @env0:inheritsFrom: CharacterCollection)
 		or: [(self ___grailIsBytesType: b)
 		or: [(self ___grailMakesOwnMembers: b)
-		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]]
+		or: [(b == (Python @env0:at: #tuple otherwise: Array))
+		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]]]
 
 ]
 
