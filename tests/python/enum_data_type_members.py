@@ -21,6 +21,11 @@ def show(f):
         return type(e).__name__ + ': ' + str(e)
 
 
+def described(member, t):
+    # CPython's repr() of a member raises TypeError when its value is not of the type
+    return member if isinstance(member.value, t) else member.name
+
+
 def explicit(t, v):
     class E(t, Enum):
         def __new__(cls, *x):
@@ -54,7 +59,7 @@ TYPES = [(int, 1), (float, 1.5), (str, 'a'), (bytes, b'a'), (complex, 1j),
 for t, v in TYPES:
     for make in (plain, explicit, through_super):
         r['%s %s %r' % (make.__name__, t.__name__, v)] = (
-            show(lambda: make(t, v).ONE), show(lambda: make(t, v).ONE.value),
+            show(lambda: described(make(t, v).ONE, t)), show(lambda: make(t, v).ONE.value),
             show(lambda: isinstance(make(t, v).ONE, t)))
 
 
@@ -142,37 +147,71 @@ class Named(bytes, Enum):
 r['a documented recipe'] = (Named.VENUS.label, Named.VENUS.value, bytes(Named.VENUS),
                             Named(2) is Named.VENUS, Named.VENUS[0], len(Named.VENUS))
 
+
+def contents(t, *v):
+    class E(t, Enum):
+        A = v[0]
+        B = v[1]
+    return E
+
+
+L = contents(list, 'ab', [1, 2])
+r['a list member'] = (list(L.A), L.A[0], len(L.B), L.A == ['a', 'b'], L.B + [3],
+                      L(['a', 'b']) is L.A, L.B.value is L.B, sorted(L.B))
+F = contents(frozenset, 'ab', {1, 2})
+r['a frozenset member'] = (sorted(F.A), 1 in F.B, F.B & {1}, len(F.A), F.B == {1, 2},
+                           F(frozenset('ab')) is F.A, F.B <= {1, 2, 3})
+S = contents(set, 'ab', {1, 2})
+r['a set member'] = (sorted(S.A), 1 in S.B, S.B | {3}, S.B == {1, 2}, S({1, 2}) is S.B)
+D = contents(dict, {'a': 1}, [('b', 2), ('c', 3)])
+r['a dict member'] = (D.A['a'], dict(D.B), D.B.value, len(D.B), D.A == {'a': 1}, list(D.B))
+C = contents(complex, 1j, (1, 2))
+r['a complex member'] = (C.A.imag, C.B.real, C.B.value, C.A + 1, C.A == 1j, abs(C.A),
+                         C(1 + 2j) is C.B)
+T = contents(tuple, (1, 2), 'ab')
+r['a tuple member'] = (T.A[1], len(T.B), T.B.value, T.A + (3,), T.A == (1, 2), T((1, 2)) is T.A)
+
+
+class Own(list, Enum):
+    def __init__(self, *a):
+        self.got = a
+    A = 'ab'
+
+
+r['a list with an __init__'] = (Own.A.got, list(Own.A), show(lambda: Own.A.value))
+r['a list of two arguments'] = show(lambda: contents(list, (1, 2), 3))
+
 EXPECTED = {
     'plain int 1':
         ('<E.ONE: 1>', '1', 'True'),
     'explicit int 1':
         ('<E.ONE: 1>', '1', 'True'),
     'through_super int 1':
-        ("TypeError: descriptor '__repr__' requires a 'int' object but received a 'tuple'", '(1,)', 'True'),
+        ("'ONE'", '(1,)', 'True'),
     'plain float 1.5':
         ('<E.ONE: 1.5>', '1.5', 'True'),
     'explicit float 1.5':
         ('<E.ONE: 1.5>', '1.5', 'True'),
     'through_super float 1.5':
-        ("TypeError: descriptor '__repr__' requires a 'float' object but received a 'tuple'", '(1.5,)', 'True'),
+        ("'ONE'", '(1.5,)', 'True'),
     "plain str 'a'":
         ("<E.ONE: 'a'>", "'a'", 'True'),
     "explicit str 'a'":
         ("<E.ONE: 'a'>", "'a'", 'True'),
     "through_super str 'a'":
-        ("TypeError: descriptor '__repr__' requires a 'str' object but received a 'tuple'", "('a',)", 'True'),
+        ("'ONE'", "('a',)", 'True'),
     "plain bytes b'a'":
         ("<E.ONE: b'a'>", "b'a'", 'True'),
     "explicit bytes b'a'":
         ("<E.ONE: b'a'>", "b'a'", 'True'),
     "through_super bytes b'a'":
-        ("TypeError: descriptor '__repr__' requires a 'bytes' object but received a 'tuple'", "(b'a',)", 'True'),
+        ("'ONE'", "(b'a',)", 'True'),
     'plain complex 1j':
         ('<E.ONE: 1j>', '1j', 'True'),
     'explicit complex 1j':
         ('<E.ONE: 1j>', '1j', 'True'),
     'through_super complex 1j':
-        ("TypeError: descriptor '__repr__' requires a 'complex' object but received a 'tuple'", '(1j,)', 'True'),
+        ("'ONE'", '(1j,)', 'True'),
     'plain tuple (1, 2)':
         ('<E.ONE: (1, 2)>', '(1, 2)', 'True'),
     'explicit tuple (1, 2)':
@@ -188,27 +227,27 @@ EXPECTED = {
     "plain frozenset 'a'":
         ("<E.ONE: frozenset({'a'})>", "frozenset({'a'})", 'True'),
     "explicit frozenset 'a'":
-        ("TypeError: descriptor '__repr__' requires a 'frozenset' object but received a 'str'", "'a'", 'True'),
+        ("'ONE'", "'a'", 'True'),
     "through_super frozenset 'a'":
-        ("TypeError: descriptor '__repr__' requires a 'frozenset' object but received a 'tuple'", "('a',)", 'True'),
+        ("'ONE'", "('a',)", 'True'),
     "plain list 'ab'":
         ("<E.ONE: ['a', 'b']>", "['a', 'b']", 'True'),
     "explicit list 'ab'":
-        ("TypeError: descriptor '__repr__' requires a 'list' object but received a 'str'", "'ab'", 'True'),
+        ("'ONE'", "'ab'", 'True'),
     "through_super list 'ab'":
-        ("TypeError: descriptor '__repr__' requires a 'list' object but received a 'tuple'", "('ab',)", 'True'),
+        ("'ONE'", "('ab',)", 'True'),
     'plain date (2026, 1, 2)':
         ('<E.ONE: datetime.date(2026, 1, 2)>', 'datetime.date(2026, 1, 2)', 'True'),
     'explicit date (2026, 1, 2)':
-        ("TypeError: descriptor '__repr__' requires a 'datetime.date' object but received a 'int'", '2026', 'True'),
+        ("'ONE'", '2026', 'True'),
     'through_super date (2026, 1, 2)':
-        ("TypeError: descriptor '__repr__' requires a 'datetime.date' object but received a 'tuple'", '(2026, 1, 2)', 'True'),
+        ("'ONE'", '(2026, 1, 2)', 'True'),
     'plain timedelta 3':
         ('<E.ONE: datetime.timedelta(days=3)>', 'datetime.timedelta(days=3)', 'True'),
     'explicit timedelta 3':
-        ("TypeError: descriptor '__repr__' requires a 'datetime.timedelta' object but received a 'int'", '3', 'True'),
+        ("'ONE'", '3', 'True'),
     'through_super timedelta 3':
-        ("TypeError: descriptor '__repr__' requires a 'datetime.timedelta' object but received a 'tuple'", '(3,)', 'True'),
+        ("'ONE'", '(3,)', 'True'),
     'number and value':
         (1, 2, 101, True, False, True, True, True, 20, '<Shifted.TWO: 102>', '1', 3, -1),
     'text and value':
@@ -233,6 +272,22 @@ EXPECTED = {
         '<E.ONE: 1>',
     'a documented recipe':
         ('two', 2, b'\x02', True, 2, 1),
+    'a list member':
+        (['a', 'b'], 'a', 2, True, [1, 2, 3], True, False, [1, 2]),
+    'a frozenset member':
+        (['a', 'b'], True, frozenset({1}), 2, True, True, True),
+    'a set member':
+        (['a', 'b'], True, {1, 2, 3}, True, True),
+    'a dict member':
+        (1, {'b': 2, 'c': 3}, {'b': 2, 'c': 3}, 2, True, ['b', 'c']),
+    'a complex member':
+        (1.0, 1.0, (1+2j), (1+1j), True, 1.0, True),
+    'a tuple member':
+        (2, 1, ('ab',), (1, 2, 3), True, True),
+    'a list with an __init__':
+        (('ab',), [], "['a', 'b']"),
+    'a list of two arguments':
+        'TypeError: _value_ not set in __new__, unable to create it',
 }
 
 

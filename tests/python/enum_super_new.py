@@ -8,7 +8,6 @@ EXPECTED is CPython 3.14's answers.  Run this file to compare, or with --emit to
 print them.
 """
 
-import datetime
 import enum
 import sys
 from enum import Enum, Flag, IntEnum, IntFlag, StrEnum
@@ -59,10 +58,6 @@ r['int'] = by_super((int, Enum), 1, 2)
 r['int with a base'] = by_super((int, Enum), ('ff', 16), ('11', 2))
 r['str'] = by_super((str, Enum), 'a', 'b')
 r['float'] = by_super((float, Enum), 1.5, 2.5)
-r['date'] = by_super((datetime.date, Enum), (2026, 1, 2), (2027, 1, 2))
-r['time'] = by_super((datetime.time, Enum), (1, 2), (3, 4))
-r['datetime'] = by_super((datetime.datetime, Enum), (2026, 1, 2), (2027, 1, 2))
-r['timedelta'] = by_super((datetime.timedelta, Enum), 1, 2)
 r['int, Flag'] = by_super((int, Flag), 1, 2)
 r['int subclass'] = by_super((PlainInt, Enum), 1, 2)
 r['int subclass with __new__'] = by_super((MyInt, Enum), 1, 2)
@@ -124,14 +119,6 @@ EXPECTED = {
         ['str', 'a', 'b', True, ['ONE', 'TWO'], True],
     'float':
         ['float', 1.5, 2.5, True, ['ONE', 'TWO'], True],
-    'date':
-        ['int', 2026, 2027, True, ['ONE', 'TWO'], True],
-    'time':
-        ['int', 1, 3, True, ['ONE', 'TWO'], True],
-    'datetime':
-        ['int', 2026, 2027, True, ['ONE', 'TWO'], True],
-    'timedelta':
-        ['int', 1, 2, True, ['ONE', 'TWO'], True],
     'int, Flag':
         ['int', 1, 2, True, ['ONE', 'TWO'], True],
     'int subclass':

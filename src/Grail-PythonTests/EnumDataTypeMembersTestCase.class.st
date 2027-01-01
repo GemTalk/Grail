@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 EnumDataTypeMembersTestCase >> fixtureCheckCount [
 
-	^ 45
+	^ 53
 
 ]
 

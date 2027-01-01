@@ -593,6 +593,17 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 			valueNew @env0:notNil ifTrue: [
 				valueNew := Enum ___grailUnwrapStatic: valueNew].
 			hasUserNew := true]].
+	"A list, set, frozenset, dict or complex builds its own members, items
+	included, with the __new__ and __init__ CPython would call (#3922)."
+	(Enum ___grailIsContainerType: (Enum ___grailMemberTypeFor: cls)) ifTrue: [
+		| dataType |
+		dataType := Enum ___grailMemberTypeFor: cls.
+		hasUserNew ifFalse: [
+			valueNew := dataType ___pyAttrLoad___: #'__new__'.
+			hasUserNew := true].
+		hasUserInit ifFalse: [
+			valueInit := dataType ___pyAttrLoad___: #'__init__'.
+			hasUserInit := true]].
 	tupleClass := Python @env0:at: #tuple otherwise: Array.
 	"An MI enum whose storage base is Enum (``cls inheritsFrom: Enum'') but
 	which mixes in a FOREIGN data type -- ``class E(date, Enum)'', where date is
@@ -965,7 +976,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 									(a scalar -> a 1-tuple); the receiver is cls (the __new__
 									self-param).  A __new__ that delegates to super().__new__
 									raises the guard in Enum>>___new__:kw: here."
-									newArgs := Enum ___grailSpreadArgs: rawValue.
+									newArgs := Enum ___grailSpreadArgs: rawValue for: (Enum ___grailMemberTypeFor: cls).
 									member := valueNew @env0:notNil
 										ifTrue: [valueNew ___pyCallValue___: ({ cls } @env0:, newArgs) kw: nil]
 										ifFalse: [(UnboundMethod definingClass: newDefClass selector: #'__new__')
@@ -1045,7 +1056,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 							what gets skipped instead."
 							(hasUserInit) ifTrue: [
 								| initArgs |
-								initArgs := Enum ___grailSpreadArgs: rawValue.
+								initArgs := Enum ___grailSpreadArgs: rawValue for: (Enum ___grailMemberTypeFor: cls).
 								valueInit @env0:notNil
 									ifTrue: [valueInit ___pyCallValue___: ({ member } @env0:, initArgs) kw: nil]
 									ifFalse: [member @env0:perform: #'___init__:kw:' env: 1
@@ -1373,7 +1384,7 @@ Enum class >> ___grailConstructMemberValue: memberType args: rawValue [
 	Enum).  Best-effort: on any failure keep the raw class-body value."
 
 	| args |
-	args := Enum ___grailSpreadArgs: rawValue.
+	args := Enum ___grailSpreadArgs: rawValue for: memberType.
 	"str(bytes, encoding[, errors]) -- the ONLY multi-argument spelling of str(),
 	and the reason a member value can legitimately be a tuple whose first element
 	is bytes:
@@ -1419,7 +1430,7 @@ Enum class >> ___grailConstructMemberValueStrict: memberType args: rawValue [
 	reports it as ``_value_ not set in __new__''."
 
 	| args |
-	args := Enum ___grailSpreadArgs: rawValue.
+	args := Enum ___grailSpreadArgs: rawValue for: memberType.
 	^ memberType @env0:perform: #'value:value:' env: 1
 		withArguments: { args. KeyValueDictionary @env0:new }
 
@@ -3440,6 +3451,21 @@ Enum class >> ___grailIsBytesType: mt [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailIsContainerType: aClass [
+	"Is aClass list, set, frozenset, dict or complex, or derived from one?  A
+	member of such an enum is made by the type's own __new__ and __init__, which
+	know how it holds its items (#3922)."
+
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	#(#'list' #'set' #'frozenset' #'dict' #'complex') @env0:do: [:each | | type |
+		type := Python @env0:at: each otherwise: nil.
+		(type ~~ nil and: [aClass == type or: [aClass @env0:inheritsFrom: type]])
+			ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailIsDataTypeBase: b [
 	"True when base b contributes instance STORAGE to an enum -- a data type in
 	CPython's _find_data_type_ sense: rooted at int/float/str storage, or
@@ -3457,7 +3483,8 @@ Enum class >> ___grailIsDataTypeBase: b [
 		or: [(b == Float) or: [(b @env0:inheritsFrom: Float)
 		or: [(b == CharacterCollection) or: [(b @env0:inheritsFrom: CharacterCollection)
 		or: [(self ___grailIsBytesType: b)
-		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]
+		or: [(self ___grailIsContainerType: b)
+		or: [(b @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) @env0:notNil]]]]]]]]
 
 ]
 
@@ -4812,6 +4839,21 @@ Enum class >> ___grailSpreadArgs: rawValue [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailSpreadArgs: rawValue for: memberType [
+	"The arguments a member of this data type is made with.  A tuple takes its
+	items as ONE argument, so CPython wraps them once more: ``if _member_type_ is
+	tuple: args = (args, )'' (#3922).  Not for a namedtuple, which takes one
+	argument an item."
+
+	| args tupleClass |
+	args := Enum ___grailSpreadArgs: rawValue.
+	tupleClass := Python @env0:at: #tuple otherwise: Array.
+	memberType == tupleClass ifFalse: [^ args].
+	^ Array @env0:with: (tupleClass @env0:withAll: args)
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailStashedMembersOf: cls [
 	"The previous build's members of cls, by name, as the reset before a rebuild
 	that reuses cls found them in its holder (Object >> ___grailEmptyClassHolder___),
@@ -5193,7 +5235,8 @@ Enum class >> ___grailValueMixinFor: cls [
 		((mt == Integer)
 			or: [(mt == Float)
 			or: [(Enum ___grailIsStringType: mt)
-			or: [Enum ___grailIsBytesType: mt]]]) ifTrue: [^ mt]].
+			or: [(Enum ___grailIsBytesType: mt)
+			or: [Enum ___grailIsContainerType: mt]]]]) ifTrue: [^ mt]].
 	"Only a data type WRITTEN IN PYTHON widens.  _find_data_type_ can also answer
 	one of Grail's own storage roots -- a plain ``class Book(StrEnum)'' resolves
 	to AbstractPyStr -- and those are not Python data types at all, they are how
