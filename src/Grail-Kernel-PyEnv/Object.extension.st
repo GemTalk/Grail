@@ -14199,6 +14199,30 @@ Object >> ___grailGetSetDescriptor___: aName doc: aDoc [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailHasReplaceableDict___ [
+	"Does ``obj.__dict__ = d'' replace the receiver's attributes?  For an instance
+	of a Python class that has a __dict__, whatever built-in the class is built
+	on, and for an exception.  One of a class over list, dict, str, int, ... was
+	left out, and the assignment was lost without a word.
+
+	A function, a module and the built-ins have __dict__ handling of their own
+	(function_attr_writes.py pins ``f.__dict__ = {...}'' on a function; a module's
+	refusal is in ___pyAttrStore___:put:).  A slotted instance without a dict has
+	none to replace: the ordinary store and delete refuse the name, as CPython
+	does."
+
+	(self isKindOf: Behavior) ifTrue: [^ false].
+	(self isKindOf: BaseException) ifTrue: [^ true].
+	(self isKindOf: module) ifTrue: [^ false].
+	((self ___respondsTo___: #'___pySlotsStrict___') and: [self ___pySlotsStrict___])
+		ifTrue: [^ false].
+	^ (self isKindOf: PythonInstance)
+		ifTrue: [self @env0:class @env0:___grailInstancesHaveNoDict___ not]
+		ifFalse: [self @env0:class ___grailIsPythonClass___]
+
+]
+
 { #category : 'Grail-Class Construction' }
 Object >> ___grailHeaderBases___ [
 	"The bases this class's STATEMENT wrote, as a tuple, consumed once -- or nil
@@ -20803,9 +20827,7 @@ Object >> ___pyAttrDelete___: aName [
 	(sym == #'__dict__') ifTrue: [
 		(self isKindOf: BaseException) ifTrue: [
 			^ TypeError ___signal___: 'cannot delete __dict__'].
-		((self isKindOf: PythonInstance)
-			and: [(((self ___respondsTo___: #'___pySlotsStrict___') and: [self ___pySlotsStrict___])
-				or: [self @env0:class @env0:___grailInstancesHaveNoDict___]) @env0:not]) ifTrue: [
+		self ___grailHasReplaceableDict___ ifTrue: [
 			self ___grailReplaceInstanceDict___: KeyValueDictionary @env0:new.
 			^ self]].
 	"Enum MEMBERS are immutable: ``del member.name`` / ``del member.value``
@@ -20850,6 +20872,10 @@ Object >> ___pyAttrDelete___: aName [
 	PropertyDescriptor class attribute)."
 	(self ___pyInstanceDescriptorDelete___: aName) ifTrue: [^ self].
 	(self @env0:dynamicInstVarAt: sym) == nil ifTrue: [
+		"An unset slot with no position: the bare name, as above."
+		(self ___pyDeclaresSlots___
+			and: [self @env0:class ___pyDeclaredSlotInChain___: sym]) ifTrue: [
+				^ AttributeError ___signal___: aName @env0:asString].
 		"CPython's delete miss is the load's ``'P' object has no attribute
 		'x''' -- with nothing stamped, as an ordinary instance keeps its
 		attributes inline (Objects/dictobject.c:6998) -- and a strictly slotted
@@ -22533,6 +22559,9 @@ Object >> ___pyAttrLoadForeignKeys___: aSym else: aBlock [
 	(self @env0:dynamicInstVarAt: aSym) == nil ifFalse: [^ aBlock value].
 	((self ___respondsTo___: #'___pyHasSlots___')
 		and: [(self ___pySlotIndexFor___: aSym) @env0:~= 0]) ifTrue: [^ aBlock value].
+	"A declared slot with no position is a data descriptor too, set or not."
+	(self ___pyDeclaresSlots___
+		and: [self @env0:class ___pyDeclaredSlotInChain___: aSym]) ifTrue: [^ aBlock value].
 	"A compiled data descriptor -- a decorator @property is a getter and
 	setter pair, a read-only one included -- answers before the dict too."
 	((self ___respondsTo___: aSym)
@@ -22668,15 +22697,15 @@ Object >> ___pyAttrStore___: aName put: aValue [
 	"``obj.__dict__ = d'' on an INSTANCE replaces its attributes -- see
 	___grailReplaceInstanceDict___:.  Here as well as in __setattr__:_: because
 	the class-side ``object.__setattr__(inst, name, value)'' forms come
-	straight to this store.  Instances of Python classes and exceptions -- see
-	__setattr__:_:.  The size test keeps the hot path one compare.
+	straight to this store.  Which instances: ___grailHasReplaceableDict___.
+	The size test keeps the hot path one compare.
 
 	A MODULE's __dict__ is a read-only member in CPython: ``m.__dict__ = {}''
 	and ``del m.__dict__'' are ``AttributeError: readonly attribute'', for a
 	ModuleType subclass too (test_descr test_set_dict).  Grail stored an
 	attribute NAMED __dict__, which then shadowed the module's namespace."
 	(aName @env0:size == 8 and: [aName @env0:asString @env0:= '__dict__']) ifTrue: [
-		((self isKindOf: PythonInstance) or: [self isKindOf: BaseException]) ifTrue: [
+		self ___grailHasReplaceableDict___ ifTrue: [
 			self ___grailReplaceInstanceDict___: aValue.
 			^ aValue].
 		(self isKindOf: module) ifTrue: [
@@ -23189,6 +23218,16 @@ Object >> ___pyContains___: item [
 				(self ___pyTypeNameForError___) @env0:,
 				''' is not a container or iterable')]].
 	^ self __contains__: item
+
+]
+
+{ #category : 'Grail-Slots' }
+Object >> ___pyDeclaresSlots___ [
+	"Whether the receiver's class, or a base, has a __slots__.  A class that
+	declares one compiles its own, answering true (ClassDefAst;
+	object class >> ___grailLayOutSlots___:bases:)."
+
+	^ false
 
 ]
 
@@ -26122,7 +26161,7 @@ Object >> __getstate__ [
 	when there are none, matching CPython (an empty __dict__ with no slots
 	getstates to None so the reconstructor skips restoring state)."
 
-	| names d slotDict inferredPairs hidden explicit slotStored |
+	| names d slotDict inferredPairs hidden explicit slotStored overflow |
 	"__slots__ values do not live in dynamicInstanceVariables, so they were
 	absent from the state entirely and a slotted instance came back from a
 	pickle with every slot unset -- utcoffset() answered None after a round
@@ -26217,6 +26256,11 @@ Object >> __getstate__ [
 		names := names @env0:reject: [:nm | hidden @env0:includes: nm]].
 	slotStored @env0:isNil ifFalse: [
 		names := names @env0:reject: [:nm | slotStored @env0:includes: nm @env0:asSymbol]].
+	"The __dict__ entries kept apart from the attributes -- a non-string key's, or
+	one under a slot's name -- are in the dict half under their own keys."
+	overflow := self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___'.
+	overflow @env0:isNil ifFalse: [
+		names := names @env0:reject: [:nm | nm @env0:asSymbol == #'___nonStringNamespaceKeys___']].
 	d := nil.
 	names @env0:isEmpty ifFalse: [
 		d := dict ___new___.
@@ -26230,6 +26274,9 @@ Object >> __getstate__ [
 		d @env0:isNil ifTrue: [d := dict ___new___].
 		d __setitem__: ((inferredPairs @env0:at: i) @env0:asString @env0:asUnicodeString)
 			_: (inferredPairs @env0:at: i @env0:+ 1)].
+	(overflow @env0:isNil or: [overflow @env0:isEmpty]) ifFalse: [
+		d @env0:isNil ifTrue: [d := dict ___new___].
+		overflow @env0:keysAndValuesDo: [:k :v | d __setitem__: k _: v]].
 	slotDict @env0:isNil ifTrue: [
 		"The LIVE __dict__ where it holds exactly what the copy would: CPython's
 		object.__getstate__ answers the instance's own dict, not a copy, and
@@ -26568,12 +26615,7 @@ Object >> __setattr__: name _: value [
 	fields (force_setattr), so every BaseModel instance came out empty
 	(docs/Support_Pydantic.md, Phase 5).  The copy is the approximation: a
 	later write to the ORIGINAL dict is not seen through the instance."
-	"Instances of Python classes and exceptions only: a function, a module and
-	the builtins have __dict__ handling of their own (function_attr_writes.py
-	pins ``f.__dict__ = {...}'' on a function; a module's refusal is in
-	___pyAttrStore___:put:).  An exception's __dict__ is replaceable in CPython
-	(test_descr test_set_dict), and the store left ``e.a'' unset."
-	(sym == #'__dict__' and: [(self isKindOf: PythonInstance) or: [self isKindOf: BaseException]]) ifTrue: [
+	(sym == #'__dict__' and: [self ___grailHasReplaceableDict___]) ifTrue: [
 		self ___grailReplaceInstanceDict___: value.
 		^ None].
 	"A CANONICAL CLASS IS NOT SHORT-CIRCUITED to its accessor setter.  Every
