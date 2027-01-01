@@ -140,6 +140,46 @@ def raising_comparison():
 check('elements that do not compare', raising_comparison)
 
 
+def handler_sees(during=lambda l: None):
+    """What an except clause finds in the list."""
+    l = [3, 1, 2]
+
+    def failing(x):
+        during(l)
+        return 1 / (x - 1)
+    try:
+        l.sort(key=failing)
+    except ZeroDivisionError:
+        l.append(l[:])
+        return l
+
+
+check('the handler of a key that raises', handler_sees)
+check('the handler of a key that appends and raises',
+      lambda: handler_sees(during=lambda l: l.append(0)))
+
+
+def questions(values, **kw):
+    """What the sort of two elements asks."""
+    asked = []
+
+    class P:
+        def __init__(self, place, value):
+            self.place, self.value = place, value
+
+        def __lt__(self, other):
+            asked.append((self.place, other.place))
+            return self.value < other.value
+    l = [P(i, v) for i, v in enumerate(values)]
+    l.sort(**kw)
+    return [p.place for p in l], asked
+
+
+for values in (1, 2), (2, 1), (1, 1):
+    check('a sort of %s asks' % (values,), lambda: questions(values))
+    check('a reversed sort of %s asks' % (values,), lambda: questions(values, reverse=True))
+
+
 def sorts_twice():
     l = [[3], [1], [2]]
     l.sort()
@@ -281,6 +321,22 @@ EXPECTED = {
         '[1, 2, 3]',
     'elements that do not compare':
         "AttributeError: 'int' object has no attribute 'value'",
+    'the handler of a key that raises':
+        '[3, 1, 2, [3, 1, 2]]',
+    'the handler of a key that appends and raises':
+        '[3, 1, 2, [3, 1, 2]]',
+    'a sort of (1, 2) asks':
+        '([0, 1], [(1, 0)])',
+    'a reversed sort of (1, 2) asks':
+        '([1, 0], [(0, 1)])',
+    'a sort of (2, 1) asks':
+        '([1, 0], [(1, 0)])',
+    'a reversed sort of (2, 1) asks':
+        '([0, 1], [(0, 1)])',
+    'a sort of (1, 1) asks':
+        '([0, 1], [(1, 0)])',
+    'a reversed sort of (1, 1) asks':
+        '([0, 1], [(0, 1)])',
     'sorts of one list':
         '[[3], [2], [1], [0]]',
     'sort of ints':

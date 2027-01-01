@@ -355,9 +355,13 @@ OrderedCollection >> ___sortInPlaceKey: keyFn reverse: rev [
 	list held anything meanwhile, even an append undone by a pop, that is
 	``ValueError: list modified during sort'' (test_sort test_bug453523 /
 	test_undetected_mutation), unless the sort raised an error of its own.
-	A clear() of the empty list changes nothing and is none."
+	A clear() of the empty list changes nothing and is none.
 
-	| elements guarded outer sorted modified |
+	The elements are back BEFORE an exception reaches its handler: a Python
+	``except'' runs on top of the stack, before anything unwinds, so an
+	ensure: block alone would show it an empty list."
+
+	| elements guarded outer sorted modified restore restored |
 	self @env0:size @env0:== 0 ifTrue: [^ None].
 	(keyFn @env0:== nil and: [self ___sortRunsNoPython___]) ifTrue: [
 		sorted := self ___stableSortedArray: nil reverse: rev.
@@ -367,19 +371,31 @@ OrderedCollection >> ___sortInPlaceKey: keyFn reverse: rev [
 	guarded @env0:isNil ifTrue: [
 		guarded := IdentitySet @env0:new.
 		SessionTemps @env0:current @env0:at: #GrailSortGuarded @env0:put: guarded].
-	"The key of one sort can add to the list and sort it again."
+	"The key of one sort can add to the list and sort it again.  This sort
+	reports only what is done during it; that there was something to sort is
+	a change for the outer one, which is told at the end."
 	outer := guarded @env0:includes: self.
+	outer ifTrue: [self ___consumeSortMutation].
 	elements := OrderedCollection @env0:withAll: self.
 	modified := false.
-	guarded @env0:add: self.
-	self @env0:size: 0.
-	[sorted := elements ___stableSortedArray: keyFn reverse: rev]
-		@env0:ensure: [
+	restored := false.
+	restore := [
+		restored ifFalse: [
+			restored := true.
 			modified := self ___consumeSortMutation @env0:or: [self @env0:size @env0:> 0].
 			outer ifFalse: [guarded @env0:remove: self @env0:ifAbsent: []].
 			self @env0:size: 0.
 			self ___insertAll___: (sorted @env0:== nil ifTrue: [elements] ifFalse: [sorted]) at: 1.
-			outer ifTrue: [self ___noteSortMutation]].
+			outer ifTrue: [self ___noteSortMutation]]].
+	guarded @env0:add: self.
+	self @env0:size: 0.
+	[[sorted := elements ___stableSortedArray: keyFn reverse: rev]
+		@env0:on: AbstractException
+		do: [:ex |
+			"A notification resumes the sort."
+			(ex @env0:isKindOf: Notification) ifFalse: [restore @env0:value].
+			ex @env0:pass]]
+		@env0:ensure: [restore @env0:value].
 	modified ifTrue: [ValueError ___signal___: 'list modified during sort'].
 	^ None
 
@@ -427,23 +443,22 @@ OrderedCollection >> ___stableSortedArray: keyFn reverse: rev [
 	___NotImplemented___ sentinel to the sort primitive as a non-Boolean
 	(test_sort test_unsafe_object_compare's PointlessComparator).  ___isTruthy___
 	coerces the Python result to a Smalltalk Boolean, as PyObject_RichCompareBool
-	does."
-	sortedArr := dec @env0:sort: [:pa :pb | | sa sb |
-		sa := pa @env0:at: 1.
-		sb := pb @env0:at: 1.
-		rev
-			ifTrue: [
-				(sb ___cmpLt___: sa) ___isTruthy___
-					ifTrue: [true]
-					ifFalse: [(sa ___cmpLt___: sb) ___isTruthy___
-						ifTrue: [false]
-						ifFalse: [(pa @env0:at: 2) @env0:< (pb @env0:at: 2)]]]
+	does.
+
+	ONE comparison per pair, the question CPython starts with: is the later
+	element less than the earlier one?  No leaves them in their order, so
+	equal elements need no second question.  A reversed sort is CPython's too,
+	the list turned round before and after: there the earlier element is the
+	later one."
+	sortedArr := dec @env0:sort: [:pa :pb | | ia ib |
+		ia := pa @env0:at: 2.
+		ib := pb @env0:at: 2.
+		ia @env0:== ib
+			ifTrue: [false]
 			ifFalse: [
-				(sa ___cmpLt___: sb) ___isTruthy___
-					ifTrue: [true]
-					ifFalse: [(sb ___cmpLt___: sa) ___isTruthy___
-						ifTrue: [false]
-						ifFalse: [(pa @env0:at: 2) @env0:< (pb @env0:at: 2)]]]].
+				(ia @env0:> ib) @env0:== rev
+					ifTrue: [((pb @env0:at: 1) ___cmpLt___: (pa @env0:at: 1)) ___isTruthy___ @env0:== rev]
+					ifFalse: [((pa @env0:at: 1) ___cmpLt___: (pb @env0:at: 1)) ___isTruthy___ @env0:~~ rev]]].
 	^ sortedArr @env0:collect: [:p | p @env0:at: 3]
 
 ]

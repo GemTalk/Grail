@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ContainersChangeInUseTestCase >> fixtureCheckCount [
 
-	^ 51
+	^ 59
 
 ]
 
