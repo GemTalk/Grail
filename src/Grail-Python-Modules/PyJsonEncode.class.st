@@ -174,6 +174,18 @@ PyJsonEncode >> floatText: aFloat for: obj [
 
 ]
 
+{ #category : 'Grail-Encoding' }
+PyJsonEncode >> foreignFloatText: obj [
+	"The JSON of a C extension's float subtype instance, numpy.float64(1.5),
+	or nil for anything else (#2684)."
+
+	| value |
+	((obj isKindOf: ShimForeignObject) or: [obj isKindOf: ShimForeignSubclass]) ifFalse: [^ nil].
+	value := obj @env1:___foreignNumberValue___.
+	^ (value isKindOf: Float) ifTrue: [self floatText: value for: obj] ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Quoting' }
 PyJsonEncode >> hex4: anInteger [
 	"anInteger, below 16r10000, as \u and four lowercase hex digits."
@@ -283,6 +295,7 @@ PyJsonEncode >> put: obj level: level [
 	(obj isKindOf: AbstractPyInt) ifTrue: [^ out nextPutAll: (self intText: obj value)].
 	(obj isKindOf: AbstractPyFloat) ifTrue: [
 		^ out nextPutAll: (self floatText: obj value for: obj)].
+	(self foreignFloatText: obj) ifNotNil: [:text | ^ out nextPutAll: text].
 	^ self putOther: obj level: level
 
 ]
@@ -376,10 +389,11 @@ PyJsonEncode >> putKey: key value: value first: first separator: separator level
 															(key isKindOf: AbstractPyInt)
 																ifTrue: [text := self intText: key value]
 																ifFalse: [
-																	encoder skipkeys ifTrue: [^ false].
-																	^ TypeError @env1:___signal___:
-																		'keys must be str, int, float, bool or None, not '
-																			, key @env1:___pyTypeNameForError___]]]]]]]].
+																	(text := self foreignFloatText: key) == nil ifTrue: [
+																		encoder skipkeys ifTrue: [^ false].
+																		^ TypeError @env1:___signal___:
+																			'keys must be str, int, float, bool or None, not '
+																				, key @env1:___pyTypeNameForError___]]]]]]]]].
 	first
 		ifTrue: [indent == None ifFalse: [self write: (self newlineAt: level)]]
 		ifFalse: [self write: separator].

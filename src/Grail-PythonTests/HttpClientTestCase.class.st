@@ -303,8 +303,7 @@ HttpClientTestCase >> testSourceAddressIsActuallyBound [
 
 	The assertion is made on the WIRE: the fixture's server reports the
 	peer address of the connection it accepted, and it must be the port
-	the client was told to bind.  GemStone can do this --
-	PyRawSocket>>bind: maps onto GsSocket bindTo:toAddress: -- so
+	the client was told to bind.  PyRawSocket>>bind: can do this, so
 	accepting-and-documenting would have been the wrong answer here.
 
 	The second and third assertions are the NEGATIVE CONTROL: a request

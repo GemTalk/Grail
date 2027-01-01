@@ -1,5 +1,14 @@
 Extension { #name : 'PyTimedelta' }
 
+{ #category : 'Grail-Instance Creation' }
+PyTimedelta class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyTimedelta
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 PyTimedelta class >> ___grailPythonDictNames___ [
 	"CPython 3.14's ``sorted(timedelta.__dict__)''.  Without it the dict
@@ -296,10 +305,19 @@ PyTimedelta >> ___new__: positional kw: kwargs [
 			^ self _timedelta: positional kw: kwargs].
 	proto := PyTimedelta _timedelta: positional kw: kwargs.
 	inst := self @env0:new.
-	#( #_days #_seconds #_microseconds ) @env0:do: [:slot |
+	#( #'___days___' #'___seconds___' #'___microseconds___' ) @env0:do: [:slot |
 		inst @env0:dynamicInstVarAt: slot
 			put: (proto @env0:dynamicInstVarAt: slot)].
 	^ inst
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyTimedelta >> ___pyHiddenStateNames___ [
+	"The timedelta's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ self @env0:___valueFieldNames___: #( #'___days___' #'___seconds___' #'___microseconds___' )
 
 ]
 
@@ -307,7 +325,7 @@ PyTimedelta >> ___new__: positional kw: kwargs [
 PyTimedelta >> ___totalMicros___ [
 	"Internal: signed total microseconds."
 
-	^ ((self @env0:dynamicInstVarAt: #_days) @env0:* 86400000000) @env0:+ ((self @env0:dynamicInstVarAt: #_seconds) @env0:* 1000000) @env0:+ (self @env0:dynamicInstVarAt: #_microseconds)
+	^ ((self @env0:___valueField___: #'___days___') @env0:* 86400000000) @env0:+ ((self @env0:___valueField___: #'___seconds___') @env0:* 1000000) @env0:+ (self @env0:___valueField___: #'___microseconds___')
 
 ]
 
@@ -316,7 +334,7 @@ PyTimedelta >> __abs__ [
 	self ___totalMicros___ @env0:< 0 ifTrue: [
 		^ self __neg__
 	].
-	^ self
+	^ self __pos__
 
 ]
 
@@ -478,9 +496,11 @@ PyTimedelta >> __neg__ [
 
 { #category : 'Grail-Arithmetic' }
 PyTimedelta >> __pos__ [
-	"Unary plus returns self (CPython)."
+	"A plain timedelta, whatever the receiver's class, as every timedelta
+	operator answers: abs() and unary plus of an enum member answered the
+	member (CPython's delta_positive is new_delta)."
 
-	^ self
+	^ PyTimedelta @env0:___fromTotalMicros___: self ___totalMicros___
 
 ]
 
@@ -509,9 +529,9 @@ PyTimedelta >> __reduce__ [
 	^ tuple @env0:withAll: {
 		(self @env0:class).
 		(tuple @env0:withAll: {
-			(self @env0:dynamicInstVarAt: #_days).
-			(self @env0:dynamicInstVarAt: #_seconds).
-			(self @env0:dynamicInstVarAt: #_microseconds) }) }
+			(self @env0:___valueField___: #'___days___').
+			(self @env0:___valueField___: #'___seconds___').
+			(self @env0:___valueField___: #'___microseconds___') }) }
 
 ]
 
@@ -525,9 +545,9 @@ PyTimedelta >> __repr__ [
 	(see test_repr_subclass)."
 
 	| d s us stream any prefix |
-	d := self @env0:dynamicInstVarAt: #_days.
-	s := self @env0:dynamicInstVarAt: #_seconds.
-	us := self @env0:dynamicInstVarAt: #_microseconds.
+	d := self @env0:___valueField___: #'___days___'.
+	s := self @env0:___valueField___: #'___seconds___'.
+	us := self @env0:___valueField___: #'___microseconds___'.
 	stream := AppendStream @env0:on: Unicode7 @env0:new.
 	prefix := (self @env0:class __module__) @env0:= 'datetime'
 		ifTrue: ['datetime.']
@@ -637,9 +657,9 @@ PyTimedelta >> __str__ [
 	"Format from the normalized fields: days is signed, 0<=seconds<86400,
 	0<=microseconds<1e6.  A negative delta shows a negative day count with
 	a POSITIVE time-of-day (e.g. timedelta(-1) -> '-1 day, 0:00:00')."
-	days := self @env0:dynamicInstVarAt: #_days.
-	secs := self @env0:dynamicInstVarAt: #_seconds.
-	us := self @env0:dynamicInstVarAt: #_microseconds.
+	days := self @env0:___valueField___: #'___days___'.
+	secs := self @env0:___valueField___: #'___seconds___'.
+	us := self @env0:___valueField___: #'___microseconds___'.
 	hh := secs @env0:// 3600.
 	mm := (secs @env0:\\ 3600) @env0:// 60.
 	ss := secs @env0:\\ 60.
@@ -717,19 +737,19 @@ PyTimedelta >> __truediv__: other [
 
 { #category : 'Grail-Accessors' }
 PyTimedelta >> days [
-	^ (self @env0:dynamicInstVarAt: #_days)
+	^ (self @env0:___valueField___: #'___days___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyTimedelta >> microseconds [
-	^ (self @env0:dynamicInstVarAt: #_microseconds)
+	^ (self @env0:___valueField___: #'___microseconds___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyTimedelta >> seconds [
-	^ (self @env0:dynamicInstVarAt: #_seconds)
+	^ (self @env0:___valueField___: #'___seconds___')
 
 ]
 
@@ -744,8 +764,8 @@ PyTimedelta >> total_seconds [
 	timedelta(microseconds=-1).total_seconds() must be exactly -1e-06,
 	not -1.0000000000287557e-06)."
 
-	^ (((self @env0:dynamicInstVarAt: #_days) @env0:* 86400 @env0:+ (self @env0:dynamicInstVarAt: #_seconds))
-		@env0:* 1000000 @env0:+ (self @env0:dynamicInstVarAt: #_microseconds))
+	^ (((self @env0:___valueField___: #'___days___') @env0:* 86400 @env0:+ (self @env0:___valueField___: #'___seconds___'))
+		@env0:* 1000000 @env0:+ (self @env0:___valueField___: #'___microseconds___'))
 		@env0:/ 1000000.0
 
 ]

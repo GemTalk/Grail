@@ -94,6 +94,15 @@ ModuleSpec class >> _new: positional kw: keywords [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+ModuleSpec >> ___grailIsPythonMadeInstance___ [
+	"CPython's ModuleSpec is a class written in Python, so its instances have a
+	__dict__.  The fields here are dynamic instVars, which that dict lists."
+
+	^ true
+
+]
+
 { #category : 'Grail-Python Protocol' }
 ModuleSpec >> ___pyAttrStore___: aName put: aValue [
 	"``cached'', ``has_location'' and ``_set_fileattr'' are CPython's two

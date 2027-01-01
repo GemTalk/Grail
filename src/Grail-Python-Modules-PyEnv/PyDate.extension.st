@@ -11,6 +11,50 @@ PyDate class >> ___byteValueOf___: obj at: i [
 
 ]
 
+{ #category : 'Grail-Construction' }
+PyDate class >> ___callClass___: cls with: fields kw: keywords [
+	"A date, datetime or time made from another one, or by an alternate
+	constructor.  For a subclass it is a CALL of the class, as in CPython
+	(new_date_subclass_ex, Modules/_datetimemodule.c): its __new__ and __init__
+	run, and an enum class looks the arguments up as a value, so that adding a
+	day to a member of ``class D(date, Enum)'' is a ValueError.  None, not nil,
+	stands for no tzinfo."
+
+	(cls == PyDate or: [cls == PyDateTime or: [cls == PyTime]])
+		ifTrue: [^ cls @env1:___allocateInstance___: fields kw: keywords].
+	^ cls ___pyCallValue___: (fields @env0:collect: [:each | each == nil ifTrue: [None] ifFalse: [each]])
+		kw: keywords
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyDate class >> ___checkStaticNewClass___: cls [
+	"date's __new__ would build a datetime without its time, so CPython refuses
+	it and names the nearest class whose __new__ is no Python def
+	(tp_new_wrapper, Objects/typeobject.c)."
+
+	| base |
+	super ___checkStaticNewClass___: cls.
+	(self == PyDate and: [cls == PyDateTime
+		or: [(importlib @env0:___visibleMroOf___: cls) @env0:includesIdentical: PyDateTime]])
+			ifFalse: [^ self].
+	base := cls.
+	[base ~~ PyDateTime and: [base ___pythonClassDefines: #'__new__']]
+		@env0:whileTrue: [base := base @env0:superclass].
+	^ TypeError ___signal___: 'datetime.date.__new__(' @env0:, cls ___grailTpName___
+		@env0:, ') is not safe, use ' @env0:, base ___grailTpName___ @env0:, '.__new__()'
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyDate class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyDate
+
+]
+
 { #category : 'Grail-Private' }
 PyDate class >> ___findIsoDatetimeSeparator___: str [
 	"Port of CPython's _find_isoformat_datetime_separator: locates the
@@ -60,11 +104,11 @@ PyDate class >> ___fromDateState___: s [
 
 	| inst |
 	inst := self @env0:new.
-	inst @env0:dynamicInstVarAt: #_year
+	inst @env0:dynamicInstVarAt: #'___year___'
 		put: ((PyDate ___byteValueOf___: s at: 1) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 2).
-	inst @env0:dynamicInstVarAt: #_month put: (PyDate ___byteValueOf___: s at: 3).
-	inst @env0:dynamicInstVarAt: #_day put: (PyDate ___byteValueOf___: s at: 4).
+	inst @env0:dynamicInstVarAt: #'___month___' put: (PyDate ___byteValueOf___: s at: 3).
+	inst @env0:dynamicInstVarAt: #'___day___' put: (PyDate ___byteValueOf___: s at: 4).
 	^ inst
 
 ]
@@ -147,6 +191,24 @@ PyDate class >> ___isPickleState___: obj width: n monthAt: i mask: maskFold [
 	b := PyDate ___byteValueOf___: obj at: i.
 	maskFold ifTrue: [b := b @env0:bitAnd: 127].
 	^ b @env0:between: 1 and: 12
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyDate class >> ___newOf___: cls args: args kw: kwargs [
+	"An enum with a date or datetime base, ``class E(date, Enum)'', is no heir of
+	PyDate in Smalltalk, so it lacks the methods that fill one.  Its fields are all
+	dynamic instVars: fill one of the type's own and move them over, as
+	PyTimedelta >> ___new__:kw: does."
+
+	| filled inst |
+	(cls == self or: [cls @env0:inheritsFrom: self])
+		ifTrue: [^ super ___newOf___: cls args: args kw: kwargs].
+	filled := super ___newOf___: self args: args kw: kwargs.
+	inst := cls @env0:new.
+	filled @env0:dynamicInstanceVariables @env0:do: [:each |
+		inst @env0:dynamicInstVarAt: each put: (filled @env0:dynamicInstVarAt: each)].
+	^ inst
 
 ]
 
@@ -267,6 +329,19 @@ PyDate class >> ___requireIntegers___: fields [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDate class >> ___requireYear___: y month: m day: d [
+	"date() and datetime() name the first of these that the call left out
+	(nil)."
+
+	| missing |
+	missing := y == nil ifTrue: ['''year'' (pos 1)'] ifFalse: [
+		m == nil ifTrue: ['''month'' (pos 2)'] ifFalse: [
+			d == nil ifTrue: ['''day'' (pos 3)'] ifFalse: [^ self]]].
+	^ TypeError @env1:___signal___: 'function missing required argument ' @env0:, missing
+
+]
+
 { #category : 'Grail-Class Attrs' }
 PyDate class >> __module__ [
 	"So pickle's _find_global can locate `datetime.date`."
@@ -358,7 +433,7 @@ PyDate class >> fromisoformat: s [
 	((str @env0:size @env0:= 7) @env0:or: [(str @env0:size @env0:= 8) @env0:or: [str @env0:size @env0:= 10]])
 		ifFalse: [^ ValueError ___signal___: 'Invalid isoformat string: ''' @env0:, str @env0:, ''''].
 	fields := self @env1:___parseIsoDateFields___: str.
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ fields @env0:at: 1. fields @env0:at: 2. fields @env0:at: 3 } kw: nil
 
 ]
@@ -371,7 +446,7 @@ PyDate class >> fromordinal: ordinal [
 	| epoch result |
 	epoch := Date @env0:newDay: 1 monthNumber: 1 year: 1.
 	result := epoch @env0:addDays: (ordinal @env0:- 1).
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ result @env0:year. result @env0:monthIndex. result @env0:dayOfMonth } kw: nil
 
 ]
@@ -387,7 +462,7 @@ PyDate class >> fromtimestamp: ts [
 
 	| dt |
 	dt := PyDateTime fromtimestamp: ts.
-	^ self @env1:___allocateInstance___: { dt year. dt month. dt day } kw: nil
+	^ PyDate ___callClass___: self with: { dt year. dt month. dt day } kw: nil
 
 ]
 
@@ -433,9 +508,9 @@ PyDate class >> today [
 	| d |
 	PyDateTime ___ensureSessionTimeZone___.
 	d := Date @env0:today.
-	"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
+	"___callClass___:with:kw: (not ___fromFields___:) so a subclass's
 	overridden __new__ runs (test_subclass_alternate_constructors)."
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ d @env0:year. d @env0:monthIndex. d @env0:dayOfMonth } kw: nil
 
 ]
@@ -462,6 +537,7 @@ PyDate class >> value: positional value: kwargs [
 		d := kwargs @env0:at: 'day' ifAbsent: [d]].
 	(m @env0:isNil and: [PyDate ___isPickleState___: y width: 4 monthAt: 3 mask: false])
 		ifTrue: [^ self ___fromDateState___: y].
+	PyDate ___requireYear___: y month: m day: d.
 	y := PyDate ___integerFieldOf___: y.
 	m := PyDate ___integerFieldOf___: m.
 	d := PyDate ___integerFieldOf___: d.
@@ -482,9 +558,9 @@ PyDate >> ___dateReplace___: positional kw: kwargs [
 
 	| f |
 	f := PyDate ___replaceFields___: {
-			self @env0:dynamicInstVarAt: #_year.
-			self @env0:dynamicInstVarAt: #_month.
-			self @env0:dynamicInstVarAt: #_day }
+			self @env0:___valueField___: #'___year___'.
+			self @env0:___valueField___: #'___month___'.
+			self @env0:___valueField___: #'___day___' }
 		names: #('year' 'month' 'day')
 		positional: positional kw: kwargs maxPositional: 3.
 	"type(self), not PyDate — replace() preserves the subclass AND, unlike
@@ -493,7 +569,7 @@ PyDate >> ___dateReplace___: positional kw: kwargs [
 	so an attribute a custom __new__ stashes (e.g. `result.extra = 7')
 	survives replace() too (test_subclass_replace: DateSubclass.__new__
 	sets .extra, and replace()'d instances must keep it)."
-	^ self @env0:class @env1:___allocateInstance___: f kw: nil
+	^ PyDate ___callClass___: self @env0:class with: f kw: nil
 
 ]
 
@@ -546,12 +622,22 @@ PyDate >> ___new__: positional kw: kwargs [
 	date unpickles too (test_backdoor_resistance runs over subclasses)."
 	(m @env0:isNil and: [PyDate ___isPickleState___: y width: 4 monthAt: 3 mask: false])
 		ifTrue: [^ self ___fromDateState___: y].
+	PyDate ___requireYear___: y month: m day: d.
 	y := PyDate ___integerFieldOf___: y.
 	m := PyDate ___integerFieldOf___: m.
 	d := PyDate ___integerFieldOf___: d.
 	inst := self @env0:new.
 	inst @env0:_year: y _month: m _day: d.
 	^ inst
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyDate >> ___pyHiddenStateNames___ [
+	"The date's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ self @env0:___valueFieldNames___: #( #'___year___' #'___month___' #'___day___' )
 
 ]
 
@@ -568,8 +654,9 @@ PyDate >> ___replace__: positional kw: kwargs [
 PyDate >> __add__: other [
 	"date + timedelta → date (days component only).  A result outside
 	[MINYEAR, MAXYEAR] is an OverflowError (CPython), not the ValueError
-	fromordinal/field construction raises for an out-of-range year --
-	catch and re-signal (test_overflow: date.min - timedelta.resolution).
+	fromordinal raises for it (test_overflow: date.min - timedelta.resolution).
+	The ordinal is checked, not that error caught: a subclass's constructor
+	may raise a ValueError of its own.
 
 	NotImplemented for anything but a timedelta, as CPython's C slot
 	answers, so the right operand's __radd__ is tried and the operator's own
@@ -582,9 +669,9 @@ PyDate >> __add__: other [
 	"self class, not PyDate: CPython builds the result with
 	type(self).fromordinal, so DateSubclass + timedelta stays a
 	DateSubclass (test_subclass_date)."
-	^ [self @env0:class @env1:fromordinal: newOrdinal]
-		@env0:on: ValueError
-		do: [:ex | OverflowError @env1:___signal___: 'date value out of range']
+	(newOrdinal @env0:< 1 or: [newOrdinal @env0:> 3652059]) ifTrue: [
+		^ OverflowError @env1:___signal___: 'date value out of range'].
+	^ self @env0:class @env1:fromordinal: newOrdinal
 
 ]
 
@@ -674,9 +761,9 @@ PyDate >> __reduce__ [
 	^ tuple @env0:withAll: {
 		(self @env0:class).
 		(tuple @env0:withAll: {
-			(self @env0:dynamicInstVarAt: #_year).
-			(self @env0:dynamicInstVarAt: #_month).
-			(self @env0:dynamicInstVarAt: #_day) }) }
+			(self @env0:___valueField___: #'___year___').
+			(self @env0:___valueField___: #'___month___').
+			(self @env0:___valueField___: #'___day___') }) }
 
 ]
 
@@ -693,9 +780,9 @@ PyDate >> __repr__ [
 		ifTrue: ['datetime.']
 		ifFalse: [''].
 	^ prefix @env0:, (self @env0:class __qualname__) @env0:, '(' @env0:,
-		(self @env0:dynamicInstVarAt: #_year) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_month) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_day) @env0:printString @env0:, ')'
+		(self @env0:___valueField___: #'___year___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___month___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___day___') @env0:printString @env0:, ')'
 
 ]
 
@@ -800,16 +887,16 @@ PyDate >> ctime [
 
 	| head dayStr |
 	head := time instance strftime: '%a %b' _: self timetuple.
-	dayStr := (self @env0:dynamicInstVarAt: #_day) @env0:printString.
+	dayStr := (self @env0:___valueField___: #'___day___') @env0:printString.
 	dayStr @env0:size @env0:< 2 ifTrue: [dayStr := ' ' @env0:, dayStr].
 	^ head @env0:, ' ' @env0:, dayStr @env0:, ' 00:00:00 ' @env0:,
-		(self @env0:___pad___: (self @env0:dynamicInstVarAt: #_year) width: 4)
+		(self @env0:___pad___: (self @env0:___valueField___: #'___year___') width: 4)
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDate >> day [
-	^ self @env0:dynamicInstVarAt: #_day
+	^ self @env0:___valueField___: #'___day___'
 
 ]
 
@@ -818,7 +905,7 @@ PyDate >> isocalendar [
 	"(ISO year, ISO week 1..53, ISO weekday 1..7)."
 
 	| today year week1monday week day |
-	year := self @env0:dynamicInstVarAt: #_year.
+	year := self @env0:___valueField___: #'___year___'.
 	week1monday := PyDate ___isoweek1monday___: year.
 	today := self toordinal.
 	week := (today @env0:- week1monday) @env0:// 7.
@@ -840,11 +927,11 @@ PyDate >> isocalendar [
 PyDate >> isoformat [
 	"'YYYY-MM-DD' zero-padded."
 
-	^ (self @env0:___pad___: (self @env0:dynamicInstVarAt: #_year) width: 4) @env0:,
+	^ (self @env0:___pad___: (self @env0:___valueField___: #'___year___') width: 4) @env0:,
 		'-' @env0:,
-		(self @env0:___pad___: (self @env0:dynamicInstVarAt: #_month) width: 2) @env0:,
+		(self @env0:___pad___: (self @env0:___valueField___: #'___month___') width: 2) @env0:,
 		'-' @env0:,
-		(self @env0:___pad___: (self @env0:dynamicInstVarAt: #_day) width: 2)
+		(self @env0:___pad___: (self @env0:___valueField___: #'___day___') width: 2)
 
 ]
 
@@ -858,7 +945,7 @@ PyDate >> isoweekday [
 
 { #category : 'Grail-Accessors' }
 PyDate >> month [
-	^ self @env0:dynamicInstVarAt: #_month
+	^ self @env0:___valueField___: #'___month___'
 
 ]
 
@@ -883,9 +970,9 @@ PyDate >> strftime: format [
 	pre := time @env0:___substituteMicroseconds___: pre _: 0.
 	pre := time
 		@env0:___normalizingCenturyOf___: pre
-		year: (self @env0:dynamicInstVarAt: #_year)
-		month: (self @env0:dynamicInstVarAt: #_month)
-		day: (self @env0:dynamicInstVarAt: #_day).
+		year: (self @env0:___valueField___: #'___year___')
+		month: (self @env0:___valueField___: #'___month___')
+		day: (self @env0:___valueField___: #'___day___').
 	^ time instance strftime: pre _: self timetuple
 
 ]
@@ -896,9 +983,9 @@ PyDate >> timetuple [
 	the time fields zero; tm_isdst = -1."
 
 	^ struct_time @env0:withAll: {
-		(self @env0:dynamicInstVarAt: #_year).
-		(self @env0:dynamicInstVarAt: #_month).
-		(self @env0:dynamicInstVarAt: #_day).
+		(self @env0:___valueField___: #'___year___').
+		(self @env0:___valueField___: #'___month___').
+		(self @env0:___valueField___: #'___day___').
 		0. 0. 0.
 		(self weekday).
 		((self @env0:___asDate___) @env0:dayOfYear).
@@ -931,6 +1018,6 @@ PyDate >> weekday [
 
 { #category : 'Grail-Accessors' }
 PyDate >> year [
-	^ self @env0:dynamicInstVarAt: #_year
+	^ self @env0:___valueField___: #'___year___'
 
 ]

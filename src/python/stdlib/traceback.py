@@ -15,6 +15,7 @@ import textwrap
 # supplies empty strings, so there is no plain-text code path that could survive
 # the import being optional.
 import _colorize
+import grail as _grail
 
 
 # Distinguishes "argument not supplied" from an explicit None, so the 3.10+
@@ -2316,12 +2317,17 @@ def extract_tb(tb, limit=None, lookup_lines=True, capture_locals=False):
         # read TODAY keeps it, and that case is not hypothetical for Grail: code
         # deployed into the stone outlives the .py it was compiled from, and the
         # embedded text is the only source such a frame will ever have.
+        #
+        # THE CODE OF ``./grail -c'' IS ``<string>'' TOO, and CPython does show
+        # its lines (linecache._register_code), so that text is kept.
         if line is not None and code.co_filename:
             try:
                 if linecache.getline(code.co_filename, cur.tb_lineno):
                     line = None
                 elif (code.co_filename.startswith('<')
-                        and code.co_filename.endswith('>')):
+                        and code.co_filename.endswith('>')
+                        and not (code.co_filename == '<string>'
+                                 and _grail._is_command_line(line, cur.tb_lineno))):
                     line = None
             except Exception:
                 pass

@@ -67,6 +67,7 @@ sys class >> ___argvFromCommandLine___: cmdArgs [
 		tail @env0:add: ((cmdArgs @env0:at: j) @env0:asString)].
 	(tail @env0:isEmpty) ifFalse: [
 		((tail @env0:first) @env0:= '-D') ifTrue: [tail @env0:removeFirst]].
+	(self ___interpreterOptions___: cmdArgs) @env0:size @env0:timesRepeat: [tail @env0:removeFirst].
 	(tail @env0:isEmpty) ifTrue: [^ Array @env0:with: ''].
 	((tail @env0:first) @env0:= '-m') ifTrue: [
 		tail @env0:removeFirst.
@@ -74,7 +75,22 @@ sys class >> ___argvFromCommandLine___: cmdArgs [
 		a deterministic argv rather than an empty one so nothing downstream has
 		to cope with a zero-length sys.argv."
 		(tail @env0:isEmpty) ifTrue: [^ Array @env0:with: '-m']].
+	"``-c code'': CPython's argv[0] is '-c', and the code is nowhere."
+	((tail @env0:size @env0:> 1) and: [(tail @env0:first) @env0:= '-c'])
+		ifTrue: [tail @env0:removeAtIndex: 2].
 	^ tail @env0:asArray
+
+]
+
+{ #category : 'Grail-Initialization' }
+sys class >> ___decodedArgument___: anArgument [
+	"An argument of the command line, which the VM answers as its bytes, as
+	CPython decodes it: UTF-8, and a lone surrogate for each byte that is not
+	(#3991)."
+
+	^ (anArgument @env0:allSatisfy: [:each | each @env0:codePoint @env0:< 128])
+		ifTrue: [anArgument]
+		ifFalse: [(os instance) fsdecode: (ByteArray @env0:withAll: anArgument @env0:asByteArray)]
 
 ]
 
@@ -88,6 +104,39 @@ sys class >> ___displayhookArityMessageFor: anArgumentCount [
 { #category : 'Grail-Error Messages' }
 sys class >> ___excepthookArityMessageFor: anArgumentCount [
 	^ 'excepthook expected 3 arguments, got ' @env0:, anArgumentCount @env0:printString
+
+]
+
+{ #category : 'Grail-Initialization' }
+sys class >> ___hasInterpreterOption___: letters [
+	"Was ./grail started with one of these options?  No other session has any."
+
+	^ (self ___interpreterOptions___: System @env0:commandLineArguments)
+		@env0:anySatisfy: [:option | letters @env0:includes: (option @env0:at: 2)]
+
+]
+
+{ #category : 'Grail-Initialization' }
+sys class >> ___interpreterOptions___: cmdArgs [
+	"CPython's own options in a ./grail command line, '-I' and the like, one
+	letter each: ./grail has split a group of them and refused the ones Grail
+	does not have.  They follow the ``--'' ./grail emits, and its -D; a session
+	started any other way has none.  PURE, as ___argvFromCommandLine___: is."
+
+	| i options |
+	options := OrderedCollection @env0:new.
+	i := (cmdArgs @env0:indexOf: '--') @env0:+ 1.
+	i @env0:= 1 ifTrue: [^ options].
+	(i @env0:<= cmdArgs @env0:size and: [(cmdArgs @env0:at: i) @env0:= '-D'])
+		ifTrue: [i := i @env0:+ 1].
+	[i @env0:<= cmdArgs @env0:size
+		and: [(cmdArgs @env0:at: i) @env0:size @env0:= 2
+		and: [((cmdArgs @env0:at: i) @env0:at: 1) @env0:= $-
+		and: ['IEPsSBqu' @env0:includes: ((cmdArgs @env0:at: i) @env0:at: 2)]]]]
+			@env0:whileTrue: [
+				options @env0:add: (cmdArgs @env0:at: i).
+				i := i @env0:+ 1].
+	^ options
 
 ]
 
@@ -479,6 +528,22 @@ sys >> ___grailEnvVar___: aName [
 ]
 
 { #category : 'Grail-Initialization' }
+sys >> ___grailExecutable___ [
+	"What sys.executable names: the program that starts Python, which is the
+	checkout's ./grail, so a program can run another Python with it, as
+	``[sys.executable, '-c', code]'' (#3985).  The empty string, as CPython's
+	when it cannot tell, for a session with no checkout."
+
+	| path |
+	path := [importlib @env0:grailDir @env0:, '/grail']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	^ (path ~~ nil and: [(GsFile @env0:existsOnServer: path) == true])
+		ifTrue: [path]
+		ifFalse: ['']
+
+]
+
+{ #category : 'Grail-Initialization' }
 sys >> ___grailLastPathComponent___: aPath [
 	"The final component of a '/'-separated path.  ``GsFile class >>
 	contentsOfDirectory:onClient:'' answers full paths, not bare names, so a
@@ -503,6 +568,7 @@ sys >> ___grailPythonPathDirs___ [
 
 	| out raw |
 	out := OrderedCollection @env0:new.
+	(sys ___hasInterpreterOption___: 'IE') ifTrue: [^ out].
 	raw := self ___grailEnvVar___: 'PYTHONPATH'.
 	raw == nil ifTrue: [^ out].
 	(raw @env0:subStrings: ':') @env0:do: [:each | | s |
@@ -976,7 +1042,9 @@ sys >> _breakpointhook: positional kw: kwargs [
 	follow ``os.environ = other'' (issue #1973)."
 
 	| hookname dotIdx modname funcname mod hook |
-	hookname := PyProcessEnvironment @env0:___envRawGet___: 'PYTHONBREAKPOINT'.
+	hookname := (sys ___hasInterpreterOption___: 'IE')
+		ifTrue: [nil]
+		ifFalse: [PyProcessEnvironment @env0:___envRawGet___: 'PYTHONBREAKPOINT'].
 	hookname == nil ifTrue: [hookname := ''].
 	hookname := hookname @env0:asString.
 	hookname @env0:= '0' ifTrue: [^ None].
@@ -2022,9 +2090,13 @@ sys >> initialize_path_info [
 	self @env0:at: #exec_prefix put: gemNativeCodePath.
 	self @env0:at: #base_prefix put: gemNativeCodePath.
 	self @env0:at: #base_exec_prefix put: gemNativeCodePath.
-	self @env0:at: #executable put: gemNativeCodePath.
-	sitePackages := self ___grailVenvSiteDirs___.
-	userSite := self ___grailUserSiteDir___.
+	self @env0:at: #executable put: self ___grailExecutable___.
+	sitePackages := (sys ___hasInterpreterOption___: 'S')
+		ifTrue: [#()]
+		ifFalse: [self ___grailVenvSiteDirs___].
+	userSite := (sys ___hasInterpreterOption___: 'IsS')
+		ifTrue: [nil]
+		ifFalse: [self ___grailUserSiteDir___].
 	dirs := OrderedCollection @env0:new.
 	self ___grailPythonPathDirs___ @env0:do: [:d |
 		(dirs @env0:includes: d) ifFalse: [dirs @env0:add: d]].
@@ -2130,10 +2202,10 @@ sys >> initialize_runtime_info [
 	self ___dataGlobalAt___: #argv put: (list ___new___).
 	self @env0:at: #orig_argv put: (list ___new___).
 	argvArgs @env0:do: [:arg |
-		(self ___dataGlobalAt___: #argv) append: arg.
+		(self ___dataGlobalAt___: #argv) append: (sys ___decodedArgument___: arg).
 	].
 	cmdArgs @env0:do: [:arg |
-		(self @env0:at: #orig_argv) append: arg.
+		(self @env0:at: #orig_argv) append: (sys ___decodedArgument___: arg).
 	].
 	"``sys.modules'' is served by the instance accessor (-> the session-local
 	class-side registry), so do NOT snapshot the dict into a #modules instance

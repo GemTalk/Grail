@@ -8,6 +8,7 @@ answer for this file alone.
 """
 
 import collections.abc
+import dataclasses
 import typing
 
 T = typing.TypeVar("T")
@@ -37,6 +38,15 @@ class Gives:
     def __mro_entries__(self, bases):
         calls.append(len(self.classes))
         return self.classes
+
+
+def tagged(cls):
+    cls.tags = getattr(cls, "tags", 0) + 1
+    return cls
+
+
+class Meta(type):
+    pass
 
 
 class Stack(typing.Generic[T, U]):
@@ -87,6 +97,62 @@ class Pair(typing.Tuple[U, T]):
 
 
 class New[A, B]:
+    def answer(self):
+        return "new"
+
+
+@dataclasses.dataclass
+class Data[A, B]:
+    """A decorator that stores on the finished class."""
+
+    held: int = 2
+
+    def answer(self):
+        return "new"
+
+
+@tagged
+@tagged
+class Tagged[A, B](Base):
+    def answer(self):
+        return "new"
+
+
+class Metaed[A, B](metaclass=Meta):
+    seen = 2
+
+    def who(self):
+        return __class__.__name__, A.__name__
+
+    def answer(self):
+        return "new"
+
+
+class Child[A, B](New[A, B]):
+    def answer(self):
+        return super().answer()
+
+
+class Leaf(New[int, str]):
+    def answer(self):
+        return "new"
+
+
+if True:
+    class Inner[A, B](list[A]):
+        def answer(self):
+            return "new"
+
+
+class Twice[A]:
+    def answer(self):
+        return "first"
+
+
+FirstTwice = Twice
+
+
+class Twice[A, B]:
     def answer(self):
         return "new"
 
@@ -184,7 +250,8 @@ class Typed(typing.TypedDict):
 
 NAMES = ["Stack", "Table", "Below", "Row", "View", "Keys", "Pair", "New",
          "One", "Two", "Nothing", "Second", "First", "Gains", "Loses",
-         "Speaks", "Fewer", "Plainer", "Untupled", "Err", "More", "Made"]
+         "Speaks", "Fewer", "Plainer", "Untupled", "Err", "More", "Made",
+         "Data", "Tagged", "Metaed", "Child", "Leaf", "Inner", "Twice"]
 
 
 def describe():
@@ -213,6 +280,10 @@ def describe():
     out["Named"] = [Named().answer(), repr(Named())]
     out["Typed"] = [Typed(first=1), list(Typed.__annotations__)]
     out["dropped"] = hasattr(Stack, "dropped")
+    out["Data"].append([repr(Data(3)).replace(__name__ + ".", ""), Data(3) == Data(3)])
+    out["Tagged"].append(Tagged.tags)
+    out["Metaed"].append([type(Metaed).__name__, Metaed.seen, Metaed().who()])
+    out["Twice"].append([FirstTwice is Twice, FirstTwice().answer()])
     return out
 
 
@@ -298,6 +369,12 @@ EXPECTED = {
               '()',
               'new'],
     'Loses': [['dict'], ['Loses', 'dict', 'object'], [], 'None', '()', 'new'],
+    'Speaks': [['Proto'],
+               ['Speaks', 'Proto', 'Protocol', 'Generic', 'object'],
+               ['Proto[int, str]'],
+               '()',
+               '()',
+               'new'],
     'Fewer': [['Base'],
               ['Fewer', 'Base', 'object'],
               ['Gives'],
@@ -329,13 +406,53 @@ EXPECTED = {
              '()',
              'new'],
     'Made': [['Base'], ['Made', 'Base', 'object'], [], 'None', '()', 'new'],
+    'Data': [['Generic'],
+             ['Data', 'Generic', 'object'],
+             ['typing.Generic[A, B]'],
+             '(A, B)',
+             '(A, B)',
+             'new',
+             ['Data(held=3)', True]],
+    'Tagged': [['Base', 'Generic'],
+               ['Tagged', 'Base', 'Generic', 'object'],
+               ['Base', 'typing.Generic[A, B]'],
+               '(A, B)',
+               '(A, B)',
+               'new',
+               2],
+    'Metaed': [['Generic'],
+               ['Metaed', 'Generic', 'object'],
+               ['typing.Generic[A, B]'],
+               '(A, B)',
+               '(A, B)',
+               'new',
+               ['Meta', 2, ('Metaed', 'A')]],
+    'Child': [['New', 'Generic'],
+              ['Child', 'New', 'Generic', 'object'],
+              ['New[A, B]', 'typing.Generic[A, B]'],
+              '(A, B)',
+              '(A, B)',
+              'new'],
+    'Leaf': [['New'],
+             ['Leaf', 'New', 'Generic', 'object'],
+             ['New[int, str]'],
+             '()',
+             '()',
+             'new'],
+    'Inner': [['list', 'Generic'],
+              ['Inner', 'list', 'Generic', 'object'],
+              ['list[A]', 'typing.Generic[A, B]'],
+              '(A, B)',
+              '(A, B)',
+              'new'],
+    'Twice': [['Generic'],
+              ['Twice', 'Generic', 'object'],
+              ['typing.Generic[A, B]'],
+              '(A, B)',
+              '(A, B)',
+              'new',
+              [False, 'first']],
     'calls': [1, 2, 0, 1, 2],
-    'Speaks': [['Proto'],
-               ['Speaks', 'Proto', 'Protocol', 'Generic', 'object'],
-               ['Proto[int, str]'],
-               '()',
-               '()',
-               'new'],
     'Err is caught as': 'ValueError',
     'Proto': [['Protocol'], '(~T, ~U)'],
     'Named': ['new', 'Named(first=1)'],

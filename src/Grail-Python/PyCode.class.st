@@ -332,11 +332,12 @@ PyCode >> ___noteGrailFunction___: aFunction [
 	deployed module is committed with it -- and a field would then commit
 	the function too, with the context it was created in.  The def-site code
 	this maps from is itself session-local (ExecBlockAttrs class >>
-	staticSlotTable), so nothing outlives what it describes."
+	staticSlotTable), so nothing outlives what it describes: an entry lasts as
+	long as the code object, and does not keep it, or the function, alive."
 
 	(SessionTemps current
 		at: #'GrailCodeFunctions'
-		ifAbsentPut: [IdentityKeyValueDictionary new])
+		ifAbsentPut: [GrailFunctionTable new])
 			at: self ifAbsentPut: [aFunction].
 	^ self
 
@@ -374,7 +375,7 @@ PyCode >> ___setBodySource___: aString [
 PyCode >> ___setCellvars___: anArrayOfNames [
 	"Record the def's CELL VARIABLE names for ``co_cellvars'' -- the ones it
 	binds that a function nested in it reads -- in CPython's order, and answer
-	self for the emitters' chain (FunctionDefAst >> ___coCellvarsFrom___:)."
+	self for the emitters' chain (CompileOrderLocals >> cellsAmong:in:)."
 
 	anArrayOfNames isNil ifTrue: [^ self].
 	self dynamicInstVarAt: #'___cellvars___' put: anArrayOfNames.

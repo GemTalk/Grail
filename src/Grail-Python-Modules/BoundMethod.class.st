@@ -54,7 +54,11 @@ BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
 	answer the same interned one (___internedAnnotateForClass___:name:), and a
 	module function's is its def's block -- and a redefinition makes a new one,
 	so it starts a new dict.  A function with nothing annotated has no annotate
-	object, and is keyed by the module or class it is read through and its name."
+	object, and is keyed by the module or class it is read through and its name.
+
+	The annotate object is not kept alive by its entry: held strongly, every one
+	whose annotations were read stayed for the session, with the class it was
+	compiled in."
 
 	| temps token owner table perOwner |
 	temps := SessionTemps current.
@@ -62,7 +66,7 @@ BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
 	(token isNil or: [token == None]) ifFalse: [
 		table := aBoolean
 			ifTrue: [temps at: #'GrailFunctionAnnotationsCache'
-				ifAbsentPut: [IdentityKeyValueDictionary new]]
+				ifAbsentPut: [GrailFunctionTable new]]
 			ifFalse: [temps at: #'GrailFunctionAnnotationsCache' otherwise: nil].
 		^ table isNil ifTrue: [nil] ifFalse: [{ table. token }]].
 	owner := aFunction @env1:___annotationsCacheOwner___.
@@ -567,6 +571,15 @@ BoundMethod >> _setObjectNew [
 ]
 
 { #category : 'Grail-Private' }
+BoundMethod >> _setPinGeneration: aGeneration [
+	"Count as made when aGeneration was the latest pin (PyKnownCall >>
+	boundMethod)."
+
+	pinGeneration := aGeneration
+
+]
+
+{ #category : 'Grail-Private' }
 BoundMethod >> _setReceiver: aReceiver selector: aSymbol [
 	"Initialize and precompute arity-resolved selectors for arities 0..3
 	plus the varargs `_name:kw:` selector. Selector building happens ONCE
@@ -618,12 +631,18 @@ BoundMethod >> _setStaticExceptionNewOn: aClass [
 BoundMethod >> _setStaticNew [
 	"``X.__new__'' read off a built-in value type.  A call with only the class
 	-- ``str.__new__(cls)'' -- would otherwise send the same ``__new__:'' as
-	``str(cls)'', which converts its argument.  Every other argument count is
-	unambiguous and keeps its selector, so ``tuple.__new__(cls, it)'' costs
-	what it did."
+	``str(cls)'', which converts its argument.  With more, the fixed-arity
+	``__new__:'' methods take a leading class for cls and anything else for a
+	constructor argument, so ``int.__new__('ff', 16)'' was 255: the check that
+	cls is a class comes first (#3893).  An arity the type has no method for
+	keeps its selector and goes on to ___new__:kw:."
 
 	sel0 := #'___staticNewWithoutClass___'.
-	sel1 := #'___staticNewOf___:'
+	sel1 := #'___staticNewOf___:'.
+	(receiver class whichClassIncludesSelector: sel2 environmentId: 1) notNil
+		ifTrue: [sel2 := #'___staticNewOf___:_:'].
+	(receiver class whichClassIncludesSelector: sel3 environmentId: 1) notNil
+		ifTrue: [sel3 := #'___staticNewOf___:_:_:']
 
 ]
 
@@ -657,6 +676,14 @@ BoundMethod >> definingClass [
 { #category : 'Grail-Comparison' }
 BoundMethod >> hash [
 	^ receiver identityHash bitXor: selector hash
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> pinGeneration [
+	"The latest pin when I was made, or nil: see _setReceiver:selector:."
+
+	^ pinGeneration
 
 ]
 

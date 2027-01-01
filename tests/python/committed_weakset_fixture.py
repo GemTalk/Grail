@@ -26,9 +26,8 @@ for _m in KEPT:
 
 
 def references_held():
-    """How many weak references the set is holding, dead or alive.  Grail's
-    WeakSet keeps them in ``_refs'', CPython's in ``data''."""
-    return len(getattr(REGISTRY, '_refs', None) or REGISTRY.data)
+    """How many weak references the set is holding, dead or alive."""
+    return len(REGISTRY.data)
 
 
 def add_and_count(obj):

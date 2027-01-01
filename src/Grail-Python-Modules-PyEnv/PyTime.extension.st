@@ -50,8 +50,17 @@ PyTime class >> ___buildTime___: positional kw: kwargs for: cls [
 		^ ValueError @env1:___signal___:
 			'fold must be either 0 or 1, not ' @env0:, fold @env0:printString].
 	inst := cls @env0:___fromFields___: h _: mi _: s _: us _: tz.
-	fold @env0:= 0 ifFalse: [inst @env0:dynamicInstVarAt: #_fold put: fold].
+	fold @env0:= 0 ifFalse: [inst @env0:dynamicInstVarAt: #'___fold___' put: fold].
 	^ inst
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyTime class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyTime
 
 ]
 
@@ -70,15 +79,15 @@ PyTime class >> ___fromTimeState___: s tz: tzArg [
 	h := PyDate ___byteValueOf___: s at: 1.
 	fold := 0.
 	h @env0:> 127 ifTrue: [fold := 1. h := h @env0:- 128].
-	inst @env0:dynamicInstVarAt: #_hour put: h.
-	inst @env0:dynamicInstVarAt: #_minute put: (PyDate ___byteValueOf___: s at: 2).
-	inst @env0:dynamicInstVarAt: #_second put: (PyDate ___byteValueOf___: s at: 3).
-	inst @env0:dynamicInstVarAt: #_microsecond put:
+	inst @env0:dynamicInstVarAt: #'___hour___' put: h.
+	inst @env0:dynamicInstVarAt: #'___minute___' put: (PyDate ___byteValueOf___: s at: 2).
+	inst @env0:dynamicInstVarAt: #'___second___' put: (PyDate ___byteValueOf___: s at: 3).
+	inst @env0:dynamicInstVarAt: #'___microsecond___' put:
 		((((PyDate ___byteValueOf___: s at: 4) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 5)) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 6).
-	inst @env0:dynamicInstVarAt: #_tzinfo put: tzArg.
-	fold @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #_fold put: 1].
+	inst @env0:dynamicInstVarAt: #'___tzinfo___' put: tzArg.
+	fold @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #'___fold___' put: 1].
 	^ inst
 
 ]
@@ -118,6 +127,24 @@ PyTime class >> ___isTimePickleState___: obj [
 	obj @env0:size @env0:= 6 ifFalse: [^ false].
 	b := (PyDate ___byteValueOf___: obj at: 1) @env0:bitAnd: 127.
 	^ b @env0:< 24
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyTime class >> ___newOf___: cls args: args kw: kwargs [
+	"An enum with a time base, ``class E(time, Enum)'', is no heir of PyTime in
+	Smalltalk, so it lacks the methods that fill one.  Its fields are all
+	dynamic instVars: fill one of the type's own and move them over, as
+	PyTimedelta >> ___new__:kw: does."
+
+	| filled inst |
+	(cls == self or: [cls @env0:inheritsFrom: self])
+		ifTrue: [^ super ___newOf___: cls args: args kw: kwargs].
+	filled := super ___newOf___: self args: args kw: kwargs.
+	inst := cls @env0:new.
+	filled @env0:dynamicInstanceVariables @env0:do: [:each |
+		inst @env0:dynamicInstVarAt: each put: (filled @env0:dynamicInstVarAt: each)].
+	^ inst
 
 ]
 
@@ -300,23 +327,23 @@ PyTime class >> fromisoformat: s [
 	input (test_fromisoformat_time_examples, test_fromisoformat_fails,
 	test_fromisoformat_timespecs)."
 
-	| str |
+	| str parsed |
 	(s @env0:isKindOf: CharacterCollection) ifFalse: [
 		^ TypeError ___signal___: 'fromisoformat: argument must be str'].
 	str := s @env0:asString.
 	(str @env0:isEmpty @env0:not @env0:and: [(str @env0:at: 1) @env0:= $T]) ifTrue: [
 		str := str @env0:copyFrom: 2 to: str @env0:size].
-	^ [| parsed |
-		parsed := PyTime ___parseIsoformatTime___: str.
-		"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
-		overridden __new__ runs (test_fromisoformat_subclass)."
-		self @env1:___allocateInstance___:
-			{ parsed @env0:at: 1. parsed @env0:at: 2. parsed @env0:at: 3.
-			  parsed @env0:at: 4. parsed @env0:at: 5 } kw: nil]
+	parsed := [PyTime ___parseIsoformatTime___: str]
 		@env0:on: ValueError
 		do: [:ex |
 			ValueError ___signal___:
-				'Invalid isoformat string: ''' @env0:, str @env0:, '''']
+				'Invalid isoformat string: ''' @env0:, str @env0:, ''''].
+	"A call of the class (not ___fromFields___:) so a subclass's overridden
+	__new__ runs (test_fromisoformat_subclass).  Outside the handler: an error
+	of its own is not about the string."
+	^ PyDate ___callClass___: self with:
+		{ parsed @env0:at: 1. parsed @env0:at: 2. parsed @env0:at: 3.
+		  parsed @env0:at: 4. parsed @env0:at: 5 } kw: nil
 
 ]
 
@@ -363,8 +390,8 @@ PyTime >> ___awareCmp___: other allowMixed: allowMixed [
 	utcoffset() (there is no instant to disambiguate with)."
 
 	| mytz ottz myoff otoff |
-	mytz := self @env0:dynamicInstVarAt: #_tzinfo.
-	ottz := other @env0:dynamicInstVarAt: #_tzinfo.
+	mytz := self @env0:___valueField___: #'___tzinfo___'.
+	ottz := other @env0:___valueField___: #'___tzinfo___'.
 	mytz @env0:== ottz ifTrue: [
 		^ (self ___cmpKey___) @env0:- (other ___cmpKey___)].
 	myoff := self utcoffset.
@@ -405,10 +432,10 @@ PyTime >> ___cmpKey___ [
 	"Microseconds since midnight — the NAIVE half of every comparison
 	(tzinfo is layered on top by ___awareCmp___:allowMixed:)."
 
-	^ (((self @env0:dynamicInstVarAt: #_hour) @env0:* 60
-		@env0:+ (self @env0:dynamicInstVarAt: #_minute)) @env0:* 60
-		@env0:+ (self @env0:dynamicInstVarAt: #_second)) @env0:* 1000000
-		@env0:+ (self @env0:dynamicInstVarAt: #_microsecond)
+	^ (((self @env0:___valueField___: #'___hour___') @env0:* 60
+		@env0:+ (self @env0:___valueField___: #'___minute___')) @env0:* 60
+		@env0:+ (self @env0:___valueField___: #'___second___')) @env0:* 1000000
+		@env0:+ (self @env0:___valueField___: #'___microsecond___')
 
 ]
 
@@ -433,10 +460,10 @@ PyTime >> ___isoformat___: positional kw: kwargs [
 	(positional @env0:notNil and: [positional @env0:isEmpty @env0:not])
 		ifTrue: [timespec := positional @env0:at: 1].
 	kwargs @env0:isNil ifFalse: [timespec := kwargs @env0:at: 'timespec' ifAbsent: [timespec]].
-	h := self @env0:dynamicInstVarAt: #_hour.
-	mi := self @env0:dynamicInstVarAt: #_minute.
-	s := self @env0:dynamicInstVarAt: #_second.
-	us := self @env0:dynamicInstVarAt: #_microsecond.
+	h := self @env0:___valueField___: #'___hour___'.
+	mi := self @env0:___valueField___: #'___minute___'.
+	s := self @env0:___valueField___: #'___second___'.
+	us := self @env0:___valueField___: #'___microsecond___'.
 	suffix := self ___isoTzSuffix___.
 	timespec @env0:= 'hours' ifTrue: [^ (self @env0:___pad___: h width: 2) @env0:, suffix].
 	body := (self @env0:___pad___: h width: 2) @env0:, ':' @env0:, (self @env0:___pad___: mi width: 2).
@@ -507,10 +534,16 @@ PyTime >> ___new__: positional kw: kwargs [
 	allocates through `self ___fromFields___:' so the subclass is kept.
 	See PyDate>>___new__:kw: for the Enum-mixin rationale."
 
-	(Enum ___grailBuildingSet @env0:includes: self) ifTrue: [
-		^ TypeError @env1:___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ PyTime ___buildTime___: positional kw: kwargs for: self
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyTime >> ___pyHiddenStateNames___ [
+	"The time's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ self @env0:___valueFieldNames___: #( #'___hour___' #'___minute___' #'___second___' #'___microsecond___' #'___tzinfo___' #'___fold___' )
 
 ]
 
@@ -536,14 +569,14 @@ PyTime >> ___timeReplace___: positional kw: kwargs [
 
 	| f h mi s us tz fold |
 	"fold defaults to self's OWN fold (preserved), not 0 (test_subclass_replace_fold)."
-	fold := self @env0:dynamicInstVarAt: #_fold.
+	fold := self @env0:___valueField___: #'___fold___'.
 	fold @env0:isNil ifTrue: [fold := 0].
 	f := PyDate ___replaceFields___: {
-			self @env0:dynamicInstVarAt: #_hour.
-			self @env0:dynamicInstVarAt: #_minute.
-			self @env0:dynamicInstVarAt: #_second.
-			self @env0:dynamicInstVarAt: #_microsecond.
-			self @env0:dynamicInstVarAt: #_tzinfo.
+			self @env0:___valueField___: #'___hour___'.
+			self @env0:___valueField___: #'___minute___'.
+			self @env0:___valueField___: #'___second___'.
+			self @env0:___valueField___: #'___microsecond___'.
+			self @env0:___valueField___: #'___tzinfo___'.
 			fold }
 		names: #('hour' 'minute' 'second' 'microsecond' 'tzinfo' 'fold')
 		positional: positional kw: kwargs maxPositional: 5.
@@ -560,7 +593,7 @@ PyTime >> ___timeReplace___: positional kw: kwargs [
 	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
 	take no fold, and every replace() of theirs raised TypeError), the
 	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
 		kw: (fold @env0:= 0
 			ifTrue: [nil]
@@ -614,9 +647,9 @@ PyTime >> __hash__ [
 	| off |
 	off := self utcoffset.
 	off @env0:== None ifTrue: [
-		^ ((self @env0:dynamicInstVarAt: #_hour) @env0:* 3600
-			@env0:+ ((self @env0:dynamicInstVarAt: #_minute) @env0:* 60)
-			@env0:+ (self @env0:dynamicInstVarAt: #_second)) @env0:hash].
+		^ ((self @env0:___valueField___: #'___hour___') @env0:* 3600
+			@env0:+ ((self @env0:___valueField___: #'___minute___') @env0:* 60)
+			@env0:+ (self @env0:___valueField___: #'___second___')) @env0:hash].
 	^ ((self ___cmpKey___) @env0:- (off ___totalMicros___)) @env0:hash
 
 ]
@@ -665,19 +698,19 @@ PyTime >> __reduce_ex__: protocol [
 	on (test_pickle_fold)."
 
 	| h fold us state tz |
-	h := self @env0:dynamicInstVarAt: #_hour.
-	fold := self @env0:dynamicInstVarAt: #_fold.
+	h := self @env0:___valueField___: #'___hour___'.
+	fold := self @env0:___valueField___: #'___fold___'.
 	((fold @env0:notNil and: [fold @env0:= 1]) and: [protocol @env0:> 3])
 		ifTrue: [h := h @env0:+ 128].
-	us := self @env0:dynamicInstVarAt: #_microsecond.
+	us := self @env0:___valueField___: #'___microsecond___'.
 	state := ByteArray @env0:new: 6.
 	state @env0:at: 1 put: h;
-		@env0:at: 2 put: (self @env0:dynamicInstVarAt: #_minute);
-		@env0:at: 3 put: (self @env0:dynamicInstVarAt: #_second);
+		@env0:at: 2 put: (self @env0:___valueField___: #'___minute___');
+		@env0:at: 3 put: (self @env0:___valueField___: #'___second___');
 		@env0:at: 4 put: (us @env0:// 65536);
 		@env0:at: 5 put: ((us @env0:// 256) @env0:\\ 256);
 		@env0:at: 6 put: (us @env0:\\ 256).
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	^ tuple @env0:withAll: {
 		(self @env0:class).
 		(tz @env0:isNil
@@ -692,17 +725,17 @@ PyTime >> __repr__ [
 	(test_repr_subclass)."
 
 	| h mi s us body prefix tz |
-	h := self @env0:dynamicInstVarAt: #_hour.
-	mi := self @env0:dynamicInstVarAt: #_minute.
-	s := self @env0:dynamicInstVarAt: #_second.
-	us := self @env0:dynamicInstVarAt: #_microsecond.
+	h := self @env0:___valueField___: #'___hour___'.
+	mi := self @env0:___valueField___: #'___minute___'.
+	s := self @env0:___valueField___: #'___second___'.
+	us := self @env0:___valueField___: #'___microsecond___'.
 	body := h @env0:printString @env0:, ', ' @env0:, mi @env0:printString.
 	(s @env0:~= 0 or: [us @env0:~= 0]) ifTrue: [
 		body := body @env0:, ', ' @env0:, s @env0:printString.
 		us @env0:~= 0 ifTrue: [body := body @env0:, ', ' @env0:, us @env0:printString]].
 	"CPython appends ', tzinfo=<repr>' then ', fold=1', each only when
 	applicable (test_zones, test_repr_subclass, test_repr)."
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifFalse: [
 		body := body @env0:, ', tzinfo=' @env0:, tz @env1:__repr__].
 	(self @env1:fold) @env0:= 1 ifTrue: [body := body @env0:, ', fold=1'].
@@ -785,7 +818,7 @@ PyTime >> _strftime: positional kw: kwargs [
 { #category : 'Grail-Accessors' }
 PyTime >> dst [
 	| tz |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	^ self ___checkUtcOffsetResult___: (tz dst: None) for: 'dst'
 
@@ -797,14 +830,14 @@ PyTime >> fold [
 	is 0 unless explicitly set via the constructor's fold= keyword."
 
 	| f |
-	f := self @env0:dynamicInstVarAt: #_fold.
+	f := self @env0:___valueField___: #'___fold___'.
 	^ f @env0:isNil ifTrue: [0] ifFalse: [f]
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyTime >> hour [
-	^ self @env0:dynamicInstVarAt: #_hour
+	^ self @env0:___valueField___: #'___hour___'
 
 ]
 
@@ -820,19 +853,19 @@ PyTime >> isoformat [
 
 { #category : 'Grail-Accessors' }
 PyTime >> microsecond [
-	^ self @env0:dynamicInstVarAt: #_microsecond
+	^ self @env0:___valueField___: #'___microsecond___'
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyTime >> minute [
-	^ self @env0:dynamicInstVarAt: #_minute
+	^ self @env0:___valueField___: #'___minute___'
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyTime >> second [
-	^ self @env0:dynamicInstVarAt: #_second
+	^ self @env0:___valueField___: #'___second___'
 
 ]
 
@@ -847,14 +880,14 @@ PyTime >> strftime: format [
 			@env0:, format @env0:class __name__].
 	structTime := struct_time @env0:withAll: {
 		1900. 1. 1.
-		(self @env0:dynamicInstVarAt: #_hour).
-		(self @env0:dynamicInstVarAt: #_minute).
-		(self @env0:dynamicInstVarAt: #_second).
+		(self @env0:___valueField___: #'___hour___').
+		(self @env0:___valueField___: #'___minute___').
+		(self @env0:___valueField___: #'___second___').
 		0. 1. -1 }.
 	"%f carries sub-second precision struct_time cannot represent
 	(test_strftime)."
 	fmt := time @env0:___substituteMicroseconds___: format
-		_: (self @env0:dynamicInstVarAt: #_microsecond).
+		_: (self @env0:___valueField___: #'___microsecond___').
 	"%z / %:z / %Z -- see PyDateTime>>strftime: and
 	___expandTzDirectives___:offset:tzname: (test_strftime, test_zones)."
 	fmt := PyDateTime ___expandTzDirectives___: fmt for: self.
@@ -867,7 +900,7 @@ PyTime >> tzinfo [
 	"None when naive; the configured tzinfo otherwise."
 
 	| tz |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	^ tz @env0:isNil ifTrue: [None] ifFalse: [tz]
 
 ]
@@ -880,7 +913,7 @@ PyTime >> tzname [
 	non-str and must make strftime('%Z') raise TypeError)."
 
 	| tz result |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	result := tz tzname: None.
 	(result @env0:== None or: [result @env0:isKindOf: CharacterCollection]) ifFalse: [
@@ -897,7 +930,7 @@ PyTime >> utcoffset [
 	(test_tzinfo_classes)."
 
 	| tz |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	^ self ___checkUtcOffsetResult___: (tz utcoffset: None) for: 'utcoffset'
 

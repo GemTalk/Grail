@@ -92,8 +92,17 @@ class A:
 class B(A):
     pass
 
+class Box[T]:
+    def __init__(self):
+        self.item = 1
+
+    def get(self):
+        return self.item
+
 if "b1" not in globals():
     b1 = B()
+if "box1" not in globals():
+    box1 = Box()
 if "rabbits" not in globals():
     rabbits = 2
 '.
@@ -126,8 +135,17 @@ class A:
 class B(A):
     pass
 
+class Box[T]:
+    def __init__(self):
+        self.item = 1
+
+    def get(self):
+        return self.item + 10
+
 if "b1" not in globals():
     b1 = B()
+if "box1" not in globals():
+    box1 = Box()
 if "rabbits" not in globals():
     rabbits = 2
 b2 = B()
@@ -383,6 +401,10 @@ check value: 'an unchanged re-run builds no IR method'
     and: [(importlib ___irStats___ at: #fallbacks) = 0]).
 check value: 'and caches no builder' value: importlib ___irBuilderCache___ isEmpty.
 check value: 'its stored object is the same object' value: (main dynamicInstVarAt: #'b1') == b1.
+"#2509: ``class Box[T]'' is built inside a function the parser writes for it.
+The checks above fail if that function runs again: it builds Box."
+check value: 'the class of a stored object with type parameters is the module''s'
+  value: (main dynamicInstVarAt: #'box1') class == (main dynamicInstVarAt: #'Box').
 check value: 'the transient global was rebound by this run'
   value: (main dynamicInstVarAt: #'scratch') = 'session'.
 check value: 'a Final the committed globals hold keeps its value'
@@ -587,7 +609,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out evalPython failures check root app ns committed oldB oldStarted main r apps |
+| out evalPython failures check root app ns committed oldB oldBox oldStarted main r apps |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -609,6 +631,7 @@ app := UserGlobals at: #'Grail_appmain_app'.
   ns := importlib ___grailAppNamed___: app create: false.
   committed := (ns at: #'GrailCanonicalModules') at: '__main__'.
   oldB := (committed dynamicInstVarAt: #'b1') class.
+  oldBox := (committed dynamicInstVarAt: #'box1') class.
   oldStarted := committed dynamicInstVarAt: #'started'.
   "The edited file replaces main.py: an app has one top file."
   (GsFile openWriteOnServer: root , '/main.py')
@@ -619,13 +642,18 @@ app := UserGlobals at: #'Grail_appmain_app'.
   r := evalPython value: 'import gemdb
 __b1 = gemdb.root["b1"]
 __b2 = gemdb.root["b2"]
-(type(__b1) is type(__b2), __b2.z, __b1.zed(), gemdb.root["rabbits"])'.
+(type(__b1) is type(__b2), __b2.z, __b1.zed(), gemdb.root["rabbits"],
+ gemdb.root["box1"].get())'.
   check value: 'after an edit, the stored instance and a new one share one class'
     value: (r @env1:__getitem__: 0) == true.
   check value: 'it is the class the first run made, rebuilt in place'
     value: (main dynamicInstVarAt: #'B') == oldB.
+  check value: 'so is a class with type parameters'
+    value: (main dynamicInstVarAt: #'Box') == oldBox.
   check value: 'new instances run the edited code' value: (r @env1:__getitem__: 1) = 3.
   check value: 'the stored instance runs it too' value: (r @env1:__getitem__: 2) = 'none'.
+  check value: 'and one of a class with type parameters does'
+    value: (r @env1:__getitem__: 4) = 11.
   check value: 'the globals the edit did not touch kept their committed values'
     value: (r @env1:__getitem__: 3) = 4.
   check value: 'an edit keeps a Final''s committed value too'

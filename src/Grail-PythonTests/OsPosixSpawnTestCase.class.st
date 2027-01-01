@@ -1,6 +1,6 @@
 "os.posix_spawn, os.posix_spawnp and os.spawn* start programs (#3615): the
 arguments, environment, descriptors, process group and signals a child gets, how
-it is waited for, and what is refused.
+it is waited for, and what is refused, and on Linux how it is scheduled.
 
 The test loads tests/python/os_posix_spawn.py and compares every check with
 CPython's answer."
@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 OsPosixSpawnTestCase >> fixtureCheckCount [
 
-	^ 17
+	^ 18
 
 ]
 

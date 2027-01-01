@@ -19,15 +19,24 @@ PyDateTime class >> ___applyFoldProbe___: result at: secs micros: micros [
 	trans @env0:< 0 ifTrue: [
 		probe2 := self ___localCivilAt___: secs @env0:+ (trans @env0:// 1000000) micros: micros.
 		(probe2 ___naiveEpochMicros___) @env0:= (result ___naiveEpochMicros___) ifTrue: [
-			result @env0:dynamicInstVarAt: #_fold put: 1]].
+			result @env0:dynamicInstVarAt: #'___fold___' put: 1]].
 	^ result
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyDateTime class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyDateTime
 
 ]
 
 { #category : 'Grail-Private' }
 PyDateTime class >> ___datetimeCombine___: aDate _: aTime _: tz [
 	"datetime.combine(date, time, tzinfo) — the explicit-tzinfo form
-	(test_combine).  Allocates via ___allocateInstance___:kw: (not the
+	(test_combine).  Allocates via ___callClass___:with:kw: (not the
 	low-level ___fromFields___: bypass), so a subclass receiver yields a
 	subclass instance AND routes through a subclass-overridden __new__,
 	as in CPython.
@@ -50,7 +59,7 @@ PyDateTime class >> ___datetimeCombine___: aDate _: aTime _: tz [
 	(tz @env0:== None @env0:or: [tz @env0:isNil @env0:or: [tz @env0:isKindOf: PyTzinfo]]) ifFalse: [
 		^ TypeError @env1:___signal___: 'tzinfo argument must be None or of a tzinfo subclass'].
 	tz2 := tz == None ifTrue: [nil] ifFalse: [tz].
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ (aDate year). (aDate month). (aDate day).
 		  (aTime hour). (aTime minute). (aTime second).
 		  (aTime microsecond). tz2 } kw: nil
@@ -292,13 +301,13 @@ PyDateTime class >> ___fromDateTime___: dt micros: micros tz: tz2 gmt: useGmt [
 	identical, so this keeps the local/UTC choice in ONE place instead of
 	duplicating the eight-field call at every entry point."
 
-	"self @env1:___allocateInstance___:kw: (not the low-level ___fromFields___:
+	"___callClass___:with:kw: (not the low-level ___fromFields___:
 	bypass) so a subclass's overridden __new__ runs -- an attribute it
 	stashes (e.g. `result.extra = 7') must survive now()/utcnow()
 	(test_subclass_now)."
 	useGmt ifTrue: [
 		| built |
-		built := self @env1:___allocateInstance___:
+		built := PyDate ___callClass___: self with:
 			{ (dt @env0:yearGmt).
 			  (dt @env0:monthGmt).
 			  (dt @env0:dayOfMonthGmt).
@@ -347,23 +356,23 @@ PyDateTime class >> ___fromDateTimeState___: s tz: tzArg [
 	(tzArg @env0:isNil or: [tzArg @env0:isKindOf: PyTzinfo]) ifFalse: [
 		^ TypeError ___signal___: 'bad tzinfo state arg'].
 	inst := self @env0:new.
-	inst @env0:dynamicInstVarAt: #_year
+	inst @env0:dynamicInstVarAt: #'___year___'
 		put: ((PyDate ___byteValueOf___: s at: 1) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 2).
 	m := PyDate ___byteValueOf___: s at: 3.
 	fold := 0.
 	m @env0:> 127 ifTrue: [fold := 1. m := m @env0:- 128].
-	inst @env0:dynamicInstVarAt: #_month put: m.
-	inst @env0:dynamicInstVarAt: #_day put: (PyDate ___byteValueOf___: s at: 4).
-	inst @env0:dynamicInstVarAt: #_hour put: (PyDate ___byteValueOf___: s at: 5).
-	inst @env0:dynamicInstVarAt: #_minute put: (PyDate ___byteValueOf___: s at: 6).
-	inst @env0:dynamicInstVarAt: #_second put: (PyDate ___byteValueOf___: s at: 7).
-	inst @env0:dynamicInstVarAt: #_microsecond put:
+	inst @env0:dynamicInstVarAt: #'___month___' put: m.
+	inst @env0:dynamicInstVarAt: #'___day___' put: (PyDate ___byteValueOf___: s at: 4).
+	inst @env0:dynamicInstVarAt: #'___hour___' put: (PyDate ___byteValueOf___: s at: 5).
+	inst @env0:dynamicInstVarAt: #'___minute___' put: (PyDate ___byteValueOf___: s at: 6).
+	inst @env0:dynamicInstVarAt: #'___second___' put: (PyDate ___byteValueOf___: s at: 7).
+	inst @env0:dynamicInstVarAt: #'___microsecond___' put:
 		((((PyDate ___byteValueOf___: s at: 8) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 9)) @env0:* 256)
 			@env0:+ (PyDate ___byteValueOf___: s at: 10).
-	inst @env0:dynamicInstVarAt: #_tzinfo put: tzArg.
-	fold @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #_fold put: 1].
+	inst @env0:dynamicInstVarAt: #'___tzinfo___' put: tzArg.
+	fold @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #'___fold___' put: 1].
 	^ inst
 
 ]
@@ -375,7 +384,7 @@ PyDateTime class >> ___fromLocalEpoch___: epochSeconds micros: micros tz: tz2 [
 
 	| st |
 	st := time instance localtime: epochSeconds.
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ (st __getitem__: 0).
 		  (st __getitem__: 1).
 		  (st __getitem__: 2).
@@ -561,7 +570,7 @@ PyDateTime class >> _combine: positional kw: kwargs [
 		^ TypeError @env1:___signal___: 'time argument must be a time instance'].
 	tz := posSize @env0:>= 3
 		ifTrue: [positional @env0:at: 3]
-		ifFalse: [t @env0:dynamicInstVarAt: #_tzinfo].
+		ifFalse: [t @env0:___valueField___: #'___tzinfo___'].
 	kwargs @env0:isNil ifFalse: [tz := kwargs @env0:at: 'tzinfo' ifAbsent: [tz]].
 	(tz @env0:== None @env0:or: [tz @env0:isNil @env0:or: [tz @env0:isKindOf: PyTzinfo]]) ifFalse: [
 		^ TypeError @env1:___signal___: 'tzinfo argument must be None or of a tzinfo subclass'].
@@ -622,6 +631,7 @@ PyDateTime class >> _datetime: positional kw: kwargs [
 	newDay:monthNumber:year: and died with an uncatchable ArgumentTypeError
 	(test_check_arg_types), and a byte string died on `#< not understood'
 	(test_backdoor_resistance)."
+	PyDate ___requireYear___: year month: month day: day.
 	year := PyDate ___integerFieldOf___: year.
 	month := PyDate ___integerFieldOf___: month.
 	day := PyDate ___integerFieldOf___: day.
@@ -636,7 +646,7 @@ PyDateTime class >> _datetime: positional kw: kwargs [
 		^ ValueError ___signal___:
 			'fold must be either 0 or 1, not ' @env0:, fold @env0:printString].
 	inst := self @env0:___fromFields___: year _: month _: day _: hour _: minute _: second _: micro _: tz.
-	fold @env0:= 0 ifFalse: [inst @env0:dynamicInstVarAt: #_fold put: fold].
+	fold @env0:= 0 ifFalse: [inst @env0:dynamicInstVarAt: #'___fold___' put: fold].
 	^ inst
 
 ]
@@ -711,7 +721,7 @@ PyDateTime class >> _now: positional kw: kwargs [
 PyDateTime class >> combine: aDate _: aTime [
 	"datetime.combine(date, time) — merge fields; inherit time's tzinfo."
 
-	^ self ___datetimeCombine___: aDate _: aTime _: (aTime @env0:dynamicInstVarAt: #_tzinfo)
+	^ self ___datetimeCombine___: aDate _: aTime _: (aTime @env0:___valueField___: #'___tzinfo___')
 
 ]
 
@@ -809,9 +819,9 @@ PyDateTime class >> fromisoformat: s [
 		nd := PyDate @env1:fromordinal: nd @env1:toordinal @env0:+ 1.
 		year := nd @env1:year. month := nd @env1:month. day := nd @env1:day
 	].
-	"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
+	"___callClass___:with:kw: (not ___fromFields___:) so a subclass's
 	overridden __new__ runs (test_subclass_alternate_constructors)."
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ year. month. day. hour. min. sec. micro. tz } kw: nil
 
 ]
@@ -821,12 +831,12 @@ PyDateTime class >> fromordinal: ordinal [
 	"Proleptic Gregorian ordinal -> naive datetime at midnight."
 
 	"self, not PyDateTime: fromordinal() preserves the subclass, AND (via
-	___allocateInstance___:kw: rather than ___fromFields___:) routes
+	___callClass___:with:kw: rather than ___fromFields___:) routes
 	through a subclass-overridden __new__ (test_subclass_alternate_constructors)."
 	| d |
 	d := PyDate fromordinal: ordinal.
-	^ self @env1:___allocateInstance___:
-		{ (d year). (d month). (d day). 0. 0. 0. 0. nil } kw: nil
+	^ PyDate ___callClass___: self with:
+		{ d year. d month. d day } kw: nil
 
 ]
 
@@ -947,8 +957,8 @@ PyDateTime >> ___awareCmp___: other allowMixed: allowMixed [
 	genuinely different offsets compare true instants."
 
 	| mytz ottz myoff otoff |
-	mytz := self @env0:dynamicInstVarAt: #_tzinfo.
-	ottz := other @env0:dynamicInstVarAt: #_tzinfo.
+	mytz := self @env0:___valueField___: #'___tzinfo___'.
+	ottz := other @env0:___valueField___: #'___tzinfo___'.
 	mytz @env0:== ottz ifTrue: [
 		^ (self ___compareKey___) @env0:- (other ___compareKey___)].
 	myoff := self utcoffset.
@@ -999,13 +1009,13 @@ PyDateTime >> ___compareKey___ [
 	Built as an integer rather than an Array because GemStone's `Array
 	with:` tops out at 6 arguments and there are 7 fields."
 
-	^ ((((((self @env0:dynamicInstVarAt: #_year) @env0:* 12
-		@env0:+ ((self @env0:dynamicInstVarAt: #_month) @env0:- 1)) @env0:* 31
-		@env0:+ ((self @env0:dynamicInstVarAt: #_day) @env0:- 1)) @env0:* 24
-		@env0:+ (self @env0:dynamicInstVarAt: #_hour)) @env0:* 60
-		@env0:+ (self @env0:dynamicInstVarAt: #_minute)) @env0:* 60
-		@env0:+ (self @env0:dynamicInstVarAt: #_second)) @env0:* 1000000
-		@env0:+ (self @env0:dynamicInstVarAt: #_microsecond)
+	^ ((((((self @env0:___valueField___: #'___year___') @env0:* 12
+		@env0:+ ((self @env0:___valueField___: #'___month___') @env0:- 1)) @env0:* 31
+		@env0:+ ((self @env0:___valueField___: #'___day___') @env0:- 1)) @env0:* 24
+		@env0:+ (self @env0:___valueField___: #'___hour___')) @env0:* 60
+		@env0:+ (self @env0:___valueField___: #'___minute___')) @env0:* 60
+		@env0:+ (self @env0:___valueField___: #'___second___')) @env0:* 1000000
+		@env0:+ (self @env0:___valueField___: #'___microsecond___')
 
 ]
 
@@ -1015,9 +1025,9 @@ PyDateTime >> ___copyFoldTo___: aTime [
 	so a plain value keeps its absent-instVar representation."
 
 	| fold |
-	fold := self @env0:dynamicInstVarAt: #_fold.
+	fold := self @env0:___valueField___: #'___fold___'.
 	(fold @env0:notNil and: [fold @env0:= 1]) ifTrue: [
-		aTime @env0:dynamicInstVarAt: #_fold put: 1].
+		aTime @env0:dynamicInstVarAt: #'___fold___' put: 1].
 	^ aTime
 
 ]
@@ -1038,17 +1048,17 @@ PyDateTime >> ___datetimeReplace___: positional kw: kwargs [
 	| f y mo d h mi s us tz fold |
 	"fold defaults to self's OWN fold (preserved), not 0 -- CPython's
 	replace() keeps fold unless the caller overrides it (test_subclass_replace_fold)."
-	fold := self @env0:dynamicInstVarAt: #_fold.
+	fold := self @env0:___valueField___: #'___fold___'.
 	fold @env0:isNil ifTrue: [fold := 0].
 	f := PyDate ___replaceFields___: {
-			self @env0:dynamicInstVarAt: #_year.
-			self @env0:dynamicInstVarAt: #_month.
-			self @env0:dynamicInstVarAt: #_day.
-			self @env0:dynamicInstVarAt: #_hour.
-			self @env0:dynamicInstVarAt: #_minute.
-			self @env0:dynamicInstVarAt: #_second.
-			self @env0:dynamicInstVarAt: #_microsecond.
-			self @env0:dynamicInstVarAt: #_tzinfo.
+			self @env0:___valueField___: #'___year___'.
+			self @env0:___valueField___: #'___month___'.
+			self @env0:___valueField___: #'___day___'.
+			self @env0:___valueField___: #'___hour___'.
+			self @env0:___valueField___: #'___minute___'.
+			self @env0:___valueField___: #'___second___'.
+			self @env0:___valueField___: #'___microsecond___'.
+			self @env0:___valueField___: #'___tzinfo___'.
 			fold }
 		names: #('year' 'month' 'day' 'hour' 'minute' 'second' 'microsecond' 'tzinfo' 'fold')
 		positional: positional kw: kwargs maxPositional: 8.
@@ -1069,7 +1079,7 @@ PyDateTime >> ___datetimeReplace___: positional kw: kwargs [
 	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
 	take no fold, and every replace() of theirs raised TypeError), the
 	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ y. mo. d. h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
 		kw: (fold @env0:= 0
 			ifTrue: [nil]
@@ -1082,9 +1092,9 @@ PyDateTime >> ___dayOfYear___ [
 	"Plain Date, not a GMT DateTime -- see ___pyDayOfWeek___ for why."
 
 	^ (Date
-		@env0:newDay: (self @env0:dynamicInstVarAt: #_day)
-		monthNumber: (self @env0:dynamicInstVarAt: #_month)
-		year: (self @env0:dynamicInstVarAt: #_year)) @env0:dayOfYear
+		@env0:newDay: (self @env0:___valueField___: #'___day___')
+		monthNumber: (self @env0:___valueField___: #'___month___')
+		year: (self @env0:___valueField___: #'___year___')) @env0:dayOfYear
 
 ]
 
@@ -1092,9 +1102,9 @@ PyDateTime >> ___dayOfYear___ [
 PyDateTime >> ___isoDatePart___ [
 	"'YYYY-MM-DD'."
 
-	^ (self ___pad___: (self @env0:dynamicInstVarAt: #_year) width: 4) @env0:, '-' @env0:,
-		(self ___pad___: (self @env0:dynamicInstVarAt: #_month) width: 2) @env0:, '-' @env0:,
-		(self ___pad___: (self @env0:dynamicInstVarAt: #_day) width: 2)
+	^ (self ___pad___: (self @env0:___valueField___: #'___year___') width: 4) @env0:, '-' @env0:,
+		(self ___pad___: (self @env0:___valueField___: #'___month___') width: 2) @env0:, '-' @env0:,
+		(self ___pad___: (self @env0:___valueField___: #'___day___') width: 2)
 
 ]
 
@@ -1130,10 +1140,10 @@ PyDateTime >> ___isoTimePart___: timespec [
 	An unrecognised value is a ValueError, as in CPython."
 
 	| h mi s us body |
-	h := self @env0:dynamicInstVarAt: #_hour.
-	mi := self @env0:dynamicInstVarAt: #_minute.
-	s := self @env0:dynamicInstVarAt: #_second.
-	us := self @env0:dynamicInstVarAt: #_microsecond.
+	h := self @env0:___valueField___: #'___hour___'.
+	mi := self @env0:___valueField___: #'___minute___'.
+	s := self @env0:___valueField___: #'___second___'.
+	us := self @env0:___valueField___: #'___microsecond___'.
 	timespec @env0:= 'hours' ifTrue: [^ self ___pad___: h width: 2].
 	body := (self ___pad___: h width: 2) @env0:, ':' @env0:, (self ___pad___: mi width: 2).
 	timespec @env0:= 'minutes' ifTrue: [^ body].
@@ -1220,12 +1230,12 @@ PyDateTime >> ___localNaiveEpochSeconds___ [
 	| localDt days whole |
 	PyDateTime ___ensureSessionTimeZone___.
 	localDt := [DateTime
-		@env0:newWithYear: (self @env0:dynamicInstVarAt: #_year)
-		month: (self @env0:dynamicInstVarAt: #_month)
-		day: (self @env0:dynamicInstVarAt: #_day)
-		hours: (self @env0:dynamicInstVarAt: #_hour)
-		minutes: (self @env0:dynamicInstVarAt: #_minute)
-		seconds: (self @env0:dynamicInstVarAt: #_second)]
+		@env0:newWithYear: (self @env0:___valueField___: #'___year___')
+		month: (self @env0:___valueField___: #'___month___')
+		day: (self @env0:___valueField___: #'___day___')
+		hours: (self @env0:___valueField___: #'___hour___')
+		minutes: (self @env0:___valueField___: #'___minute___')
+		seconds: (self @env0:___valueField___: #'___second___')]
 			@env0:on: Error
 			do: [:ex | nil].
 	localDt @env0:isNil ifTrue: [^ self ___naiveEpochSeconds___].
@@ -1237,7 +1247,7 @@ PyDateTime >> ___localNaiveEpochSeconds___ [
 		@env0:+ ((localDt @env0:minuteGmt) @env0:* 60)
 		@env0:+ (localDt @env0:secondGmt).
 	^ whole @env0:asFloat
-		@env0:+ ((self @env0:dynamicInstVarAt: #_microsecond) @env0:asFloat @env0:/ 1000000.0)
+		@env0:+ ((self @env0:___valueField___: #'___microsecond___') @env0:asFloat @env0:/ 1000000.0)
 
 ]
 
@@ -1262,7 +1272,7 @@ PyDateTime >> ___localTimezone___ [
 	None as naive rather than sending ___totalMicros___ to it, so a
 	tzinfo whose utcoffset() answers None (test_astimezone's Bogus) is
 	handled here too instead of dying with a MessageNotUnderstood."
-	myoff := (self @env0:dynamicInstVarAt: #_tzinfo) @env0:isNil
+	myoff := (self @env0:___valueField___: #'___tzinfo___') @env0:isNil
 		ifTrue: [nil]
 		ifFalse: [self utcoffset].
 	(myoff @env0:== None) ifTrue: [myoff := nil].
@@ -1313,7 +1323,7 @@ PyDateTime >> ___mktime___ [
 
 	| t maxFold a u1 t1 b u2 t2 fold |
 	maxFold := 24 @env0:* 3600.
-	fold := self @env0:dynamicInstVarAt: #_fold.
+	fold := self @env0:___valueField___: #'___fold___'.
 	fold @env0:isNil ifTrue: [fold := 0].
 	t := (self ___naiveEpochMicros___) @env0:// 1000000.
 	a := (PyDateTime ___localEpochAt___: t) @env0:- t.
@@ -1348,14 +1358,14 @@ PyDateTime >> ___naiveEpochMicros___ [
 	timestamp() precision characteristics at extreme spans)."
 
 	| days whole |
-	days := time @env0:___epochDaysForYear___: (self @env0:dynamicInstVarAt: #_year)
-		_month: (self @env0:dynamicInstVarAt: #_month)
-		_day: (self @env0:dynamicInstVarAt: #_day).
+	days := time @env0:___epochDaysForYear___: (self @env0:___valueField___: #'___year___')
+		_month: (self @env0:___valueField___: #'___month___')
+		_day: (self @env0:___valueField___: #'___day___').
 	whole := (days @env0:* 86400)
-		@env0:+ ((self @env0:dynamicInstVarAt: #_hour) @env0:* 3600)
-		@env0:+ ((self @env0:dynamicInstVarAt: #_minute) @env0:* 60)
-		@env0:+ (self @env0:dynamicInstVarAt: #_second).
-	^ (whole @env0:* 1000000) @env0:+ (self @env0:dynamicInstVarAt: #_microsecond)
+		@env0:+ ((self @env0:___valueField___: #'___hour___') @env0:* 3600)
+		@env0:+ ((self @env0:___valueField___: #'___minute___') @env0:* 60)
+		@env0:+ (self @env0:___valueField___: #'___second___').
+	^ (whole @env0:* 1000000) @env0:+ (self @env0:___valueField___: #'___microsecond___')
 
 ]
 
@@ -1368,15 +1378,15 @@ PyDateTime >> ___naiveEpochSeconds___ [
 	time>>___unixEpochDays___)."
 
 	| days whole |
-	days := time @env0:___epochDaysForYear___: (self @env0:dynamicInstVarAt: #_year)
-		_month: (self @env0:dynamicInstVarAt: #_month)
-		_day: (self @env0:dynamicInstVarAt: #_day).
+	days := time @env0:___epochDaysForYear___: (self @env0:___valueField___: #'___year___')
+		_month: (self @env0:___valueField___: #'___month___')
+		_day: (self @env0:___valueField___: #'___day___').
 	whole := (days @env0:* 86400)
-		@env0:+ ((self @env0:dynamicInstVarAt: #_hour) @env0:* 3600)
-		@env0:+ ((self @env0:dynamicInstVarAt: #_minute) @env0:* 60)
-		@env0:+ (self @env0:dynamicInstVarAt: #_second).
+		@env0:+ ((self @env0:___valueField___: #'___hour___') @env0:* 3600)
+		@env0:+ ((self @env0:___valueField___: #'___minute___') @env0:* 60)
+		@env0:+ (self @env0:___valueField___: #'___second___').
 	^ whole @env0:asFloat
-		@env0:+ ((self @env0:dynamicInstVarAt: #_microsecond) @env0:asFloat @env0:/ 1000000.0)
+		@env0:+ ((self @env0:___valueField___: #'___microsecond___') @env0:asFloat @env0:/ 1000000.0)
 
 ]
 
@@ -1395,9 +1405,6 @@ PyDateTime >> ___new__: positional kw: kwargs [
 	used by value:value: allocates via `self ___fromFields___:' and keeps
 	the subclass.  See PyDate>>___new__:kw: for the Enum-mixin rationale."
 
-	(Enum ___grailBuildingSet @env0:includes: self) ifTrue: [
-		^ TypeError @env1:___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ self _datetime: positional kw: kwargs
 
 ]
@@ -1421,10 +1428,19 @@ PyDateTime >> ___pyDayOfWeek___ [
 
 	| dow |
 	dow := (Date
-		@env0:newDay: (self @env0:dynamicInstVarAt: #_day)
-		monthNumber: (self @env0:dynamicInstVarAt: #_month)
-		year: (self @env0:dynamicInstVarAt: #_year)) @env0:dayOfWeek.
+		@env0:newDay: (self @env0:___valueField___: #'___day___')
+		monthNumber: (self @env0:___valueField___: #'___month___')
+		year: (self @env0:___valueField___: #'___year___')) @env0:dayOfWeek.
 	^ dow @env0:= 1 ifTrue: [6] ifFalse: [dow @env0:- 2]
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyDateTime >> ___pyHiddenStateNames___ [
+	"The datetime's value, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ self @env0:___valueFieldNames___: #( #'___year___' #'___month___' #'___day___' #'___hour___' #'___minute___' #'___second___' #'___microsecond___' #'___tzinfo___' #'___fold___' )
 
 ]
 
@@ -1464,18 +1480,18 @@ PyDateTime >> ___utcoffsetFoldFlipped___ [
 	purely an internal probe."
 
 	| tz copy |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	copy := PyDateTime @env0:___fromFields___:
-		(self @env0:dynamicInstVarAt: #_year)
-		_: (self @env0:dynamicInstVarAt: #_month)
-		_: (self @env0:dynamicInstVarAt: #_day)
-		_: (self @env0:dynamicInstVarAt: #_hour)
-		_: (self @env0:dynamicInstVarAt: #_minute)
-		_: (self @env0:dynamicInstVarAt: #_second)
-		_: (self @env0:dynamicInstVarAt: #_microsecond)
+		(self @env0:___valueField___: #'___year___')
+		_: (self @env0:___valueField___: #'___month___')
+		_: (self @env0:___valueField___: #'___day___')
+		_: (self @env0:___valueField___: #'___hour___')
+		_: (self @env0:___valueField___: #'___minute___')
+		_: (self @env0:___valueField___: #'___second___')
+		_: (self @env0:___valueField___: #'___microsecond___')
 		_: tz.
-	copy @env0:dynamicInstVarAt: #_fold put: 1 @env0:- (self @env1:fold).
+	copy @env0:dynamicInstVarAt: #'___fold___' put: 1 @env0:- (self @env1:fold).
 	^ copy utcoffset
 
 ]
@@ -1522,7 +1538,7 @@ PyDateTime >> __add__: other [
 	s := (timeMicros @env0:// 1000000) @env0:\\ 60.
 	mi := (timeMicros @env0:// 60000000) @env0:\\ 60.
 	h := timeMicros @env0:// 3600000000.
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	"self class, not PyDateTime: CPython builds the result with
 	type(self).combine, so DateTimeSubclass + timedelta stays a
 	DateTimeSubclass (test_subclass_datetime).
@@ -1534,7 +1550,7 @@ PyDateTime >> __add__: other [
 	until astimezone()/fromtimestamp(tz) began converting through
 	timezone.fromutc, which IS dt + offset (test_subclass_now,
 	test_subclass_alternate_constructors_datetime)."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ (newDate year). (newDate month). (newDate day).
 		  h. mi. s. us. tz } kw: nil
 
@@ -1657,24 +1673,24 @@ PyDateTime >> __reduce_ex__: protocol [
 	positional, and fold is keyword-only."
 
 	| y m fold us state tz |
-	y := self @env0:dynamicInstVarAt: #_year.
-	m := self @env0:dynamicInstVarAt: #_month.
-	fold := self @env0:dynamicInstVarAt: #_fold.
+	y := self @env0:___valueField___: #'___year___'.
+	m := self @env0:___valueField___: #'___month___'.
+	fold := self @env0:___valueField___: #'___fold___'.
 	((fold @env0:notNil and: [fold @env0:= 1]) and: [protocol @env0:> 3])
 		ifTrue: [m := m @env0:+ 128].
-	us := self @env0:dynamicInstVarAt: #_microsecond.
+	us := self @env0:___valueField___: #'___microsecond___'.
 	state := ByteArray @env0:new: 10.
 	state @env0:at: 1 put: (y @env0:// 256);
 		@env0:at: 2 put: (y @env0:\\ 256);
 		@env0:at: 3 put: m;
-		@env0:at: 4 put: (self @env0:dynamicInstVarAt: #_day);
-		@env0:at: 5 put: (self @env0:dynamicInstVarAt: #_hour);
-		@env0:at: 6 put: (self @env0:dynamicInstVarAt: #_minute);
-		@env0:at: 7 put: (self @env0:dynamicInstVarAt: #_second);
+		@env0:at: 4 put: (self @env0:___valueField___: #'___day___');
+		@env0:at: 5 put: (self @env0:___valueField___: #'___hour___');
+		@env0:at: 6 put: (self @env0:___valueField___: #'___minute___');
+		@env0:at: 7 put: (self @env0:___valueField___: #'___second___');
 		@env0:at: 8 put: (us @env0:// 65536);
 		@env0:at: 9 put: ((us @env0:// 256) @env0:\\ 256);
 		@env0:at: 10 put: (us @env0:\\ 256).
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	^ tuple @env0:withAll: {
 		(self @env0:class).
 		(tz @env0:isNil
@@ -1693,20 +1709,20 @@ PyDateTime >> __repr__ [
 	prefix := (self @env0:class __module__) @env0:= 'datetime'
 		ifTrue: ['datetime.']
 		ifFalse: [''].
-	s := self @env0:dynamicInstVarAt: #_second.
-	us := self @env0:dynamicInstVarAt: #_microsecond.
-	body := (self @env0:dynamicInstVarAt: #_year) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_month) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_day) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_hour) @env0:printString @env0:, ', ' @env0:,
-		(self @env0:dynamicInstVarAt: #_minute) @env0:printString.
+	s := self @env0:___valueField___: #'___second___'.
+	us := self @env0:___valueField___: #'___microsecond___'.
+	body := (self @env0:___valueField___: #'___year___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___month___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___day___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___hour___') @env0:printString @env0:, ', ' @env0:,
+		(self @env0:___valueField___: #'___minute___') @env0:printString.
 	(s @env0:~= 0 or: [us @env0:~= 0]) ifTrue: [
 		body := body @env0:, ', ' @env0:, s @env0:printString.
 		us @env0:~= 0 ifTrue: [body := body @env0:, ', ' @env0:, us @env0:printString]].
 	"CPython appends ', tzinfo=<repr>' then ', fold=1' (each only when
 	applicable) -- test_zones asserts the exact string
 	'datetime.datetime(2002, 3, 19, 7, 47, tzinfo=est)'."
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifFalse: [
 		body := body @env0:, ', tzinfo=' @env0:, tz @env1:__repr__].
 	(self @env1:fold) @env0:= 1 ifTrue: [body := body @env0:, ', fold=1'].
@@ -1771,8 +1787,8 @@ PyDateTime >> __sub__: other [
 		different offsets for the two instants (OperandDependentOffset);
 		only genuinely different offsets are applied on top."
 		baseMicros := (self ___naiveEpochMicros___) @env0:- (other ___naiveEpochMicros___).
-		mytz := self @env0:dynamicInstVarAt: #_tzinfo.
-		ottz := other @env0:dynamicInstVarAt: #_tzinfo.
+		mytz := self @env0:___valueField___: #'___tzinfo___'.
+		ottz := other @env0:___valueField___: #'___tzinfo___'.
 		mytz @env0:== ottz ifTrue: [
 			^ PyTimedelta @env0:___fromTotalMicros___: baseMicros].
 		myoff := self utcoffset.
@@ -1879,7 +1895,7 @@ PyDateTime >> astimezone: tz [
 	tz @env0:isNil ifTrue: [^ self astimezone: self ___localTimezone___].
 	(tz @env0:isKindOf: PyTzinfo) ifFalse: [
 		^ TypeError ___signal___: 'tz argument must be None or of a tzinfo subclass'].
-	mytz := self @env0:dynamicInstVarAt: #_tzinfo.
+	mytz := self @env0:___valueField___: #'___tzinfo___'.
 	(mytz @env0:notNil and: [mytz @env0:== tz]) ifTrue: [^ self].
 	mytz @env0:isNil
 		ifTrue: [
@@ -1896,12 +1912,12 @@ PyDateTime >> astimezone: tz [
 				mytz := self ___localTimezone___.
 				myoffset := mytz utcoffset: self]].
 	"Shift to UTC wall-clock, retag with the target zone, then let the
-	target zone map UTC -> local."
+	target zone map UTC -> local.  A subclass keeps its class: the subtraction
+	has made a new instance of it, which is retagged in place, as CPython's is
+	(datetime_astimezone)."
 	utcWall := self __sub__: myoffset.
-	^ tz fromutc: (PyDateTime @env0:___fromFields___:
-		(utcWall year) _: (utcWall month) _: (utcWall day)
-		_: (utcWall hour) _: (utcWall minute) _: (utcWall second)
-		_: (utcWall microsecond) _: tz)
+	utcWall @env0:dynamicInstVarAt: #'___tzinfo___' put: tz.
+	^ tz fromutc: utcWall
 
 ]
 
@@ -1912,13 +1928,13 @@ PyDateTime >> ctime [
 
 	| head dayStr timeStr |
 	head := time instance strftime: '%a %b' _: self timetuple.
-	dayStr := (self @env0:dynamicInstVarAt: #_day) @env0:printString.
+	dayStr := (self @env0:___valueField___: #'___day___') @env0:printString.
 	dayStr @env0:size @env0:< 2 ifTrue: [dayStr := ' ' @env0:, dayStr].
-	timeStr := (self ___pad___: (self @env0:dynamicInstVarAt: #_hour) width: 2) @env0:, ':' @env0:,
-		(self ___pad___: (self @env0:dynamicInstVarAt: #_minute) width: 2) @env0:, ':' @env0:,
-		(self ___pad___: (self @env0:dynamicInstVarAt: #_second) width: 2).
+	timeStr := (self ___pad___: (self @env0:___valueField___: #'___hour___') width: 2) @env0:, ':' @env0:,
+		(self ___pad___: (self @env0:___valueField___: #'___minute___') width: 2) @env0:, ':' @env0:,
+		(self ___pad___: (self @env0:___valueField___: #'___second___') width: 2).
 	^ head @env0:, ' ' @env0:, dayStr @env0:, ' ' @env0:, timeStr @env0:, ' ' @env0:,
-		(self ___pad___: (self @env0:dynamicInstVarAt: #_year) width: 4)
+		(self ___pad___: (self @env0:___valueField___: #'___year___') width: 4)
 
 ]
 
@@ -1927,22 +1943,22 @@ PyDateTime >> date [
 	"The date() part as a naive PyDate."
 
 	^ PyDate @env0:___fromFields___:
-		(self @env0:dynamicInstVarAt: #_year)
-		_: (self @env0:dynamicInstVarAt: #_month)
-		_: (self @env0:dynamicInstVarAt: #_day)
+		(self @env0:___valueField___: #'___year___')
+		_: (self @env0:___valueField___: #'___month___')
+		_: (self @env0:___valueField___: #'___day___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> day [
-	^ (self @env0:dynamicInstVarAt: #_day)
+	^ (self @env0:___valueField___: #'___day___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> dst [
 	| tz |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	^ self ___checkUtcOffsetResult___: (tz dst: self) for: 'dst'
 
@@ -1954,14 +1970,14 @@ PyDateTime >> fold [
 	(Grail does not model DST-fold ambiguity)."
 
 	| f |
-	f := self @env0:dynamicInstVarAt: #_fold.
+	f := self @env0:___valueField___: #'___fold___'.
 	^ f @env0:isNil ifTrue: [0] ifFalse: [f]
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> hour [
-	^ (self @env0:dynamicInstVarAt: #_hour)
+	^ (self @env0:___valueField___: #'___hour___')
 
 ]
 
@@ -1970,9 +1986,9 @@ PyDateTime >> isocalendar [
 	"(ISO year, ISO week, ISO weekday) — delegates to the date part."
 
 	^ (PyDate @env0:___fromFields___:
-		(self @env0:dynamicInstVarAt: #_year)
-		_: (self @env0:dynamicInstVarAt: #_month)
-		_: (self @env0:dynamicInstVarAt: #_day)) isocalendar
+		(self @env0:___valueField___: #'___year___')
+		_: (self @env0:___valueField___: #'___month___')
+		_: (self @env0:___valueField___: #'___day___')) isocalendar
 
 ]
 
@@ -2000,25 +2016,25 @@ PyDateTime >> isoweekday [
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> microsecond [
-	^ (self @env0:dynamicInstVarAt: #_microsecond)
+	^ (self @env0:___valueField___: #'___microsecond___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> minute [
-	^ (self @env0:dynamicInstVarAt: #_minute)
+	^ (self @env0:___valueField___: #'___minute___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> month [
-	^ (self @env0:dynamicInstVarAt: #_month)
+	^ (self @env0:___valueField___: #'___month___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> second [
-	^ (self @env0:dynamicInstVarAt: #_second)
+	^ (self @env0:___valueField___: #'___second___')
 
 ]
 
@@ -2034,7 +2050,7 @@ PyDateTime >> strftime: format [
 		^ TypeError @env1:___signal___: 'strftime() argument must be str, not '
 			@env0:, format @env0:class __name__].
 	structTime := struct_time @env0:withAll: {
-		(self @env0:dynamicInstVarAt: #_year). (self @env0:dynamicInstVarAt: #_month). (self @env0:dynamicInstVarAt: #_day). (self @env0:dynamicInstVarAt: #_hour). (self @env0:dynamicInstVarAt: #_minute). (self @env0:dynamicInstVarAt: #_second).
+		(self @env0:___valueField___: #'___year___'). (self @env0:___valueField___: #'___month___'). (self @env0:___valueField___: #'___day___'). (self @env0:___valueField___: #'___hour___'). (self @env0:___valueField___: #'___minute___'). (self @env0:___valueField___: #'___second___').
 		(self ___pyDayOfWeek___).
 		(self ___dayOfYear___).
 		-1
@@ -2042,16 +2058,16 @@ PyDateTime >> strftime: format [
 	"%f carries sub-second precision that struct_time cannot represent, so
 	expand it here (test_more_strftime)."
 	fmt := time @env0:___substituteMicroseconds___: format
-		_: (self @env0:dynamicInstVarAt: #_microsecond).
+		_: (self @env0:___valueField___: #'___microsecond___').
 	"%z / %:z / %Z are expanded HERE, before the generic formatter runs --
 	the `time' module's formatter has no tzinfo concept (it would emit a
 	guessed 'UTC' for %Z and drop %z entirely)."
 	fmt := PyDateTime ___expandTzDirectives___: fmt for: self.
 	fmt := time
 		@env0:___normalizingCenturyOf___: fmt
-		year: (self @env0:dynamicInstVarAt: #_year)
-		month: (self @env0:dynamicInstVarAt: #_month)
-		day: (self @env0:dynamicInstVarAt: #_day).
+		year: (self @env0:___valueField___: #'___year___')
+		month: (self @env0:___valueField___: #'___month___')
+		day: (self @env0:___valueField___: #'___day___').
 	^ time instance strftime: fmt _: structTime
 
 ]
@@ -2066,10 +2082,10 @@ PyDateTime >> time [
 
 	| t |
 	t := PyTime @env0:___fromFields___:
-		(self @env0:dynamicInstVarAt: #_hour)
-		_: (self @env0:dynamicInstVarAt: #_minute)
-		_: (self @env0:dynamicInstVarAt: #_second)
-		_: (self @env0:dynamicInstVarAt: #_microsecond)
+		(self @env0:___valueField___: #'___hour___')
+		_: (self @env0:___valueField___: #'___minute___')
+		_: (self @env0:___valueField___: #'___second___')
+		_: (self @env0:___valueField___: #'___microsecond___')
 		_: nil.
 	^ self ___copyFoldTo___: t
 
@@ -2104,7 +2120,7 @@ PyDateTime >> timestamp [
 	exactly as CPython's timestamp() does (test_timestamp)."
 	off @env0:== None ifTrue: [
 		^ (self ___mktime___) @env0:asFloat
-			@env0:+ ((self @env0:dynamicInstVarAt: #_microsecond) @env0:asFloat @env0:/ 1000000.0)].
+			@env0:+ ((self @env0:___valueField___: #'___microsecond___') @env0:asFloat @env0:/ 1000000.0)].
 	^ self ___naiveEpochSeconds___ @env0:- (off total_seconds)
 
 ]
@@ -2124,12 +2140,12 @@ PyDateTime >> timetuple [
 			((dstVal days @env0:= 0) @env0:and: [(dstVal seconds @env0:= 0) @env0:and: [dstVal microseconds @env0:= 0]])
 				ifTrue: [0] ifFalse: [1]].
 	^ struct_time @env0:withAll: {
-		(self @env0:dynamicInstVarAt: #_year).
-		(self @env0:dynamicInstVarAt: #_month).
-		(self @env0:dynamicInstVarAt: #_day).
-		(self @env0:dynamicInstVarAt: #_hour).
-		(self @env0:dynamicInstVarAt: #_minute).
-		(self @env0:dynamicInstVarAt: #_second).
+		(self @env0:___valueField___: #'___year___').
+		(self @env0:___valueField___: #'___month___').
+		(self @env0:___valueField___: #'___day___').
+		(self @env0:___valueField___: #'___hour___').
+		(self @env0:___valueField___: #'___minute___').
+		(self @env0:___valueField___: #'___second___').
 		(self ___pyDayOfWeek___).
 		(self ___dayOfYear___).
 		isdst }
@@ -2144,11 +2160,11 @@ PyDateTime >> timetz [
 
 	| t |
 	t := PyTime @env0:___fromFields___:
-		(self @env0:dynamicInstVarAt: #_hour)
-		_: (self @env0:dynamicInstVarAt: #_minute)
-		_: (self @env0:dynamicInstVarAt: #_second)
-		_: (self @env0:dynamicInstVarAt: #_microsecond)
-		_: (self @env0:dynamicInstVarAt: #_tzinfo).
+		(self @env0:___valueField___: #'___hour___')
+		_: (self @env0:___valueField___: #'___minute___')
+		_: (self @env0:___valueField___: #'___second___')
+		_: (self @env0:___valueField___: #'___microsecond___')
+		_: (self @env0:___valueField___: #'___tzinfo___').
 	^ self ___copyFoldTo___: t
 
 ]
@@ -2164,15 +2180,15 @@ PyDateTime >> toordinal [
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> tzinfo [
-	(self @env0:dynamicInstVarAt: #_tzinfo) @env0:isNil ifTrue: [^ None].
-	^ (self @env0:dynamicInstVarAt: #_tzinfo)
+	(self @env0:___valueField___: #'___tzinfo___') @env0:isNil ifTrue: [^ None].
+	^ (self @env0:___valueField___: #'___tzinfo___')
 
 ]
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> tzname [
 	| tz result |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	result := tz tzname: self.
 	(result @env0:== None or: [result @env0:isKindOf: CharacterCollection]) ifFalse: [
@@ -2191,7 +2207,7 @@ PyDateTime >> utcoffset [
 	test_bad_tzinfo_classes)."
 
 	| tz |
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
+	tz := self @env0:___valueField___: #'___tzinfo___'.
 	tz @env0:isNil ifTrue: [^ None].
 	^ self ___checkUtcOffsetResult___: (tz utcoffset: self) for: 'utcoffset'
 
@@ -2212,12 +2228,12 @@ PyDateTime >> utctimetuple [
 	offset := self utcoffset.
 	offset @env0:== None ifTrue: [
 		^ struct_time @env0:withAll: {
-			(self @env0:dynamicInstVarAt: #_year).
-			(self @env0:dynamicInstVarAt: #_month).
-			(self @env0:dynamicInstVarAt: #_day).
-			(self @env0:dynamicInstVarAt: #_hour).
-			(self @env0:dynamicInstVarAt: #_minute).
-			(self @env0:dynamicInstVarAt: #_second).
+			(self @env0:___valueField___: #'___year___').
+			(self @env0:___valueField___: #'___month___').
+			(self @env0:___valueField___: #'___day___').
+			(self @env0:___valueField___: #'___hour___').
+			(self @env0:___valueField___: #'___minute___').
+			(self @env0:___valueField___: #'___second___').
 			(self ___pyDayOfWeek___).
 			(self ___dayOfYear___).
 			0 }].
@@ -2242,6 +2258,6 @@ PyDateTime >> weekday [
 
 { #category : 'Grail-Accessors' }
 PyDateTime >> year [
-	^ (self @env0:dynamicInstVarAt: #_year)
+	^ (self @env0:___valueField___: #'___year___')
 
 ]

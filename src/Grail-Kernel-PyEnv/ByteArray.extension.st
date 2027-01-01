@@ -151,12 +151,33 @@ ByteArray class >> ___foreignBufferBytes___: value [
 	foreignBuffer:mode:index:value:).  argon2's hash_secret_raw answers
 	``bytes(ffi.buffer(buf, hash_len))'', which went to the __index__ branch
 	of bytes(): '_cffi_backend.buffer' object cannot be interpreted as an
-	integer."
+	integer.
 
-	value @env0:___foreignProxy___ @env0:isNil ifTrue: [^ nil].
-	^ [(CPythonShim @env0:current) @env0:foreignBuffer: value @env0:___foreignProxy___ @env0:cPtr
+	The bytes must be contiguous, as for any operand CPython takes with a
+	simple request.  An instance of a Python class over a C type exports its C
+	base's buffer."
+
+	| proxy |
+	proxy := value @env0:___foreignBufferProxy___.
+	proxy == nil ifTrue: [^ nil].
+	^ [(CPythonShim @env0:current) @env0:foreignBuffer: proxy @env0:cPtr
 			mode: 1 index: 0 value: 0]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+ByteArray class >> ___foreignBytesOf___: value [
+	"bytes(value) for a C extension's object that exports a buffer, else nil.
+	Any layout will do, and is copied in C order, as PyBytes_FromObject copies
+	it: an array with a step has its bytes here, not its items.  What the
+	exporter raises passes, as in CPython."
+
+	| proxy |
+	proxy := value @env0:___foreignBufferProxy___.
+	proxy == nil ifTrue: [^ nil].
+	^ (CPythonShim @env0:current) @env0:foreignBuffer: proxy @env0:cPtr
+		mode: 3 index: 0 value: 0
 
 ]
 
@@ -562,15 +583,20 @@ ByteArray class >> __new__: source [
 
 	"A non-integer source with __index__ (and not a sequence handled above)
 	is treated as a count, like bytes(n) -- so bytes(Indexable(5)) is five
-	zero bytes and bytes(BadInt()) propagates BadInt.__index__'s exception."
+	zero bytes and bytes(BadInt()) propagates BadInt.__index__'s exception.
+	A TypeError is the exception: CPython then reads the source as a buffer or
+	an iterable, which is how bytes(array) is the array's bytes although
+	ndarray has an __index__ that refuses all but one element."
 	((source isKindOf: Integer) @env0:not
 		and: [source ___hasIndexDunder___]) ifTrue: [
-		^ self __new__: (source __index__)
+		| count |
+		count := [source __index__] @env0:on: TypeError do: [:ex | ex @env0:return: nil].
+		count == nil ifFalse: [^ self __new__: count]
 	].
 
 	"A C extension's object that exports a buffer, after __index__ as in
 	CPython (bytes_new_impl, then PyBytes_FromObject)."
-	(self ___foreignBufferBytes___: source) @env0:ifNotNil: [:b |
+	(self ___foreignBytesOf___: source) @env0:ifNotNil: [:b |
 		^ self ___copyBytesOf___: b].
 
 	"Any other iterable (generators, reversed_iterator, __iter__/__next__
@@ -582,8 +608,9 @@ ByteArray class >> __new__: source [
 	"...but only an iterable.  Anything else is CPython's TypeError, which names
 	the conversion -- ``cannot convert 'object' object to bytes'' -- where list()
 	said ``not iterable''."
-	((source ___hasProtocolForCall___: '__iter__')
-		or: [source ___hasProtocolForCall___: '__getitem__']) ifFalse: [
+	(((source ___hasProtocolForCall___: '__iter__')
+			or: [source ___hasProtocolForCall___: '__getitem__'])
+		and: [source @env0:___foreignBufferProxy___ == nil or: [source ___foreignIterates___]]) ifFalse: [
 		^ TypeError ___signal___: ('cannot convert ''' @env0:, source ___pyTypeNameForError___
 			@env0:, ''' object to ' @env0:, (self @env1:__name__) @env0:asString)].
 	materialized := list __new__: source.
@@ -609,7 +636,7 @@ ByteArray class >> __new__: source _: encoding [
 	valid bytes() source, so the two forms are unambiguous."
 	((source @env0:isKindOf: Behavior)
 		@env0:and: [(source == ByteArray) @env0:or: [source @env0:inheritsFrom: ByteArray]])
-			ifTrue: [^ source __new__: encoding].
+			ifTrue: [^ self ___construct___: source from: encoding].
 	^ self ___encodeSourceToSelf___: source _: encoding _: 'strict'
 
 ]
@@ -1990,11 +2017,22 @@ ByteArray >> ___hexWithSep___: sep bytesPerSep: nArg [
 	"Lowercase hex with a validated one-ASCII-character separator inserted
 	between groups of ``nArg'' bytes: positive counts groups from the right,
 	negative from the left, and 0 or |nArg| >= size yields no separator (the
-	modulo test never fires for a divisor larger than the gap)."
-	| size n sepCode ws |
+	modulo test never fires for a divisor larger than the gap).
+
+	A bytearray counts as exported while the separator's __len__ runs, as in
+	CPython, which holds its buffer there: a resize is a BufferError (#3822).
+	nArg's __index__ runs first, before the buffer is taken, so that one may
+	resize."
+	| size n sepCode ws release |
+	n := nArg ___asIndex___.
+	(n @env0:between: -2147483648 and: 2147483647) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C int'].
+	(self isKindOf: bytearray)
+		ifTrue: [
+			release := self ___beginBufferExport___.
+			sepCode := [self ___hexSepCode___: sep] @env0:ensure: [release @env0:value]]
+		ifFalse: [sepCode := self ___hexSepCode___: sep].
 	size := self @env0:size.
-	sepCode := self ___hexSepCode___: sep.
-	n := nArg.
 	ws := AppendStream @env0:on: String @env0:new.
 	1 @env0:to: size do: [:i |
 		| idx0 needSep byte hexStr |

@@ -37,6 +37,15 @@ functools_partial class >> ___checkKeywordStrings___: kw [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+functools_partial class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ functools_partial
+
+]
+
 { #category : 'Grail-Placeholder' }
 functools_partial class >> ___countPlaceholders___: anArray [
 	| ph n |
@@ -169,7 +178,7 @@ functools_partial >> ___new__: positional kw: keywords [
 
 	| inst fn rest kw ph |
 	(positional == nil or: [positional @env0:isEmpty]) ifTrue: [
-		TypeError ___signal___: 'partial expected at least 1 argument, got 0'].
+		TypeError ___signal___: 'type ''partial'' takes at least one argument'].
 	fn := positional @env0:at: 1.
 	rest := positional @env0:size @env0:> 1
 		ifTrue: [positional @env0:copyFrom: 2 to: positional @env0:size]
@@ -219,6 +228,15 @@ functools_partial >> ___pyCallValue___: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+functools_partial >> ___pyHiddenStateNames___ [
+	"The function and the arguments bound to it, which CPython keeps in C fields: a subclass's
+	instance does not list them in its __dict__ (#3892)."
+
+	^ #( #func #args #keywords )
+
+]
+
 { #category : 'Grail-Pickle Protocol' }
 functools_partial >> ___reservedName___: aName [
 	"True for the three internal-state names (func / args / keywords),
@@ -244,21 +262,12 @@ functools_partial >> __delattr__: name [
 
 { #category : 'Grail-Introspection' }
 functools_partial >> __dict__ [
-	"The instance namespace -- user attributes only (``p.attr = ...''),
-	NOT the func/args/keywords internal state (those are C-level slots
-	in CPython, absent from __dict__).  A fresh dict snapshot: partial's
-	tests read it via signature() and compare by value; no test writes
-	back through it."
+	"The instance namespace, as a live view: what the program stored
+	(``p.attr = ...''), not func, args and keywords, which are C fields in
+	CPython (___pyHiddenStateNames___).  It was a copy, so a write through it
+	was lost (#3892)."
 
-	| d pairs |
-	d := dict ___new___.
-	pairs := self @env0:dynamicInstVarPairs.
-	1 @env0:to: pairs @env0:size @env0:by: 2 do: [:i |
-		| nm |
-		nm := pairs @env0:at: i.
-		(self ___reservedName___: nm) ifFalse: [
-			d @env0:at: nm @env0:asString put: (pairs @env0:at: i @env0:+ 1)]].
-	^ d
+	^ self ___grailInstanceDictView___
 
 ]
 
@@ -307,7 +316,8 @@ functools_partial >> __reduce__ [
 	| kw ns |
 	kw := self @env0:dynamicInstVarAt: #keywords.
 	((kw @env0:isNil) @env0:or: [kw @env0:isEmpty]) ifTrue: [kw := None].
-	ns := self __dict__.
+	"A copy: what is pickled, or copied into another partial, is no live view."
+	ns := self __dict__ copy.
 	(ns @env0:isEmpty) ifTrue: [ns := None].
 	^ tuple @env0:withAll: {
 		(self @env0:class).
@@ -425,6 +435,8 @@ functools_partial >> __setstate__: state [
 	args := state @env0:at: 2.
 	kwds := state @env0:at: 3.
 	namespace := state @env0:at: 4.
+	"Another object's __dict__ is a live view, and a dict to Python."
+	(namespace @env0:isKindOf: PyInstanceDict) ifTrue: [namespace := namespace copy].
 	(fn == None or: [fn == nil]) ifTrue: [
 		TypeError ___signal___: 'the first argument must be callable'].
 	(args isKindOf: tuple) ifFalse: [

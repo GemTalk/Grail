@@ -84,6 +84,29 @@ Super >> ___definesAnyFormOf___: aSym in: aClass [
 ]
 
 { #category : 'Grail-Private' }
+Super >> ___knownMethod___: aSym [
+	"The bound parent method for aSym when an earlier super() from cls, for an
+	object of obj's class, came to a compiled method and nothing has changed what
+	it finds (PyKnownCall class >> noteSuper:from:of:name:); else nil."
+
+	| found |
+	found := System __sessionStateAt: 29.
+	(found == nil or: [cls == nil]) ifTrue: [^ nil].
+	found := (found at: 1) at: #super otherwise: nil.
+	found == nil ifTrue: [^ nil].
+	found := found at: cls otherwise: nil.
+	found == nil ifTrue: [^ nil].
+	found := found at: obj class otherwise: nil.
+	found == nil ifTrue: [^ nil].
+	found := found at: aSym otherwise: nil.
+	found == nil ifTrue: [^ nil].
+	^ SuperBoundMethod @env1:obj: obj
+		resolver: (GrailSuperLookup of: self name: aSym asString pairs: found)
+		selector: aSym
+
+]
+
+{ #category : 'Grail-Private' }
 Super >> ___linearizationListingCls___ [
 	"The C3 MRO that super() searches after ``cls'', or nil to search cls's
 	superclass chain instead.  ___classesAfterCls___ and
