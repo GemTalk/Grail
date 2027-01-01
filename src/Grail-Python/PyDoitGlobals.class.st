@@ -6,7 +6,11 @@ An exec's code has no module, only its scope and the mapping the exec was given,
 so an instance of this stands where the module would and answers the same
 messages.  Every emitter that can bind a name then writes one store for both
 (AbstractNode >> ___emitModuleStoreReceiverOn___:,
-___emitIRModuleReceiverOn___:)."
+___emitIRModuleReceiverOn___:).
+
+One is also the ``___pyShadows___'' of a scope over a mapping that cannot tell when
+a global hides a builtin (builtins >> ___freshExecScopeOver___:), so the mapping is
+asked at every use of a builtin's name."
 Class {
 	#name : 'PyDoitGlobals',
 	#superclass : 'Object',
@@ -24,31 +28,37 @@ PyDoitGlobals class >> on: aScope [
 
 ]
 
+{ #category : 'Grail-Shadowed Builtins' }
+PyDoitGlobals >> ___calleeNamed___: aSymbol else: aBuiltinReceiver [
+	"What a call of the builtin aSymbol is sent to: aBuiltinReceiver, unless a
+	global has the name now (PyExecNamespace)."
+
+	| value |
+	value := self ___globalNamed___: aSymbol.
+	value == nil ifTrue: [^ aBuiltinReceiver].
+	^ PyShadowCallee on: value
+
+]
+
+{ #category : 'Grail-Shadowed Builtins' }
+PyDoitGlobals >> ___globalNamed___: aSymbol [
+	"The global that hides the builtin aSymbol, or nil."
+
+	^ NameError ___doitGlobalAt___: aSymbol scope: scope
+
+]
+
 { #category : 'Grail-Private' }
 PyDoitGlobals >> ___scope___: aScope [
 	scope := aScope
 
 ]
 
-{ #category : 'Grail-Private' }
-PyDoitGlobals >> ___separateGlobals___ [
-	"The globals mapping of an exec() that was given separate locals, or nil."
-
-	^ (scope at: #'___pyGlobalsView___' otherwise: nil)
-		ifNil: [scope dynamicInstVarAt: #'___grailGlobalsBesideLiveLocals___']
-
-]
-
 { #category : 'Grail-Globals' }
 PyDoitGlobals >> dynamicInstVarAt: aSymbol [
-	"The global's value, or nil when it is not bound.
+	"The global's value, or nil when it is not bound."
 
-	With separate locals the slot may hold theirs, so the globals are asked
-	(NameAst >> ___readsDeclaredGlobalPastDoitLocals___)."
-
-	^ (self ___separateGlobals___)
-		ifNil: [scope at: (NameAst doitScopeNameFor: aSymbol) otherwise: nil]
-		ifNotNil: [:globals | globals @env1:get: aSymbol asString _: nil]
+	^ NameError ___doitGlobalAt___: aSymbol scope: scope
 
 ]
 

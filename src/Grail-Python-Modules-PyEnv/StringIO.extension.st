@@ -9,6 +9,14 @@ StringIO class >> ___closedStreamMessage [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+StringIO class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ StringIO
+
+]
+
 { #category : 'Grail-Initialization' }
 StringIO class >> ___construct___: initialValue newline: newlineArg [
 	"The one constructor: a stream that has run __init__ with initialValue
@@ -99,6 +107,14 @@ StringIO class >> ___newlineTypeMessageFor: anObject [
 	"Modules/_io/stringio.c:688."
 
 	^ 'newline must be str or None, not ' @env0:, (bytes ___pyTypeNameOf___: anObject)
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+StringIO class >> ___newOf___: cls args: args kw: kwargs [
+	"Every argument is left to __init__ (#2793)."
+
+	^ cls __new__
 
 ]
 

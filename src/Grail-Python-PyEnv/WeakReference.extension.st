@@ -33,6 +33,14 @@ WeakReference class >> ___cannotReferenceMessageFor: anObject [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+WeakReference class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:."
+
+	^ WeakReference
+
+]
+
 { #category : 'Grail-Weak-Python' }
 WeakReference class >> ___collectUnreachable___ [
 	"Collect, so that every weak reference whose referent nothing else
@@ -67,6 +75,23 @@ WeakReference class >> ___isRootedAtObject___: aClass [
 	[walker ~~ nil and: [walker ___grailIsPythonClass___]]
 		@env0:whileTrue: [walker := walker @env0:superclass].
 	^ walker == PythonInstance or: [walker == Object]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+WeakReference class >> ___newOf___: cls args: args kw: kwargs [
+	"weakref___new__ reads the referent and the callback itself
+	(Objects/weakrefobject.c)."
+
+	| n |
+	n := args @env0:size.
+	(n @env0:< 1 or: [n @env0:> 2]) ifTrue: [
+		^ TypeError ___signal___: '__new__ expected at ' @env0:,
+			(n @env0:< 1 ifTrue: ['least 1 argument'] ifFalse: ['most 2 arguments'])
+			@env0:, ', got ' @env0:, n @env0:printString].
+	^ n @env0:= 1
+		ifTrue: [cls @env1:__new__: (args @env0:at: 1)]
+		ifFalse: [cls @env1:__new__: (args @env0:at: 1) _: (args @env0:at: 2)]
 
 ]
 

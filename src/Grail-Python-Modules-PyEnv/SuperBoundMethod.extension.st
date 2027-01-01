@@ -303,6 +303,16 @@ SuperBoundMethod >> value: positional value: kwargs [
 			and: [(owner @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 				environmentId: 1) == nil])
 					ifTrue: [^ owner ___moduleStaticNew: positional kw: kwargs].
+		"...and a type whose __new__ leaves its arguments to __init__, or reads
+		them after cls (Object class >> ___clsFirstTypeFor___:).  The walk goes by
+		the number of arguments, so it passes such a type for a superclass when the
+		type has no spelling of that arity; the class being built still says which."
+		nargs @env0:> 0 ifTrue: [ | cls type |
+			cls := positional @env0:at: 1.
+			type := owner ___clsFirstTypeFor___: cls.
+			(type == nil and: [cls @env0:isKindOf: Behavior])
+				ifTrue: [type := cls ___clsFirstTypeFor___: cls].
+			type == nil ifFalse: [^ type ___newWithClsFirst___: positional kw: kwargs]].
 		"...and ``super().__new__(cls)'' reaching a built-in VALUE type, whose
 		``__new__:'' would convert the class (Object class >>
 		___staticNewOf___:)."

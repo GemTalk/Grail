@@ -1734,6 +1734,21 @@ CPythonShim >> ___ug_PyIter_Next: anIterator [
 ]
 
 { #category : 'Grail-CPython API' }
+CPythonShim >> ___ug_PyObject_BufferBytes: anObject [
+	"PyObject_BufferBytes:, run under its guard."
+
+	| view |
+	view := [memoryview @env1:__new__: anObject]
+		on: TypeError
+		do: [:ex | ^ nil].
+	^ [(view @env1:c_contiguous) == true ifFalse: [
+			BufferError @env1:___signal___: 'memoryview: underlying buffer is not C-contiguous'].
+		self PyBytes_FromStringAndSize: (view @env1:tobytes)]
+			ensure: [view @env1:release]
+
+]
+
+{ #category : 'Grail-CPython API' }
 CPythonShim >> ___ug_PyObject_Call: callable args: argsArray [
 	"Invoke a Python callable with positional args. argsArray is the
 	Smalltalk value behind the C-side args tuple (an Array or tuple
@@ -3488,6 +3503,25 @@ CPythonShim >> PyNumber_Op: opName a: a b: b c: c n: n [
 					ifFalse: [((importlib @env0:___instance___) @env1:import_module: 'operator')
 						@env1:___pyAttrLoad___: opName asSymbol].
 				(self wrap: (fn @env1:value: args value: nil)) memoryAddress]]
+
+]
+
+{ #category : 'Grail-CPython API' }
+CPythonShim >> PyObject_BufferBytes: anObject [
+	"The address of a bytes holding a copy of anObject's buffer, or nil when it
+	has none: what PyObject_GetBuffer answers for a Grail object that is not
+	bytes or bytearray (a memoryview, an array.array, an instance with
+	__buffer__).  Such an object crosses as a plain wrapper, whose type has no
+	bf_getbuffer, so ``re.compile(b'a').match(memoryview(b'a'))'' was refused
+	(expected string or bytes-like object, got 'memoryview').
+
+	A view whose items are not next to each other is refused, as CPython's
+	memoryview refuses a request for plain bytes.
+
+	Guarded: a Python exception raised by the Grail code this runs
+	becomes C's pending error -- see ___guardCallback:."
+
+	^ self ___guardCallback: [self ___ug_PyObject_BufferBytes: anObject]
 
 ]
 

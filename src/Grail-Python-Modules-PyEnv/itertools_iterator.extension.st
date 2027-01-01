@@ -1,5 +1,26 @@
 Extension { #name : 'itertools_iterator' }
 
+{ #category : 'Grail-Instance Creation' }
+itertools_iterator class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  The type is the class right
+	below this one, itself or an ancestor."
+
+	| type |
+	type := self.
+	[type == nil or: [type @env0:superclass == itertools_iterator]]
+		@env0:whileFalse: [type := type @env0:superclass].
+	^ type
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+itertools_iterator class >> ___newOf___: cls args: args kw: kwargs [
+	"CPython's types here have no __init__: __new__ reads the arguments."
+
+	^ cls @env0:___construct___: args kw: kwargs
+
+]
+
 { #category : 'Grail-Introspection' }
 itertools_iterator class >> __doc__ [
 	^ self @env0:___docText___

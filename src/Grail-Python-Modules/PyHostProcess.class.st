@@ -42,6 +42,22 @@ PyHostProcess class >> ___bytesToString___: aByteArrayOrString [
 ]
 
 { #category : 'Grail-Private' }
+PyHostProcess class >> ___errnoForUnresolved___: aName cwd: cwdOrNil [
+	"What execve reports for aName, which ___resolveExecutable___:env:cwd:
+	could not resolve: EACCES for a path to something that is there and cannot be
+	run, a directory included, and ENOENT for a name not on PATH."
+
+	| st |
+	(aName includesValue: $/) ifFalse: [^ 2].
+	st := [GsFile stat: (self ___path___: aName from: cwdOrNil) isLstat: false]
+		on: Error do: [:ex | ex return: nil].
+	(st isKindOf: GsFileStat) ifTrue: [^ 13].
+	"GsFile answers the errno."
+	^ (st isKindOf: SmallInteger) ifTrue: [st] ifFalse: [2]
+
+]
+
+{ #category : 'Grail-Private' }
 PyHostProcess class >> ___isExecutableFile___: aPath [
 	"True when aPath exists, is a regular file, and has any execute bit set.
 	GsFileStat>>mode carries the POSIX mode word, so this is the same test
@@ -59,13 +75,31 @@ PyHostProcess class >> ___isExecutableFile___: aPath [
 ]
 
 { #category : 'Grail-Private' }
+PyHostProcess class >> ___path___: aPath from: cwdOrNil [
+	"aPath as this process names it, for a child that will run in cwdOrNil."
+
+	(cwdOrNil == nil or: [aPath isEmpty or: [(aPath at: 1) == $/]]) ifTrue: [^ aPath].
+	^ cwdOrNil , '/' , aPath
+
+]
+
+{ #category : 'Grail-Private' }
 PyHostProcess class >> ___resolveExecutable___: aName env: envPairsOrNil [
-	"Absolute path for aName, or nil when nothing on PATH matches.
+	"As ___resolveExecutable___:env:cwd:, for this process's own directory."
+
+	^ self ___resolveExecutable___: aName env: envPairsOrNil cwd: nil
+
+]
+
+{ #category : 'Grail-Private' }
+PyHostProcess class >> ___resolveExecutable___: aName env: envPairsOrNil cwd: cwdOrNil [
+	"Path for aName, or nil when nothing on PATH matches.
 
 	A name containing '/' is used as given (no search), matching execvp.
 	Otherwise PATH is searched — taken from envPairsOrNil when the caller
 	supplied an env=, else from the gem's own environment, which is what
-	CPython's execvpe does."
+	CPython's execvpe does.  A relative path is the child's, which looks it up
+	after it changes to cwdOrNil."
 
 	"(the temp is progName, not name: a class-side method inherits Behavior's
 	 own `name' instVar and a temp of that name is a 1030 redeclaration)"
@@ -73,7 +107,8 @@ PyHostProcess class >> ___resolveExecutable___: aName env: envPairsOrNil [
 	progName := aName asString.
 	progName isEmpty ifTrue: [^ nil].
 	(progName includesValue: $/) ifTrue: [
-		^ (self ___isExecutableFile___: progName) ifTrue: [progName] ifFalse: [nil]].
+		^ (self ___isExecutableFile___: (self ___path___: progName from: cwdOrNil))
+			ifTrue: [progName] ifFalse: [nil]].
 	pathVar := nil.
 	envPairsOrNil == nil ifFalse: [
 		envPairsOrNil do: [:pair | | s |
@@ -85,7 +120,7 @@ PyHostProcess class >> ___resolveExecutable___: aName env: envPairsOrNil [
 	pathVar == nil ifTrue: [pathVar := '/usr/bin:/bin'].
 	(self ___splitPath___: pathVar asString) do: [:dir | | cand |
 		cand := dir , '/' , progName.
-		(self ___isExecutableFile___: cand) ifTrue: [^ cand]].
+		(self ___isExecutableFile___: (self ___path___: cand from: cwdOrNil)) ifTrue: [^ cand]].
 	^ nil
 
 ]

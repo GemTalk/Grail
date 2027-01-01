@@ -67,6 +67,37 @@ ModuleAst class >> ___boundNamesOf___: aBody [
 ]
 
 { #category : 'Grail-evaluation' }
+ModuleAst class >> ___collectComprehensionWalrusesFrom___: node inside: inComprehension into: aSet [
+	"The target of each walrus in a comprehension or generator expression at the top
+	level under node.  CPython makes such a name global, for the whole top level."
+
+	| inside |
+	node isNil ifTrue: [^ self].
+	node isString ifTrue: [^ self].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each |
+			self ___collectComprehensionWalrusesFrom___: each inside: inComprehension into: aSet].
+		^ self].
+	(node isKindOf: AbstractNode) ifFalse: [^ self].
+	(inComprehension and: [(node isKindOf: NamedExprAst) and: [node target isKindOf: NameAst]])
+		ifTrue: [aSet add: node target id asSymbol].
+	inside := inComprehension
+		or: [(node isKindOf: ListCompAst)
+		or: [(node isKindOf: SetCompAst)
+		or: [(node isKindOf: DictCompAst)
+		or: [node isKindOf: GeneratorExpAst]]]].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		| child |
+		nameSym == #parent ifFalse: [
+			child := node instVarAt: i.
+			(((node isKindOf: ClassDefAst) and: [child == node body])
+				or: [(child isKindOf: AbstractNode) and: [node ___functionBodyHolds___: child]])
+					ifFalse: [
+						self ___collectComprehensionWalrusesFrom___: child inside: inside into: aSet]]]
+
+]
+
+{ #category : 'Grail-evaluation' }
 ModuleAst class >> ___doitFileFor: aMethod [
 	"The co_filename codegen stamped into the doit aMethod belongs to, or nil.
 
@@ -88,6 +119,22 @@ ModuleAst class >> ___doitFileFor: aMethod [
 	home := [aMethod homeMethod] on: Error do: [:ex | ex return: nil].
 	(home isNil or: [home == aMethod]) ifTrue: [^ nil].
 	^ files at: home ifAbsent: [nil]
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> ___doitNamesFor___: aMethod [
+	"The PyDoitNames of the exec() or eval() that compiled aMethod, or a block in
+	it, or nil if it had none."
+
+	| reg home |
+	aMethod isNil ifTrue: [^ nil].
+	reg := SessionTemps current at: #GrailDoitNames otherwise: nil.
+	reg isNil ifTrue: [^ nil].
+	(reg at: aMethod ifAbsent: [nil]) ifNotNil: [:names | ^ names].
+	home := [aMethod homeMethod] on: Error do: [:ex | ex return: nil].
+	(home isNil or: [home == aMethod]) ifTrue: [^ nil].
+	^ reg at: home ifAbsent: [nil]
 
 ]
 
@@ -463,6 +510,22 @@ ModuleAst class >> ___programText___: aFilename line: aLineno [
 ]
 
 { #category : 'Grail-evaluation' }
+ModuleAst class >> ___rememberDoitNamesIn___: aSymbolList for: aMethod [
+	"Weak, as the scope beside it is (___rememberDoitScope:for:)."
+
+	| assoc reg |
+	(aSymbolList isKindOf: SymbolDictionary) ifTrue: [^ self].
+	assoc := aSymbolList resolveSymbol: #'___pyNames___'.
+	assoc isNil ifTrue: [^ self].
+	reg := SessionTemps current at: #GrailDoitNames otherwise: nil.
+	reg isNil ifTrue: [
+		reg := GrailMethodTable new.
+		SessionTemps current at: #GrailDoitNames put: reg].
+	reg at: aMethod put: assoc value
+
+]
+
+{ #category : 'Grail-evaluation' }
 ModuleAst class >> ___rememberDoitScope: aSymbolList for: aMethod [
 	"Record the namespace a compiled DOIT runs in, keyed by its method.
 
@@ -499,6 +562,7 @@ ModuleAst class >> ___rememberDoitScope: aSymbolList for: aMethod [
 		"A symbol LIST is a sequence of dictionaries; the doit scope is
 		its first, which is what ensureModuleScope: parked
 		___pyGlobals___ in."
+		self ___rememberDoitNamesIn___: aSymbolList for: aMethod.
 		(aSymbolList isKindOf: SequenceableCollection)
 			ifTrue: [^ self ___rememberDoitScope: (aSymbolList detect: [:d |
 					(d isKindOf: SymbolDictionary)
@@ -1362,6 +1426,14 @@ ModuleAst class >> ___wrapReservedSelectorBindingsIn___: aModule [
 
 { #category : 'Grail-evaluation' }
 ModuleAst class >> collectGlobalNamesFrom: node into: aSet [
+	"The names of every ``global x, y'' statement beneath node, as Symbols."
+
+	^ self collectGlobalNamesFrom: node into: aSet withTypeParamScopes: true
+
+]
+
+{ #category : 'Grail-variables' }
+ModuleAst class >> collectGlobalNamesFrom: node into: aSet withTypeParamScopes: aBoolean [
 	"Recursive walk collecting the names of every ``global x, y'' statement
 	beneath node, as Symbols.  Same shape as FunctionDefAst >>
 	collectDeletedNamesFrom:into:, including its two guards: strings are
@@ -1370,20 +1442,26 @@ ModuleAst class >> collectGlobalNamesFrom: node into: aSet [
 	cycle up the tree.
 
 	DESCENDS INTO NESTED DEFS -- which is the point, since the declaration
-	that matters is almost always inside one."
+	that matters is almost always inside one.
+
+	With aBoolean false, not the ``global f'' that the parser itself writes in the
+	function it puts around a generic def f (PythonParser >>
+	___rewriteTypeParamStatement___), which the program does not declare."
 
 	node isNil ifTrue: [^ self].
 	node isString ifTrue: [^ self].
 	(node isKindOf: SequenceableCollection) ifTrue: [
-		node do: [:each | self collectGlobalNamesFrom: each into: aSet].
+		node do: [:each | self collectGlobalNamesFrom: each into: aSet withTypeParamScopes: aBoolean].
 		^ self].
 	(node isKindOf: AbstractNode) ifFalse: [^ self].
-	(node isKindOf: GlobalAst) ifTrue: [
-		node names ifNotNil: [:ns |
-			ns do: [:n | aSet add: n asString asSymbol]]].
+	((node isKindOf: GlobalAst)
+		and: [aBoolean or: [(CallAst ___isTypeParamScope___: node ___frameScope___) not]]) ifTrue: [
+			node names ifNotNil: [:ns |
+				ns do: [:n | aSet add: n asString asSymbol]]].
 	node class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
-			self collectGlobalNamesFrom: (node instVarAt: i) into: aSet]]
+			self collectGlobalNamesFrom: (node instVarAt: i) into: aSet
+				withTypeParamScopes: aBoolean]]
 
 ]
 
@@ -1401,6 +1479,31 @@ ModuleAst class >> compilingDoitGlobalsAssociation [
 	(scope isKindOf: SymbolDictionary)
 		ifTrue: [^ scope associationAt: #'___pyGlobals___' otherwise: nil].
 	^ scope resolveSymbol: #'___pyGlobals___'
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> compilingDoitNames [
+	"The PyDoitNames that the top level of the source being compiled goes through,
+	or nil: exec() or eval() was given locals of their own, or globals that no scope
+	can be kept in step with."
+
+	| assoc |
+	assoc := self compilingDoitNamesAssociation.
+	^ assoc isNil ifTrue: [nil] ifFalse: [assoc value]
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> compilingDoitNamesAssociation [
+	"The association of ``___pyNames___'' on the symbol list of the doit being
+	compiled, or nil (compilingDoitNames)."
+
+	| scope |
+	CallAst moduleClassBeingCompiled isNil ifFalse: [^ nil].
+	scope := self compilingDoitScope.
+	(scope isNil or: [scope isKindOf: SymbolDictionary]) ifTrue: [^ nil].
+	^ scope resolveSymbol: #'___pyNames___'
 
 ]
 
@@ -1478,16 +1581,10 @@ ModuleAst class >> evaluateExpressionSource: sourceString usingModuleScope: aSym
 	a bare expression (assignments, multiple statements, etc.).
 	Used to implement Python's eval() builtin."
 
-	| module |
-	module := self parseEvalSource: sourceString.
-	module isSingleExpressionBody ifFalse: [
-		SyntaxError @env1:___signal___:
-			'eval() arg 1 must be a single expression: ' , sourceString].
-	module useTempsForBlock: false.
-	module ensureModuleScope: aSymbolDictionary.
-	^ module
-		evaluateWithScope: (self symbolListForModuleScope: aSymbolDictionary)
-		as: #eval
+	^ self
+		evaluateExpressionSource: sourceString
+		usingModuleScope: aSymbolDictionary
+		names: nil
 
 ]
 
@@ -1497,20 +1594,49 @@ ModuleAst class >> evaluateExpressionSource: sourceString usingModuleScope: aSym
 	aStringOrNil names.  Python's eval() passes compile()'s second argument
 	here, which is the same thing exec() has always done."
 
-	^ ModuleAst
-		whileCompilingWithFilename: aStringOrNil
-		do: [self
-			evaluateExpressionSource: sourceString
-			usingModuleScope: aSymbolDictionary]
+	^ self
+		evaluateExpressionSource: sourceString
+		usingModuleScope: aSymbolDictionary
+		filename: aStringOrNil
+		names: nil
 
 ]
 
 { #category : 'Grail-evaluation' }
-ModuleAst class >> evaluateParsed: module usingModuleScope: aSymbolDictionary as: aKind globalNamesInto: aSetOrNil [
-	"The rest of evaluateSource:usingModuleScope:as:globalNamesInto:, from
+ModuleAst class >> evaluateExpressionSource: sourceString usingModuleScope: aSymbolDictionary filename: aStringOrNil names: aDoitNamesOrNil [
+	"Both of the above."
+
+	^ ModuleAst
+		whileCompilingWithFilename: aStringOrNil
+		do: [self
+			evaluateExpressionSource: sourceString
+			usingModuleScope: aSymbolDictionary
+			names: aDoitNamesOrNil]
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> evaluateExpressionSource: sourceString usingModuleScope: aSymbolDictionary names: aDoitNamesOrNil [
+	"As evaluateExpressionSource:usingModuleScope:, with the names of the expression
+	itself looked up through aDoitNamesOrNil (PyDoitNames), if there is one."
+
+	| module |
+	module := self parseEvalSource: sourceString.
+	module isSingleExpressionBody ifFalse: [
+		SyntaxError @env1:___signal___:
+			'eval() arg 1 must be a single expression: ' , sourceString].
+	module useTempsForBlock: false.
+	^ module
+		evaluateWithScope: (module symbolListForScope: aSymbolDictionary names: aDoitNamesOrNil)
+		as: #eval
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> evaluateParsed: module usingModuleScope: aSymbolDictionary as: aKind names: aDoitNamesOrNil [
+	"The rest of evaluateSource:usingModuleScope:as:names:, from
 	the parsed module on."
 
-	| symbolList |
 	module useTempsForBlock: false.
 	"EXPAND ``from X import *'' BEFORE the scope is built, because the expansion
 	DECLARES the names it found and ensureModuleScope: is what turns declared
@@ -1532,10 +1658,9 @@ ModuleAst class >> evaluateParsed: module usingModuleScope: aSymbolDictionary as
 	 il := System myUserProfile symbolList objectNamed: #importlib.
 	 il ifNotNil: [il expandStarImports: module]]
 		on: Error do: [:ex | ex return: nil].
-	module ensureModuleScope: aSymbolDictionary.
-	aSetOrNil ifNotNil: [self collectGlobalNamesFrom: module into: aSetOrNil].
-	symbolList := self symbolListForModuleScope: aSymbolDictionary.
-	^module evaluateWithScope: symbolList as: aKind
+	^ module
+		evaluateWithScope: (module symbolListForScope: aSymbolDictionary names: aDoitNamesOrNil)
+		as: aKind
 
 ]
 
@@ -1576,32 +1701,14 @@ ModuleAst class >> evaluateSource: sourceString usingModuleScope: aSymbolDiction
 		evaluateSource: sourceString
 		usingModuleScope: aSymbolDictionary
 		as: aKind
-		globalNamesInto: nil
+		names: nil
 
 ]
 
 { #category : 'Grail-evaluation' }
-ModuleAst class >> evaluateSource: sourceString usingModuleScope: aSymbolDictionary as: aKind globalNamesInto: aSetOrNil [
-	"As the 3-arg variant, and additionally collects into aSetOrNil every
-	name the source declares ``global'' ANYWHERE in it, nested defs included.
-
-	exec(source, globals, locals) needs this to reflect its bindings back to
-	the right mapping.  Grail runs an exec'd body in ONE flat scope -- it has
-	no separate globals/locals at runtime -- so after the body has run,
-	deciding where a binding belongs is a question about the SOURCE, and a
-	``global'' declaration is the whole answer: a name declared global is the
-	one kind that must land in the globals mapping even though every other
-	binding the body made belongs to locals.
-
-	    a = 10            # -> locals
-	    def spam():
-	        global a
-	        (a := 20)     # -> globals
-	    spam()
-
-	is test_named_expressions' test_named_expression_scope_25, which asserts
-	exactly that split.  aSetOrNil is nil for the callers that do not care,
-	which skips the walk entirely."
+ModuleAst class >> evaluateSource: sourceString usingModuleScope: aSymbolDictionary as: aKind names: aDoitNamesOrNil [
+	"As the 3-arg variant.  The top level of the source binds and reads its names
+	through aDoitNamesOrNil, if there is one (PyDoitNames)."
 
 	| module |
 	"Re-raise a PARSER SyntaxError so the Python ``str(e)'' carries its
@@ -1630,11 +1737,11 @@ ModuleAst class >> evaluateSource: sourceString usingModuleScope: aSymbolDiction
 	aKind == #single ifTrue: [
 		module ___displayInteractiveExpressions___.
 		^ self evaluateParsed: module usingModuleScope: aSymbolDictionary
-			as: #exec globalNamesInto: aSetOrNil].
+			as: #exec names: aDoitNamesOrNil].
 	"exec() binds a docstring as __doc__; single mode has none, as in CPython."
 	aKind == #exec ifTrue: [module ___bindDocStringAsDoc___].
 	^ self evaluateParsed: module usingModuleScope: aSymbolDictionary
-		as: aKind globalNamesInto: aSetOrNil
+		as: aKind names: aDoitNamesOrNil
 
 ]
 
@@ -2025,9 +2132,18 @@ ModuleAst >> ___emitDoitAnnotationsIn___: aScope on: aStream [
 { #category : 'Grail-code generation' }
 ModuleAst >> ___emitDoitSlot___: aName in: aScope on: aStream with: anEmitBlock [
 	"``aName := <what anEmitBlock emits>.'', with aName declared a slot of the
-	exec() scope as ensureModuleScope: declares the body's own names."
+	exec() scope as ensureModuleScope: declares the body's own names -- or a store
+	through ``___pyNames___'' (PyDoitNames)."
 
 	| slot |
+	ModuleAst compilingDoitNames notNil ifTrue: [
+		aStream
+			nextPutAll: '___pyNames___ @env0:dynamicInstVarAt: #''';
+			nextPutAll: aName asString;
+			nextPutAll: ''' put: '.
+		anEmitBlock value.
+		aStream nextPut: $.; lf.
+		^ self].
 	slot := NameAst doitScopeNameFor: aName.
 	aScope at: slot ifAbsentPut: [nil].
 	aStream nextPutAll: slot asString; nextPutAll: ' := '.
@@ -2040,8 +2156,16 @@ ModuleAst >> ___emitDoitSlot___: aName in: aScope on: aStream with: anEmitBlock 
 ModuleAst >> ___emitExecutionRecordExpressionOn___: e [
 	"The set of the numbers of the annotations that ran, where CPython keeps
 	it: the module's global ``__conditional_annotations__'', or the exec()
-	scope's slot of that name."
+	scope's slot of that name.
 
+	With locals of its own an exec() keeps it there, but its annotate function, like
+	any function, reads the globals (test_grammar test_var_annot_simple_exec copies
+	the locals to them first)."
+
+	ModuleAst compilingDoitNames notNil ifTrue: [
+		^ e paren: [
+			e send: #'___resolveDoitGlobal___:scope:' env: 0 to: [e var: 'NameError']
+				with: {[e string: '__conditional_annotations__']. [e var: '___pyGlobals___']}]].
 	^ ModuleAst compilingDoitScope notNil
 		ifTrue: [e var: (NameAst doitScopeNameFor: #'__conditional_annotations__') asString]
 		ifFalse: [e paren: [
@@ -2055,6 +2179,16 @@ ModuleAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 
 	(self ___recordsExecutionOf___: anAnnotation) ifTrue: [
 		self ___emitRecordingExecutionOf___: anAnnotation on: e]
+
+]
+
+{ #category : 'Grail-Annotations' }
+ModuleAst >> ___emitExecutionRecordStoreExpressionOn___: e [
+	ModuleAst compilingDoitNames isNil ifTrue: [
+		^ self ___emitExecutionRecordExpressionOn___: e].
+	^ e paren: [
+		e send: #'___moduleAttrLoad___:' env: 1 to: [e var: '___pyNames___']
+			with: {[e symbol: '__conditional_annotations__']}]
 
 ]
 
@@ -2099,15 +2233,25 @@ ModuleAst >> ___emitIRDoitAnnotationsOn___: aBuilder [
 	| e |
 	e := ClassBuildIREmitter forModuleOn: aBuilder.
 	CallAst futureAnnotations ifTrue: [
-		^ e statement: [
-			e assign: (NameAst doitScopeNameFor: #'__annotations__') from: [
-				self ___emitFutureAnnotationsDictOf___: self ___moduleAnnotationStatements___ with: e]]].
-	e statement: [
-		e assign: (NameAst doitScopeNameFor: #'__conditional_annotations__') from: [
-			e paren: [e send: #new env: 0 to: [e var: '___set___']]]].
-	e statement: [
-		e assign: (NameAst doitScopeNameFor: #'__annotate__') from: [
-			self ___emitAnnotateBlockWith___: e]]
+		^ self ___emitIRDoitSlot___: #'__annotations__' on: e with: [
+			self ___emitFutureAnnotationsDictOf___: self ___moduleAnnotationStatements___ with: e]].
+	self ___emitIRDoitSlot___: #'__conditional_annotations__' on: e with: [
+		e paren: [e send: #new env: 0 to: [e var: '___set___']]].
+	self ___emitIRDoitSlot___: #'__annotate__' on: e with: [
+		self ___emitAnnotateBlockWith___: e]
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___emitIRDoitSlot___: aName on: e with: anEmitBlock [
+	"___emitDoitSlot___:in:on:with: through IR."
+
+	^ e statement: [
+		ModuleAst compilingDoitNames isNil
+			ifTrue: [e assign: (NameAst doitScopeNameFor: aName) from: anEmitBlock]
+			ifFalse: [
+				e send: #'dynamicInstVarAt:put:' env: 0 to: [e var: '___pyNames___']
+					with: {[e symbol: aName asString]. anEmitBlock}]]
 
 ]
 
@@ -2415,7 +2559,7 @@ ModuleAst >> ___irDoitBuilderIn___: aSymbolList label: aString [
 		src := src , (String with: Character lf)].
 	annotated := self ___scopeAnnotations___ notEmpty.
 	future := self ___hasFutureAnnotations___.
-	annotated ifTrue: [
+	(annotated and: [ModuleAst compilingDoitNames isNil]) ifTrue: [
 		(future ifTrue: [#(#'__annotations__')] ifFalse: [#(#'__conditional_annotations__' #'__annotate__')])
 			do: [:slot | scope at: slot ifAbsentPut: [nil]].
 		"New slots: the memo of the names the doit spells is out of date."
@@ -2462,14 +2606,15 @@ ModuleAst >> ___irDoitListHasOtherScopes___: aSymbolList [
 	list, the IR against the scope's leaves and importlib
 	___grailCompileSymbolList___, so a name only such a dictionary binds would
 	resolve differently (NameAst class >> ___doitScopeBinds___: walks the same
-	prefix)."
+	prefix).  The dictionary of ``___pyNames___'' is no such one
+	(symbolListForScope:names:): its names are the compiler's."
 
 	| python |
 	(aSymbolList isKindOf: SymbolDictionary) ifTrue: [^ false].
 	python := System myUserProfile symbolList objectNamed: #Python.
 	aSymbolList doWithIndex: [:dict :i |
 		dict == python ifTrue: [^ false].
-		i > 1 ifTrue: [^ true]].
+		(i > 1 and: [(dict includesKey: #'___pyNames___') not]) ifTrue: [^ true]].
 	^ false
 
 ]
@@ -2569,6 +2714,13 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 			(body variables ifNil: [#()]) do: add.
 			#('___pyGlobals___' '__annotate__' '__conditional_annotations__' '__annotations__')
 				do: add].
+	"What goes through ``___pyNames___'' is a local to a predicate that asks if a name
+	can be built, and has no leaf (symbolListForScope:names:)."
+	ModuleAst compilingDoitNames notNil ifTrue: [
+		ModuleAst compilingDoitScope do: [:dict |
+			(dict includesKey: #'___pyNames___') ifTrue: [
+				dict associationsDo: [:assoc | out add: assoc]]].
+		(body variables ifNil: [#()]) do: [:v | locals add: v asString]].
 	SessionTemps current at: #'___grailIRDoitNames___' put: { self. aScope. out. locals }.
 	^ out
 
@@ -2974,8 +3126,7 @@ ModuleAst >> ensureModuleScope: aSymbolDictionary [
 	LEXICALLY, so the temp wins over this dictionary and the global
 	declaration is silently ignored (test_scope testScopeOfGlobalStmt).
 	Going through the handle names the slot explicitly, which no temp can
-	shadow.  ___reflectDoitScope___: drops the key again so it never reaches
-	the caller's namespace."
+	shadow."
 	aSymbolDictionary at: #'___pyGlobals___' put: aSymbolDictionary.
 
 ]
@@ -3362,6 +3513,37 @@ ModuleAst >> source [
 ModuleAst >> source: aString [
 
 	source := aString
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst >> symbolListForScope: aSymbolDictionary names: aDoitNamesOrNil [
+	"The symbol list to compile this source against, with aSymbolDictionary, its
+	scope, made ready (ensureModuleScope:).
+
+	With aDoitNamesOrNil the names that the top level binds get no slot in the scope,
+	which has the globals alone: the top level goes through ``___pyNames___''
+	(PyDoitNames).  That name is in a dictionary of its own after the scope, because
+	an exec inside this one can share the scope and not the names.  The compiler's
+	helper temps are there too."
+
+	| symbolList own |
+	aDoitNamesOrNil isNil ifTrue: [
+		self ensureModuleScope: aSymbolDictionary.
+		^ self class symbolListForModuleScope: aSymbolDictionary].
+	self setParent: nil.
+	self class collectGlobalNamesFrom: self into: aDoitNamesOrNil declaredGlobals
+		withTypeParamScopes: false.
+	self class ___collectComprehensionWalrusesFrom___: body inside: false
+		into: aDoitNamesOrNil declaredGlobals.
+	aSymbolDictionary at: #'___pyGlobals___' put: aSymbolDictionary.
+	own := SymbolDictionary new.
+	own at: #'___pyNames___' put: aDoitNamesOrNil.
+	(body variables ifNil: [#()]) do: [:each |
+		(each beginsWith: '___t_') ifTrue: [own at: each asSymbol put: nil]].
+	symbolList := self class symbolListForModuleScope: aSymbolDictionary.
+	symbolList insertObject: own at: 2.
+	^ symbolList
 
 ]
 
