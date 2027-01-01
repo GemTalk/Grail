@@ -18613,6 +18613,33 @@ importlib class >> ___visibleMroOf___: aClass [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___waitForThreadsAtExit___ [
+	"Wait for the program's threads that are not daemons, as CPython does when
+	a program ends and before the atexit callbacks (Python/pylifecycle.c,
+	wait_for_thread_shutdown): threading._shutdown(), if the program has
+	imported threading.  That first runs what was given to
+	threading._register_atexit(), which is how a ThreadPoolExecutor's queue is
+	emptied (#3851).  An exception there is reported, and the end goes on.
+
+	For scripts/grail.tpz, as ___runExitFunctions___ is."
+
+	| threading |
+	threading := self @env1:modules at: #'threading' otherwise: nil.
+	(threading == nil or: [threading == None]) ifTrue: [^ self].
+	[(threading @env1:___pyAttrLoad___: #'_shutdown') @env1:___pyCallValue___: #() kw: nil]
+		on: Error, BaseException
+		do: [:ex |
+			((ex isKindOf: ExitClientError) or: [ex isKindOf: AlmostOutOfStackError])
+				ifTrue: [ex pass].
+			(sys @env1:instance)
+				@env1:___callUnraisableHook___: ex
+				object: nil
+				errMsg: 'Exception ignored on threading shutdown'.
+			ex return: nil]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___widenStrBase___: aClass [
 	"Map ``Unicode7'' (what the Python name ``str'' resolves to) onto
 	``Unicode32'' when it is about to become the SMALLTALK SUPERCLASS of
