@@ -66,7 +66,7 @@ PyThreadRLock >> __enter__ [
 { #category : 'Grail-Lock' }
 PyThreadRLock >> __exit__: excType _: excValue _: tb [
 	self @env0:_drop.
-	^ false
+	^ None
 
 ]
 

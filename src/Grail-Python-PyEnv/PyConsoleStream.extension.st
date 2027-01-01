@@ -49,7 +49,7 @@ PyConsoleStream >> __exit__: a _: b _: c [
 	"close() is a no-op, so leaving a ``with sys.stdout'' block does not
 	silence the console."
 
-	^ false
+	^ None
 
 ]
 
