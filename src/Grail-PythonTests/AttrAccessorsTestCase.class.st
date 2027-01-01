@@ -124,9 +124,9 @@ AttrAccessorsTestCase >> testBothFlagsLiftTheZeroArgExclusion [
 	importlib ___attrAccessorsForce___: true.
 	both := (importlib smalltalkForSource: 'def f(m):
     return m.zero()') asString.
-	self assert: (dcOnly includesString: '___pyAttrLoad___: #''zero''') description: dcOnly.
+	self assert: (dcOnly includesString: '___pyMethodToCall___: #''zero''') description: dcOnly.
 	self assert: (both includesString: '((m) zero)') description: both.
-	self deny: (both includesString: '___pyAttrLoad___: #''zero''') description: both.
+	self deny: (both includesString: '___pyMethodToCall___: #''zero''') description: both.
 
 ]
 

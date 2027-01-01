@@ -2280,6 +2280,14 @@ PyGeneratorBase >> ___yieldInline___: aValue [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyGeneratorBase >> __dict__ [
+	"A generator and a coroutine are built-in objects without a __dict__."
+
+	^ AttributeError @env0:___signalMissing___: '__dict__' on: self
+
+]
+
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> __reduce_ex__: aProtocol [
 	"copy.copy, copy.deepcopy and pickle all funnel through

@@ -232,6 +232,19 @@ BaseException class >> ___captureHandlerState___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___captureOf___: anException [
+	"anException's ``_gsStack'', with every method in it the method itself, its
+	ips as the VM left them.  A caller that reads one capture often, or wants
+	portable ips, asks ___portableCaptureOf___:."
+
+	| st |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ st].
+	^ self ___withRealMethods___: st
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___captureThreadState___ [
 	"This thread's whole exception bookkeeping, for a generator to keep across
@@ -1161,11 +1174,28 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	ensure: is still what covers the other exits -- normal completion and the
 	control-flow signals (PythonReturn / PythonBreak / PythonContinue), none of
 	which are BaseException -- with ``ranFinally'' keeping the two paths from
-	both firing."
+	both firing.
 
-	| ranFinally propExc result payload |
+	What the finally raises on one of those other exits is raised again here,
+	with the try off the stack: see ___runCleanup___:raised:."
+
+	| box result |
+	box := { nil }.
+	result := self ___ensureFinally___: protectedBlock finally: finallyBlock raised: box.
+	^ (box at: 1) == nil
+		ifTrue: [result]
+		ifFalse: [self ___signalFromTry___: (box at: 1)]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock raised: box [
+	"___ensureFinally___:finally:, but for an exception that leaves the try,
+	which is put in box for that method to signal once this one is done for."
+
+	| ranFinally done |
 	ranFinally := false.
-	propExc := nil.
+	done := false.
 	"``. nil'': the ensure: holds the protected block's value while the
 	finally runs, and that value is the try body's last statement -- one
 	Python has already discarded.  Held, an unawaited coroutine stays
@@ -1173,7 +1203,8 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	it and its RuntimeWarning never came.  No caller reads the answer: a
 	try statement has no value, and a return or a break leaves through the
 	handler below, not through result."
-	result := [ [protectedBlock value. nil]
+	^ [ | result |
+		result := [protectedBlock value. nil]
 			on: self ___catchAll___
 			do: [:ex |
 				self ___atItsTry___: ex.
@@ -1194,7 +1225,7 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 					ifFalse: [
 						self ___saveFramesUnwoundTo___: [ranFinally] in: nil by: ex.
 						self ___runFinally___: finallyBlock during: ex].
-				propExc := ex.
+				box at: 1 put: ex.
 				"RETURN from the handler rather than ``pass'', then re-signal
 				below.  Both keep the exception propagating, but an exception
 				that was passed retains a handler frame, and the VM refuses to
@@ -1206,26 +1237,20 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 				a generator whose ``finally'' yields suspends mid-propagation,
 				and test_close_and_throw_yield asserts the exception coming
 				back out of the resuming next() ``is'' the one thrown."
-				ex return: nil] ]
-		ensure: [
-			ranFinally ifFalse: [finallyBlock value]].
-	propExc isNil ifTrue: [^ result].
-	"Returning from the handler is not always enough to make the exception
-	signallable again: one a ``with'' statement PASSED further in keeps a stale
-	handler frame (see ___resignalable___:).  A Python exception then goes on
-	in a CARRIER, as PyGeneratorBase >> ___raiseThrown___: sends it, so the
-	object Python holds is the one that arrives: a COPY here lost identity for
-	``with cm: return f()'' inside any try/finally -- contextvars'
-	Context.run, so every sync FastAPI endpoint -- and the exception an
-	``except'' then logged ``is'' not the one raised.  Anything else keeps the
-	copy, whose named instance variables a Smalltalk handler may read --
-	including a PythonReturn, which is a BaseException too, and whose carrier
-	would arrive without the value being returned."
-	payload := self ___payloadOf___: propExc.
-	((payload @env0:isKindOf: BaseException)
-		@env0:and: [(self ___isControlFlowSignal___: propExc) @env0:not])
-			ifTrue: [^ self ___signalOnward___: payload].
-	^ (self ___resignalable___: propExc) @env0:signal
+				ex return: nil].
+		done := true.
+		result]
+			ensure: [
+				ranFinally ifFalse: [
+					done
+						ifTrue: [finallyBlock value]
+						ifFalse: [
+							"A ``return'', ``break'' or ``continue'' is leaving.  Do not note
+							it in ranFinally: nothing reads that again here, and a durable
+							workflow that parked in the try runs this method twice over one
+							set of variables, and would skip its finally on the resume."
+							(self ___runCleanup___: finallyBlock raised: box)
+								ifTrue: [^ nil]]]]
 
 ]
 
@@ -2966,6 +2991,40 @@ BaseException class >> ___isRetryBlock___: anObject [
 
 ]
 
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___leaveWith___: aBlock exit: exitBlock [
+	"Evaluate aBlock, a with statement's body and handlers, and then exitBlock,
+	which calls the manager's __exit__ unless a handler has, however aBlock is
+	left.  Only IR-built code sends this: its ``return'' is a non-local one."
+
+	| box result |
+	box := { nil }.
+	result := self ___leaveWith___: aBlock exit: exitBlock raised: box.
+	^ (box at: 1) == nil
+		ifTrue: [result]
+		ifFalse: [self ___signalFromTry___: (box at: 1)]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___leaveWith___: aBlock exit: exitBlock raised: box [
+	"___leaveWith___:exit:, but for an exception that __exit__ raised, which is
+	put in box for that method to signal once this one is done for."
+
+	| done |
+	done := false.
+	^ [ | result |
+		result := aBlock value.
+		done := true.
+		result]
+			ensure: [
+				done
+					ifTrue: [exitBlock value]
+					ifFalse: [
+						(self ___runCleanup___: exitBlock raised: box) ifTrue: [^ nil]]]
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___lineNumberAfterStore___: aString from: anIndex [
 	"The Python line a ``___curPos___ :='' store records.  Codegen emits BOTH
@@ -4114,7 +4173,7 @@ BaseException class >> ___liveFrameStack___ [
 	Error reach any outer handler -- notably not a Python ``except''."
 	probe := [Error @env0:new @env0:signal: 'grail live-frame probe']
 		@env0:on: Error do: [:ex | ex @env0:return: ex].
-	st := [probe @env0:_gsStack] @env0:on: Error do: [:ex | ex @env0:return: nil].
+	st := [self ___captureOf___: probe] @env0:on: Error do: [:ex | ex @env0:return: nil].
 	st isNil ifTrue: [^ nil].
 	"Same currency problem as ___walkableStack___, and for the same reason: this
 	is a _gsStack capture, so its ips are NATIVE offsets whenever the gem
@@ -4992,6 +5051,30 @@ BaseException class >> ___payloadOf___: anException [
 		@env0:and: [anException @env0:_gsStack @env0:size @env0:> 0]]) @env0:ifTrue: [
 			payload @env0:_gsStack: anException @env0:_gsStack].
 	^ payload
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___portableCaptureOf___: anException [
+	"anException's ``_gsStack'' as a traceback walk reads it: every method the
+	method itself (___withRealMethods___:), and portable ips
+	(___toPortableIps___:).
+
+	A capture past slot 2033 is made ready once and kept on the exception, until
+	___releaseCapturedStack___ drops both or the exception is raised afresh.
+	A runaway recursion that handles its error on every level reads one capture
+	of 35,000 frames thousands of times, and on a native gem each of those reads
+	converted every ip again."
+
+	| st memo ready |
+	st := anException _gsStack.
+	(st isNil or: [st size < 2033]) ifTrue: [^ self ___toPortableIps___: st].
+	memo := anException dynamicInstVarAt: #'___deepCapture___'.
+	(memo notNil and: [(memo at: 1) == st]) ifTrue: [^ memo at: 2].
+	ready := self ___toPortableIps___: (self ___withRealMethods___: st).
+	anException isCommitted ifFalse: [
+		anException dynamicInstVarAt: #'___deepCapture___' put: { st. ready }].
+	^ ready
 
 ]
 
@@ -5928,6 +6011,34 @@ BaseException class >> ___restoreThreadState___: anArray [
 
 ]
 
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___runCleanup___: aBlock raised: box [
+	"Run aBlock, a finally or a manager's __exit__, which a ``return'' (or a
+	``break'' or ``continue'') is passing on its way out of the try.  Answer
+	whether it raised, with the exception in box.
+
+	In IR-built code a return is a non-local one, and the VM runs an ensure:
+	block on top of the stack that it is about to cut.  So the handlers inside
+	the try, which Python has left, are still there to be found.  The try's own
+	ran the finally a second time, its except clause took the finally's
+	exception, and a handler that returned into an ensure: whose block the VM was
+	running ended the session (primitive 1004, #3995).
+
+	So the exception goes no further than here.  The caller returns from its own
+	method, which cuts all of that, and signals the exception from there.  That
+	gives up the return, as Python does: the exception takes its place."
+
+	[aBlock value]
+		on: self ___catchAll___
+		do: [:ex |
+			(self ___isControlFlowSignal___: ex)
+				ifFalse: [self ___saveFramesUnwoundTo___: [box] in: nil by: ex].
+			box at: 1 put: ex.
+			ex return: nil].
+	^ (box at: 1) ~~ nil
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___runFinally___: finallyBlock during: anException [
 	"Run a ``finally'' body while anException is the session's current
@@ -5996,7 +6107,10 @@ BaseException class >> ___saveFramesUnwoundTo___: aBlock in: aGenerator by: anEx
 	With the two guards of ___attachFrameLocalsFrom___:capture:, for the same
 	reasons, except that where a finally's try is gets noted on a deep stack too
 	(___saveUnwound___:in:capture:).  Not for a committed exception, which this
-	would dirty."
+	would dirty.
+
+	The VM's own array will do, without ___captureOf___:.  Its methods are read
+	only on a stack of 512 frames at most, which ends before slot 2033."
 
 	| payload st |
 	(aBlock isNil and: [System stackDepth > 512]) ifTrue: [^ self].
@@ -6130,6 +6244,30 @@ BaseException class >> ___signalFromHandler___: payload [
 
 	self ___enterHandler___.
 	^ [self ___signalCarrying___: payload] ensure: [self ___exitHandler___]
+
+]
+
+{ #category : 'Grail-Signalling' }
+BaseException class >> ___signalFromTry___: anException [
+	"Signal anException again, from a try the stack has just been cut back to."
+
+	| payload |
+	"Returning from the handler is not always enough to make the exception
+	signallable again: one a ``with'' statement PASSED further in keeps a stale
+	handler frame (see ___resignalable___:).  A Python exception then goes on
+	in a CARRIER, as PyGeneratorBase >> ___raiseThrown___: sends it, so the
+	object Python holds is the one that arrives: a COPY here lost identity for
+	``with cm: return f()'' inside any try/finally -- contextvars'
+	Context.run, so every sync FastAPI endpoint -- and the exception an
+	``except'' then logged ``is'' not the one raised.  Anything else keeps the
+	copy, whose named instance variables a Smalltalk handler may read --
+	including a PythonReturn, which is a BaseException too, and whose carrier
+	would arrive without the value being returned."
+	payload := self ___payloadOf___: anException.
+	((payload @env0:isKindOf: BaseException)
+		@env0:and: [(self ___isControlFlowSignal___: anException) @env0:not])
+			ifTrue: [^ self ___signalOnward___: payload].
+	^ (self ___resignalable___: anException) @env0:signal
 
 ]
 
@@ -6400,7 +6538,7 @@ BaseException class >> ___stashGeneratorStack___: anException [
 	traceback instead.  The consumer's half is still captured."
 
 	| st levels level unwound |
-	st := anException _gsStack.
+	st := self ___captureOf___: anException.
 	st isNil ifTrue: [^ self].
 	levels := self ___generatorStackFor___: anException.
 	levels isNil ifTrue: [levels := OrderedCollection new].
@@ -6977,6 +7115,31 @@ BaseException class >> ___withExitTraceback___: anException code: aCode pos: pos
 	(anException isKindOf: BaseException) ifFalse: [^ None].
 	aCode isNil ifFalse: [anException ___pushCatchingFrame___: aCode pos: posArray].
 	^ anException @env1:__traceback__
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___withRealMethods___: st [
+	"The capture st with every method in it the method itself: a copy of st when
+	one had to be replaced.  st is the VM's, and is not written to.
+
+	Past slot 2033, where the array outgrows one page, the VM puts in something
+	else: an object with the method's oop, class and answers that is not
+	identical to it (measured on 4.0.0.a11, in plain Smalltalk, and reported in
+	#3902).  The walks know a block's method by ``homeMethod ==''.  So beyond
+	some 677 Smalltalk frames a function whose frame has a block lost its
+	entry, every one after it on the text arm, and a module's statement was
+	named for its helper."
+
+	| out |
+	out := st.
+	2033 to: (self ___endOfCapture___: st) - 1 by: 3 do: [:i | | meth own |
+		meth := st at: i.
+		own := Object _objectForOop: meth asOop.
+		own == meth ifFalse: [
+			out == st ifTrue: [out := st copy].
+			out at: i put: own]].
+	^ out
 
 ]
 
@@ -8265,7 +8428,7 @@ BaseException >> ___catchIndexIn___: walkable outside: aCount [
 	boundary := walkable at: 2.
 	(boundary isNil or: [boundary isEmpty]) ifTrue: [
 		^ BaseException ___catchingHandlerIndexIn___: (walkable at: 1) for: self outside: aCount].
-	idx := BaseException ___catchingHandlerIndexIn___: self _gsStack for: self outside: aCount.
+	idx := BaseException ___catchingHandlerIndexIn___: (BaseException ___portableCaptureOf___: self) for: self outside: aCount.
 	^ idx isNil ifTrue: [nil] ifFalse: [idx - 2 + boundary last]
 
 ]
@@ -8709,11 +8872,7 @@ BaseException >> ___noteCatcherPosition___: pushedFrames capture: st code: aCode
 		o := part @env0:at: 1.
 		(o notNil and: [o @env0:> ord]) ifTrue: [ord := o. meth := part @env0:at: 2]].
 	(ord @env0:= 0 or: [meth isNil]) ifTrue: [^ self].
-	n := 0.
-	2 to: st @env0:size by: 3 do: [:i |
-		(st @env0:at: i) isNil ifTrue: [
-			^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth].
-		n := n @env0:+ 1].
+	n := ((BaseException ___endOfCapture___: st) @env0:- 2) @env0:// 3.
 	^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth
 
 ]
@@ -9090,6 +9249,8 @@ BaseException >> ___releaseCapturedStack___ [
 	propagating, so the capture is spent."
 
 	self _gsStack: nil.
+	(self dynamicInstVarAt: #'___deepCapture___') isNil
+		ifFalse: [self dynamicInstVarAt: #'___deepCapture___' put: _remoteNil].
 	^ self
 
 ]
@@ -9297,7 +9458,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
 	(levels isNil or: [levels size <= skipped]) ifTrue: [
-		^ { BaseException ___toPortableIps___: self _gsStack. nil. nil.
+		^ { BaseException ___portableCaptureOf___: self. nil. nil.
 			levels isNil ifTrue: [0] ifFalse: [levels size]. nil }].
 	skipped > 0 ifTrue: [levels := levels copyFrom: skipped + 1 to: levels size].
 	sections := OrderedCollection new.
@@ -9305,7 +9466,7 @@ BaseException >> ___walkableStackWithout___: skipped [
 	"Which generator each stashed level ran, read off its own frames: the
 	flush at its boundary names a generator expression by it (#2394)."
 	gens := levels collect: [:each | BaseException ___generatorOwningStack___: each].
-	sections add: (BaseException ___trimCapturedStack___: self _gsStack).
+	sections add: (BaseException ___trimCapturedStack___: (BaseException ___captureOf___: self)).
 	combined := OrderedCollection new.
 	combined add: 0.
 	boundaries := OrderedCollection new.

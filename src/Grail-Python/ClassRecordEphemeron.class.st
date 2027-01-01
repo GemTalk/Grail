@@ -32,7 +32,9 @@ cleared before the full collection (_fullCollection).
 NOT FREED: a class type() makes while a module is first imported, which the
 canonical registry enters in the repository so that the module can be stored; a
 namedtuple class, whose methods' finished builders are soft references, cleared
-only when memory runs short; and, in a session that never calls gc.collect(),
+only when memory runs short; a class whose method another class was given
+(``type('D', (), {'m': C.m})'', or a dataclass(slots=True) with a method), since
+the method is compiled in the first; and, in a session that never calls gc.collect(),
 every class.
 "
 Class {
@@ -96,6 +98,9 @@ ClassRecordEphemeron class >> _detachInto: records buckets: buckets [
 	self _registryNames do: [:name |
 		(temps at: name otherwise: nil) ifNotNil: [:reg |
 			self _takeFrom: reg records: records byClass: byClass]].
+	self _functionTableNames do: [:name |
+		(temps at: name otherwise: nil) ifNotNil: [:table |
+			self _takeFrom: table _owned records: records byClass: byClass]].
 	self _takeBuildersInto: records byClass: byClass.
 	"module name -> {base. subclass} pairs."
 	(temps at: #'GrailSubclassOrigins' otherwise: nil) ifNotNil: [:reg |
@@ -111,14 +116,32 @@ ClassRecordEphemeron class >> _detachInto: records buckets: buckets [
 ClassRecordEphemeron class >> _fullCollection [
 	"A mark-sweep that compacts code and permanent space too, which is where a
 	class and its methods live (System class >> _vmMarkSweepCode), with the
-	VM's own two references to recent classes cleared first."
+	VM's own two references to recent classes cleared first, and the table of
+	known method calls, a cache (PyKnownCall)."
 
 	WeakReference _flushProcessStackAreas.
 	System __sessionStateAt: 19 put: nil.
+	PyKnownCall forgetAll.
 	Object _clearLookupCaches: 0.
 	Object _clearLookupCaches: 1.
 	System _vmMarkSweepCode.
 	GcFinalizeNotification new _finalizeEphemerons
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _functionTableNames [
+	"The GrailMethodTables of the functions a class's methods define, its
+	__annotate__ among them: what a def stamps on its function, and the code
+	object.  Keyed by the method of the function's block, which holds the class
+	the def is in.
+
+	Not caches: a live function needs its entry, and under native code the VM
+	does not see that the function holds its method (GrailMethodTable), so it
+	can report the class dead all the same.  _putBackLiveFunctionsOf: keeps
+	those."
+
+	^ #( #'GrailBlockMethodCodes' #'___ExecBlockStaticSlotsTable___' )
 
 ]
 
@@ -128,6 +151,47 @@ ClassRecordEphemeron class >> _isSessionClass: anObject [
 	committed?"
 
 	^ (anObject isKindOf: Behavior) and: [anObject isCommitted not]
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _ownerOf: anObject [
+	"The session class whose record anObject belongs to: itself, or for a
+	compiled method, or a block's, the class it is installed in.  nil for
+	anything else."
+
+	| owner |
+	owner := (anObject isKindOf: GsNMethod)
+		ifTrue: [anObject inClass]
+		ifFalse: [anObject].
+	^ (self _isSessionClass: owner) ifTrue: [owner] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _putBackLiveFunctionsOf: records [
+	"records are those of classes that died.  Put back the entries of their
+	functions that are still in memory (_functionTableNames), found by looking
+	through the session's memory for blocks: under a millisecond, and only when
+	such a class had one."
+
+	| temps tables taken blockClasses live |
+	temps := SessionTemps current.
+	tables := IdentitySet new.
+	self _functionTableNames do: [:name |
+		(temps at: name otherwise: nil) ifNotNil: [:table | tables add: table _owned]].
+	taken := OrderedCollection new.
+	records do: [:each | taken addAll: (each _entriesIn: tables)].
+	taken isEmpty ifTrue: [^ self].
+	blockClasses := #( #ExecBlock #ExecBlock0 #ExecBlock1 #ExecBlock2 #ExecBlock3
+		#ExecBlock4 #ExecBlock5 #ExecBlockN )
+			collect: [:name | Globals at: name otherwise: nil].
+	live := IdentitySet new.
+	(SystemRepository listInstancesInMemory:
+		(blockClasses reject: [:each | each == nil])) do: [:blocks |
+			blocks do: [:each | live add: each method]].
+	taken do: [:entry | (live includes: (entry at: 2)) ifTrue: [
+		(entry at: 1) at: (entry at: 2) put: (entry at: 3)]]
 
 ]
 
@@ -164,22 +228,29 @@ ClassRecordEphemeron class >> _refill: buckets all: aBoolean [
 { #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _registryNames [
 	"The SessionTemps entries that hold classes: a dictionary keyed by class,
-	or with classes in its values, or a set of classes.  Not the C shim's
-	(#GrailShimWrapperMap and the rest), which stand for pointers C still
-	holds."
+	or with classes in its values, or a set of classes; or the same of a class's
+	compiled methods, each of which holds its class (_ownerOf:).  Not the C
+	shim's (#GrailShimWrapperMap and the rest), which stand for pointers C still
+	holds.  The tables of a def inside a method are _functionTableNames'."
 
-	^ #( #'GrailAbcAnswers' #'GrailAbcMetaclassGate' #'GrailBoundMethodCache'
-		#'GrailClassBuilding'
+	^ #( #'GrailAbcAnswers' #'GrailAbcMetaclassGate'
+		#'GrailBoundMethodCache' #'GrailClassBuilding'
 		#'GrailClassCompileScopes' #'GrailClassDictDescriptors'
 		#'GrailClassMetaclass' #'GrailClassMetaclassCallable'
-		#'GrailClassReadProperties' #'GrailEnumRegistry'
+		#'GrailClassReadProperties' #'GrailClearedTypeDescriptors'
+		#'GrailEnumRegistry'
 		#'GrailExposedBuiltinFor' #'GrailGetSetDescriptors'
-		#'GrailMetaclassCall' #'GrailMiRegistry' #'GrailModuleFunctionDefaults'
+		#'GrailMemberDescriptors'
+		#'GrailMetaclassCall' #'GrailMethodAnnotateCache'
+		#'GrailMethodAttrCache' #'GrailMethodCodeTables'
+		#'GrailMethodTypeParamsCache'
+		#'GrailMiRegistry' #'GrailModuleFunctionDefaults'
 		#'GrailMroOverrideRegistry' #'GrailMroPending' #'GrailMroReachers'
 		#'GrailOffChainClasses' #'GrailOffChainReachers'
 		#'GrailPendingClassBases' #'GrailPendingNsImplicit'
 		#'GrailPendingSelfSendOverrides' #'GrailSelfSendDispatchers'
-		#'GrailSubclassRegistry' #'GrailUnboundMethodCache'
+		#'GrailSubclassRegistry' #'GrailUnannotatedFunctionAnnotationsCache'
+		#'GrailUnboundMethodCache' #'GrailUnstampedMethodCodeTables'
 		#'Module_pinnedClasses' )
 
 ]
@@ -201,6 +272,8 @@ ClassRecordEphemeron class >> _sweep [
 	revive := FinalizerEphemeron _queuedCount > 0]
 		ensure: [
 			records do: [:each | (revive or: [each _isLive]) ifTrue: [each _putBack]].
+			revive ifFalse: [
+				self _putBackLiveFunctionsOf: (records reject: [:each | each _isLive])].
 			self _refill: buckets all: revive.
 			records do: [:each | each _release].
 			temps removeKey: #'GrailClassSweep' ifAbsent: [nil]].
@@ -237,7 +310,10 @@ ClassRecordEphemeron class >> _takeBuildersInto: records byClass: byClass [
 { #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _takeFrom: aRegistry records: records byClass: byClass [
 	"Move the session classes' entries out of aRegistry: a set's elements, and a
-	dictionary's entries whose key, or else whose value, is one.
+	dictionary's entries whose key, or else whose value, is one.  A class's
+	compiled method counts as the class (_ownerOf:): a code object read from
+	``C.m'' is recorded by the method it is the code of, and kept C alive for
+	the session.
 
 	A value that is a set of classes, or an Array of such sets (#GrailMroReachers:
 	class -> the classes whose MRO reaches it), gives up its elements first, each
@@ -245,16 +321,17 @@ ClassRecordEphemeron class >> _takeFrom: aRegistry records: records byClass: byC
 	is the base, and a base outlives the classes made from it."
 
 	(aRegistry isKindOf: IdentitySet) ifTrue: [
-		(aRegistry select: [:each | self _isSessionClass: each]) do: [:each |
-			(self _recordFor: each in: records byClass: byClass) _addEntry: { aRegistry. each }.
+		(aRegistry select: [:each | (self _ownerOf: each) ~~ nil]) do: [:each |
+			(self _recordFor: (self _ownerOf: each) in: records byClass: byClass)
+				_addEntry: { aRegistry. each }.
 			aRegistry remove: each].
 		^ self].
 	(aRegistry isKindOf: AbstractDictionary) ifFalse: [^ self].
 	aRegistry keys asArray do: [:key | | value owner |
 		value := aRegistry at: key.
-		owner := (self _isSessionClass: key)
-			ifTrue: [key]
-			ifFalse: [(self _isSessionClass: value) ifTrue: [value] ifFalse: [nil]].
+		owner := self _ownerOf: key.
+		owner == nil ifTrue: [
+			(self _isSessionClass: value) ifTrue: [owner := value]].
 		(value isKindOf: IdentitySet) ifTrue: [
 			self _takeFrom: value records: records byClass: byClass].
 		(value isKindOf: Array) ifTrue: [
@@ -295,6 +372,13 @@ ClassRecordEphemeron >> _addEntry: anArray [
 	"{set. element}, {ordered collection. element} or {dictionary. key. value}."
 
 	entries add: anArray
+
+]
+
+{ #category : 'Grail-Weak-testing' }
+ClassRecordEphemeron >> _entriesIn: dictionaries [
+
+	^ entries select: [:each | each size = 3 and: [dictionaries includes: (each at: 1)]]
 
 ]
 
