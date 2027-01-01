@@ -1741,18 +1741,33 @@ PyRawSocket >> _sslWrapServerCert: certFile _: keyFile _: pw [
 PyRawSocket >> bind: address [
 	"``s.bind((host, port))''.  An empty host means INADDR_ANY.  The address
 	is checked first, as CPython's getsockaddrarg() does (___socketArgs___:):
-	a port out of range was a Smalltalk OutOfRange no handler caught."
+	a port out of range was a Smalltalk OutOfRange no handler caught.
 
-	| sock pair host port ok |
+	The C library's bind() does it, on the GsSocket's descriptor, because
+	GsSocket's bindTo:toAddress: also turns SO_REUSEADDR on.  On Linux two
+	sockets that both have it on can share a UDP port, so a port in use was
+	not refused (#4051).
+
+	An IPv6 socket is given the address GsSocket looks up, as its connect is:
+	GsSocket makes ::1 the IPv4 127.0.0.1, and a server bound to the real ::1
+	waited for a client that had gone to the other."
+
+	| pair sock host raw |
 	pair := PyRawSocket ___socketArgs___: #sockaddr with: { self . address . 'bind' }.
 	sock := self @env0:___ensureOpen.
 	host := pair @env0:at: 1.
-	port := pair @env0:at: 2.
-	ok := host @env0:isEmpty
-		ifTrue: [sock @env0:bindTo: port]
-		ifFalse: [sock @env0:bindTo: port toAddress:
-			(GsSocket @env0:getHostAddressByName: host @env0:asString)].
-	ok @env0:isNil ifTrue: [^ self ___raiseLastErrnoOf___: sock else: 'bind failed'].
+	(sockFamily @env0:isNil or: [sockFamily @env0:= 2 or: [host @env0:isEmpty]])
+		ifFalse: [
+			"A name it cannot look up is left for datagram_address() to refuse."
+			host := [GsSocket @env0:getHostAddressByName: host @env0:asString]
+				@env0:on: Error do: [:e | e @env0:return: host]].
+	raw := PyRawSocket ___socketArgs___: #datagram_address with: {
+		self . host . pair @env0:at: 2 }.
+	(os instance) ___libc: #bind
+		with: { sock @env0:id .
+			CByteArray @env0:withAll: raw nullTerminate: false .
+			raw @env0:size }
+		ifFail: [:errno | ^ self ___raiseErrno___: errno].
 	^ None
 
 ]

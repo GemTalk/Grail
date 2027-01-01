@@ -193,10 +193,11 @@ os class >> ___fdCallouts [
 	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
 	to tcgetpgrp, v15: stat, statx and utimensat, v16: the ones that take a
 	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has,
-	v19: sendfile), so a session that cached the older table does not answer nil for the new one."
+	v19: sendfile, v20: sendto and bind), so a session that cached the older
+	table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v19'
+		@env0:at: #'Grail_os_fd_callouts_v20'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -399,7 +400,10 @@ os class >> ___fdCallouts [
 				result: #'int32' args: #(#'int32' #'int32') varArgsAfter: 2).
 			"A socket's descriptor, for what GsSocket cannot do: MSG_PEEK and
 			reading a datagram (PyRawSocket >> ___recvWith___:flags:), and
-			sending an empty one (___sendEmptyDatagram___:to:)."
+			sending an empty one (___sendEmptyDatagram___:to:), and bind()
+			without SO_REUSEADDR (bind:)."
+			d @env0:at: #bind put: (CCallout @env0:library: lib name: 'bind'
+				result: #'int32' args: #(#'int32' #'ptr' #'uint32')).
 			d @env0:at: #recv put: (CCallout @env0:library: lib name: 'recv'
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32')).
 			d @env0:at: #recvfrom put: (CCallout @env0:library: lib name: 'recvfrom'
