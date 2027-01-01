@@ -432,6 +432,13 @@ CPythonShim >> ___buildForeignExceptionClass: nameStr base: base pointer: ptrInt
 	forwards to the C instance each Grail instance carries (a Smalltalk block
 	is an acceptable namespace function: it receives { self. name }).
 
+	Its __new__ is the C type's (and its __init__, if it has one), so an exception MADE in Python has its C
+	instance as a raised one does, and its __str__ / __repr__ are C's where the
+	type has them.  ``PydanticCustomError('t', 'm')'' was an ordinary exception:
+	no type or message(), str() showed its args, and pydantic_core, finding no
+	C instance, reported a validator that raised it as a plain value_error
+	(#2701).
+
 	The __getattr__ serves INSTANCES only, so the C type's own class and static
 	methods -- cmNames -- are put on the class as staticmethods that call them
 	off the C type: ``ValidationError.from_exception_data'' was an
@@ -456,21 +463,42 @@ CPythonShim >> ___buildForeignExceptionClass: nameStr base: base pointer: ptrInt
 			ifTrue: [(Python at: #AttributeError) @env1:___signal___:
 				'''' , tail , ''' object has no attribute ''' , (positional at: 2) asString , '''']
 			ifFalse: [fo @env1:___pyAttrLoad___: (positional at: 2) asString asSymbol]].
-	(cmNames isNil or: [cmNames isEmpty]) ifFalse: [
-		(cmNames subStrings: ' ') do: [:cm | | sel |
-			sel := cm asSymbol.
-			ns @env1:__setitem__: cm _: ((Python at: #staticmethod) @env1:__new__:
-				[:positional :kw | | r |
-					r := ((self foreignProxyForPointer: ptrInt typeName: nameStr)
-						@env1:___pyAttrLoad___: sel) @env1:value: positional value: kw.
-					((r isKindOf: ShimForeignObject) and: [cls notNil])
-						ifTrue: [ | e |
-							e := cls @env1:value: {
-								[r @env1:__str__] on: AbstractException do: [:x | x return: '']
-							} value: nil.
-							e dynamicInstVarAt: #'___grailForeign___' put: r.
-							e]
-						ifFalse: [r]])]].
+	ns @env1:__setitem__: '__new__' _: ((Python at: #staticmethod) @env1:__new__:
+		[:positional :kw | | r |
+			r := ((self foreignProxyForPointer: ptrInt typeName: nameStr)
+				@env1:___pyAttrLoad___: #'__new__') @env1:value:
+					({ self foreignProxyForPointer: ptrInt typeName: nameStr } ,
+						(positional copyFrom: 2 to: positional size)) value: kw.
+			(r isKindOf: ShimForeignObject)
+				ifTrue: [self ___exceptionOf: (positional at: 1) around: r]
+				ifFalse: [r]]).
+	(cmNames subStrings: ' ') do: [:cm |
+		cm = '__init__' ifTrue: [
+			ns @env1:__setitem__: cm _: [:positional :kw | | e fo |
+				e := positional at: 1.
+				fo := self ___cInstanceOf: e.
+				((self foreignProxyForPointer: ptrInt typeName: nameStr)
+					@env1:___pyAttrLoad___: #'__init__') @env1:value:
+						({ fo } , (positional copyFrom: 2 to: positional size)) value: kw.
+				e @env1:___args___: (fo @env1:___pyAttrLoad___: #args).
+				None]] ifFalse: [
+		(cm = '__str__' or: [cm = '__repr__'])
+			ifTrue: [
+				ns @env1:__setitem__: cm _: [:positional :kw | | fo |
+					fo := self ___cInstanceOf: (positional at: 1).
+					(fo isNil ifTrue: [nil]
+						ifFalse: [self foreignStr: fo cPtr repr: cm = '__repr__'])
+							ifNil: [(base @env1:___pyAttrLoad___: cm asSymbol)
+								@env1:value: positional value: kw]]]
+			ifFalse: [ | sel |
+				sel := cm asSymbol.
+				ns @env1:__setitem__: cm _: ((Python at: #staticmethod) @env1:__new__:
+					[:positional :kw | | r |
+						r := ((self foreignProxyForPointer: ptrInt typeName: nameStr)
+							@env1:___pyAttrLoad___: sel) @env1:value: positional value: kw.
+						((r isKindOf: ShimForeignObject) and: [cls notNil])
+							ifTrue: [self ___exceptionOf: cls around: r]
+							ifFalse: [r]])]]].
 	cls := (Python at: #type) @env1:value: {
 		tail.
 		(Python at: #tuple) @env0:with: base.
@@ -667,6 +695,20 @@ CPythonShim >> ___cBufferHolding: aByteObject [
 ]
 
 { #category : 'Grail-Wrapping' }
+CPythonShim >> ___cInstanceOf: anException [
+	"The proxy of the C instance behind a wheel's exception, or nil.  In CPython
+	the two are one object, whose args __init__ and ``e.args = ...'' store
+	without C; C's copy is brought up to date here, before C reads it."
+
+	| fo |
+	fo := anException dynamicInstVarAt: #'___grailForeign___'.
+	fo ifNil: [^ nil].
+	fo @env1:___pyAttrStore___: #args put: (anException @env1:___pyAttrLoad___: #args).
+	^ fo
+
+]
+
+{ #category : 'Grail-Wrapping' }
 CPythonShim >> ___classBinds: aClass [
 	"Does aClass define __get__, so that its instances are descriptors?  Both
 	spellings count: ``def __get__(self, obj, owner)'' compiles to the first,
@@ -753,6 +795,21 @@ CPythonShim >> ___emptyList: aList [
 
 	aList size: 0.
 	^ 0
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___exceptionOf: aClass around: aProxy [
+	"An instance of aClass, the Grail class of a wheel's exception type or a
+	Python subclass of it, carrying aProxy, the C instance, with its args.  No
+	constructor runs: C has run its own."
+
+	| args e |
+	args := [(aProxy @env1:___pyAttrLoad___: #args) asArray]
+		on: AbstractException do: [:x | x return: #()].
+	e := aClass @env1:___allocateForNew: args kw: nil.
+	e dynamicInstVarAt: #'___grailForeign___' put: aProxy.
+	^ e
 
 ]
 
@@ -1078,11 +1135,12 @@ CPythonShim >> ___noteDictsIn: anArrayOrNil of: callable [
 ]
 
 { #category : 'Grail-Wrapping' }
-CPythonShim >> ___noteForeignException: instPtr type: typePtr typeName: nameStr [
+CPythonShim >> ___noteForeignException: instPtr type: aClass typeName: nameStr [
 	"Called by the shim's check_and_raise_error just before it raises the text
 	of an error whose indicator holds a wheel's exception INSTANCE: remember it,
-	so ___translateShimError: raises a Grail exception built around it rather
-	than a bare one of the base class the text names.  Session state, consumed
+	so ___translateShimError: raises a Grail exception built around it, of
+	aClass, the Grail class of its type, rather than a bare one of the base
+	class the text names.  Session state, consumed
 	by the very next translation.
 
 	The proxy is made here, not there: it takes Grail's reference to the
@@ -1091,7 +1149,7 @@ CPythonShim >> ___noteForeignException: instPtr type: typePtr typeName: nameStr 
 
 	self foreignProxyForPointer: instPtr typeName: nameStr.
 	SessionTemps current at: #'GrailShimPendingForeignException'
-		put: { instPtr. typePtr. nameStr }
+		put: { instPtr. aClass. nameStr }
 
 ]
 
@@ -1181,13 +1239,13 @@ CPythonShim >> ___noteShimEntry [
 ]
 
 { #category : 'Grail-Wrapping' }
-CPythonShim >> ___noteStaticException: aClass args: anArray [
+CPythonShim >> ___noteStaticException: aClass args: anArray cause: aCause [
 	"C is raising an exception it made of aClass, one of Python's own, with
 	anArray as its arguments (note_static_exc_instance in cpython.cc): have
 	___translateShimError: raise it."
 
 	SessionTemps current at: #'GrailShimPendingReraise'
-		put: (aClass @env1:value: anArray value: nil)
+		put: (self ___setCause: aCause of: (aClass @env1:value: anArray value: nil))
 
 ]
 
@@ -1422,6 +1480,19 @@ CPythonShim >> ___retainForeignPointer: ptrInt [
 ]
 
 { #category : 'Grail-Calling' }
+CPythonShim >> ___setCause: aCause of: anException [
+	"anException, with the cause C gave it (PyException_SetCause), if any.  A
+	cause that is itself C's own exception object is given a Grail one."
+
+	(aCause isNil or: [aCause == None]) ifTrue: [^ anException].
+	BaseException @env1:___applyCause___: ((aCause isKindOf: ShimForeignObject)
+		ifTrue: [self ___exceptionOf: (aCause @env1:___pyAttrLoad___: #'__class__') around: aCause]
+		ifFalse: [aCause]) to: anException.
+	^ anException
+
+]
+
+{ #category : 'Grail-Calling' }
 CPythonShim >> ___shimErrorTextFor: anException [
 	"Answer ``<PythonExceptionName>: <text>'' for an exception the C shim
 	trapped at a failing GciPerform, or nil when there is nothing better to say.
@@ -1590,7 +1661,7 @@ CPythonShim >> ___takeCallbackError [
 			ifTrue: [base := cls name asString]
 			ifFalse: [cls := cls superclass]].
 	text := [(ex @env1:__str__) asString] on: Error do: [:e | e return: ''].
-	fo := [ex dynamicInstVarAt: #'___grailForeign___'] on: Error do: [:e | e return: nil].
+	fo := [self ___cInstanceOf: ex] on: Error do: [:e | e return: nil].
 	ptr := fo ___foreignProxy___ ifNil: [0] ifNotNil: [:p | p cPtr].
 	"The exception's OWN class as C sees it -- a builtin's static type, any
 	other class's type mirror -- so C can match it.  The nearest builtin alone
@@ -1609,7 +1680,7 @@ CPythonShim >> ___translateShimError: ex [
 	Python namespace and verified to be a BaseException subclass).  If the
 	text has no recognizable exception-name prefix, re-raise unchanged."
 
-	| text idx name cls baseExc msg pending reraise |
+	| text idx name cls baseExc msg pending reraise fo |
 	"An exception that came FROM a Grail callback and that C handed back
 	unhandled is raised again as itself (___guardCallback:)."
 	reraise := SessionTemps current at: #'GrailShimPendingReraise' otherwise: nil.
@@ -1618,25 +1689,15 @@ CPythonShim >> ___translateShimError: ex [
 		SessionTemps current removeKey: #'GrailShimPendingForeignException' ifAbsent: [nil].
 		^ BaseException @env1:___pyRaise___: reraise].
 	"A wheel's own exception object behind the error (noted by the shim just
-	before it raised): raise the Grail exception built around it -- the class
-	foreignExceptionTypeForPointer: gives its C type, carrying the C instance
-	for __getattr__ to forward to."
+	before it raised): raise the Grail exception built around it, with its args
+	and its text."
 	pending := SessionTemps current at: #'GrailShimPendingForeignException' otherwise: nil.
 	pending notNil ifTrue: [
-		| fcls e ftext fidx |
 		SessionTemps current removeKey: #'GrailShimPendingForeignException'.
-		ftext := ex messageText ifNil: [''].
-		fidx := ftext indexOf: $:.
-		msg := fidx = 0 ifTrue: [ftext] ifFalse: [ftext copyFrom: fidx + 1 to: ftext size].
-		(msg size > 0 and: [msg first == $ ]) ifTrue: [msg := msg copyFrom: 2 to: msg size].
-		fcls := self foreignExceptionTypeForPointer: (pending at: 2)
-			typeName: (pending at: 3)
-			baseName: (fidx = 0 ifTrue: ['Exception'] ifFalse: [ftext copyFrom: 1 to: fidx - 1])
-			isShimType: false.
-		e := fcls @env1:value: { msg } value: nil.
-		e dynamicInstVarAt: #'___grailForeign___'
-			put: (self foreignProxyForPointer: (pending at: 1) typeName: (pending at: 3)).
-		^ BaseException @env1:___pyRaise___: e].
+		fo := self foreignProxyForPointer: (pending at: 1) typeName: (pending at: 3).
+		^ BaseException @env1:___pyRaise___: (self
+			___setCause: (fo @env1:___pyAttrLoad___: #'__cause__')
+			of: (self ___exceptionOf: (pending at: 2) around: fo))].
 	text := ex messageText.
 	text isNil ifTrue: [^ ex pass].
 	idx := text indexOf: $:.
@@ -2448,17 +2509,6 @@ CPythonShim >> foreignDirNames: cPtr [
 ]
 
 { #category : 'Grail-Wrapping' }
-CPythonShim >> foreignExceptionTypeForPointer: ptrInt typeName: nameStr baseName: baseName isShimType: isShim [
-	"As ...classMethods:, for a caller with no class-method names to give:
-	the translation of a pending C exception, whose type the shim has already
-	shown Grail (and so built) by the time it is raised."
-
-	^ self foreignExceptionTypeForPointer: ptrInt typeName: nameStr
-		baseName: baseName isShimType: isShim classMethods: ''
-
-]
-
-{ #category : 'Grail-Wrapping' }
 CPythonShim >> foreignExceptionTypeForPointer: ptrInt typeName: nameStr baseName: baseName isShimType: isShim classMethods: cmNames [
 	"The Grail class an exception TYPE of the C side is seen as, called from
 	the shim's foreign_proxy_oop in place of foreignProxyForPointer:.
@@ -2472,8 +2522,8 @@ CPythonShim >> foreignExceptionTypeForPointer: ptrInt typeName: nameStr baseName
 	Its instances carry the C exception object (___noteForeignException:...)
 	and forward every attribute they lack to it through the namespace's
 	__getattr__ -- which is how ``e.errors()'' reaches Rust.  cmNames, the
-	type's METH_CLASS / METH_STATIC method names as the shim lists them, go on
-	the class itself (___buildForeignExceptionClass:base:pointer:classMethods:).
+	type's METH_CLASS / METH_STATIC method names as the shim lists them, and
+	__str__ / __repr__ / __init__ where the type has the slot, go on the class itself (___buildForeignExceptionClass:base:pointer:classMethods:).
 
 	No ^ inside the blocks: this runs inside a user action (see typeAddrFor:)."
 

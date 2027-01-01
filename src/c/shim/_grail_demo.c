@@ -1794,6 +1794,19 @@ coded_code(PyObject *self, void *closure)
     (void)closure;
     return PyLong_FromSsize_t(((CodedErrorObject *)self)->code);
 }
+static PyObject *
+coded_repr(PyObject *self)
+{
+    return PyUnicode_FromFormat("<coded %zd %R>", ((CodedErrorObject *)self)->code,
+                                ((CodedErrorObject *)self)->base.args);
+}
+static int
+coded_init(PyObject *self, PyObject *args, PyObject *kwds)
+{
+    if (((PyTypeObject *)PyExc_ValueError)->tp_init(self, args, kwds) < 0) return -1;
+    ((CodedErrorObject *)self)->code += PyTuple_GET_SIZE(args);
+    return 0;
+}
 static PyGetSetDef coded_getset[] = { {"code", coded_code, NULL, NULL, NULL}, {0} };
 static PyTypeObject CodedError_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
@@ -1801,11 +1814,27 @@ static PyTypeObject CodedError_Type = {
     .tp_basicsize = sizeof(CodedErrorObject),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
     .tp_new = coded_new,
+    .tp_init = coded_init,
     .tp_getset = coded_getset,
+    .tp_repr = coded_repr,
 };
 
-/* raise_as(how, type, value): raise type from C each way C can.  With no type,
-   CodedError. */
+/* One that prints itself and has everything else from its base. */
+static PyObject *
+plain_str(PyObject *self)
+{
+    return PyUnicode_FromFormat("plain %R", ((PyBaseExceptionObject *)self)->args);
+}
+static PyTypeObject PlainError_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.PlainError",
+    .tp_basicsize = sizeof(PyBaseExceptionObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_str = plain_str,
+};
+
+/* raise_as(how, type, value): raise type from C each way C can.  None is
+   CodedError, and True PlainError. */
 static PyObject *
 grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
 {
@@ -1814,7 +1843,8 @@ grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         PyErr_SetString(PyExc_TypeError, "raise_as() takes 3 arguments");
         return NULL;
     }
-    PyObject *t = args[1] == Py_None ? (PyObject *)&CodedError_Type : args[1];
+    PyObject *t = args[1] == Py_None ? (PyObject *)&CodedError_Type
+                : args[1] == Py_True ? (PyObject *)&PlainError_Type : args[1];
     const char *how = PyUnicode_AsUTF8(args[0]);
     if (how == NULL) return NULL;
     if (strcmp(how, "object") == 0) PyErr_SetObject(t, args[2]);
@@ -1825,6 +1855,14 @@ grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         PyObject *a, *b, *c;
         PyErr_SetObject(t, args[2]);
         PyErr_Fetch(&a, &b, &c);
+        PyErr_Restore(a, b, c);
+    }
+    else if (strcmp(how, "cause") == 0) {
+        PyObject *a, *b, *c, *cause = PyObject_CallFunction(PyExc_KeyError, "s", "why");
+        PyErr_SetObject(t, args[2]);
+        PyErr_Fetch(&a, &b, &c);
+        PyErr_NormalizeException(&a, &b, &c);
+        PyException_SetCause(b, cause);
         PyErr_Restore(a, b, c);
     }
     return NULL;
@@ -2745,6 +2783,10 @@ grail_demo_exec(PyObject *mod) {
             || PyModule_AddObjectRef(mod, "Dual", (PyObject *)&Dual_Type) < 0
             || PyModule_AddObjectRef(mod, "DualC", (PyObject *)&DualC_Type) < 0
             || PyModule_AddObjectRef(mod, "Buf", (PyObject *)&Buf_Type) < 0)
+        return -1;
+    PlainError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
+    if (PyType_Ready(&PlainError_Type) < 0
+            || PyModule_AddObjectRef(mod, "PlainError", (PyObject *)&PlainError_Type) < 0)
         return -1;
     CodedError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
     if (PyType_Ready(&CodedError_Type) < 0

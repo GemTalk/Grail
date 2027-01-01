@@ -929,6 +929,39 @@ static PyObject *exc_tp_new(PyTypeObject *subtype, PyObject *args, PyObject *kwd
     e->args = args;
     return (PyObject *)e;
 }
+/* BaseException_init and BaseException_dealloc, which a wheel's type inherits.
+   PyO3 gives its base's tp_new no arguments and leaves them to the tp_init,
+   and frees an instance through tp_free: with none, ``type missing tp_free''
+   was a panic in the destructor. */
+static int exc_tp_init(PyObject *self, PyObject *args, PyObject *kwds) {
+    if (kwds != NULL && PyDict_Size(kwds) > 0) {
+        PyErr_Format(PyExc_TypeError, "%.200s() takes no keyword arguments", Py_TYPE(self)->tp_name);
+        return -1;
+    }
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)self;
+    PyObject *old = e->args;
+    Py_XINCREF(args);
+    e->args = args;
+    Py_XDECREF(old);
+    return 0;
+}
+static void exc_tp_dealloc(PyObject *self) {
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)self;
+    PyObject *held[] = { e->dict, e->args, e->notes, e->traceback, e->context, e->cause };
+    e->dict = e->args = e->notes = e->traceback = e->context = e->cause = NULL;
+    for (PyObject *o : held) Py_XDECREF(o);
+    Py_TYPE(self)->tp_free(self);
+}
+/* PyException_SetCause (1), SetContext (0) and SetTraceback (2) of an
+   exception C made: fields of its struct.  Takes the reference; NULL clears. */
+extern "C" void _grail_c_exception_set(PyObject *self, int field, PyObject *v) {
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)self;
+    PyObject **slot = field == 1 ? &e->cause : field == 0 ? &e->context : &e->traceback;
+    PyObject *old = *slot;
+    *slot = v;
+    if (field == 1) e->suppress_context = 1;
+    Py_XDECREF(old);
+}
 
 static void init_exc_type(PyTypeObject *t, const char *name) {
     memset(t, 0, sizeof(PyTypeObject));
@@ -937,6 +970,9 @@ static void init_exc_type(PyTypeObject *t, const char *name) {
     t->tp_name = name;
     t->tp_basicsize = sizeof(ShimBaseExceptionObject);
     t->tp_new = exc_tp_new;
+    t->tp_init = exc_tp_init;
+    t->tp_dealloc = exc_tp_dealloc;
+    t->tp_free = PyObject_Free;
     t->tp_alloc = PyType_GenericAlloc;
     t->tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE
                 | Py_TPFLAGS_BASE_EXC_SUBCLASS | Py_TPFLAGS_READY;
@@ -2956,7 +2992,18 @@ static OopType foreign_proxy_oop(PyObject *obj) {
         for (PyTypeObject *b = t->tp_base; base == NULL && b != NULL; b = b->tp_base)
             base = name_for_exc_type((PyObject *)b);
         char cms[4096];
-        foreign_class_method_names(t, cms, sizeof(cms));
+        foreign_class_method_names(t, cms, sizeof(cms) - 30);
+        /* ... and whether the type prints or initializes itself: str(), repr()
+           and __init__ of an instance are then C's. */
+        int str = 0, repr = 0, init = 0;
+        for (PyTypeObject *b = t; b != NULL && name_for_exc_type((PyObject *)b) == NULL; b = b->tp_base) {
+            str |= b->tp_str != NULL;
+            repr |= b->tp_repr != NULL;
+            init |= b->tp_init != NULL && b->tp_init != exc_tp_init;
+        }
+        if (str) strcat(cms, " __str__");
+        if (repr) strcat(cms, " __repr__");
+        if (init) strcat(cms, " __init__");
         OopType args[5] = { GciI64ToOop((int64)(intptr_t)obj), GciNewString(nm),
                             GciNewString(base ? base : "Exception"),
                             own ? OOP_TRUE : OOP_FALSE, GciNewString(cms) };
@@ -5821,7 +5868,16 @@ static PyObject *foreign_getattr_c(PyObject *obj, const char *name) {
         if (n == NULL) return NULL;
         return mt->tp_getattro(obj, n);
     }
-    return foreign_generic_getattr(obj, name);
+    PyObject *v = foreign_generic_getattr(obj, name);
+    if (v != NULL || PyErr_Occurred() || !is_foreign_exc_instance(obj)) return v;
+    /* BaseException's own members, which the shim's types have no table for. */
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)obj;
+    if (strcmp(name, "args") == 0) v = e->args != NULL ? e->args : PyTuple_New(0);
+    else if (strcmp(name, "__cause__") == 0) v = e->cause != NULL ? e->cause : Py_None;
+    else if (strcmp(name, "__context__") == 0) v = e->context != NULL ? e->context : Py_None;
+    else return NULL;
+    Py_INCREF(v);
+    return v;
 }
 
 extern "C" PyObject *PyObject_GetAttrString(PyObject *obj, const char *name) {
@@ -8356,12 +8412,38 @@ static int note_static_exc_instance(PyObject *inst) {
     PyObject *args = ((ShimBaseExceptionObject *)inst)->args;
     Py_ssize_t n = args != NULL && PyTuple_Check(args) ? PyTuple_Size(args) : 0;
     OopType size = GciI64ToOop(n);
-    OopType a[2] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1) };
+    PyObject *cause = ((ShimBaseExceptionObject *)inst)->cause;
+    OopType a[3] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1),
+                     cause != NULL ? pyobj_oop(cause) : OOP_NIL };
     for (Py_ssize_t i = 0; i < n; i++)
         GciStoreOop(a[1], i + 1, pyobj_oop(PyTuple_GetItem(args, i)));
-    GciPerform(server, "___noteStaticException:args:", a, 2);
+    GciPerform(server, "___noteStaticException:args:cause:", a, 3);
     GciErrSType e; GciErr(&e);      /* not made: the text is raised */
     return 1;
+}
+
+/* The same for an error that is only a type and a text, when C gave the object
+   standing for it a cause: the text alone would lose it. */
+static void note_cause_of_text(const char *text) {
+    PyObject *exc = *tstate_exc_slot();
+    if (exc == NULL || !is_foreign_exc_instance(exc)) return;
+    PyObject *cause = ((ShimBaseExceptionObject *)exc)->cause;
+    PyObject *type = (PyObject *)exc->ob_type;
+    if (cause == NULL || is_dyn_exception(type) || _grail_static_exc_name(type) == NULL) return;
+    OopType size = GciI64ToOop(1);
+    OopType a[3] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1), pyobj_oop(cause) };
+    GciStoreOop(a[1], 1, pyobj_oop(PyUnicode_FromString(text)));
+    GciPerform(server, "___noteStaticException:args:cause:", a, 3);
+    GciErrSType e; GciErr(&e);
+}
+
+/* PyException_SetCause of a Grail exception to one C made, which takes the
+   reference: Grail is given an exception for it. */
+extern "C" void _grail_set_c_cause(PyObject *exc, PyObject *cause) {
+    OopType a[2] = { pyobj_oop(cause), pyobj_oop(exc) };
+    GciPerform(server, "___setCause:of:", a, 2);
+    if (check_gci_error()) PyErr_Clear();
+    Py_DECREF(cause);
 }
 
 /* Report whatever error is outstanding -- Python-level, GemStone-level, or
@@ -8432,10 +8514,12 @@ static void check_and_raise_error(void) {
             PyObject *inst = current_error_instance;
             PyTypeObject *it = inst->ob_type;
             OopType args[3] = { GciI64ToOop((int64)(intptr_t)inst),
-                                GciI64ToOop((int64)(intptr_t)it),
+                                pyobj_oop((PyObject *)it),
                                 GciNewString((it && it->tp_name) ? it->tp_name : "") };
             GciPerform(server, "___noteForeignException:type:typeName:", args, 3);
             GciErrSType tmp; GciErr(&tmp);
+        } else if (current_error_instance == NULL) {
+            note_cause_of_text(errMsg ? errMsg : "");
         }
         PyErr_Clear();
         raise_error(msg);
@@ -8967,9 +9051,9 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
         INHERIT_SLOT(tp_free);
         /* tp_init, as CPython's inherit_slots copies it: a wheel type that
            defines no __init__ runs its base's, whether it is called (see
-           call_foreign) or its C calls ``T->tp_init'' itself.  None of the
-           shim's own static types has one, so object's and the built-ins'
-           stay NULL. */
+           call_foreign) or its C calls ``T->tp_init'' itself.  Of the shim's
+           own static types only the exceptions have one, so object's and the
+           other built-ins' stay NULL. */
         INHERIT_SLOT(tp_init);
         INHERIT_SLOT(tp_dealloc);
         INHERIT_SLOT(tp_getattro);
@@ -9933,6 +10017,13 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
         check_and_raise_error();
         return OOP_NIL;
     }
+    if (strcmp(name, "args") == 0 && is_foreign_exc_instance(obj) && PyTuple_Check(value)) {
+        PyObject **slot = &((ShimBaseExceptionObject *)obj)->args, *old = *slot;
+        Py_INCREF(value);
+        *slot = value;
+        Py_XDECREF(old);
+        return OOP_TRUE;
+    }
     if (is_foreign(obj) && !is_foreign_type(obj) && foreign_dict_slot(obj) == NULL
             && !foreign_has_data_descr(obj->ob_type, name)
             && (obj->ob_type->tp_setattro == NULL
@@ -10869,7 +10960,7 @@ static int keep_grail_exc_instance(PyObject *type, PyObject *value) {
     if (GciErr(&e) || kept != OOP_TRUE) return 0;
     PyObject *str = PyObject_Str(value);
     const char *text = str ? PyUnicode_AsUTF8(str) : NULL;
-    PyErr_SetString(type, text ? text : "");
+    err_set_text(type, text ? text : "");
     if (str == NULL) PyErr_Clear();
     current_error_type = type;
     current_error_instance = value;
