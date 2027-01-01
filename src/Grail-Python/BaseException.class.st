@@ -1422,7 +1422,7 @@ BaseException class >> ___forgetMethodCaches___ [
 	of KB.  Measured on importlib.reload of _strptime: ~1 MB of every reload
 	stayed live, every old ``initialize'' source survived code compaction,
 	and the session died near reload 25 of a 37 MB temp space.  Dropping
-	these six after the rebuild kept one copy and live memory flat.
+	the six there were after the rebuild kept one copy and live memory flat.
 
 	They are pure memo tables -- each answer is re-derived from the method on
 	the next miss -- so dropping them whole is always safe and costs only
@@ -1432,7 +1432,8 @@ BaseException class >> ___forgetMethodCaches___ [
 	| st |
 	st := SessionTemps current.
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
-	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___')
+	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
+	  #'GrailFrameNameCache' #'GrailMarkedMethodCache')
 		do: [:k | st removeKey: k otherwise: nil]
 
 ]
@@ -5332,49 +5333,21 @@ BaseException class >> ___pythonFrameNameFor___: aSelector of: aMethod [
 
 { #category : 'Grail-Tracebacks' }
 BaseException class >> ___pythonFrameNameForMethod___: aMethod [
-	"The Python name to report for a generated method's frame.
+	"___uncachedPythonFrameNameForMethod___:'s answer, kept for the session: a
+	traceback asks it of every method between the raise and the catch, and it
+	never changes for a method (#1399).  0 stands for not known yet, as nil is an
+	answer.  On the terms of ___pythonLineForMethod___:ip:."
 
-	Everything routes through ___pythonFrameNameFor___: on the selector, except
-	the MODULE BODY, which the selector alone cannot name: codegen compiles it
-	as an env-1 ``initialize'' (importlib class >> ___defineModuleClass___) and
-	CPython calls that frame ``<module>''.
-
-	Told apart by CATEGORY rather than by the selector, because a module may
-	legitimately contain ``def initialize()'' -- module >> ___pyDir___ makes the
-	same distinction for the same reason, and a Python def compiles into
-	'Grail-Methods', never into 'Grail-Module Body'.  The category probe is
-	behind the cheap selector test, so it costs nothing for the frames that are
-	not candidates."
-
-	| sel cls cat |
-	sel := aMethod @env0:selector.
-	"A METHOD-LOCAL CLASS BODY's helper, whose selector
-	ClassDefAst>>___irHelperSelector___: spells
-	``___irClassDef_<offset>_<Name>___'' (with an optional ``:setters:'').
-	CPython gives a class body a frame of its own NAMED FOR THE CLASS, and this
-	is that frame -- the IR path is the only one that has it as a separate
-	method, the text having inlined the same statements into the enclosing def.
-
-	Named here rather than left nil because nil is what SKIPS a frame: without
-	it an exception raised while the class body ran reported no line for the
-	body at all, and the innermost entry was the enclosing method suspended at
-	its ``class C:'' statement."
-	(self ___classBodyHelperClassNameFor___: sel) ifNotNil: [:nm | ^ nm].
-	"A MODULE BODY'S STATEMENT HELPER (ModuleBodySeam, P4.1) is the module's
-	``<module>'' frame, and the seam's ``initialize'' that called it is no frame
-	at all: nil is what skips it, so the body still counts once."
-	(self ___isModuleStatementHelper___: aMethod) ifTrue: [^ '<module>'].
-	sel == #'initialize' ifTrue: [
-		(self ___isModuleSeamDispatcher___: aMethod) ifTrue: [^ nil].
-		cls := [aMethod @env0:inClass] @env0:on: Error do: [:ex |
-			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-			ex @env0:return: nil].
-		cls notNil ifTrue: [
-			cat := [cls @env0:categoryOfSelector: sel environmentId: 1] @env0:on: Error do: [:ex |
-				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-				ex @env0:return: nil].
-			cat == #'Grail-Module Body' ifTrue: [^ '<module>']]].
-	^ self ___pythonFrameNameFor___: sel of: aMethod
+	| cache known |
+	cache := SessionTemps current at: #'GrailFrameNameCache' otherwise: nil.
+	cache isNil ifTrue: [
+		cache := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailFrameNameCache' put: cache].
+	known := cache at: aMethod otherwise: 0.
+	known == 0 ifTrue: [
+		known := self ___uncachedPythonFrameNameForMethod___: aMethod.
+		cache at: aMethod put: known].
+	^ known
 
 ]
 
@@ -6598,45 +6571,52 @@ BaseException class >> ___tracebackLineForMethod___: aMethod ip: anIp [
 	emits no send). Letting the map answer alone would make such frames appear
 	and disappear on a property unrelated to being Python."
 
-	| cache key |
+	| cache lines known line |
 	cache := SessionTemps current at: #'GrailIpTbLineCache' otherwise: nil.
 	cache isNil ifTrue: [
-		cache := KeyValueDictionary new.
+		cache := IdentityKeyValueDictionary new.
 		SessionTemps current at: #'GrailIpTbLineCache' put: cache].
 	"Cached on the same terms as ___pythonLineForMethod___:ip: and for the same
 	reason -- a traceback revisits the same sites constantly, and the map lookup
 	this adds is the expensive half (a backwards walk over the map text, then a
 	parse of it).  Keyed on the METHOD OBJECT, never its asOop: a bare OOP keeps
 	nothing alive, so a collected method's OOP can be reused and a
-	session-lifetime entry would answer for an unrelated one."
-	key := { aMethod. anIp }.
-	^ cache @env0:at: key ifAbsent: [
-		| line |
-		line := self ___pythonLineForMethod___: aMethod ip: anIp.
-		"THE MAP ANSWERS ON ITS OWN when the scan found nothing, which is not a
-		relaxation of the ``is this a Python frame'' test but the same test read
-		off a better source.  Only codegen writes a ___GRAILPOS___ map, exactly
-		as only codegen writes ``___curPos___ := N'', so a method carrying one
-		is generated Python by the same argument.
+	session-lifetime entry would answer for an unrelated one.
 
-		THE FRAME THIS EXISTS FOR is a method-local class BODY.  The IR path
-		compiles it into a helper method of its own (ClassDefAst >>
-		___irHelperSelector___:) and the class emit stamps no ___curPos___
-		inside it -- the enclosing statement's stamp is the enclosing method's
-		-- so the scan answered nil, the capture walk read that as ``not a
-		Python frame'' and skipped it, and an exception raised while the body
-		ran lost its line.  Measured against CPython, which gives a class body
-		a frame of its own named for the class:
+	A dictionary of lines for each method, both by identity: one keyed on
+	{ method. ip } hashed and compared an Array for every frame of every catch
+	(#1399).  0 stands for not known yet, as nil is an answer."
+	lines := cache at: aMethod otherwise: nil.
+	lines isNil ifTrue: [
+		lines := IdentityKeyValueDictionary new.
+		cache at: aMethod put: lines].
+	known := lines at: anIp otherwise: 0.
+	known == 0 ifFalse: [^ known].
+	line := self ___pythonLineForMethod___: aMethod ip: anIp.
+	"THE MAP ANSWERS ON ITS OWN when the scan found nothing, which is not a
+	relaxation of the ``is this a Python frame'' test but the same test read
+	off a better source.  Only codegen writes a ___GRAILPOS___ map, exactly
+	as only codegen writes ``___curPos___ := N'', so a method carrying one
+	is generated Python by the same argument.
 
-		    CPython     make @ 9 ``class C:''  +  C @ 11 ``b = 1 // 0''
-		    Grail IR    make @ 9 ``class C:''     (the line was GONE)
+	THE FRAME THIS EXISTS FOR is a method-local class BODY.  The IR path
+	compiles it into a helper method of its own (ClassDefAst >>
+	___irHelperSelector___:) and the class emit stamps no ___curPos___
+	inside it -- the enclosing statement's stamp is the enclosing method's
+	-- so the scan answered nil, the capture walk read that as ``not a
+	Python frame'' and skipped it, and an exception raised while the body
+	ran lost its line.  Measured against CPython, which gives a class body
+	a frame of its own named for the class:
 
-		The text path never needed this: it inlines the class build into the
-		enclosing def, whose own stamps and map cover it."
-		(self ___mapSpanForMethod___: aMethod ip: anIp)
-			ifNotNil: [:map | line := map @env0:at: 1].
-		cache @env0:at: key put: line.
-		line]
+	    CPython     make @ 9 ``class C:''  +  C @ 11 ``b = 1 // 0''
+	    Grail IR    make @ 9 ``class C:''     (the line was GONE)
+
+	The text path never needed this: it inlines the class build into the
+	enclosing def, whose own stamps and map cover it."
+	(self ___mapSpanForMethod___: aMethod ip: anIp)
+		ifNotNil: [:map | line := map @env0:at: 1].
+	lines at: anIp put: line.
+	^ line
 
 ]
 
@@ -6761,6 +6741,54 @@ BaseException class >> ___tryOfHandlerAt___: i in: triples [
 						@env0:on: Error do: [:e | e @env0:return: nil])
 							@env0:== home]]].
 	^ k
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___uncachedPythonFrameNameForMethod___: aMethod [
+	"The Python name to report for a generated method's frame.
+
+	Everything routes through ___pythonFrameNameFor___: on the selector, except
+	the MODULE BODY, which the selector alone cannot name: codegen compiles it
+	as an env-1 ``initialize'' (importlib class >> ___defineModuleClass___) and
+	CPython calls that frame ``<module>''.
+
+	Told apart by CATEGORY rather than by the selector, because a module may
+	legitimately contain ``def initialize()'' -- module >> ___pyDir___ makes the
+	same distinction for the same reason, and a Python def compiles into
+	'Grail-Methods', never into 'Grail-Module Body'.  The category probe is
+	behind the cheap selector test, so it costs nothing for the frames that are
+	not candidates."
+
+	| sel cls cat |
+	sel := aMethod @env0:selector.
+	"A METHOD-LOCAL CLASS BODY's helper, whose selector
+	ClassDefAst>>___irHelperSelector___: spells
+	``___irClassDef_<offset>_<Name>___'' (with an optional ``:setters:'').
+	CPython gives a class body a frame of its own NAMED FOR THE CLASS, and this
+	is that frame -- the IR path is the only one that has it as a separate
+	method, the text having inlined the same statements into the enclosing def.
+
+	Named here rather than left nil because nil is what SKIPS a frame: without
+	it an exception raised while the class body ran reported no line for the
+	body at all, and the innermost entry was the enclosing method suspended at
+	its ``class C:'' statement."
+	(self ___classBodyHelperClassNameFor___: sel) ifNotNil: [:nm | ^ nm].
+	"A MODULE BODY'S STATEMENT HELPER (ModuleBodySeam, P4.1) is the module's
+	``<module>'' frame, and the seam's ``initialize'' that called it is no frame
+	at all: nil is what skips it, so the body still counts once."
+	(self ___isModuleStatementHelper___: aMethod) ifTrue: [^ '<module>'].
+	sel == #'initialize' ifTrue: [
+		(self ___isModuleSeamDispatcher___: aMethod) ifTrue: [^ nil].
+		cls := [aMethod @env0:inClass] @env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+		cls notNil ifTrue: [
+			cat := [cls @env0:categoryOfSelector: sel environmentId: 1] @env0:on: Error do: [:ex |
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
+			cat == #'Grail-Module Body' ifTrue: [^ '<module>']]].
+	^ self ___pythonFrameNameFor___: sel of: aMethod
 
 ]
 
