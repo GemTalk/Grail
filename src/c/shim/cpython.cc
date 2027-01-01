@@ -6376,9 +6376,10 @@ extern "C" PyObject *PyLong_FromUnsignedLong(unsigned long v) {
     return PyLong_FromUnsignedLongLong((unsigned long long)v);
 }
 
+/* As numpy.random reads a uint64 key: 2**63 and up were refused (#2693). */
+extern "C" unsigned long long PyLong_AsUnsignedLongLong(PyObject *obj);
 extern "C" unsigned long PyLong_AsUnsignedLong(PyObject *obj) {
-    if (obj == NULL) return 0;
-    return (unsigned long)oopToLongWithIndex(int_conv_oop(obj));
+    return (unsigned long)PyLong_AsUnsignedLongLong(obj);
 }
 
 extern "C" int PyIndex_Check(PyObject *obj) {
@@ -8576,8 +8577,6 @@ static OopType shimCall(OopType modOop, OopType methOop,
  * METH_VARARGS|METH_KEYWORDS methods get a dict instead.
  * ==================================================================== */
 
-#define SHIM_KW_MAX_ARGS 16
-
 static OopType shimCallKw(OopType modOop, OopType methOop,
                           OopType posArrOop, OopType kwNamesOop,
                           OopType kwValsOop)
@@ -8603,13 +8602,13 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
 
     Py_ssize_t npos = (Py_ssize_t)GciFetchSize_(posArrOop);
     Py_ssize_t nkw = (Py_ssize_t)GciFetchSize_(kwNamesOop);
-    if (npos + nkw > SHIM_KW_MAX_ARGS) {
-        raise_error("shimCallKw: too many arguments");
-        return OOP_NIL;
-    }
 
-    /* args = positionals followed by keyword values */
-    PyObject *args[SHIM_KW_MAX_ARGS];
+    /* args = positionals followed by keyword values, and the same again for
+       release_arg_copy.  On the heap past a few: np.result_type takes any
+       number, and there was a limit of 16. */
+    PyObject *few[32], **args = few;
+    if (npos + nkw > 16) args = (PyObject **)malloc(sizeof(PyObject *) * 2 * (size_t)(npos + nkw));
+    PyObject **given = args + npos + nkw;
     for (Py_ssize_t i = 0; i < npos; i++) {
         OopType idxOop = GciI64ToOop(i + 1);
         OopType addrOop = GciFetchOop(posArrOop, GciOopToI64(idxOop));
@@ -8617,6 +8616,7 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
     }
     PyObject *kwnames = PyTuple_New(nkw);
     if (!kwnames) {
+        if (args != few) free(args);
         raise_error("shimCallKw: could not allocate kwnames");
         return OOP_NIL;
     }
@@ -8633,7 +8633,6 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
         args[npos + i] = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);
     }
 
-    PyObject *given[SHIM_KW_MAX_ARGS];
     memcpy(given, args, sizeof(PyObject *) * (size_t)(npos + nkw));
     if (is_wheel_module(modName))
         for (Py_ssize_t i = 0; i < npos + nkw; i++) args[i] = real_layout_arg(args[i], 0);
@@ -8646,9 +8645,10 @@ static OopType shimCallKw(OopType modOop, OopType methOop,
 
     buffer_cache_clear();
     for (Py_ssize_t i = 0; i < npos + nkw; i++) release_arg_copy(args[i], given[i]);
+    if (args != few) free(args);
     Py_DECREF(kwnames);
     check_and_raise_error();
-    
+
     if (!result) return OOP_NIL;
     OopType res = take_result(result);
     check_and_raise_error();
@@ -11825,12 +11825,19 @@ extern "C" unsigned long PyLong_AsUnsignedLongMask(PyObject *obj) {
 }
 
 extern "C" PyObject *PyLong_FromDouble(double v) {
-    return PyLong_FromSsize_t((Py_ssize_t)v);  /* truncates toward zero */
+    if (v > -9e18 && v < 9e18) return PyLong_FromSsize_t((Py_ssize_t)v);  /* truncates toward zero */
+    return number_op("int", 1, PyFloat_FromDouble(v), NULL, NULL);  /* a wide one; inf and nan raise */
 }
 
 extern "C" double PyLong_AsDouble(PyObject *obj) {
     if (obj == NULL) return -1.0;
-    return (double)oopToLongWithIndex(int_conv_oop(obj));
+    if (!PyLong_Check(obj)) { PyErr_SetString(PyExc_TypeError, "an integer is required"); return -1.0; }
+    /* float(obj), for an int wider than 64 bits as well. */
+    PyObject *f = PyNumber_Float(obj);
+    if (f == NULL) return -1.0;
+    double v = PyFloat_AsDouble(f);
+    Py_DECREF(f);
+    return v;
 }
 
 /* --- Object protocol: PyObject* attribute names --- */
