@@ -1339,12 +1339,61 @@ extern "C" void _grail_err_set_from_grail(int v) { current_error_from_grail = v;
 extern "C" void _grail_err_set_instance(PyObject *exc) { current_error_instance = exc; err_publish(); }
 extern "C" PyObject *_grail_err_instance(void) { err_adopt(); return current_error_instance; }
 
-extern "C" void PyErr_SetString(PyObject *type, const char *message) {
+static void err_set_text(PyObject *type, const char *message) {
     forget_saved_gs_error();
     current_error_type = type;
     strncpy(current_error_msg, message, sizeof(current_error_msg) - 1);
     current_error_msg[sizeof(current_error_msg) - 1] = '\0';
     err_publish();
+}
+
+/* An error set as a type and a value that is no instance of it: CPython makes
+   the instance, type(*value) for a tuple, type() for None and type(value) for
+   the rest.  So does this, where a type and a text would lose something: a
+   wheel's own type or a Python class, which reached Grail as their nearest
+   built-in base -- PyO3 raises every error this way, and ``except
+   pydantic_core.SchemaError'' caught nothing -- and a built-in type with a
+   value that is no str, whose args became its str().  Answers 0, with nothing
+   done, for the rest; an error the constructor raises is left pending in its
+   place, as in CPython. */
+static int is_foreign_type(PyObject *obj);
+extern "C" const char *_grail_static_exc_name(PyObject *t);
+extern "C" PyObject *_grail_call_in_grail(PyObject *callable, PyObject *args);
+static int err_set_made(PyObject *type, PyObject *value) {
+    if (type == NULL || is_dyn_exception(type)) return 0;
+    int no_value = value == NULL || value == Py_None;
+    if (!is_foreign_type(type) && !is_type_mirror(type)
+            && (no_value || PyUnicode_Check(value) || type->ob_type != &PyType_Type))
+        return 0;
+    if (!PyType_IsSubtype((PyTypeObject *)type, (PyTypeObject *)PyExc_BaseException)) return 0;
+    err_set_none();
+    err_publish();
+    PyObject *args;
+    if (no_value) args = PyTuple_New(0);
+    else if (PyTuple_Check(value)) { args = value; Py_INCREF(args); }
+    else args = PyTuple_Pack(1, value);
+    PyObject *exc = args == NULL ? NULL
+        : _grail_static_exc_name(type) != NULL ? _grail_call_in_grail(type, args)
+        : PyObject_Call(type, args, NULL);
+    Py_XDECREF(args);
+    if (exc == NULL) return PyErr_Occurred() != NULL;
+    /* The pending error holds what it needs: a C instance in the thread
+       state's slot, a Grail exception on the server. */
+    int made = 1;
+    if (is_foreign_exc_instance(exc)) err_set_c_instance((PyObject *)Py_TYPE(exc), exc);
+    else made = keep_grail_exc_instance(type, exc);
+    Py_DECREF(exc);
+    return made;
+}
+
+extern "C" void PyErr_SetString(PyObject *type, const char *message) {
+    if (type != NULL && (is_type_mirror(type) || is_foreign_type(type))) {
+        PyObject *text = PyUnicode_FromString(message);
+        int made = err_set_made(type, text);
+        Py_XDECREF(text);
+        if (made) return;
+    }
+    err_set_text(type, message);
 }
 
 extern "C" void PyErr_Format(PyObject *type, const char *format, ...) {
@@ -1362,10 +1411,7 @@ extern "C" void PyErr_Format(PyObject *type, const char *format, ...) {
     va_start(args, format);
     shim_format_into(msg, sizeof(msg), format, args);
     va_end(args);
-    forget_saved_gs_error();
-    current_error_type = type;
-    memcpy(current_error_msg, msg, sizeof(current_error_msg));
-    err_publish();
+    PyErr_SetString(type, msg);
 }
 
 extern "C" PyObject *PyErr_Occurred(void) {
@@ -1379,7 +1425,7 @@ extern "C" void PyErr_Clear(void) {
 }
 
 extern "C" void PyErr_SetNone(PyObject *type) {
-    PyErr_SetString(type, "");
+    if (!err_set_made(type, NULL)) err_set_text(type, "");
 }
 
 /* Both answers are new references, and PyErr_Restore takes both over. */
@@ -1408,7 +1454,7 @@ extern "C" void PyErr_Restore(PyObject *type, PyObject *value, PyObject *tb) {
     } else if (!keep_grail_exc_instance(type, value)) {
         if (value != NULL && is_foreign_exc_instance(value)) {
             err_set_c_instance(type, value);
-        } else {
+        } else if (!err_set_made(type, value)) {
             const char *msg = value != NULL ? PyUnicode_AsUTF8(value) : NULL;
             PyErr_SetString(type, msg != NULL ? msg : "");
         }
@@ -10839,6 +10885,7 @@ void PyErr_SetObject(PyObject *type, PyObject *value) {
         err_set_c_instance(type, value);
         return;
     }
+    if (err_set_made(type, value)) return;
     if (value != NULL && PyUnicode_Check(value)) {
         PyErr_SetString(type, PyUnicode_AsUTF8(value));
         return;

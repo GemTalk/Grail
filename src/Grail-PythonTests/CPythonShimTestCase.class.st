@@ -937,6 +937,44 @@ repr(t())') equals: '"Grail cannot yet make an Enum of the C type ''Dual''"'
 
 ]
 
+{ #category : 'Grail-Tests - Dynamic Loading' }
+CPythonShimTestCase >> testAnErrorSetAsATypeAndAValueIsAnInstance [
+	"An error C sets as a type and a value is that type's instance, made as
+	CPython makes it, for an extension's own type, a Python class over it, a
+	Python exception class and a built-in one.  The first three were raised as
+	their nearest built-in base, so ``except'' with the type itself caught
+	nothing (#4063).  The expected text is what CPython 3.14 prints for this
+	extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+try: d.raise_as(''object'', None, ''x'')
+except Exception as e: C = type(e)
+class Sub(C): pass
+class Mine(ValueError):
+    pass
+class Init(Exception):
+    def __init__(self, a, b=2): self.a = a; self.b = b; super().__init__(a)
+    def __str__(self): return ''Init %r %r'' % (self.a, self.b)
+def t(how, c, v):
+    try: d.raise_as(how, c, v)
+    except BaseException as e:
+        return (how, type(e).__name__, type(e) is (c or C), isinstance(e, ValueError), e.args, str(e), getattr(e, ''code'', None), getattr(e, ''b'', None))
+def rows():
+    r = []
+    for c in (None, Sub, Mine, Init, KeyError):
+        for how, v in ((''object'', ''text''), (''object'', (''a'', 5)), (''object'', None), (''object'', 3), (''none'', None), (''string'', ''text''), (''format'', ''x''), (''restore'', ''back'')):
+            r.append(t(how, c, v))
+    r.append(t(''object'', None, ''refused'')); r.append(t(''string'', None, ''refused'')); r.append(t(''object'', None, C(''given''))); r.append(t(''object'', Mine, Mine(1, 2)))
+    try: d.raise_as(''object'', None, ''text'')
+    except C as e: r.append(''caught'')
+    return r
+repr(rows())') equals: '[(''object'', ''CodedError'', True, True, (''text'',), ''text'', 42, None), (''object'', ''CodedError'', True, True, (''a'', 5), "(''a'', 5)", 42, None), (''object'', ''CodedError'', True, True, (), '''', 42, None), (''object'', ''CodedError'', True, True, (3,), ''3'', 42, None), (''none'', ''CodedError'', True, True, (), '''', 42, None), (''string'', ''CodedError'', True, True, (''text'',), ''text'', 42, None), (''format'', ''CodedError'', True, True, (''x and 7'',), ''x and 7'', 42, None), (''restore'', ''CodedError'', True, True, (''back'',), ''back'', 42, None), (''object'', ''Sub'', True, True, (''text'',), ''text'', 42, None), (''object'', ''Sub'', True, True, (''a'', 5), "(''a'', 5)", 42, None), (''object'', ''Sub'', True, True, (), '''', 42, None), (''object'', ''Sub'', True, True, (3,), ''3'', 42, None), (''none'', ''Sub'', True, True, (), '''', 42, None), (''string'', ''Sub'', True, True, (''text'',), ''text'', 42, None), (''format'', ''Sub'', True, True, (''x and 7'',), ''x and 7'', 42, None), (''restore'', ''Sub'', True, True, (''back'',), ''back'', 42, None), (''object'', ''Mine'', True, True, (''text'',), ''text'', None, None), (''object'', ''Mine'', True, True, (''a'', 5), "(''a'', 5)", None, None), (''object'', ''Mine'', True, True, (), '''', None, None), (''object'', ''Mine'', True, True, (3,), ''3'', None, None), (''none'', ''Mine'', True, True, (), '''', None, None), (''string'', ''Mine'', True, True, (''text'',), ''text'', None, None), (''format'', ''Mine'', True, True, (''x and 7'',), ''x and 7'', None, None), (''restore'', ''Mine'', True, True, (''back'',), ''back'', None, None), (''object'', ''Init'', True, False, (''text'',), "Init ''text'' 2", None, 2), (''object'', ''Init'', True, False, (''a'',), "Init ''a'' 5", None, 5), (''object'', ''TypeError'', False, False, ("Init.__init__() missing 1 required positional argument: ''a''",), "Init.__init__() missing 1 required positional argument: ''a''", None, None), (''object'', ''Init'', True, False, (3,), ''Init 3 2'', None, 2), (''none'', ''TypeError'', False, False, ("Init.__init__() missing 1 required positional argument: ''a''",), "Init.__init__() missing 1 required positional argument: ''a''", None, None), (''string'', ''Init'', True, False, (''text'',), "Init ''text'' 2", None, 2), (''format'', ''Init'', True, False, (''x and 7'',), "Init ''x and 7'' 2", None, 2), (''restore'', ''Init'', True, False, (''back'',), "Init ''back'' 2", None, 2), (''object'', ''KeyError'', True, False, (''text'',), "''text''", None, None), (''object'', ''KeyError'', True, False, (''a'', 5), "(''a'', 5)", None, None), (''object'', ''KeyError'', True, False, (), '''', None, None), (''object'', ''KeyError'', True, False, (3,), ''3'', None, None), (''none'', ''KeyError'', True, False, (), '''', None, None), (''string'', ''KeyError'', True, False, (''text'',), "''text''", None, None), (''format'', ''KeyError'', True, False, (''x and 7'',), "''x and 7''", None, None), (''restore'', ''KeyError'', True, False, (''back'',), "''back''", None, None), (''object'', ''LookupError'', False, False, (''no such CodedError'',), ''no such CodedError'', None, None), (''string'', ''LookupError'', False, False, (''no such CodedError'',), ''no such CodedError'', None, None), (''object'', ''CodedError'', True, True, (''given'',), ''given'', 42, None), (''object'', ''Mine'', True, True, (1, 2), ''(1, 2)'', None, None), ''caught'']'
+
+]
+
 { #category : 'Grail-Tests - Cython' }
 CPythonShimTestCase >> testAnExceptionCMakesIsTheOneRaised [
 	"C makes an exception of one of Python's own types, raises it and lets go of

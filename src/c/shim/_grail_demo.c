@@ -1779,6 +1779,11 @@ typedef struct { PyBaseExceptionObject base; Py_ssize_t code; } CodedErrorObject
 static PyObject *
 coded_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
+    if (PyTuple_GET_SIZE(args) == 1 && PyUnicode_Check(PyTuple_GET_ITEM(args, 0))
+            && PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(args, 0), "refused") == 0) {
+        PyErr_SetString(PyExc_LookupError, "no such CodedError");
+        return NULL;
+    }
     PyObject *self = ((PyTypeObject *)PyExc_ValueError)->tp_new(type, args, kwds);
     if (self != NULL) ((CodedErrorObject *)self)->code = 42;
     return self;
@@ -1798,6 +1803,32 @@ static PyTypeObject CodedError_Type = {
     .tp_new = coded_new,
     .tp_getset = coded_getset,
 };
+
+/* raise_as(how, type, value): raise type from C each way C can.  With no type,
+   CodedError. */
+static PyObject *
+grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "raise_as() takes 3 arguments");
+        return NULL;
+    }
+    PyObject *t = args[1] == Py_None ? (PyObject *)&CodedError_Type : args[1];
+    const char *how = PyUnicode_AsUTF8(args[0]);
+    if (how == NULL) return NULL;
+    if (strcmp(how, "object") == 0) PyErr_SetObject(t, args[2]);
+    else if (strcmp(how, "none") == 0) PyErr_SetNone(t);
+    else if (strcmp(how, "string") == 0) PyErr_SetString(t, PyUnicode_AsUTF8(args[2]));
+    else if (strcmp(how, "format") == 0) PyErr_Format(t, "%U and %d", args[2], 7);
+    else if (strcmp(how, "restore") == 0) {
+        PyObject *a, *b, *c;
+        PyErr_SetObject(t, args[2]);
+        PyErr_Fetch(&a, &b, &c);
+        PyErr_Restore(a, b, c);
+    }
+    return NULL;
+}
 
 /* Leave a function on an error with an object of its own still to release. */
 static PyObject *
@@ -2582,6 +2613,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"same_object", (PyCFunction)(void *)grail_same_object,
      METH_FASTCALL, "Whether two arguments are one C object."},
     {"metaclass_in_c", (PyCFunction)(void *)grail_metaclass_in_c, METH_FASTCALL, NULL},
+    {"raise_as", (PyCFunction)(void *)grail_raise_as, METH_FASTCALL, NULL},
     {"iter_check", (PyCFunction)grail_iter_check, METH_O, NULL},
     {"instance_in_c", (PyCFunction)(void *)grail_instance_in_c, METH_FASTCALL, NULL},
     {"make_box", (PyCFunction)(void *)grail_make_box,
