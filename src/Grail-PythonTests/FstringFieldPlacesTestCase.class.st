@@ -11,7 +11,7 @@ Class {
 { #category : 'Grail-Fixture' }
 FstringFieldPlacesTestCase >> fixtureCheckCount [
 
-	^ 171
+	^ 160
 
 ]
 
