@@ -3314,7 +3314,12 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 					compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 						'	| ___i |' @env0:, lf @env0:,
 						'	___i := self ___pySlotIndexFor___: #''' @env0:, n @env0:, '''.' @env0:, lf @env0:,
-						'	___i == 0 ifTrue: [self @env0:dynamicInstVarAt: #''' @env0:, n @env0:,
+						'	___i == 0 ifTrue: [self ' @env0:,
+						"The checked store, for an instance that holds elements too:
+						it can be too close to a page in size for one more (#4084)."
+						(self @env0:isIndexable
+							ifTrue: ['___pyStoreDynamic___: #''']
+							ifFalse: ['@env0:dynamicInstVarAt: #''']) @env0:, n @env0:,
 						''' put: ___1] ifFalse: [self @env0:instVarAt: ___i put: ___1]']]]]].
 	"A __transient__ or __session_local__ name gets the DYNAMIC pair whatever it
 	had before -- an inherited indexed pair, or this class's own from a build
