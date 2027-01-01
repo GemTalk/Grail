@@ -170,6 +170,27 @@ _thread >> _local_new: aLocal _: args _: kwargs [
 ]
 
 { #category : 'Grail-Threading' }
+_thread >> _local_reads_directly: aClass [
+	"Grail-only, for threading: give its class ``local'' an attribute read that
+	looks in the calling thread's dict before it calls __getattribute__.
+
+	A class that defines __getattribute__ has a ___pyAttrLoad___: that calls it
+	(object >> ___grailBeginClassBuild___), and for threading.local that call
+	was half the cost of a read.  Only ``local'' and the subclasses that inherit
+	its __getattribute__ read this way: one with its own gets a
+	___pyAttrLoad___: of its own with it."
+
+	aClass ___compileMethod: '___pyAttrLoad___: aSym
+	"Installed by _thread >> _local_reads_directly:."
+	| value |
+	value := PyThreadLocalValues @env0:valueOf: aSym in: self.
+	value == nil ifFalse: [^ value].
+	^ self ___pyAttrLoadViaHook___: aSym' category: 'Grail-Attribute Access'.
+	^ None
+
+]
+
+{ #category : 'Grail-Threading' }
 _thread >> _local_setattr: aLocal _: name _: value [
 	"threading.local's __setattr__: ``local.name = value''.  See
 	_local_getattribute:_:."
@@ -379,14 +400,9 @@ _thread >> get_ident [
 { #category : 'Grail-Built-in Functions' }
 _thread >> get_native_id [
 	"An integer that identifies the thread system-wide while it lives, as
-	CPython documents it.  Every Python thread of a session runs on the gem's
-	one operating-system thread, so the system's own identifier would be the
-	same for all of them: the main thread answers it (on Linux it is the
-	process's), and any other thread its get_ident()."
+	CPython documents it: see _thread class >> ___getNativeId___."
 
-	^ (_thread @env0:___contextProcess___) == nil
-		ifTrue: [System @env0:gemProcessId]
-		ifFalse: [self get_ident]
+	^ _thread @env0:___getNativeId___
 
 ]
 

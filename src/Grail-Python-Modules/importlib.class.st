@@ -5440,6 +5440,33 @@ importlib class >> ___grailAppGlobals___ [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailApplyRemovalsOf___: objects in: aBag [
+	"Make aBag, an RcIdentityBag this session has removed objects from, let go
+	of them.  It keeps an addition and a removal bag for each session id, and a
+	removal of what another session added is only noted in the second, so aBag
+	still refers to the object.
+
+	cleanupBag applies the notes, but not for a session id now logged in, nor
+	for the additions with no session.  Ids are used again, so on a busy stone
+	the id that added a class is often logged in.  The install then found the
+	class reachable, and refused the module that no longer defines it
+	(importlib._bootstrap_external's _Posix, after #3916).
+
+	So every pair of bags with a note of one of objects is applied here.  That
+	writes another session's bags: a commit of that session which adds to them
+	conflicts with this one, and the loser says so."
+
+	| components |
+	components := aBag instVarAt: (RcIdentityBag allInstVarNames indexOf: #'components').
+	components == nil ifTrue: [^ self].
+	1 to: components size - 1 by: 2 do: [:i | | removed |
+		removed := components at: i + 1.
+		(removed ~~ nil and: [objects anySatisfy: [:each | removed includes: each]])
+			ifTrue: [aBag _processRemovalBagFor: i]]
+
+]
+
 { #category : 'Grail-App Namespaces' }
 importlib class >> ___grailAppNamed___: aName create: aBoolean [
 	"The namespace of app aName, or nil.  With aBoolean, an app that does not
@@ -5953,7 +5980,8 @@ importlib class >> ___grailForgetVanishedClasses___: classes [
 	classes.  Answers blocks that put them back.
 
 	The class set is an RcIdentityBag, which only logs that this session removed
-	what another one added, and holds it until cleanupBag."
+	what another one added, and holds it until that is applied
+	(___grailApplyRemovalsOf___:in:)."
 
 	| restores sets |
 	restores := OrderedCollection new.
@@ -5966,7 +5994,8 @@ importlib class >> ___grailForgetVanishedClasses___: classes [
 			self ___canonicalClassRegistry___ at: key put: cls.
 			holding do: [:each | each add: cls]].
 		self ___grailForgetCanonicalClass___: cls key: key].
-	sets do: [:each | (each isKindOf: RcIdentityBag) ifTrue: [each cleanupBag]].
+	sets do: [:each | (each isKindOf: RcIdentityBag) ifTrue: [
+		self ___grailApplyRemovalsOf___: classes keys in: each]].
 	^ restores
 
 ]

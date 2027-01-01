@@ -172,9 +172,9 @@ def _timers_fire_in_deadline_order_not_scheduling_order():
     async def main():
         loop = asyncio.get_running_loop()
         seen = []
-        # Both deadlines from ONE reading of the clock.  Two call_later()s take
-        # one each, and a busy machine that pauses 20 ms between them makes
-        # 'late' due first.
+        # Both deadlines from one reading of the clock.  call_later() reads it
+        # each time, so a pause of 20 ms between two calls makes the second
+        # timer the later one.
         now = loop.time()
         loop.call_at(now + 0.03, seen.append, 'late')
         loop.call_at(now + 0.01, seen.append, 'early')
