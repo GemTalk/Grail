@@ -7780,6 +7780,31 @@ builtins >> ___pyTypeNameOf___: value [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___quit___: positional kw: kwargs [
+	"Raise SystemExit(code), as calling a _sitebuiltins.Quitter does.  It used to
+	end the gem at once with status 0, whatever code was (#4098).
+
+	CPython closes sys.stdin first, for shells that catch SystemExit and would read
+	on.  A session outlives a program here, so its input stays open."
+
+	| code |
+	code := positional @env0:isEmpty ifTrue: [None] ifFalse: [positional @env0:at: 1].
+	(positional @env0:size) @env0:> 1 ifTrue: [
+		^ TypeError ___signal___: (('Quitter.__call__() takes from 1 to 2 positional arguments but '
+			@env0:, ((positional @env0:size) @env0:+ 1) @env0:printString) @env0:, ' were given')].
+	(kwargs == nil or: [kwargs == None]) ifFalse: [
+		kwargs @env0:keysAndValuesDo: [:key :value |
+			(key @env0:asString) @env0:= 'code' ifFalse: [
+				^ TypeError ___signal___: (('Quitter.__call__() got an unexpected keyword argument '''
+					@env0:, (key @env0:asString)) @env0:, '''')].
+			positional @env0:isEmpty ifFalse: [
+				^ TypeError ___signal___: 'Quitter.__call__() got multiple values for argument ''code'''].
+			code := value]].
+	^ SystemExit ___signalNew___: { code } kw: nil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___radixInteger___: aNumber [
 	"The kernel Integer bin/hex/oct render.  CPython's bin/hex/oct coerce the
 	argument with operator.index() -- i.e. x.__index__() -- so any object with
@@ -9930,11 +9955,10 @@ builtins >> _exec: positional kw: kwargs [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> _exit: positional kw: kwargs [
-	"Python builtin exit() — varargs fast path. Alias for quit(); in
-	CPython both are added by site.py as instances of `_sitebuiltins.Quitter`
-	and are interchangeable. Ignores any positional/keyword args."
+	"exit(code=None), which quit is too: both are site.py's _sitebuiltins.Quitter
+	in CPython."
 
-	^ ExitClientError @env0:signal: 'exit()' status: 0
+	^ self ___quit___: positional kw: kwargs
 
 ]
 
@@ -10412,10 +10436,9 @@ builtins >> _print: positional kw: kwargs [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> _quit: positional kw: kwargs [
-	"Python builtin quit() — varargs fast path. Exits the interpreter
-	cleanly. Ignores any positional/keyword args."
+	"quit(code=None)."
 
-	^ ExitClientError @env0:signal: 'quit()' status: 0
+	^ self ___quit___: positional kw: kwargs
 
 ]
 
