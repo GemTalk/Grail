@@ -1994,3 +1994,15 @@ test.test_concurrent_futures.test_thread_pool
 # skips what needs os.fork, a child Python, a sub-interpreter or _testcapi.
 test.test_threading
 test.test_threading_local
+
+# --- test_memoryview, test_weakref, test_weakset (added 2027-01-01) ---
+#
+# CPython 3.14.8's, vendored verbatim (#3081, #3866).  18 of test_memoryview's 19
+# skips are CPython's own; the other, test_racing_getbuf_and_releasebuf, asks for
+# multiprocessing.  Two tests of test_weakref are skip-listed: they end by
+# asserting that `del` has freed an object, with no gc.collect().  Its other 12
+# skips are CPython's own decorators: 7 cpython_only, 4 that ask for the 'cpu'
+# resource, and one that starts a child Python.
+test.test_memoryview
+test.test_weakref
+test.test_weakset

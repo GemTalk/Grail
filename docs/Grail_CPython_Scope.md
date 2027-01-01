@@ -40,11 +40,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 92 | 0 | 1 | 93 |
-| P2 | 34 | 0 | 2 | 36 |
+| P1 | 92 | 1 | 0 | 93 |
+| P2 | 34 | 2 | 0 | 36 |
 | P3 | 75 | 5 | 1 | 81 |
 | P4 | 76 | 6 | 0 | 82 |
-| **In-scope** | **277** | **11** | **4** | **292** |
+| **In-scope** | **277** | **14** | **1** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **288 are wired into the harness** (P1 92 · P2 34 · P3 80 · P4 82) and **277 of those score OK**.
+Of the 292 in-scope modules, **291 are wired into the harness** (P1 93 · P2 36 · P3 80 · P4 82) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -256,7 +256,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_listcomps` | List comprehensions (language). |
 | ✅ | `test_long` | Arbitrary-precision int (language). |
 | ✅ | `test_longexp` | Very long expressions (parser stress). |
-|  | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
+| ❗ | `test_memoryview` | memoryview — a built-in type. *(edge — see below)* |
 | ✅ | `test_metaclass` | Metaclasses (language). |
 | ✅ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
@@ -337,8 +337,8 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
-|  | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
-|  | `test_weakset` | WeakSet — as `test_weakref`. |
+| ❗ | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
+| ❗ | `test_weakset` | WeakSet — as `test_weakref`. |
 
 ### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  81 modules
 
@@ -862,7 +862,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 <!-- not-ok-rows -->
 **0 of the 318 rows on the committed board are not OK.**
 
-Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`, `test_threading`, `test_threading_local`.
+Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_memoryview`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`, `test_threading`, `test_threading_local`, `test_weakref`, `test_weakset`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
