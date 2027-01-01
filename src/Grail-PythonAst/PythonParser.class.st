@@ -3912,7 +3912,10 @@ PythonParser >> ___mangle___: aName [
 	    codegen;
 	  * call-site keywords -- ``self.f(__a=1)'' passes __a even inside C;
 	  * attribute names -- AttributeAst mangles those itself;
-	  * anything outside a class body, and every dunder.
+	  * anything outside a class body, and every dunder;
+	  * every name of a parse for a tree (___parsingForAst___): ast.parse
+	    answers names as written, and CPython mangles them only as it
+	    compiles (#3467).
 
 	The rule itself is AbstractNode class >> ___mangle___:forClass:, shared
 	with codegen so the two cannot disagree.  It is idempotent, so codegen's
@@ -3923,7 +3926,7 @@ PythonParser >> ___mangle___: aName [
 	stack := self ___mangleClassStack___.
 	stack isEmpty ifTrue: [^ aName].
 	m := AbstractNode ___mangle___: aName forClass: stack last.
-	m == aName ifTrue: [^ aName].
+	(m == aName or: [self ___parsingForAst___]) ifTrue: [^ aName].
 	^ m asSymbol
 
 ]
