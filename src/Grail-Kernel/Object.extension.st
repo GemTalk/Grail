@@ -3704,20 +3704,6 @@ Object >> ___unaryOperandErrorMessage___: aSelector [
 
 ]
 
-{ #category : 'Grail-Attribute Room' }
-Object >> ___withoutAttributesDo___: growBlock [
-	"Evaluate growBlock, which makes the receiver larger, with the receiver's
-	dynamic instVars taken off, and put them back after.  For a growth that
-	___attributesBlockGrowthBy___: answers true for."
-
-	| names values |
-	names := self dynamicInstanceVariables.
-	values := names collect: [:each | self dynamicInstVarAt: each].
-	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
-	^ growBlock ensure: [self ___storeAttributes___: names values: values]
-
-]
-
 { #category : 'Grail-Attribute Access' }
 Object >> ___valueField___: aName [
 	"The field aName (#'___year___') of a date, datetime, time or timedelta.
@@ -3761,6 +3747,20 @@ Object >> ___valueFieldsHaveOldNames___ [
 	^ (self dynamicInstVarAt: #'___hour___') == nil
 		and: [(self dynamicInstVarAt: #'___year___') == nil
 		and: [(self dynamicInstVarAt: #'___days___') == nil]]
+
+]
+
+{ #category : 'Grail-Attribute Room' }
+Object >> ___withoutAttributesDo___: growBlock [
+	"Evaluate growBlock, which makes the receiver larger, with the receiver's
+	dynamic instVars taken off, and put them back after.  For a growth that
+	___attributesBlockGrowthBy___: answers true for."
+
+	| names values |
+	names := self dynamicInstanceVariables.
+	values := names collect: [:each | self dynamicInstVarAt: each].
+	names do: [:each | self dynamicInstVarAt: each put: _remoteNil].
+	^ growBlock ensure: [self ___storeAttributes___: names values: values]
 
 ]
 
