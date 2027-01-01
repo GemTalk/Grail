@@ -124,9 +124,9 @@ PyTimedelta class >> ___roundHalfEven___: x [
 
 { #category : 'Grail-Private' }
 PyTimedelta >> _days: d _seconds: s _microseconds: us [
-	self dynamicInstVarAt: #_days put: (d).
-	self dynamicInstVarAt: #_seconds put: (s).
-	self dynamicInstVarAt: #_microseconds put: (us).
+	self dynamicInstVarAt: #'___days___' put: (d).
+	self dynamicInstVarAt: #'___seconds___' put: (s).
+	self dynamicInstVarAt: #'___microseconds___' put: (us).
 	^ self
 
 ]

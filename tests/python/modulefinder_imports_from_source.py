@@ -15,11 +15,6 @@ and class bodies, private-name mangling, the names a class or module body
 stores without a statement saying so, and the code the compiler drops as
 unreachable.  Every EXPECTED value was produced by running this file under
 CPython 3.14 (``--emit``), not written by hand.
-
-The mangling check imports no private name with ``from``: Grail's ast.parse
-returns a class body's private names already mangled, so the fromlist of
-``from m import __y`` there reads ``('_C__y',)`` where CPython's is
-``('__y',)`` (#3467).
 """
 
 import dis
@@ -33,7 +28,7 @@ import types
 EXPECTED = {
     'imports of every form': [[('', 2, ('x',)), ('a.b', 3, ('c', 'e')), ('a.b.c', 0, None), ('e.f', 0, None), ('m', 0, ('*',))], ['__doc__', 'd', 'dd', 'e', 'x']],
     'imports and global stores inside defs and classes': [[('in_class', 0, None), ('in_def', 0, None), ('in_method', 0, None)], ['C', '__classdictcell__', '__firstlineno__', '__module__', '__qualname__', '__static_attributes__', 'f', 'g', 'in_class', 'method', 'set_in_def']],
-    'private names in a class body are mangled': [[('_C__private_mod', 0, None), ('_C__x', 0, ('y',)), ('__dotted.mod', 0, None)], ['_C', '_C__D', '_C__dotted', '_C__m', '_C__private_mod', '_C__set_in_method', '_C__value', '__classdictcell__', '__dunder__', '__firstlineno__', '__module__', '__qualname__', '__static_attributes__', 'y']],
+    'private names in a class body are mangled': [[('_C__private_mod', 0, None), ('_C__x', 0, ('y', '__z')), ('__dotted.mod', 0, None)], ['_C', '_C__D', '_C__dotted', '_C__m', '_C__private_mod', '_C__set_in_method', '_C__value', '_C__z', '__classdictcell__', '__dunder__', '__firstlineno__', '__module__', '__qualname__', '__static_attributes__', 'y']],
     'a class body stores its implicit names': [[], ['A', 'B', '__annotate_func__', '__classcell__', '__classdictcell__', '__doc__', '__firstlineno__', '__module__', '__qualname__', '__static_attributes__', '__type_params__', 'method', 'seen', 'x']],
     'code the compiler drops is not scanned': [[('ever', 0, None), ('kept', 0, None)], ['ever', 'f', 'kept', 'live']],
     'module annotations, lazy and stringized': [[('__future__', 0, ('annotations',))], ['C', '__conditional_annotations__', '__firstlineno__', '__module__', '__qualname__', '__static_attributes__', 'annotations', 'y']],
@@ -72,7 +67,7 @@ class _C:
         global __set_in_method
         __set_in_method = 3
     import __private_mod, __dotted.mod
-    from __x import y
+    from __x import y, __z
     class __D:
         pass
 ''',

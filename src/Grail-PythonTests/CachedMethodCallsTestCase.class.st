@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 CachedMethodCallsTestCase >> fixtureCheckCount [
 
-	^ 67
+	^ 74
 
 ]
 
