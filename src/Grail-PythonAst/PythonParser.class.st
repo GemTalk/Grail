@@ -2538,6 +2538,23 @@ PythonParser >> ___exprName___: aNode [
 
 ]
 
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___failureOfArgumentClauses___ [
+	"The index of the token that stopped the comprehension's clauses at the
+	cursor, when not one of them parses; otherwise nil.  A lookahead only."
+
+	| start |
+	start := position.
+	^ self ___lookAheadAt___: start do: [
+		[self parseComprehensions. nil] on: SyntaxError do: [:ex | | index |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			index := self ___tokenIndexOfError___: ex.
+			ex return: ((self ___endOfLongestRunFrom___: start before: index + 1
+				parsing: [self parseComprehensions]) isNil
+					ifTrue: [index] ifFalse: [nil])]]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___fieldExpressionStartIn___: aFieldText from: anIndex [
 	"The index of the first character at or after anIndex that is neither
@@ -3818,6 +3835,26 @@ PythonParser >> ___joinStringParts___: parts [
 
 ]
 
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___lastTokenOfArgumentClauses___ [
+	"Read a comprehension's clauses after an argument that may not have any,
+	as a rule of invalid_arguments or invalid_kwarg does, and answer their last
+	token: the longest run that parses, ``for b in c'' of ``f(a, b for b in c
+	if)''.  Where none does, the error is plain invalid syntax at the ``for'',
+	which the first pass read no further than."
+
+	| start last |
+	start := position.
+	last := [self parseComprehensions. self lastToken] on: SyntaxError do: [:ex |
+		(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+		ex return: (self ___endOfLongestRunFrom___: start
+			before: (self ___tokenIndexOfError___: ex) + 1
+			parsing: [self parseComprehensions])].
+	last isNil ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: (tokens at: start)].
+	^ last
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	"The last token of the expression that starts at token anIndex, or nil
@@ -4246,6 +4283,18 @@ PythonParser >> ___namedExpressionReadsToTheEndFrom___: anIndex [
 
 	self ___endOfParseBy___: #___parseNamedExpression___ from: anIndex withErrorRules: true.
 	^ furthestRead >= tokens size
+
+]
+
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___nodeOr___: aToken of: anExpr [
+	"Where anExpr begins: the node, as CPython has it, for the parentheses of
+	``((b) for b in c)'' are not part of it; or aToken, its first, where the
+	node has no position."
+
+	^ ((anExpr isKindOf: AbstractLocationNode) and: [anExpr position notNil])
+		ifTrue: [anExpr]
+		ifFalse: [aToken]
 
 ]
 
@@ -7913,6 +7962,27 @@ PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFie
 
 ]
 
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___signalGeneratorArgumentFrom___: startTokOrNode [
+	"After an argument: if a comprehension's clauses follow, read them and
+	raise that the generator expression must be parenthesized, from
+	startTokOrNode to the last clause.  With nil there are not two positional
+	arguments, so the error is plain invalid syntax at the ``for'', but an
+	error a rule gives in the clauses comes first.  Where CPython read the call
+	with the error rules off, no rule looks at the clauses."
+
+	| clauses last |
+	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifFalse: [^ self].
+	clauses := self peek.
+	(self ___errorRulesAreOff___ or: [self ___trailerWasReadWithRulesOff___])
+		ifTrue: [^ self ___invalidSyntaxAt___: clauses].
+	last := self ___lastTokenOfArgumentClauses___.
+	startTokOrNode isNil ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: clauses].
+	self ___signalSyntaxError___: 'Generator expression must be parenthesized'
+		from: startTokOrNode to: last
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalLegacyCallAt___: anIndex to: aTok [
 	"Raise the print hint for the print or exec at token anIndex, whose
@@ -10761,7 +10831,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 	a comprehension after an argument read: where it stops, it raises plain
 	invalid syntax, which the caller drops."
 
-	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok pending failedAt extra |
+	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok pending failedAt extra lastArgument |
 	"The ``('' the caller has just consumed (a call's, or a class's bases'):
 	a generator expression that is the sole argument spans from it (#2950)."
 	openTok := self lastToken.
@@ -10795,6 +10865,8 @@ PythonParser >> parseCallArgList: afterGenerator [
 						self advance.
 						^ self ___syntaxError___: 'cannot assign to keyword argument unpacking'
 							from: argStartTok to: self ___endOfNextExpression___].
+					(pending isNil and: [afterGenerator not]) ifTrue: [
+						self ___signalGeneratorArgumentFrom___: (args size > 1 ifTrue: [lastArgument] ifFalse: [nil])].
 					kwargs add: (KeywordAst new
 						arg: nil;
 						value: kwValue;
@@ -10828,7 +10900,15 @@ PythonParser >> parseCallArgList: afterGenerator [
 						^ self ___signalUnpackingAfterKeywordsFrom___: commaTok
 							in: openTok star: (tokens indexOf: argStartTok)].
 					((self atOp: ',') or: [self atOp: ')']) ifFalse: [
-						self ___signalStarredTrailerErrorFrom___: (tokens indexOf: argStartTok) + 1].
+						self ___signalStarredTrailerErrorFrom___: (tokens indexOf: argStartTok) + 1.
+						"invalid_arguments' ``args for_if_clauses'', which names the last
+						of two positional arguments or more, starred ones among them
+						(_PyPegen_nonparen_genexp_in_call): ``f(a, *b for b in c)'', and
+						the ``*b'' of ``f(a, *b, **k for c in d)''.  One alone is plain
+						invalid syntax at the ``for'' (#3947)."
+						(pending isNil and: [afterGenerator not]) ifTrue: [
+							self ___signalGeneratorArgumentFrom___: (args isEmpty ifTrue: [nil] ifFalse: [argStartTok])]].
+					lastArgument := argStartTok.
 					args add: (StarredAst new
 						value: starValue;
 						ctx: self loadCtx;
@@ -10927,6 +11007,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 						``='' (Grammar/python.gram:1213-1214).  Grail reported a bare
 						``invalid syntax'' at the ``for''."
 						((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
+							self ___lastTokenOfArgumentClauses___.
 							^ self ___syntaxError___:
 								'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
 								from: exprStartTok to: eqTok].
@@ -10937,14 +11018,18 @@ PythonParser >> parseCallArgList: afterGenerator [
 							value: value;
 							from: exprStartTok to: self lastToken ; yourself).
 					] ifFalse: [
-						| atComprehension |
+						| atComprehension isWalrus |
 						atComprehension := (self atKeyword: 'for') or: [self atKeyword: 'async'].
+						isWalrus := (expr isKindOf: NamedExprAst)
+							and: [(tokens at: exprStart + 1) isOp: ':='].
 						"A bare positional argument may not follow a keyword or
 						``**'' unpacking: the error is pending from here.  Not when
 						a comprehension follows: invalid_arguments tries that
 						alternative first, so ``f(k=a, b for b in c)'' is the
-						unparenthesized generator expression, below."
-						(firstPositional and: [atComprehension not]) ifTrue: [
+						unparenthesized generator expression, below.  But it takes
+						an ``expression'', which a walrus is not, so ``f(k=a, b := 1
+						for b in c)'' is the positional argument (#3948)."
+						(firstPositional and: [atComprehension not or: [isWalrus]]) ifTrue: [
 							pending := self ___positionalArgumentMessage___: sawKwargsUnpack].
 						"Check for comprehension in generator expression — either ``for`` or ``async for``"
 						atComprehension ifTrue: [
@@ -10954,6 +11039,15 @@ PythonParser >> parseCallArgList: afterGenerator [
 							second args stopped: ``f(k=a, b, c for c in d)''."
 							(pending isNil and: [afterGenerator not]) ifFalse: [
 								^ self ___syntaxError___: 'invalid syntax' at: self peek].
+							(args isEmpty and: [kwargs isEmpty]) ifFalse: [
+								firstPositional ifTrue: [
+									"Where no clause parses it is the positional argument
+									after all, at the token that stopped the clauses."
+									failedAt := self ___failureOfArgumentClauses___.
+									failedAt isNil ifFalse: [
+										^ self ___syntaxErrorAtLastToken___: (self ___positionalArgumentMessage___: sawKwargsUnpack)
+											at: (tokens at: (failedAt min: tokens size))]].
+								self ___signalGeneratorArgumentFrom___: (self ___nodeOr___: exprStartTok of: expr)].
 							generators := self parseComprehensions.
 							genEndTok := self lastToken.
 							"A BARE generator expression is legal only as the SOLE
@@ -10964,15 +11058,14 @@ PythonParser >> parseCallArgList: afterGenerator [
 							 form is not obviously the one the author intended.
 							 Reported over the genexp's own extent, which is what
 							 CPython underlines."
-							(args isEmpty
-								and: [kwargs isEmpty
-									and: [(self peek notNil and: [self peek isOp: ',']) not]])
-								ifFalse: [
-									(args isEmpty and: [kwargs isEmpty]) ifTrue: [
-										self ___checkArgumentsAfterGenerator___].
-									self ___signalSyntaxError___:
-										'Generator expression must be parenthesized'
-										from: exprStartTok to: genEndTok].
+							(self peek notNil and: [self peek isOp: ',']) ifTrue: [
+								"The rule for a first argument takes no walrus, and the
+								one that does needs two arguments."
+								isWalrus ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: self peek].
+								self ___checkArgumentsAfterGenerator___.
+								self ___signalSyntaxError___:
+									'Generator expression must be parenthesized'
+									from: (self ___nodeOr___: exprStartTok of: expr) to: genEndTok].
 							"CPython's node spans the call's parentheses, from the
 							 ``('' to the ``)'' that has to come next.  It used to be
 							 the clauses' last token alone, and its line is what the
@@ -10987,6 +11080,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 									ifFalse: [self lastToken]) ; yourself)).
 						] ifFalse: [
 							args add: expr.
+							lastArgument := self ___nodeOr___: exprStartTok of: expr.
 						].
 					].
 				]].
