@@ -6,6 +6,7 @@ import array
 import copy
 import io
 import pickle
+import struct
 
 ATTRIBUTES = ('obj', 'nbytes', 'readonly', 'itemsize', 'format', 'ndim', 'shape',
               'strides', 'suboffsets', 'c_contiguous', 'f_contiguous', 'contiguous')
@@ -45,6 +46,7 @@ r['a slice outlives its view'] = (part.tobytes(), part.readonly, part.obj)
 b = bytearray(b'abc')
 r['a cast of a released view'] = says(released(b).cast, 'b')
 r['a file read into a released view'] = says(io.BytesIO(b'zz').readinto, released(b))
+r['struct into a released view'] = says(struct.pack_into, 'b', released(b), 0, 1)
 r['bytes of a released view'] = says(bytes, released())
 r['join a released view'] = says(b'-'.join, [released()])
 
@@ -229,6 +231,8 @@ EXPECTED = {
         'ValueError: operation forbidden on released memoryview object',
     'a file read into a released view':
         'TypeError: readinto() argument must be read-write bytes-like object, not memoryview',
+    'struct into a released view':
+        'TypeError: argument must be read-write bytes-like object, not memoryview',
     'bytes of a released view':
         'ValueError: operation forbidden on released memoryview object',
     'join a released view':

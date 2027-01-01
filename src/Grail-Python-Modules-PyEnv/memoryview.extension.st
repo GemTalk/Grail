@@ -1534,6 +1534,8 @@ memoryview >> ___writableWindowIfNone: aBlock [
 	the view points."
 
 	| bytes |
+	"A released view has no buffer to ask for: an argument that is not one."
+	((self @env0:dynamicInstVarAt: #'_released') @env0:= true) ifTrue: [^ aBlock @env0:value].
 	bytes := self ___sourceBytes___.
 	(((self @env0:dynamicInstVarAt: #'readonly') @env0:= true)
 		@env0:or: [self ___isContiguous___ @env0:not])
