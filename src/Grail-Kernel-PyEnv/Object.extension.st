@@ -21782,7 +21782,8 @@ Object >> ___pyAttrLoad___: aSym [
 				(((Python @env0:at: #Enum otherwise: nil) @env0:notNil)
 					and: [(Enum ___grailRecordFor: self @env0:class) @env0:notNil]) ifTrue: [
 					| mv |
-					mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil].
+					mv := self @env0:dynamicInstVarAt: #'___builtinValue___' ifAbsent: [nil].
+					mv == nil ifTrue: [mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil]].
 					"Delegate ONLY when the value's data type has aSym as a real compiled
 					method (int>>numerator, str>>title) -- a non-throwing check.  An
 					earlier try/``mv ___pyAttrLoad___`` version RAISED+caught an
