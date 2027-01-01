@@ -2701,6 +2701,9 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 		ifFalse: [aParent @env1:___standInForSoleBase___].
 	standIn == nil ifFalse: [parent := standIn at: 1].
 	root := self ___subclassRootOf___: parent.
+	"...or the class of a module-level ``class C[T]'' committed without a key."
+	(existing isNil and: [(minted includes: key) not]) ifTrue: [
+		existing := self ___previousGenericClass___: aName module: aModuleName parent: root].
 	"...and never a class something else in this session is rebuilding right
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
@@ -5336,6 +5339,50 @@ importlib class >> ___generationNowOf___: aName [
 		^ 'changed:' , now printString].
 	(self ___isCurrentModule___: aName) ifFalse: [^ 'changed-dependency'].
 	^ self ___recordedGenerationOf___: aName
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassBuilt___: aModuleName name: aClassName value: anObject [
+	"The end of a module-level ``class C[T]'' that was built: anObject is what the
+	statement binds, after the decorators.  Marks the build ended, registers it,
+	and answers it ready for this session, as the code emitted around an ordinary
+	class statement does (ClassDefAst).  See GenericClassAst."
+
+	anObject @env1:___grailEndClassBuild___.
+	self ___canonicalClassRegister___: aModuleName name: aClassName value: anObject.
+	^ self ___genericClassForSession___: anObject
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassCurrent___: aModuleName name: aClassName [
+	"What an earlier run of the same source bound for the module-level ``class
+	C[T]'' named, ready for this session.  Only after
+	___genericClassIsCurrent___:name: answered true."
+
+	^ self ___genericClassForSession___:
+		(self ___canonicalClassProbe___: aModuleName name: aClassName)
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassForSession___: anObject [
+	"anObject, with none of the class attributes an earlier run of the module in
+	this session stored, and with this session's copy of each transient one."
+
+	self ___resetClassAttrOverlay___: anObject.
+	(anObject isKindOf: Behavior) ifTrue: [anObject @env1:___grailSeedTransientClassAttrs___].
+	^ anObject
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___genericClassIsCurrent___: aModuleName name: aClassName [
+	"Can the module-level ``class C[T]'' named be bound without building it?  See
+	___canonicalClassProbe___:name:."
+
+	^ (self ___canonicalClassProbe___: aModuleName name: aClassName) ~~ nil
 
 ]
 
@@ -11742,6 +11789,7 @@ importlib class >> ___isPossiblyShadowing___: aPath [
 
 	| home dir i |
 	aPath isNil ifTrue: [^ false].
+	(sys @env1:___hasInterpreterOption___: 'IP') ifTrue: [^ false].
 	home := (System gemEnvironmentVariable: 'GRAIL_ARGV0') = '-c'
 		ifTrue: [[(os @env1:instance) @env1:getcwd]
 			on: AbstractException do: [:ex | ex return: nil]]
@@ -14655,6 +14703,38 @@ importlib class >> ___previousBuiltClass___: aName module: aModuleName parent: a
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___previousGenericClass___: aName module: aModuleName parent: aParent [
+	"The class a previous build of aModuleName made for a module-level ``class
+	aName[T]'', found without a key: for a module committed by a Grail that
+	recorded none (before #2509), so that the first upgrade from it keeps the
+	class, and the instances stored of it, as every later one does by the key.
+
+	A rebuild runs the body over the committed module's old globals, so the
+	global aName still names that class.  It must be committed, descend from the
+	same parent, and have type parameters, which no class recorded without a key
+	has unless its statement did.  Anything else answers nil, and the class is
+	minted."
+
+	| inst g |
+	inst := self ___canonicalModules___ at: aModuleName asString otherwise: nil.
+	(inst isNil or: [inst isCommitted not]) ifTrue: [^ nil].
+	g := [inst @env1:___pyAttrLoad___: aName asString asSymbol]
+		on: AbstractException do: [:ex | ex return: nil].
+	((g isKindOf: Behavior)
+		and: [g isCommitted
+		and: [g superclass == aParent
+		and: [(self ___canonicalClassKnown___: g) not
+		and: [(g includesSelector: #'___pyTypeBuiltClass___' environmentId: 1) not]]]])
+			ifFalse: [^ nil].
+	^ [((g @env1:___pyAttrLoad___: #'__type_params__') size > 0
+			and: [(g @env1:___pyAttrLoad___: #'__name__') asString = aName asString
+			and: [(g @env1:___pyAttrLoad___: #'__module__') asString = aModuleName asString]])
+				ifTrue: [g] ifFalse: [nil]]
+		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___primaryChainProvides___: aSelector forClass: aClass [
 	^ self ___primaryChainProvides___: aSelector forClass: aClass mergingFrom: nil
@@ -17299,14 +17379,10 @@ importlib class >> ___selectStorageBase___: rawBases [
 			ifTrue: [^ self ___widenStrBase___: b]
 	].
 	"A DATETIME base is the solid base too -- see ___isDatetimeValueClass___:
-	-- except in an enum, which must stay on Enum's chain: ``class
-	Period(timedelta, Enum)'' builds its members through
-	___grailValueMixinFor:, and rooting it at PyTimedelta took it off that
-	chain (test_enum's 52 date-mixin tests).  Not part of
+	-- in an enum as well, whose members are dates then (#3912).  Not part of
 	___hasBuiltinStorage___:, which 3-arg type() asks as well."
-	(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [
-		bases do: [:b |
-			(self ___isDatetimeValueClass___: b) ifTrue: [^ b]]].
+	bases do: [:b |
+		(self ___isDatetimeValueClass___: b) ifTrue: [^ b]].
 	"A base carrying SLOTS carries storage too -- CPython's ``solid base'',
 	the one whose instance layout the new class must extend -- so it wins
 	over chain depth.  Slots are positions in the Smalltalk class's indexed
@@ -18678,6 +18754,33 @@ importlib class >> ___visibleMroOf___: aClass [
 	answer.  See ___visibleMro___:of:."
 
 	^ self ___visibleMro___: (self ___mroOf___: aClass) of: aClass
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___waitForThreadsAtExit___ [
+	"Wait for the program's threads that are not daemons, as CPython does when
+	a program ends and before the atexit callbacks (Python/pylifecycle.c,
+	wait_for_thread_shutdown): threading._shutdown(), if the program has
+	imported threading.  That first runs what was given to
+	threading._register_atexit(), which is how a ThreadPoolExecutor's queue is
+	emptied (#3851).  An exception there is reported, and the end goes on.
+
+	For scripts/grail.tpz, as ___runExitFunctions___ is."
+
+	| threading |
+	threading := self @env1:modules at: #'threading' otherwise: nil.
+	(threading == nil or: [threading == None]) ifTrue: [^ self].
+	[(threading @env1:___pyAttrLoad___: #'_shutdown') @env1:___pyCallValue___: #() kw: nil]
+		on: Error, BaseException
+		do: [:ex |
+			((ex isKindOf: ExitClientError) or: [ex isKindOf: AlmostOutOfStackError])
+				ifTrue: [ex pass].
+			(sys @env1:instance)
+				@env1:___callUnraisableHook___: ex
+				object: nil
+				errMsg: 'Exception ignored on threading shutdown'.
+			ex return: nil]
+
 ]
 
 { #category : 'Grail-Module Loading' }

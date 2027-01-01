@@ -15,15 +15,12 @@
 #     method __reduce_ex__, where NamedInt (defining only __reduce__) does not
 #     shadow it, so the member pickles by value.
 #
-# (2) Unpickling that then calls ``NEI('the-y', 2)'' -- and a mixin is entitled
-#     to define __reduce_ex__ itself (test_subclasses_with_reduce_ex), in which
-#     case it still does.  Two positionals on a member-bearing enum class are a
-#     multi-value LOOKUP, but Grail refused the value-packing path whenever the
-#     first argument was a string, sending it to the FUNCTIONAL API, which tried
-#     to iterate the 2: ``'int' object is not iterable''.  And a mixed-in enum
-#     stores member_type(*args) as the value, not the argument tuple, so the
-#     lookup has to run the arguments through the constructor before it can
-#     match.
+# (2) A mixin's __reduce_ex__ does not win either.  EnumType puts Enum's over one
+#     the class only inherits from its data type, so NEIEx pickles by value too
+#     (test_subclasses_with_reduce_ex).  Grail let the mixin's win, and made
+#     ``NEIEx('the-y', 2)'' build the value so that unpickling worked.  CPython
+#     packs several arguments into a tuple and looks that up, and no member of
+#     NEIEx is the tuple.
 
 import pickle
 from enum import Enum
@@ -70,7 +67,7 @@ r['roundtrip_class'] = pickle.loads(pickle.dumps(NEI)) is NEI
 NI5 = NamedInt('test', 5)
 r['plain_roundtrip'] = pickle.loads(pickle.dumps(NI5)) == 5
 
-# --- the mixin may override __reduce_ex__ itself ------------------------------
+# --- a mixin with a __reduce_ex__ of its own ---------------------------------
 
 
 class NamedIntEx(NamedInt):
@@ -83,11 +80,15 @@ class NEIEx(NamedIntEx, Enum):
     y = ('the-y', 2)
 
 
-# Now the mixin's wins by MRO, so the member pickles as its CONSTRUCTOR
-# arguments and unpickling is the multi-value call NEIEx('the-y', 2).
+# Enum's is used all the same, so the member pickles by its value.
 r['ex_reduce_ex'] = repr(NEIEx.y.__reduce_ex__(2))
 r['ex_roundtrip'] = pickle.loads(pickle.dumps(NEIEx.y)) is NEIEx.y
-r['ex_direct_call'] = NEIEx('the-y', 2) is NEIEx.y
+try:
+    NEIEx('the-y', 2)
+except ValueError as e:
+    r['ex_direct_call'] = str(e)
+else:
+    r['ex_direct_call'] = 'no error'
 
 # --- multi-value lookup and the functional API stay apart ---------------------
 

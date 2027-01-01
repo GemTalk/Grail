@@ -420,7 +420,7 @@ complex class >> __new__: r _: i [
 	conversion form with the subclass as the receiver.  Without this the class
 	itself was read as the real part: ``argument 'real' must be a real number,
 	not complex1 class''."
-	(rv @env0:isBehavior) ifTrue: [^ rv __new__: iv].
+	(rv @env0:isBehavior) ifTrue: [^ self ___construct___: rv from: iv].
 	"Fast path for the internal callers, which pass two plain floats -- the
 	component protocol below is only for what arrives from Python."
 	((rv @env0:isKindOf: Float) and: [iv @env0:isKindOf: Float]) ifTrue: [
@@ -989,8 +989,7 @@ complex >> __dict__ [
 	have no instance dict, as in CPython.  test_pickle's round trips compare
 	subclass instances' __dict__."
 
-	(self @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-		environmentId: 1) @env0:isNil ifTrue: [
+	self ___grailIsPythonMadeInstance___ ifFalse: [
 		^ AttributeError ___signal___:
 			'''complex'' object has no attribute ''__dict__'''].
 	^ self ___grailInstanceDictView___

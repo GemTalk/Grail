@@ -1,5 +1,23 @@
 Extension { #name : 'WarningMessage' }
 
+{ #category : 'Grail-Introspection' }
+WarningMessage >> __dict__ [
+	"The attributes, by the names and in the order of CPython's class, which is
+	written in Python.  A new dict: nothing is stored through it."
+
+	| fields |
+	fields := dict ___new___.
+	#( #message #category #filename #lineno #file #line #source ) @env0:do: [:name | | value |
+		value := self @env0:perform: name env: 1.
+		fields __setitem__: name @env0:asString @env0:asUnicodeString
+			_: (value == nil ifTrue: [None] ifFalse: [value])].
+	fields __setitem__: '_category_name'
+		_: ((category == nil or: [category == None])
+			ifTrue: [None] ifFalse: [category ___pyAttrLoad___: #'__name__']).
+	^ fields
+
+]
+
 { #category : 'Grail-Printing' }
 WarningMessage >> __repr__ [
 	"CPython's format, which tests do print on failure."
