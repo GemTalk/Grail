@@ -244,7 +244,7 @@ ExecBlock >> __closure__ [
 	__closure__.  It is how a function types.FunctionType built says it has
 	none (ExecBlockAttrs class >> ___stampReusedFunction___:code:globals:spec:)."
 	cells @env0:isEmpty ifTrue: [^ ExecBlock @env0:___pyNone___].
-	^ (ExecBlock @env0:___pyTupleClass___) @env0:perform: #'withAll:' env: 0 withArguments: { cells }
+	^ cells
 
 ]
 

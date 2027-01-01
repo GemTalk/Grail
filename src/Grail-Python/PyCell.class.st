@@ -108,6 +108,37 @@ PyCell class >> ___overContext___: aVariableContext slot: anIndex [
 
 ]
 
+{ #category : 'Instance Creation' }
+PyCell class >> ___ownClassCellOf___: aClass [
+	"The cell aClass itself keeps for ``__class__'', which its methods'
+	__closure__ holds too; nil until its class statement has finished."
+
+	aClass isNil ifTrue: [^ nil].
+	^ aClass @env1:___grailOwnClassCell___: #'___grailClassCell___' of: aClass
+
+]
+
+{ #category : 'Instance Creation' }
+PyCell class >> ___ownClassCellWhere___: aBlock [
+	"The ``__class__'' cell of a lambda written in a class body (#3682), made
+	where the lambda stands.  aBlock answers the class, whose own cell is not
+	there yet: the class statement adds it when the body is done.  So this cell
+	reads and writes that one when it is used, and ExecBlockAttrs class >>
+	___closureFor___: hands out the class's own once there is one."
+
+	| inst |
+	inst := self
+		reader: [aBlock value @env1:___grailOwnClassCellValue___]
+		setter: [:v | | cell |
+			cell := self ___ownClassCellOf___: aBlock value.
+			cell isNil ifTrue: [
+				AttributeError @env1:___signal___: 'readonly attribute'].
+			cell @env1:__setattr__: #'cell_contents' _: v].
+	inst dynamicInstVarAt: #'___classBlock___' put: aBlock.
+	^ inst
+
+]
+
 { #category : 'Grail-Python Attribute Hook' }
 PyCell class >> ___pythonValueAttrs___ [
 	"``cell_contents'' is a VALUE attribute, not a callable: reading it must
@@ -157,6 +188,15 @@ PyCell class >> reader: aZeroArgBlock setter: aOneArgBlockOrNil [
 	inst := self new.
 	inst ___setReader___: aZeroArgBlock setter: aOneArgBlockOrNil.
 	^ inst
+
+]
+
+{ #category : 'Grail-private' }
+PyCell >> ___classBlock___ [
+	"The block that answers the class, in a cell ___ownClassCellWhere___: made;
+	nil in any other cell."
+
+	^ self dynamicInstVarAt: #'___classBlock___'
 
 ]
 
@@ -243,5 +283,14 @@ PyCell >> ___setReader___: aZeroArgBlock setter: aOneArgBlockOrNil [
 PyCell >> ___setter___ [
 
 	^ setter
+
+]
+
+{ #category : 'Grail-private' }
+PyCell >> ___siteBlock___ [
+	"The block written at the def site, whose one variable says where the
+	binding lives (ExecBlockAttrs class >> ___closureSlotForReader___:named:)."
+
+	^ self ___classBlock___ ifNil: [reader]
 
 ]

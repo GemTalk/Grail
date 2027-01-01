@@ -278,7 +278,7 @@ ExecBlockAttrs class >> ___closureBaseDepthFrom___: aBlock cells: cells [
 
 	| target vc depth |
 	(cells isNil or: [cells isEmpty]) ifTrue: [^ nil].
-	target := [(cells at: 1) ___reader___]
+	target := [(cells at: 1) ___siteBlock___]
 		on: AbstractException do: [:ex | ex return: nil].
 	target isNil ifTrue: [^ nil].
 	target := [target staticLink] on: Error do: [:ex | ex return: nil].
@@ -290,6 +290,20 @@ ExecBlockAttrs class >> ___closureBaseDepthFrom___: aBlock cells: cells [
 		vc := vc parent.
 		depth := depth + 1].
 	^ nil
+
+]
+
+{ #category : 'Grail-Closures' }
+ExecBlockAttrs class >> ___closureCellOfKind___: aKind context: aVariableContext slot: anIndex [
+	"The cell over one binding, which aVariableContext has at anIndex; aKind is
+	the third element of ___closureSlotForReader___:named:'s answer, or nil."
+
+	aKind == #'class' ifTrue: [
+		^ self ___ownClassCellOr___:
+			(PyCell ___ownClassCellWhere___: [aVariableContext at: anIndex])].
+	aKind == #'carried' ifTrue: [
+		^ PyCell reader: [(aVariableContext at: anIndex) value]].
+	^ PyCell ___overContext___: aVariableContext slot: anIndex
 
 ]
 
@@ -328,17 +342,17 @@ ExecBlockAttrs class >> ___closureFor___: aBlock [
 
 	| tmpl base cells depth |
 	tmpl := self ___closureTemplateFor___: aBlock.
-	tmpl isNil ifTrue: [^ self staticSlotAt: aBlock attr: '__closure__'].
+	tmpl isNil ifTrue: [^ self ___storedClosureOf___: aBlock].
 	base := [aBlock staticLink] on: Error do: [:ex | ex return: nil].
-	base isNil ifTrue: [^ self staticSlotAt: aBlock attr: '__closure__'].
+	base isNil ifTrue: [^ self ___storedClosureOf___: aBlock].
 	"Step out to the context the READERS were created in before applying each
 	cell's own lexical level -- see ___closureBaseDepthFrom___:cells:.  A nil
 	depth means it could not be established, so the stored cells stand."
 	depth := self staticSlotAt: aBlock attr: '___closureBaseDepth___'.
-	depth isNil ifTrue: [^ self staticSlotAt: aBlock attr: '__closure__'].
+	depth isNil ifTrue: [^ self ___storedClosureOf___: aBlock].
 	depth timesRepeat: [
 		base := base isNil ifTrue: [nil] ifFalse: [base parent]].
-	base isNil ifTrue: [^ self staticSlotAt: aBlock attr: '__closure__'].
+	base isNil ifTrue: [^ self ___storedClosureOf___: aBlock].
 	cells := Array new: tmpl size.
 	1 to: tmpl size do: [:i | | d vc slot |
 		d := tmpl at: i.
@@ -347,10 +361,10 @@ ExecBlockAttrs class >> ___closureFor___: aBlock [
 			vc := vc isNil ifTrue: [nil] ifFalse: [vc parent]].
 		slot := d at: 2.
 		(vc isNil or: [slot < 1 or: [slot > vc size]]) ifTrue: [
-			^ self staticSlotAt: aBlock attr: '__closure__'].
-		cells at: i put: (PyCell ___overContext___: vc slot: slot)].
-	(self slotsFor: aBlock) at: '__closure__' put: cells.
-	^ cells
+			^ self ___storedClosureOf___: aBlock].
+		cells at: i put: (self ___closureCellOfKind___: (d size > 2 ifTrue: [d at: 3] ifFalse: [nil])
+			context: vc slot: slot)].
+	^ self ___keepClosure___: cells for: aBlock
 
 ]
 
@@ -401,11 +415,18 @@ ExecBlockAttrs class >> ___closureSlotForReader___: aCell named: aName [
 	D]'', and that block's one entry is ``self'': decoded, its cell answered
 	the method's receiver where CPython has the variable's value (#2822).  The
 	temp is the name itself, or ``___name___'' for a name that is a Smalltalk
-	pseudo-variable (NameAst class >> ___transportIdentifierFor___:)."
+	pseudo-variable (NameAst class >> ___transportIdentifierFor___:).
 
-	| r meth names offs o temp |
+	Two blocks read another temp on purpose, and the answer has a third
+	element that says which.  #class: the cell of a class-body lambda's
+	``__class__'' (PyCell class >> ___ownClassCellWhere___:) names the variable
+	that holds the class.  #carried: in a class body built through IR, an
+	enclosing function's variable is read by a block that the temp
+	``___irCell_<i>___'' holds (ClassBuildIREmitter >> readOfCarriedLeaf:)."
+
+	| r meth names offs o temp kind |
 	aCell isNil ifTrue: [^ nil].
-	r := aCell ___reader___.
+	r := aCell ___siteBlock___.
 	r isNil ifTrue: [^ nil].
 	meth := r method.
 	meth isNil ifTrue: [^ nil].
@@ -413,13 +434,20 @@ ExecBlockAttrs class >> ___closureSlotForReader___: aCell named: aName [
 	offs := meth _argsAndTempsOffsets.
 	(names isNil or: [offs isNil]) ifTrue: [^ nil].
 	(names size == 1 and: [offs size == 1]) ifFalse: [^ nil].
-	aName isNil ifFalse: [
-		temp := (names at: 1) asString.
-		(temp = aName asString
-			or: [temp = ('___' , aName asString , '___')]) ifFalse: [^ nil]].
+	temp := (names at: 1) asString.
+	aCell ___classBlock___ notNil
+		ifTrue: [kind := #'class']
+		ifFalse: [
+			(temp size > 10 and: [(temp copyFrom: 1 to: 10) = '___irCell_'])
+				ifTrue: [kind := #'carried']
+				ifFalse: [
+					(aName isNil or: [temp = aName asString
+						or: [temp = ('___' , aName asString , '___')]]) ifFalse: [^ nil]]].
 	o := offs at: 1.
 	(o isKindOf: Integer) ifFalse: [^ nil].
 	o > 0 ifFalse: [^ nil].
+	kind isNil ifFalse: [
+		^ { o bitAnd: 16rFF. (o bitShift: -8) + 1 - VariableContext instSize. kind }].
 	^ { o bitAnd: 16rFF. (o bitShift: -8) + 1 - VariableContext instSize }
 
 ]
@@ -894,6 +922,18 @@ ExecBlockAttrs class >> ___isRecordableSlotValue___: aValue depth: aDepth lenien
 
 ]
 
+{ #category : 'Grail-Closures' }
+ExecBlockAttrs class >> ___keepClosure___: cells for: aBlock [
+	"Answer the tuple of cells that is aBlock's __closure__ from now on, so
+	that a second read answers the same object, as CPython's does."
+
+	| closure |
+	closure := (ExecBlock ___pyTupleClass___) perform: #'withAll:' env: 0 withArguments: { cells }.
+	(self slotsFor: aBlock) at: '__closure__' put: closure.
+	^ closure
+
+]
+
 { #category : 'Grail-Defaults' }
 ExecBlockAttrs class >> ___kwDefaultsCellFor___: aBlock [
 	"THIS function's keyword-only-defaults cell -- the one-slot holder its body
@@ -993,6 +1033,19 @@ ExecBlockAttrs class >> ___noteDefSiteStamped___: aMethod [
 		entry := { pending. IdentitySet new }.
 		sites at: modName put: entry].
 	(entry at: 2) add: aMethod
+
+]
+
+{ #category : 'Grail-Closures' }
+ExecBlockAttrs class >> ___ownClassCellOr___: aCell [
+	"The class's own ``__class__'' cell, which its methods share, when aCell
+	stands for it (PyCell class >> ___ownClassCellWhere___:) and the class has
+	it by now; else aCell."
+
+	| blk |
+	blk := aCell ___classBlock___.
+	blk isNil ifTrue: [^ aCell].
+	^ (PyCell ___ownClassCellOf___: blk value) ifNil: [aCell]
 
 ]
 
@@ -1177,6 +1230,19 @@ ExecBlockAttrs class >> ___stampReusedFunction___: aBlock code: aCode globals: a
 	slots at: '__signature_spec__' put: aSpec.
 	slots at: '___grailGlobals___' put: aDict.
 	^ aBlock
+
+]
+
+{ #category : 'Grail-Closures' }
+ExecBlockAttrs class >> ___storedClosureOf___: aBlock [
+	"The cells the def site recorded, for a function ___closureFor___: cannot
+	build cells for, with the class's own cell in place of one that stands for
+	it."
+
+	| cells |
+	cells := self staticSlotAt: aBlock attr: '__closure__'.
+	(cells isNil or: [cells isEmpty]) ifTrue: [^ cells].
+	^ self ___keepClosure___: (cells collect: [:c | self ___ownClassCellOr___: c]) for: aBlock
 
 ]
 
