@@ -118,7 +118,10 @@ _thread class >> _spawnProcess: function args: args kwargs: kwargs handle: aHand
 					on: Error do: [:e2 | nil].
 			nil]]
 				on: BaseException do: [:e | | exc |
-					exc := BaseException ___payloadOf___: e.
+					"With its traceback: no ``except'' caught it to attach one."
+					exc := (e isKindOf: BaseException)
+						ifTrue: [e ensurePythonTraceback]
+						ifFalse: [BaseException ___payloadOf___: e].
 					(exc isKindOf: SystemExit) ifFalse: [
 						[(sys @env1:instance)
 							@env1:___callUnraisableHook___: e
