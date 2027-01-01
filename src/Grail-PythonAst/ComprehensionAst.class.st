@@ -361,6 +361,7 @@ ComprehensionAst class >> ___emitIRUnpackCheckOf___: aTarget item: itemLeaf on: 
 
 	| args |
 	args := aTarget ___unpackCheckArgsAsTarget___.
+	aBuilder atNode: aTarget.
 	aBuilder add: (aBuilder assign: itemLeaf from: (aBuilder
 		send: #'___unpackCheck___:star:after:'
 		to: (aBuilder var: itemLeaf)
@@ -482,11 +483,12 @@ ComprehensionAst class >> ___emitUnpackCheckOf___: aTarget item: itemTemp on: aS
 
 	| args |
 	args := aTarget ___unpackCheckArgsAsTarget___.
-	aStream nextPutAll: itemTemp; nextPutAll: ' := '; nextPutAll: itemTemp;
-		nextPutAll: ' ___unpackCheck___: '; nextPutAll: (args at: 1) printString;
-		nextPutAll: ' star: '; nextPutAll: ((args at: 2) ifTrue: ['true'] ifFalse: ['false']);
-		nextPutAll: ' after: '; nextPutAll: (args at: 3) printString;
-		nextPutAll: '.'; lf
+	aTarget ___mapOperationOn___: aStream during: [
+		aStream nextPutAll: itemTemp; nextPutAll: ' := '; nextPutAll: itemTemp;
+			nextPutAll: ' ___unpackCheck___: '; nextPutAll: (args at: 1) printString;
+			nextPutAll: ' star: '; nextPutAll: ((args at: 2) ifTrue: ['true'] ifFalse: ['false']);
+			nextPutAll: ' after: '; nextPutAll: (args at: 3) printString].
+	aStream nextPutAll: '.'; lf
 
 ]
 

@@ -420,6 +420,7 @@ BaseException class >> ___pyRaise___: excValue cause: aCause [
 		__context__ just as for a fresh one.  ___applyImplicitContext___ declines
 		to chain an exception to itself, which is what ``except E as e: raise e''
 		does, and declines to build a cycle."
+		self @env0:___nowSeen___: excValue.
 		excValue ___applyImplicitContext___.
 		aCause == nil ifFalse: [self ___applyCause___: aCause to: excValue].
 		"RAISING AN EXCEPTION THAT ALREADY HAS A TRACEBACK ADDS THE FRAMES OF THIS
@@ -685,6 +686,8 @@ BaseException class >> ___signalNew___: positional kw: kwargs cause: aCause [
 	"The __init__ of a built-in exception without one of its own does what
 	___args___: has just done, unless it has keywords to refuse."
 	((cls @env0:___runsExceptionInit___) and: [kwargs isNil or: [kwargs @env0:isEmpty]]) ifFalse: [
+		"Its __init__ may keep it, so it counts as seen (___isSeen___:)."
+		instance @env0:dynamicInstVarAt: #'___unseen___' put: false.
 		((instance ___pyAttrLoad___: #'__init__') value: positional value: kwargs)
 			@env0:___checkInitResult___
 	].
@@ -754,6 +757,7 @@ BaseException class >> ___signalOrPass___: excValue [
 	a payload with no live frames, so carriers appear exactly where #signal
 	was impossible and nowhere else."
 
+	self @env0:___nowSeen___: excValue.
 	^ [excValue @env0:signal]
 		@env0:on: (Globals @env0:at: #UncontinuableError)
 		do: [:u |
@@ -1524,6 +1528,10 @@ BaseException >> ___signal___: message [
 	BaseException @env0:___ensureStackCapture___.
 	(BaseException @env0:___handledException___) isNil ifFalse: [
 		self ___applyImplicitContext___].
+	"Made for this raise, unless its maker said no: nobody else has it yet
+	(BaseException class >> ___isSeen___:)."
+	(self @env0:dynamicInstVarAt: #'___unseen___') == nil ifTrue: [
+		self @env0:dynamicInstVarAt: #'___unseen___' put: true].
 	self ___captureFrameLocalsIfSuggestible___.
 	^ self @env0:signal: message
 

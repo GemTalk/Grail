@@ -122,11 +122,11 @@ PythonInstance >> doesNotUnderstand: aSelector args: anArray envId: envId [
 		and: [(rec := rec at: (s at: 1) otherwise: nil) ~~ nil
 		and: [(self dynamicInstVarAt: (s at: 1)) == nil
 		and: [anArray class == Array]]]]]]]]]) ifTrue: [
-			rec class == Array
-				ifFalse: [^ rec @env1:value: anArray value: nil].
-			(anArray size > 3
-				ifTrue: [rec at: 12]
-				ifFalse: [(rec at: 5) ~~ nil and: [(rec at: anArray size + 1) == (rec at: 5)]]) ifTrue: [
+			rec class == BoundMethod ifTrue: [^ rec @env1:value: anArray value: nil].
+			(rec class == Array and: [
+				anArray size > 3
+					ifTrue: [rec at: 12]
+					ifFalse: [(rec at: 5) ~~ nil and: [(rec at: anArray size + 1) == (rec at: 5)]]]) ifTrue: [
 					(self class whichClassIncludesSelector: (rec at: 5) environmentId: 1) == (rec at: 10)
 						ifTrue: [^ self perform: (rec at: 5) env: 1 withArguments: { anArray. nil }]]].
 	envId = 1 ifFalse: [

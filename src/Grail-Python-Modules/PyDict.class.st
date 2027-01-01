@@ -42,6 +42,18 @@ PyDict class >> ___kwDefaultsCell___: names values: values [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDict class >> new [
+	"An empty dict of the kernel's default size, which is 5.  The kernel searches
+	its table of primes for the size each time, which was most of what ``{}'' and the
+	keywords of a call cost.  A subclass goes the kernel's way, by its new:."
+
+	^ self == PyDict
+		ifTrue: [(self _basicNew: 10) _initializeWithoutClear: 5]
+		ifFalse: [super new]
+
+]
+
 { #category : 'Grail-Mutation' }
 PyDict >> ___appendToOrder___: aKey [
 	"Add a new key's entry.  First drop the deleted entries when they
@@ -285,6 +297,16 @@ PyDict >> ___storedKey___: aKey [
 
 ]
 
+{ #category : 'Grail-Order' }
+PyDict >> ___storeWithRoom___: aSymbol put: aValue [
+	"As object >> ___storeWithRoom___:put:, by a larger table: the slots of a
+	dict are its hash table, so their number is not ours to change."
+
+	self rebuildTable: 1021.
+	self dynamicInstVarAt: aSymbol put: aValue
+
+]
+
 { #category : 'Grail-Iteration' }
 PyDict >> ___tableKeysAndValuesDo___: aBlock [
 	"Evaluate aBlock with each key and value in the table's order, which hashes
@@ -376,19 +398,45 @@ PyDict >> at: aKey put: aValue [
 	its position unchanged (CPython semantics).  During a rebuild, re-inserted
 	entries are already in `order` -- skip the bookkeeping.
 
-	Whether the key was new is read off the size, not asked of includesKey:
-	beforehand.  That was a second probe of the table, so storing under a key
-	equal to, but not identical with, the stored one ran its __eq__ twice
-	where CPython's insertdict runs it once; and it was the cost of every
-	insert.  ``super size'' is the table's own count: a subclass's size may do
-	more (PyFrameLocals refreshes from its frame), which has no place between
-	the store and its bookkeeping."
+	The kernel's at:put:, except that an update keeps the key the table has.  The
+	kernel's stored the new one in the table slot, so the table and the order list
+	held two objects, and every walk and removal had to compare them, where
+	CPython finds an entry it has and runs no __eq__ (#3123).  The key is hashed
+	once and looked up once, as insertdict does."
 
-	| oldSize |
-	rehashing == true ifTrue: [^ super at: aKey put: aValue].
-	oldSize := super size.
-	super at: aKey put: aValue.
-	super size > oldSize ifTrue: [self ___appendToOrder___: aKey. self ___bumpVersion___].
+	| slot stored bucket status |
+	(rehashing == true or: [aKey == nil]) ifTrue: [^ super at: aKey put: aValue].
+	slot := self hashFunction: aKey.
+	stored := self keyAt: slot.
+	stored == nil
+		ifTrue: [
+			bucket := self valueAt: slot.
+			bucket == nil
+				ifTrue: [
+					self atHash: slot putKey: aKey value: aValue.
+					status := 1]
+				ifFalse: [
+					"0 for an update, else the bucket's new size."
+					status := bucket at: aKey put: aValue keyValDict_coll: self]]
+		ifFalse: [
+			(stored == aKey or: [
+				(self compareKey: aKey with: stored) and: [(self keyAt: slot) == stored]])
+					ifTrue: [^ self atHash: slot putValue: aValue].
+			"The comparison may have run Python code that moved the stored key."
+			(self keyAt: slot) == stored ifFalse: [^ self at: aKey put: aValue].
+			bucket := self collisionBucketClass new.
+			bucket objectSecurityPolicy: self objectSecurityPolicy.
+			bucket keyValueDictionary: self.
+			bucket at: stored put: (self valueAt: slot) keyValDict_coll: self.
+			self atHash: slot putKey: nil value: bucket.
+			status := bucket at: aKey put: aValue keyValDict_coll: self].
+	status == 0 ifTrue: [^ aValue].
+	numElements := numElements + 1.
+	status == 1 ifFalse: [
+		numCollisions := numCollisions + 1.
+		numCollisions > collisionLimit ifTrue: [self rebuildTable: self _nextTableSize]].
+	self ___appendToOrder___: aKey.
+	self ___bumpVersion___.
 	^ aValue
 
 ]
@@ -437,9 +485,10 @@ PyDict >> compareKey: aKey with: hashKey [
 	Recomputed rather than stored: CPython keeps me_hash per entry, which this
 	table has nowhere to put.
 
-	IT GUARDS ONLY THE TWO CUSTOM BRANCHES.  Answering truthy for an unrelated
-	object takes a user-written __eq__, so a built-in/built-in pair cannot
-	exhibit the bug and the path below is left exactly as it was.
+	IT GUARDS ONLY KEYS OF A PYTHON CLASS, a subclass of str or int among them.
+	Answering truthy for an unrelated object takes a user-written __eq__, so a
+	built-in/built-in pair cannot exhibit the bug and the path below is left
+	exactly as it was.
 
 	Frames here are not free, and hashFunction: says why: an extra send per probe
 	was enough to turn test.test_copy's test_deepcopy_reflexive_dict into
@@ -448,23 +497,19 @@ PyDict >> compareKey: aKey with: hashKey [
 	watching the module go back to OK 3/3 under the suite's
 	GEM_MAX_SMALLTALK_STACK_DEPTH -- but the same caution applies to anything
 	added on this side."
-	"Consult the CUSTOM (PythonInstance) side's __eq__ first.  A built-in's
-	__eq__ (str/int) does not reflect to a custom operand, so a str key stored
-	against a custom-__eq__ probe -- or the reverse -- must be compared from the
-	PythonInstance side (test_str_nonstr: Key3 == 'key3' / StrSub('key3')).  A
-	raising __eq__ propagates (test_bad_key)."
-	(aKey isKindOf: PythonInstance) ifTrue: [
+	"THE STORED KEY'S __eq__ IS ASKED FIRST, as CPython's lookup asks it
+	(PyObject_RichCompare(startkey, key)); the probe's own is the reflected one
+	(#2833).  A raising __eq__ propagates (test_bad_key)."
+	(aKey class == SmallInteger and: [hashKey class == SmallInteger]) ifTrue: [^ false].
+	((aKey isKindOf: PythonInstance) or: [(hashKey isKindOf: PythonInstance)
+		or: [aKey class @env1:___grailIsPythonClass___ or: [hashKey class @env1:___grailIsPythonClass___]]])
+			ifTrue: [
 		(self ___pythonHashOf___: aKey) = (self ___pythonHashOf___: hashKey)
-			ifFalse: [^ false].
-		^ aKey @env1:___pyRichEqBool___: hashKey].
-	(hashKey isKindOf: PythonInstance) ifTrue: [
-		(self ___pythonHashOf___: aKey) = (self ___pythonHashOf___: hashKey)
-			ifFalse: [^ false].
-		^ hashKey @env1:___pyRichEqBool___: aKey].
-	"Both built-in: Python equality (not the kernel Smalltalk ``='', whose
-	Boolean/Number comparison is asymmetric -- ``true = 1'' vs ``1 = true'') so
-	1 / 1.0 / True compare equal in whichever probe/stored order they meet."
-	^ aKey @env1:___pyRichEqBool___: hashKey
+			ifFalse: [^ false]].
+	"Python equality, not the kernel Smalltalk ``='', whose Boolean/Number
+	comparison is asymmetric -- ``true = 1'' vs ``1 = true'' -- so 1 / 1.0 / True
+	compare equal in whichever probe/stored order they meet."
+	^ hashKey @env1:___pyRichEqBool___: aKey
 
 ]
 
@@ -566,8 +611,18 @@ PyDict >> rebuildTable: newSize [
 	overrides must not touch `order`.  A flag scoped to this call does both;
 	`ensure:` restores it even on error."
 
+	| bodySize tableOfSize |
+	"The kernel picks the largest table that still fits in one page, which
+	leaves no room for the attributes of an instance of a dict subclass, and
+	the VM refuses that size with error 2484 (#4084).  1021 is the next prime
+	over a page."
+	tableOfSize := newSize.
+	bodySize := newSize * 2 + self class instSize.
+	(bodySize > 1500 and: [newSize < 1021
+		and: [bodySize + (2 * self dynamicInstanceVariables size) + 8 > 2034]])
+			ifTrue: [tableOfSize := 1021].
 	rehashing := true.
-	^ [super rebuildTable: newSize] ensure: [rehashing := false]
+	^ [super rebuildTable: tableOfSize] ensure: [rehashing := false]
 
 ]
 
