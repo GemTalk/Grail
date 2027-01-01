@@ -397,12 +397,15 @@ os class >> ___fdCallouts [
 			value, { fd . cmd . #'int32' . arg }."
 			d @env0:at: #fcntl put: (CCallout @env0:library: lib name: 'fcntl'
 				result: #'int32' args: #(#'int32' #'int32') varArgsAfter: 2).
-			"A socket's descriptor, for what GsSocket cannot do: MSG_PEEK
-			(PyRawSocket >> ___peek___:)."
+			"A socket's descriptor, for what GsSocket cannot do: MSG_PEEK and
+			reading a datagram (PyRawSocket >> ___recvWith___:flags:), and
+			sending an empty one (___sendEmptyDatagram___:to:)."
 			d @env0:at: #recv put: (CCallout @env0:library: lib name: 'recv'
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32')).
 			d @env0:at: #recvfrom put: (CCallout @env0:library: lib name: 'recvfrom'
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32' #'ptr' #'ptr')).
+			d @env0:at: #sendto put: (CCallout @env0:library: lib name: 'sendto'
+				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32' #'ptr' #'uint32')).
 			d @env0:at: #pipe put: (CCallout @env0:library: lib name: 'pipe'
 				result: #'int32' args: #(#'ptr')).
 			d @env0:at: #dup2 put: (CCallout @env0:library: lib name: 'dup2'
