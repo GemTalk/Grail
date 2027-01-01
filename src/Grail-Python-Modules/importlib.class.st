@@ -16697,7 +16697,7 @@ importlib class >> ___rootsOfSubclassesOf___: aClass [
 	aClass == Integer ifTrue: [^ { aClass. AbstractPyInt }].
 	aClass == Float ifTrue: [^ { aClass. AbstractPyFloat }].
 	aClass == Object ifTrue: [^ { aClass. PythonInstance }].
-	aClass == (Python at: #str) ifTrue: [^ { aClass. AbstractPyStr }].
+	aClass == (Python at: #str) ifTrue: [^ { aClass. AbstractPyStr. Unicode32 }].
 	^ { aClass }
 
 ]
