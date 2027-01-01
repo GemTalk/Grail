@@ -225,7 +225,7 @@ StrEnum >> __repr__ [
 	| nm val |
 	(Enum ___grailIsGlobalEnum: self @env0:class) ifTrue: [^ Enum ___grailGlobalMemberRepr: self].
 	nm := self @env0:dynamicInstVarAt: #name.
-	val := (self @env0:dynamicInstVarAt: #value) __repr__.
+	val := (self @env0:dynamicInstVarAt: #'_value_') __repr__.
 	^ '<' @env0:, self @env0:class @env0:name @env0:asString @env0:, '.'
 		@env0:, nm @env0:asString @env0:, ': ' @env0:, val @env0:asString @env0:, '>'
 

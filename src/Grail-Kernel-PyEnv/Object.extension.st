@@ -50,6 +50,23 @@ Object class >> ___binaryOpStringFor___: bSel [
 ]
 
 { #category : 'Grail-Instance Creation' }
+Object class >> ___builtinConstructor___: aSelector [
+	"The ``__new__'' or ``__new__:'' of the built-in type this class is made
+	on.  The nearest one may not be it: an enum class answers __new__ with
+	Enum's function and __new__: with its by-value lookup, and a class body's
+	``__new__ = f'' is an accessor."
+
+	| provider |
+	provider := self @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	[#(#'Grail-Enum Metaclass' #'Grail-Class Attrs') @env0:includesIdentical:
+		(provider @env0:categoryOfSelector: aSelector environmentId: 1)] @env0:whileTrue: [
+			provider := provider @env0:superclass
+				@env0:whichClassIncludesSelector: aSelector environmentId: 1].
+	^ provider @env0:compiledMethodAt: aSelector environmentId: 1
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 Object class >> ___checkStaticNewClass___: cls [
 	"The two refusals CPython's tp_new_wrapper makes of the class passed to
 	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
@@ -218,6 +235,21 @@ Object class >> ___clsFirstTypeFor___: cls [
 	``___grailFillNew___'' (___grailFilledByNew___)."
 
 	^ self ___grailFilledByNew___
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___construct___: cls from: anObject [
+	"``X.__new__(cls, anObject)'' for a built-in type X: its constructor, making
+	an instance of cls.
+
+	An enum class answers ``__new__:'' with its by-value lookup.  So ``class
+	E(bytes, Enum)'', whose __new__ calls bytes.__new__(cls, x), was told that E
+	has no members (#3922): the constructor that lookup hides is run instead.
+	self can be E as well, when the call was super().__new__(cls, x)."
+
+	^ cls @env0:with: anObject
+		performMethod: (cls ___builtinConstructor___: #'__new__:')
 
 ]
 
@@ -618,9 +650,12 @@ Object class >> ___dropAnnotateFunctions___ [
 Object class >> ___emptyInstanceOf___: aSubclass [
 	"An empty instance of aSubclass, a Python subclass of this built-in value
 	type (___staticNewOf___:).  str and float answer their own: their
-	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver."
+	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver.
 
-	^ aSubclass __new__
+	Not ``aSubclass __new__'': an enum class answers that with the function, so
+	``list.__new__(E)'' was a method and not an empty E."
+
+	^ aSubclass @env0:performMethod: (aSubclass ___builtinConstructor___: #'__new__')
 
 ]
 

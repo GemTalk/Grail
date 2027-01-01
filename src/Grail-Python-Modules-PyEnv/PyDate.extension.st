@@ -11,6 +11,22 @@ PyDate class >> ___byteValueOf___: obj at: i [
 
 ]
 
+{ #category : 'Grail-Construction' }
+PyDate class >> ___callClass___: cls with: fields kw: keywords [
+	"A date, datetime or time made from another one, or by an alternate
+	constructor.  For a subclass it is a CALL of the class, as in CPython
+	(new_date_subclass_ex, Modules/_datetimemodule.c): its __new__ and __init__
+	run, and an enum class looks the arguments up as a value, so that adding a
+	day to a member of ``class D(date, Enum)'' is a ValueError.  None, not nil,
+	stands for no tzinfo."
+
+	(cls == PyDate or: [cls == PyDateTime or: [cls == PyTime]])
+		ifTrue: [^ cls @env1:___allocateInstance___: fields kw: keywords].
+	^ cls ___pyCallValue___: (fields @env0:collect: [:each | each == nil ifTrue: [None] ifFalse: [each]])
+		kw: keywords
+
+]
+
 { #category : 'Grail-Private' }
 PyDate class >> ___findIsoDatetimeSeparator___: str [
 	"Port of CPython's _find_isoformat_datetime_separator: locates the
@@ -358,7 +374,7 @@ PyDate class >> fromisoformat: s [
 	((str @env0:size @env0:= 7) @env0:or: [(str @env0:size @env0:= 8) @env0:or: [str @env0:size @env0:= 10]])
 		ifFalse: [^ ValueError ___signal___: 'Invalid isoformat string: ''' @env0:, str @env0:, ''''].
 	fields := self @env1:___parseIsoDateFields___: str.
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ fields @env0:at: 1. fields @env0:at: 2. fields @env0:at: 3 } kw: nil
 
 ]
@@ -371,7 +387,7 @@ PyDate class >> fromordinal: ordinal [
 	| epoch result |
 	epoch := Date @env0:newDay: 1 monthNumber: 1 year: 1.
 	result := epoch @env0:addDays: (ordinal @env0:- 1).
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ result @env0:year. result @env0:monthIndex. result @env0:dayOfMonth } kw: nil
 
 ]
@@ -387,7 +403,7 @@ PyDate class >> fromtimestamp: ts [
 
 	| dt |
 	dt := PyDateTime fromtimestamp: ts.
-	^ self @env1:___allocateInstance___: { dt year. dt month. dt day } kw: nil
+	^ PyDate ___callClass___: self with: { dt year. dt month. dt day } kw: nil
 
 ]
 
@@ -433,9 +449,9 @@ PyDate class >> today [
 	| d |
 	PyDateTime ___ensureSessionTimeZone___.
 	d := Date @env0:today.
-	"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
+	"___callClass___:with:kw: (not ___fromFields___:) so a subclass's
 	overridden __new__ runs (test_subclass_alternate_constructors)."
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ d @env0:year. d @env0:monthIndex. d @env0:dayOfMonth } kw: nil
 
 ]
@@ -493,7 +509,7 @@ PyDate >> ___dateReplace___: positional kw: kwargs [
 	so an attribute a custom __new__ stashes (e.g. `result.extra = 7')
 	survives replace() too (test_subclass_replace: DateSubclass.__new__
 	sets .extra, and replace()'d instances must keep it)."
-	^ self @env0:class @env1:___allocateInstance___: f kw: nil
+	^ PyDate ___callClass___: self @env0:class with: f kw: nil
 
 ]
 
@@ -568,8 +584,9 @@ PyDate >> ___replace__: positional kw: kwargs [
 PyDate >> __add__: other [
 	"date + timedelta → date (days component only).  A result outside
 	[MINYEAR, MAXYEAR] is an OverflowError (CPython), not the ValueError
-	fromordinal/field construction raises for an out-of-range year --
-	catch and re-signal (test_overflow: date.min - timedelta.resolution).
+	fromordinal raises for it (test_overflow: date.min - timedelta.resolution).
+	The ordinal is checked, not that error caught: a subclass's constructor
+	may raise a ValueError of its own.
 
 	NotImplemented for anything but a timedelta, as CPython's C slot
 	answers, so the right operand's __radd__ is tried and the operator's own
@@ -582,9 +599,9 @@ PyDate >> __add__: other [
 	"self class, not PyDate: CPython builds the result with
 	type(self).fromordinal, so DateSubclass + timedelta stays a
 	DateSubclass (test_subclass_date)."
-	^ [self @env0:class @env1:fromordinal: newOrdinal]
-		@env0:on: ValueError
-		do: [:ex | OverflowError @env1:___signal___: 'date value out of range']
+	(newOrdinal @env0:< 1 or: [newOrdinal @env0:> 3652059]) ifTrue: [
+		^ OverflowError @env1:___signal___: 'date value out of range'].
+	^ self @env0:class @env1:fromordinal: newOrdinal
 
 ]
 

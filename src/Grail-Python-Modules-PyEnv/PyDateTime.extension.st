@@ -27,7 +27,7 @@ PyDateTime class >> ___applyFoldProbe___: result at: secs micros: micros [
 { #category : 'Grail-Private' }
 PyDateTime class >> ___datetimeCombine___: aDate _: aTime _: tz [
 	"datetime.combine(date, time, tzinfo) — the explicit-tzinfo form
-	(test_combine).  Allocates via ___allocateInstance___:kw: (not the
+	(test_combine).  Allocates via ___callClass___:with:kw: (not the
 	low-level ___fromFields___: bypass), so a subclass receiver yields a
 	subclass instance AND routes through a subclass-overridden __new__,
 	as in CPython.
@@ -50,7 +50,7 @@ PyDateTime class >> ___datetimeCombine___: aDate _: aTime _: tz [
 	(tz @env0:== None @env0:or: [tz @env0:isNil @env0:or: [tz @env0:isKindOf: PyTzinfo]]) ifFalse: [
 		^ TypeError @env1:___signal___: 'tzinfo argument must be None or of a tzinfo subclass'].
 	tz2 := tz == None ifTrue: [nil] ifFalse: [tz].
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ (aDate year). (aDate month). (aDate day).
 		  (aTime hour). (aTime minute). (aTime second).
 		  (aTime microsecond). tz2 } kw: nil
@@ -292,13 +292,13 @@ PyDateTime class >> ___fromDateTime___: dt micros: micros tz: tz2 gmt: useGmt [
 	identical, so this keeps the local/UTC choice in ONE place instead of
 	duplicating the eight-field call at every entry point."
 
-	"self @env1:___allocateInstance___:kw: (not the low-level ___fromFields___:
+	"___callClass___:with:kw: (not the low-level ___fromFields___:
 	bypass) so a subclass's overridden __new__ runs -- an attribute it
 	stashes (e.g. `result.extra = 7') must survive now()/utcnow()
 	(test_subclass_now)."
 	useGmt ifTrue: [
 		| built |
-		built := self @env1:___allocateInstance___:
+		built := PyDate ___callClass___: self with:
 			{ (dt @env0:yearGmt).
 			  (dt @env0:monthGmt).
 			  (dt @env0:dayOfMonthGmt).
@@ -375,7 +375,7 @@ PyDateTime class >> ___fromLocalEpoch___: epochSeconds micros: micros tz: tz2 [
 
 	| st |
 	st := time instance localtime: epochSeconds.
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ (st __getitem__: 0).
 		  (st __getitem__: 1).
 		  (st __getitem__: 2).
@@ -809,9 +809,9 @@ PyDateTime class >> fromisoformat: s [
 		nd := PyDate @env1:fromordinal: nd @env1:toordinal @env0:+ 1.
 		year := nd @env1:year. month := nd @env1:month. day := nd @env1:day
 	].
-	"___allocateInstance___:kw: (not ___fromFields___:) so a subclass's
+	"___callClass___:with:kw: (not ___fromFields___:) so a subclass's
 	overridden __new__ runs (test_subclass_alternate_constructors)."
-	^ self @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self with:
 		{ year. month. day. hour. min. sec. micro. tz } kw: nil
 
 ]
@@ -821,12 +821,12 @@ PyDateTime class >> fromordinal: ordinal [
 	"Proleptic Gregorian ordinal -> naive datetime at midnight."
 
 	"self, not PyDateTime: fromordinal() preserves the subclass, AND (via
-	___allocateInstance___:kw: rather than ___fromFields___:) routes
+	___callClass___:with:kw: rather than ___fromFields___:) routes
 	through a subclass-overridden __new__ (test_subclass_alternate_constructors)."
 	| d |
 	d := PyDate fromordinal: ordinal.
-	^ self @env1:___allocateInstance___:
-		{ (d year). (d month). (d day). 0. 0. 0. 0. nil } kw: nil
+	^ PyDate ___callClass___: self with:
+		{ d year. d month. d day } kw: nil
 
 ]
 
@@ -1069,7 +1069,7 @@ PyDateTime >> ___datetimeReplace___: positional kw: kwargs [
 	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
 	take no fold, and every replace() of theirs raised TypeError), the
 	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ y. mo. d. h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
 		kw: (fold @env0:= 0
 			ifTrue: [nil]
@@ -1395,9 +1395,6 @@ PyDateTime >> ___new__: positional kw: kwargs [
 	used by value:value: allocates via `self ___fromFields___:' and keeps
 	the subclass.  See PyDate>>___new__:kw: for the Enum-mixin rationale."
 
-	(Enum ___grailBuildingSet @env0:includes: self) ifTrue: [
-		^ TypeError @env1:___signal___:
-			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ self _datetime: positional kw: kwargs
 
 ]
@@ -1534,7 +1531,7 @@ PyDateTime >> __add__: other [
 	until astimezone()/fromtimestamp(tz) began converting through
 	timezone.fromutc, which IS dt + offset (test_subclass_now,
 	test_subclass_alternate_constructors_datetime)."
-	^ self @env0:class @env1:___allocateInstance___:
+	^ PyDate ___callClass___: self @env0:class with:
 		{ (newDate year). (newDate month). (newDate day).
 		  h. mi. s. us. tz } kw: nil
 
@@ -1896,12 +1893,12 @@ PyDateTime >> astimezone: tz [
 				mytz := self ___localTimezone___.
 				myoffset := mytz utcoffset: self]].
 	"Shift to UTC wall-clock, retag with the target zone, then let the
-	target zone map UTC -> local."
+	target zone map UTC -> local.  A subclass keeps its class: the subtraction
+	has made a new instance of it, which is retagged in place, as CPython's is
+	(datetime_astimezone)."
 	utcWall := self __sub__: myoffset.
-	^ tz fromutc: (PyDateTime @env0:___fromFields___:
-		(utcWall year) _: (utcWall month) _: (utcWall day)
-		_: (utcWall hour) _: (utcWall minute) _: (utcWall second)
-		_: (utcWall microsecond) _: tz)
+	utcWall @env0:dynamicInstVarAt: #_tzinfo put: tz.
+	^ tz fromutc: utcWall
 
 ]
 
