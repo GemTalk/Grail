@@ -690,6 +690,7 @@ importlib class >> ___installCwdDir___ [
 	installed, or nil."
 
 	| cwd |
+	(sys ___hasInterpreterOption___: 'IP') ifTrue: [^ nil].
 	cwd := [(os @env1:instance) @env1:getcwd]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	((cwd @env0:isKindOf: CharacterCollection)
@@ -736,6 +737,9 @@ importlib class >> ___installScriptDir___: pathString [
 
 	| p i dir cwd abs |
 	pathString == nil ifTrue: [^ nil].
+	(SessionTemps @env0:current @env0:at: #GrailScriptDirIsCwd otherwise: false)
+		ifTrue: [^ self ___installCwdDir___].
+	(sys ___hasInterpreterOption___: 'IP') ifTrue: [^ nil].
 	p := [pathString @env0:asString]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	p == nil ifTrue: [^ nil].

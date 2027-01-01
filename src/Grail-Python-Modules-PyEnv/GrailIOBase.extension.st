@@ -542,7 +542,7 @@ GrailIOBase >> __enter__ [
 { #category : 'Grail-Context manager' }
 GrailIOBase >> __exit__: a _: b _: c [
 	self close.
-	^ false
+	^ None
 
 ]
 

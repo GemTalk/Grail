@@ -161,14 +161,8 @@ r['period_aliases'] = repr(
     [Period.month_1 is Period.day_30, Period.week_4 is Period.day_28])
 r['period_user_slot'] = repr(Period.day_1.period)
 
-# KNOWN GAP, recorded rather than endorsed.  The member IS a timedelta and
-# carries a timedelta's state, but timedelta's own ACCESSORS do not reach it:
-# ``class Period(timedelta, Enum)`` is rooted at Enum on the Smalltalk chain
-# with timedelta merged as a secondary base, and that merge does not bring the
-# accessors down.  CPython answers 1 / 0 / 86400.0 for these.  Not what
-# test_ignore checks, and not made worse by anything here -- before this the
-# member was not a timedelta at all -- but it is the next thing a mixed-in
-# timedelta enum will want.
+# The member is a timedelta, so timedelta's accessors read it.  They did not
+# while ``class Period(timedelta, Enum)`` was rooted at Enum alone.
 _accessors = []
 for _probe in ('days', 'seconds', 'total_seconds'):
     try:
@@ -190,6 +184,7 @@ EXPECTED = {
     'mixin_int': 'False',
     'mixin_intenum': 'False',
     'mixin_str': 'False',
+    'mixin_accessors_reach_the_member': '[True, True, True]',
     'period_aliases': '[True, True]',
     'period_is_timedelta': 'True',
     'period_read_back': '[True, True, True]',
@@ -198,17 +193,8 @@ EXPECTED = {
     'real_members_survive': "['RED', 'GREEN']",
 }
 
-# The one check that documents a GRAIL limitation: CPython reaches all three
-# accessors, so it must DISAGREE with what Grail answers here.  If it ever
-# agrees, the gap has closed and this check is stale (the gate calls that XPASS
-# and fails).
-GRAIL_ONLY = {'mixin_accessors_reach_the_member': '[False, False, False]'}
-
 
 if __name__ == '__main__':
     for k in sorted(EXPECTED):
         actual = r[k]
         print('%-34s %s %s' % (k, 'OK ' if actual == EXPECTED[k] else 'DIFF', actual))
-    for k in sorted(GRAIL_ONLY):
-        actual = r[k]
-        print('%-34s %s %s' % (k, 'XPASS' if actual == GRAIL_ONLY[k] else 'XFAIL', actual))

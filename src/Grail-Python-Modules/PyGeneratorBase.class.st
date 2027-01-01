@@ -138,9 +138,12 @@ PyGeneratorBase class >> ___pythonValueAttrs___ [
 	is listed for the same reason — every one is a VALUE (a bool, a code
 	object, a frame or None), and an unlisted accessor reaches Python as a
 	BoundMethod that is always truthy, which is exactly the bug cr_running
-	had before the coroutine override listed it."
+	had before the coroutine override listed it.  __dict__ is listed for its
+	refusal (PyGeneratorBase >> __dict__)."
 
 	^ IdentitySet new
+		add: #'__dict__';
+		yourself
 
 ]
 

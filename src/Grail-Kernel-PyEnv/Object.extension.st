@@ -50,6 +50,23 @@ Object class >> ___binaryOpStringFor___: bSel [
 ]
 
 { #category : 'Grail-Instance Creation' }
+Object class >> ___builtinConstructor___: aSelector [
+	"The ``__new__'' or ``__new__:'' of the built-in type this class is made
+	on.  The nearest one may not be it: an enum class answers __new__ with
+	Enum's function and __new__: with its by-value lookup, and a class body's
+	``__new__ = f'' is an accessor."
+
+	| provider |
+	provider := self @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	[#(#'Grail-Enum Metaclass' #'Grail-Class Attrs') @env0:includesIdentical:
+		(provider @env0:categoryOfSelector: aSelector environmentId: 1)] @env0:whileTrue: [
+			provider := provider @env0:superclass
+				@env0:whichClassIncludesSelector: aSelector environmentId: 1].
+	^ provider @env0:compiledMethodAt: aSelector environmentId: 1
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 Object class >> ___checkStaticNewClass___: cls [
 	"The two refusals CPython's tp_new_wrapper makes of the class passed to
 	``X.__new__(cls, ...)'': cls must be a type, and a subtype of X
@@ -218,6 +235,21 @@ Object class >> ___clsFirstTypeFor___: cls [
 	``___grailFillNew___'' (___grailFilledByNew___)."
 
 	^ self ___grailFilledByNew___
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___construct___: cls from: anObject [
+	"``X.__new__(cls, anObject)'' for a built-in type X: its constructor, making
+	an instance of cls.
+
+	An enum class answers ``__new__:'' with its by-value lookup.  So ``class
+	E(bytes, Enum)'', whose __new__ calls bytes.__new__(cls, x), was told that E
+	has no members (#3922): the constructor that lookup hides is run instead.
+	self can be E as well, when the call was super().__new__(cls, x)."
+
+	^ cls @env0:with: anObject
+		performMethod: (cls ___builtinConstructor___: #'__new__:')
 
 ]
 
@@ -618,9 +650,12 @@ Object class >> ___dropAnnotateFunctions___ [
 Object class >> ___emptyInstanceOf___: aSubclass [
 	"An empty instance of aSubclass, a Python subclass of this built-in value
 	type (___staticNewOf___:).  str and float answer their own: their
-	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver."
+	no-argument ``__new__'' answers a plain '' or 0.0 whatever its receiver.
 
-	^ aSubclass __new__
+	Not ``aSubclass __new__'': an enum class answers that with the function, so
+	``list.__new__(E)'' was a method and not an empty E."
+
+	^ aSubclass @env0:performMethod: (aSubclass ___builtinConstructor___: #'__new__')
 
 ]
 
@@ -2834,6 +2869,7 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 	when that value is a callable -- one that binds self, or one already bound."
 
 	| sup ownDict pending inherited walker md |
+	self ___grailStopInheritedDocProperty___.
 	attrNames == nil ifTrue: [^ self].
 	sup := self @env0:superclass.
 	sup == nil ifTrue: [^ self].
@@ -2845,7 +2881,15 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 	attrNames @env0:do: [:nm |
 		| s fam kept |
 		s := nm @env0:asString.
-		(self ___grailShadowableName___: s) ifTrue: [
+		"Two names whose unary selector answers the attribute, and is not a call
+		of it.  Object >> __doc__ finds the class's own entry by itself; a
+		forwarder for it would be inherited, where a __doc__ is not."
+		s @env0:= '__dict__' ifTrue: [
+			((ownDict @env0:notNil and: [ownDict @env0:includesKey: #'__dict__'])
+				or: [(self ___nearestStoredClassAttrFrom___: self through: self name: #'__dict__') == nil])
+					ifFalse: [self ___grailInstallValueDunderForwarder___: s]].
+		((s @env0:= '__dict__' or: [s @env0:= '__doc__']) @env0:not
+			and: [self ___grailShadowableName___: s]) ifTrue: [
 			fam := self ___grailShadowFamilyFor___: s.
 			kept := ownDict == nil
 				ifTrue: [fam]
@@ -3559,6 +3603,27 @@ Object class >> ___grailInstallTransientAttrs___ [
 			category: 'Grail-Transient Attrs'].
 	self ___grailCompileRoutedAttrAccessors___.
 	^ self
+
+]
+
+{ #category : 'Grail-Initialization' }
+Object class >> ___grailInstallValueDunderForwarder___: aName [
+	"``__dict__ = property(f)'' in the body of a class over int, list, set...
+	``obj.__dict__'' is a unary send there, which found the built-in base's own
+	accessor and never the assigned value (#3953).  Compile one that reads it.
+
+	Not a shadow forwarder (___grailShadowSourceFor___:nargs:), which CALLS what
+	the attribute answers: this selector's answer is the attribute."
+
+	| lf |
+	lf := String @env0:with: Character @env0:lf.
+	self
+		___compileMethod: (aName
+			@env0:, lf @env0:, '	| ___v |'
+			@env0:, lf @env0:, '	___v := self ___grailStoredValueDunder___: #''' @env0:, aName @env0:, '''.'
+			@env0:, lf @env0:, '	___v == nil ifTrue: [^ super ' @env0:, aName @env0:, '].'
+			@env0:, lf @env0:, '	^ ___v')
+		category: 'Grail-Attr Method Shadows'
 
 ]
 
@@ -6183,6 +6248,28 @@ Object class >> ___grailSnapshotNamespace___: ns [
 		@env0:at: #'GrailPendingNamespaceSnapshot'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: snap
+
+]
+
+{ #category : 'Grail-Initialization' }
+Object class >> ___grailStopInheritedDocProperty___ [
+	"Every class has a __doc__ of its own in CPython, None when its body gives
+	none, so a base's ``@property def __doc__(self)'' is not inherited.  It
+	compiles to a method, which is: where one is, this class gets a __doc__ that
+	asks the instance's class, as Object >> __doc__ does."
+
+	| sup owner |
+	sup := self @env0:superclass.
+	sup == nil ifTrue: [^ self].
+	(self @env0:includesSelector: #'__doc__' environmentId: 1) ifTrue: [^ self].
+	owner := sup @env0:whichClassIncludesSelector: #'__doc__' environmentId: 1.
+	(owner == nil or: [owner ___grailIsPythonClass___ not]) ifTrue: [^ self].
+	(owner @env0:categoryOfSelector: #'__doc__' environmentId: 1) == #'Grail-Attr Method Shadows'
+		ifTrue: [^ self].
+	self
+		___compileMethod: ('__doc__' @env0:, (String @env0:with: Character @env0:lf)
+			@env0:, '	^ self ___docstringOfClass___: self @env0:class')
+		category: 'Grail-Attr Method Shadows'
 
 ]
 
@@ -12288,6 +12375,38 @@ Object >> ___directCallPaired___: aSym [
 
 ]
 
+{ #category : 'Grail-Other' }
+Object >> ___docstringOfClass___: cls [
+	"``obj.__doc__'' for an instance of cls: the entry cls itself has, as an
+	attribute read through the instance answers it.
+
+	A DESCRIPTOR stored there is asked for the instance's, ``__get__(instance,
+	cls)'', as any class attribute is.  Read RAW off the class's own accessor:
+	the attribute read binds it to the class instead.  Anything else is
+	answered as it is, ``__doc__ = 6'' included.
+
+	A class with no accessor at all falls through ___pyAttrLoad___ to its
+	method-wrap fallback and hands back a callable; that is not a docstring, and
+	None is the honest answer."
+
+	| d |
+	d := [cls @env0:perform: #'__doc__' env: 1]
+		@env0:on: AbstractException
+		do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+	(self ___isValueDescriptor___: d) ifTrue: [^ self ___descriptorGet___: d].
+	d := [cls @env1:___pyAttrLoad___: #'__doc__']
+		@env0:on: AbstractException
+		do: [:ex |
+			BaseException @env0:___passStackOverflow___: ex.
+			ex @env0:return: nil].
+	^ (d == nil or: [(d isKindOf: UnboundMethod) or: [d isKindOf: BoundMethod]])
+		ifTrue: [None]
+		ifFalse: [d]
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___dunderClassCell___: aSym [
 	"What ``__class__'' reads, as opposed to what a captured enclosing-function
@@ -14527,6 +14646,20 @@ Object >> ___grailIsPythonClass___ [
 	^ (self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		or: [(self @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1)
 		or: [self @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1]]
+
+]
+
+{ #category : 'Grail-Introspection' }
+Object >> ___grailIsPythonMadeInstance___ [
+	"Is the receiver an instance of a class that Python code made, by a class
+	statement or by type(), or of one below such a class?  CPython gives each of
+	them a __dict__ unless the class says __slots__, and gives a built-in type's
+	own instances none."
+
+	| cls |
+	cls := self @env0:class.
+	^ (cls @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) ~~ nil
+		or: [(cls @env0:whichClassIncludesSelector: #'___pyTypeBuiltClass___' environmentId: 1) ~~ nil]
 
 ]
 
@@ -17685,6 +17818,19 @@ Object >> ___grailStoredPairEntry___: stored [
 		and: [(Enum ___grailRecordFor: self @env0:class) @env0:notNil]])
 			ifTrue: [#property]
 			ifFalse: [{ stored }]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailStoredValueDunder___: aSym [
+	"What a class body assigned to aSym, read through this instance, or nil when
+	no class in the MRO stores it: the getter of the forwarder
+	___grailInstallValueDunderForwarder___: compiles."
+
+	| stored |
+	stored := self ___mroStoredAttr___: aSym of: self @env0:class from: self @env0:class.
+	stored == nil ifTrue: [^ nil].
+	^ self ___classChainValue___: stored
 
 ]
 
@@ -22055,6 +22201,12 @@ Object >> ___pyAttrLoad___: aSym [
 	CPython: an instance of ``class memmap(ndarray)'' reads ndarray's ``shape''
 	and ``sum'' off its C body (ShimForeignSubclass)."
 	(self ___pyAttrForeignBaseLoad___: aSym) @env0:ifNotNil: [:assoc | ^ assoc @env0:value].
+	"``x.__dict__'' of an instance of a Python subclass of a built-in type that
+	has no __dict__ method here: date, zip, enumerate, property, super and the
+	rest (#3892).  At the miss, so no successful read pays for it."
+	(aSym == #'__dict__' and: [self ___grailIsPythonMadeInstance___
+		and: [(self @env0:isKindOf: Behavior) not]]) ifTrue: [
+			^ self ___grailInstanceDictView___].
 	"A class attribute stored on a stdlib class Grail writes in Smalltalk, read
 	through an instance (#3441) -- here, at the miss, for the reason the slot
 	descriptor below is."
@@ -25367,7 +25519,7 @@ Object >> __dir__ [
 		__dir__ reports it verbatim, and stringifying turned the int 0 into '0' --
 		which then passes the ``isinstance(k, str)'' filter that CPython's own
 		suggestion machinery applies to a __dir__ result, and reads as a name."
-		[(self @env1:__dict__) @env1:keys @env0:do: [:k |
+		[(self @env1:___pyAttrLoad___: #'__dict__') @env1:keys @env0:do: [:k |
 			names @env0:add: ((k @env0:isKindOf: CharacterCollection)
 				ifTrue: [k @env0:asString]
 				ifFalse: [k])]]
@@ -25449,11 +25601,9 @@ Object >> __doc__ [
 	a kernel-backed class answering object's docstring where CPython answers its
 	own (``str.__doc__''), which is the pre-existing behaviour, unchanged here.
 
-	Only a real STRING is passed through.  A class with no accessor at all falls
-	through ___pyAttrLoad___ to its method-wrap fallback and hands back a
-	callable; that is not a docstring, and None is the honest answer."
+	The class is asked by ___docstringOfClass___:."
 
-	| cls d holder own |
+	| holder own |
 	(self @env0:isKindOf: Behavior) ifTrue: [
 		"THE CLASS'S OWN ENTRY WINS, and only its own: CPython gives every class
 		a __doc__ of its own, so a subclass of a documented class answers None
@@ -25483,22 +25633,7 @@ Object >> __doc__ [
 When called, it accepts no arguments and returns a new featureless
 instance that has no instance attributes and cannot be given any.
 '].
-	cls := self @env0:class.
-	"A DESCRIPTOR stored as the class's __doc__ is asked for the instance's,
-	``__get__(instance, cls)'', as any class attribute is.  Read RAW off the
-	class's own accessor: the attribute read binds it to the class instead."
-	d := [cls @env0:perform: #'__doc__' env: 1]
-		@env0:on: AbstractException
-		do: [:ex |
-			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-			ex @env0:return: nil].
-	(self ___isValueDescriptor___: d) ifTrue: [^ self ___descriptorGet___: d].
-	d := [cls @env1:___pyAttrLoad___: #'__doc__']
-		@env0:on: AbstractException
-		do: [:ex |
-			BaseException @env0:___passStackOverflow___: ex.
-			ex @env0:return: nil].
-	^ (d @env0:isKindOf: CharacterCollection) ifTrue: [d] ifFalse: [None]
+	^ self ___docstringOfClass___: self @env0:class
 
 ]
 

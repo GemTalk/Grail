@@ -1463,7 +1463,10 @@ BoundMethod >> ___pinnedSelectorFor___: aSelector receiver: actualReceiver [
 	class-variable read."
 
 	| pinned shadow pinnedAt cls owner pins |
-	(actualReceiver == (builtins @env0:___instance___)) ifTrue: [
+	"Its class first: fetching the singleton was a third of what a call through a
+	handle cost, and every such call asks this twice."
+	(actualReceiver @env0:class == builtins
+		and: [actualReceiver == (builtins @env0:___instance___)]) ifTrue: [
 		pinned := SessionTemps @env0:current
 			@env0:at: #GrailBuiltinPinnedSelectors otherwise: nil.
 		pinned == nil ifTrue: [^ aSelector].
