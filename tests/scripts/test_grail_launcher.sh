@@ -886,6 +886,59 @@ if [ "$rc" = 4 ] && [ "$(tail -1 "$OUT_FILE")" = bye ]; then ok; else
         "stdout: [$(cat "$OUT_FILE")]" "stderr: [$(cat "$ERR_FILE")]"
 fi
 
+# --- a program waits for its threads before it ends (#3851) -----------------
+
+# Each expectation is python3 3.14.8's.  The atexit callbacks run after the
+# threads; a daemon is not waited for.
+THREADS='import atexit, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+def t(text="thread done", s=.3):
+    time.sleep(s); print(text)
+atexit.register(print, "atexit")'
+atexit_case "a thread" 0 $'end\nthread done\natexit' '' -- -c "$THREADS
+threading.Thread(target=t).start()
+threading.Thread(target=t, args=('daemon', 30), daemon=True).start()
+print('end')"
+atexit_case "a thread, sys.exit(3)" 3 $'thread done\natexit' '' -- -c "$THREADS
+threading.Thread(target=t).start()
+sys.exit(3)"
+atexit_case "a thread, an uncaught exception" 1 $'thread done\natexit' '^ValueError: boom$' -- -c "$THREADS
+threading.Thread(target=t).start()
+raise ValueError('boom')"
+atexit_case "a thread, os._exit(3)" 3 'end' '' -- -c "$THREADS
+import os
+threading.Thread(target=t).start()
+print('end'); sys.stdout.flush()
+os._exit(3)"
+atexit_case "a thread's thread" 0 $'end\nouter\ninner\natexit' '' -- -c "$THREADS
+def outer():
+    time.sleep(.1); threading.Thread(target=t, args=('inner',)).start(); print('outer')
+threading.Thread(target=outer).start()
+print('end')"
+# The executor's queue is emptied, whether or not the executor is still there.
+atexit_case "an executor" 0 $'end\n0\n1\n2\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+for i in range(3): ex.submit(t, i, .1)
+print('end')"
+atexit_case "an executor deleted" 0 $'end\n0\n1\n2\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+for i in range(3): ex.submit(t, i, .1)
+del ex
+print('end')"
+atexit_case "work given to an executor after the end" 0 $'end\ncannot schedule new futures after interpreter shutdown\natexit' '' -- -c "$THREADS
+ex = ThreadPoolExecutor(1)
+def late():
+    time.sleep(.2)
+    try: ex.submit(print, 'late')
+    except RuntimeError as e: print(e)
+ex.submit(late)
+print('end')"
+# What fails there is reported, and the atexit callbacks run.
+atexit_case "a failing threading callback" 0 $'end\natexit' '^Exception ignored on threading shutdown:$' -- -c "$THREADS
+def boom(): raise ValueError('boom')
+threading._register_atexit(boom)
+print('end')"
+
 # --- a module in the program's own directory that may shadow another (#3582) --
 
 # CPython names the file to rename.
