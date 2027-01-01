@@ -2499,6 +2499,15 @@ CPythonShim >> foreignDataDescriptorNames: typePtr [
 ]
 
 { #category : 'Grail-Calling' }
+CPythonShim >> foreignDeleteAttr: cPtr name: aString [
+	"Delete an attribute of a wheel's own C object in C, as foreignSetAttr:name:value:
+	stores one; false when C has nowhere to look for it."
+
+	^ self ___shimUserAction: #shimForeignSetAttr withArgs: { cPtr . aString . 0 }
+
+]
+
+{ #category : 'Grail-Calling' }
 CPythonShim >> foreignDirNames: cPtr [
 	"The names dir() finds in C for a wheel's object (shimForeignDirNames): a
 	type's own and its C bases', or an instance's dict keys and its type's.

@@ -660,10 +660,11 @@ PyDate >> __add__: other [
 
 	NotImplemented for anything but a timedelta, as CPython's C slot
 	answers, so the right operand's __radd__ is tried and the operator's own
-	TypeError names both types (#3223)."
+	TypeError names both types (#3223).  And for a datetime receiver, which
+	gets here only by ``date.__add__(dt, delta)'' (date_add)."
 
 	| days newOrdinal |
-	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
+	((other isKindOf: PyTimedelta) and: [(self isKindOf: PyDateTime) not]) ifFalse: [^ NotImplemented].
 	days := other days.
 	newOrdinal := (self toordinal) @env0:+ days.
 	"self class, not PyDate: CPython builds the result with
@@ -824,8 +825,11 @@ PyDate >> __str__ [
 
 { #category : 'Grail-Arithmetic' }
 PyDate >> __sub__: other [
-	"date - timedelta → date; date - date → timedelta."
+	"date - timedelta → date; date - date → timedelta.  Nothing for a datetime
+	receiver (date_subtract): ``datetime - date'' asks here, for the right
+	operand, once datetime's own __sub__ has declined, and is a TypeError."
 
+	(self isKindOf: PyDateTime) ifTrue: [^ NotImplemented].
 	(other isKindOf: PyTimedelta) ifTrue: [
 		"CPython is `self + timedelta(-other.days)': it negates the DAYS
 		FIELD, not the whole timedelta.  Negating the timedelta first is

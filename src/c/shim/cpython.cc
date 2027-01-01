@@ -583,6 +583,13 @@ static PyObject *unicode_slot_text(PyObject *self, int want_repr) {
 static PyObject *unicode_tp_repr(PyObject *self) { return unicode_slot_text(self, 1); }
 static PyObject *unicode_tp_str(PyObject *self) { return unicode_slot_text(self, 0); }
 
+/* str's and bytes' comparison and hash, for a wheel that calls them through
+   the type or copies them into a type of its own (clear_text_slots). */
+extern "C" PyObject *PyObject_RichCompare(PyObject *, PyObject *, int);
+extern "C" Py_hash_t PyObject_Hash(PyObject *);
+static PyObject *text_tp_richcompare(PyObject *a, PyObject *b, int op) { return PyObject_RichCompare(a, b, op); }
+static Py_hash_t text_tp_hash(PyObject *o) { return PyObject_Hash(o); }
+
 /* bytes' own, which numpy.bytes_ calls on the bytes it built
    (stringtype_repr); both are its repr.  They were NULL, and
    repr(np.bytes_(b'ab')) killed the process. */
@@ -683,12 +690,16 @@ static void init_types(void) {
     PyUnicode_Type.tp_new = unicode_tp_new;
     PyUnicode_Type.tp_repr = unicode_tp_repr;
     PyUnicode_Type.tp_str = unicode_tp_str;
+    PyUnicode_Type.tp_richcompare = text_tp_richcompare;
+    PyUnicode_Type.tp_hash = text_tp_hash;
 
     init_type(&PyBytes_Type, "bytes", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_BYTES_SUBCLASS);
     PyBytes_Type.tp_new = bytes_tp_new;
     PyBytes_Type.tp_repr = bytes_tp_repr;
     PyBytes_Type.tp_str = bytes_tp_repr;
+    PyBytes_Type.tp_richcompare = text_tp_richcompare;
+    PyBytes_Type.tp_hash = text_tp_hash;
 
     init_type(&PyList_Type, "list", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE |
@@ -2563,16 +2574,17 @@ extern "C" Py_ssize_t PyUnicode_CopyCharacters(PyObject *to, Py_ssize_t to_start
         PyErr_SetString(PyExc_SystemError, "PyUnicode_CopyCharacters: not strs in CPython's layout");
         return -1;
     }
-    if (*(OopType *)((char *)to - 8) != 0) {
-        PyErr_SetString(PyExc_SystemError, "Cannot modify a string currently used");
-        return -1;
-    }
     Py_ssize_t from_len = grail_str_length(from), to_len = grail_str_length(to);
     if (from_start < 0 || to_start < 0 || from_start > from_len || to_start > to_len) {
         PyErr_SetString(PyExc_IndexError, "string index out of range");
         return -1;
     }
     if (how_many > from_len - from_start) how_many = from_len - from_start;
+    if (how_many == 0) return 0;
+    if (*(OopType *)((char *)to - 8) != 0) {
+        PyErr_SetString(PyExc_SystemError, "Cannot modify a string currently used");
+        return -1;
+    }
     if (how_many > to_len - to_start) {
         PyErr_SetString(PyExc_SystemError, "Cannot write characters past the end of the string");
         return -1;
@@ -2593,12 +2605,29 @@ extern "C" Py_ssize_t PyUnicode_CopyCharacters(PyObject *to, Py_ssize_t to_start
     return how_many;
 }
 
-/* Shrink or grow a str C is filling, in place when it can. */
+/* Shrink or grow a str: one C is filling in place, any other as a copy of the
+   new length, as CPython's unicode_resize does with a str it may not modify.
+   Cython's ``s += t'' resizes s and writes t at its end, and numpy's
+   SeedSequence.__repr__ is made of those (#2694). */
 extern "C" int PyUnicode_Resize(PyObject **unicode, Py_ssize_t length) {
     PyObject *u = unicode ? *unicode : NULL;
-    if (u == NULL || length < 0 || !has_grail_prefix(u) || *(OopType *)((char *)u - 8) != 0) {
-        PyErr_SetString(PyExc_SystemError, "PyUnicode_Resize: not a str C is filling");
+    if (u == NULL || length < 0 || !has_grail_prefix(u)) {
+        PyErr_SetString(PyExc_SystemError, "PyUnicode_Resize: not a str in CPython's layout");
         return -1;
+    }
+    if (*(OopType *)((char *)u - 8) != 0) {
+        Py_ssize_t have = grail_str_length(u);
+        if (have == length) return 0;
+        int k = grail_str_kind(u);
+        int ascii = (grail_str_state(u) >> 6) & 1;
+        PyObject *copy = PyUnicode_New(length, ascii ? 0x7f : k == 1 ? 0xff
+                                               : k == 2 ? 0xffff : 0x10ffff);
+        if (copy == NULL) return -1;
+        memcpy(grail_str_data(copy), grail_str_data(u),
+               (size_t)(have < length ? have : length) * (size_t)k);
+        *unicode = copy;
+        Py_DECREF(u);
+        return 0;
     }
     int kind = grail_str_kind(u);
     size_t hdr = (size_t)(grail_str_data(u) - (char *)u);
@@ -4273,6 +4302,27 @@ static PyTypeObject *mro_next(MroWalk *w) {
    which the caller may still try elsewhere. */
 extern "C" PyObject *PyCMethod_New(PyMethodDef *, PyObject *, PyObject *, PyTypeObject *);
 
+/* A built-in's classmethod that makes an instance: read off a C subtype of it
+   -- ``np.float64.fromhex'' -- it makes one of the subtype, by calling that
+   with the value.  Grail's own is bound to the built-in. */
+static int is_alternate_constructor(const char *name) {
+    return strcmp(name, "fromhex") == 0 || strcmp(name, "from_number") == 0
+        || strcmp(name, "from_bytes") == 0;
+}
+extern "C" PyObject *PyObject_CallOneArg(PyObject *, PyObject *);
+static PyObject *alternate_constructor(PyObject *self, PyObject *args, PyObject *kw) {
+    PyObject *v = PyObject_Call(PyTuple_GetItem(self, 1), args, kw);
+    return v == NULL ? NULL : PyObject_CallOneArg(PyTuple_GetItem(self, 0), v);
+}
+static PyMethodDef alternate_constructor_def = {
+    "alternate_constructor", (PyCFunction)(void (*)(void))alternate_constructor,
+    METH_VARARGS | METH_KEYWORDS, NULL
+};
+static PyObject *bind_alternate_constructor(PyTypeObject *t, PyObject *method) {
+    PyObject *both = PyTuple_Pack(2, (PyObject *)t, method);
+    return both == NULL ? NULL : PyCMethod_New(&alternate_constructor_def, both, NULL, NULL);
+}
+
 /* A descriptor made for a TYPE read, kept in the defining type's tp_dict --
    where CPython's PyType_Ready put it -- so foreign_generic_getattr answers
    the same object on every later read. */
@@ -4528,7 +4578,12 @@ static int foreign_setattr(PyObject *obj, const char *name, PyObject *value) {
 enum ForeignOpKind {
     FOP_BIN, FOP_RBIN, FOP_IBIN, FOP_CMP, FOP_UNARY, FOP_BOOL, FOP_LEN,
     FOP_HASH, FOP_ITER, FOP_NEXT, FOP_GETITEM, FOP_SETITEM, FOP_DELITEM,
-    FOP_CONTAINS, FOP_INIT, FOP_CONCAT
+    FOP_CONTAINS, FOP_INIT, FOP_CONCAT,
+    /* Slots the interpreter, not an operator, runs.  They are called through
+       foreign_slot_call, with the slot of the type the wrapper came from. */
+    FOP_CALL, FOP_REPR, FOP_STR, FOP_GETATTR, FOP_SETATTR, FOP_DELATTR,
+    FOP_DESCR_GET, FOP_DESCR_SET, FOP_DESCR_DELETE, FOP_BUFFER, FOP_RELEASE_BUFFER,
+    FOP_AWAIT, FOP_AITER, FOP_ANEXT
 };
 
 struct ForeignOpDef {
@@ -4577,12 +4632,108 @@ static const ForeignOpDef g_foreign_ops[] = {
     {"__iter__", FOP_ITER, 0, "iter()"}, {"__next__", FOP_NEXT, 0, "next()"},
     {"__getitem__", FOP_GETITEM, 0, "[]"}, {"__setitem__", FOP_SETITEM, 0, "[]="},
     {"__delitem__", FOP_DELITEM, 0, "del []"}, {"__contains__", FOP_CONTAINS, 0, "in"},
+    {"__call__", FOP_CALL, 0, "call"}, {"__repr__", FOP_REPR, 0, "repr()"}, {"__str__", FOP_STR, 0, "str()"},
+    {"__getattribute__", FOP_GETATTR, 0, "getattr()"}, {"__setattr__", FOP_SETATTR, 0, "setattr()"},
+    {"__delattr__", FOP_DELATTR, 0, "delattr()"},
+    {"__get__", FOP_DESCR_GET, 0, "get"}, {"__set__", FOP_DESCR_SET, 0, "set"}, {"__delete__", FOP_DESCR_DELETE, 0, "delete"},
+    {"__buffer__", FOP_BUFFER, 0, "buffer"}, {"__release_buffer__", FOP_RELEASE_BUFFER, 0, "buffer"},
+    {"__await__", FOP_AWAIT, 0, "await"}, {"__aiter__", FOP_AITER, 0, "aiter()"}, {"__anext__", FOP_ANEXT, 0, "anext()"},
     /* sq_concat, which has no dunder: operator.concat asks for it by this
        Grail-internal name, so no attribute read answers it. */
     {"___sq_concat___", FOP_CONCAT, 0, "concat()"},
     {NULL, 0, 0, NULL}
 };
 #undef NBO
+
+/* What a slot wrapper's __doc__ and __text_signature__ are, from CPython's
+   slotdefs. */
+static const struct { const char *name, *doc, *sig; } g_foreign_op_docs[] = {
+    {"__init__", "Initialize self.  See help(type(self)) for accurate signature.", "($self, /, *args, **kwargs)"},
+    {"__add__", "Return self+value.", "($self, value, /)"},
+    {"__radd__", "Return value+self.", "($self, value, /)"},
+    {"__sub__", "Return self-value.", "($self, value, /)"},
+    {"__rsub__", "Return value-self.", "($self, value, /)"},
+    {"__mul__", "Return self*value.", "($self, value, /)"},
+    {"__rmul__", "Return value*self.", "($self, value, /)"},
+    {"__matmul__", "Return self@value.", "($self, value, /)"},
+    {"__rmatmul__", "Return value@self.", "($self, value, /)"},
+    {"__truediv__", "Return self/value.", "($self, value, /)"},
+    {"__rtruediv__", "Return value/self.", "($self, value, /)"},
+    {"__floordiv__", "Return self//value.", "($self, value, /)"},
+    {"__rfloordiv__", "Return value//self.", "($self, value, /)"},
+    {"__mod__", "Return self%value.", "($self, value, /)"},
+    {"__rmod__", "Return value%self.", "($self, value, /)"},
+    {"__divmod__", "Return divmod(self, value).", "($self, value, /)"},
+    {"__rdivmod__", "Return divmod(value, self).", "($self, value, /)"},
+    {"__pow__", "Return pow(self, value, mod).", "($self, value, mod=None, /)"},
+    {"__rpow__", "Return pow(value, self, mod).", "($self, value, mod=None, /)"},
+    {"__lshift__", "Return self<<value.", "($self, value, /)"},
+    {"__rlshift__", "Return value<<self.", "($self, value, /)"},
+    {"__rshift__", "Return self>>value.", "($self, value, /)"},
+    {"__rrshift__", "Return value>>self.", "($self, value, /)"},
+    {"__and__", "Return self&value.", "($self, value, /)"},
+    {"__rand__", "Return value&self.", "($self, value, /)"},
+    {"__or__", "Return self|value.", "($self, value, /)"},
+    {"__ror__", "Return value|self.", "($self, value, /)"},
+    {"__xor__", "Return self^value.", "($self, value, /)"},
+    {"__rxor__", "Return value^self.", "($self, value, /)"},
+    {"__iadd__", "Return self+=value.", "($self, value, /)"},
+    {"__isub__", "Return self-=value.", "($self, value, /)"},
+    {"__imul__", "Return self*=value.", "($self, value, /)"},
+    {"__imatmul__", "Return self@=value.", "($self, value, /)"},
+    {"__itruediv__", "Return self/=value.", "($self, value, /)"},
+    {"__ifloordiv__", "Return self//=value.", "($self, value, /)"},
+    {"__imod__", "Return self%=value.", "($self, value, /)"},
+    {"__ipow__", "Return self**=value.", "($self, value, /)"},
+    {"__ilshift__", "Return self<<=value.", "($self, value, /)"},
+    {"__irshift__", "Return self>>=value.", "($self, value, /)"},
+    {"__iand__", "Return self&=value.", "($self, value, /)"},
+    {"__ior__", "Return self|=value.", "($self, value, /)"},
+    {"__ixor__", "Return self^=value.", "($self, value, /)"},
+    {"__lt__", "Return self<value.", "($self, value, /)"},
+    {"__le__", "Return self<=value.", "($self, value, /)"},
+    {"__eq__", "Return self==value.", "($self, value, /)"},
+    {"__ne__", "Return self!=value.", "($self, value, /)"},
+    {"__gt__", "Return self>value.", "($self, value, /)"},
+    {"__ge__", "Return self>=value.", "($self, value, /)"},
+    {"__neg__", "-self", "($self, /)"},
+    {"__pos__", "+self", "($self, /)"},
+    {"__abs__", "abs(self)", "($self, /)"},
+    {"__invert__", "~self", "($self, /)"},
+    {"__int__", "int(self)", "($self, /)"},
+    {"__float__", "float(self)", "($self, /)"},
+    {"__index__", "Return self converted to an integer, if self is suitable for use as an index into a list.", "($self, /)"},
+    {"__bool__", "True if self else False", "($self, /)"},
+    {"__len__", "Return len(self).", "($self, /)"},
+    {"__hash__", "Return hash(self).", "($self, /)"},
+    {"__iter__", "Implement iter(self).", "($self, /)"},
+    {"__next__", "Implement next(self).", "($self, /)"},
+    {"__getitem__", "Return self[key].", "($self, key, /)"},
+    {"__setitem__", "Set self[key] to value.", "($self, key, value, /)"},
+    {"__delitem__", "Delete self[key].", "($self, key, /)"},
+    {"__contains__", "Return bool(key in self).", "($self, key, /)"},
+    {"__call__", "Call self as a function.", "($self, /, *args, **kwargs)"},
+    {"__repr__", "Return repr(self).", "($self, /)"},
+    {"__str__", "Return str(self).", "($self, /)"},
+    {"__getattribute__", "Return getattr(self, name).", "($self, name, /)"},
+    {"__setattr__", "Implement setattr(self, name, value).", "($self, name, value, /)"},
+    {"__delattr__", "Implement delattr(self, name).", "($self, name, /)"},
+    {"__get__", "Return an attribute of instance, which is of type owner.", "($self, instance, owner=None, /)"},
+    {"__set__", "Set an attribute of instance to value.", "($self, instance, value, /)"},
+    {"__delete__", "Delete an attribute of instance.", "($self, instance, /)"},
+    {"__buffer__", "Return a buffer object that exposes the underlying memory of the object.", "($self, flags, /)"},
+    {"__release_buffer__", "Release the buffer object that exposes the underlying memory of the object.", "($self, buffer, /)"},
+    {"__await__", "Return an iterator to be used in await expression.", "($self, /)"},
+    {"__aiter__", "Return an awaitable, that resolves in asynchronous iterator.", "($self, /)"},
+    {"__anext__", "Return a value or raise StopAsyncIteration.", "($self, /)"},
+    {NULL, NULL, NULL}
+};
+static const char *foreign_op_doc(const ForeignOpDef *d, int signature) {
+    for (int i = 0; g_foreign_op_docs[i].name != NULL; i++)
+        if (strcmp(g_foreign_op_docs[i].name, d->name) == 0)
+            return signature ? g_foreign_op_docs[i].sig : g_foreign_op_docs[i].doc;
+    return NULL;
+}
 
 static const ForeignOpDef *foreign_op_named(const char *name) {
     if (name == NULL || name[0] != '_' || name[1] != '_') return NULL;
@@ -4609,6 +4760,20 @@ static const ForeignOpDef *foreign_op_named(const char *name) {
     for (PyTypeObject *_t = (t); _t != NULL && !FOREIGN_SLOT_STOP(_t); _t = _t->tp_base) { \
         PyTypeObject *T = _t; (void)T; void *_v = (void *)(expr); if (_v) { _r = _v; break; } } _r; })
 
+/* The sequence slot that gives a type with no number slot for it ``*'',
+   ``+'', ``*='' or ``+='': CPython's slotdefs lists __mul__, __rmul__,
+   __add__, __imul__ and __iadd__ a second time for these. */
+static void *own_seq_op(PyTypeObject *t, const ForeignOpDef *d) {
+    PySequenceMethods *sq = t->tp_as_sequence;
+    if (sq == NULL) return NULL;
+#define OFF_IS(f) (d->off == (int)offsetof(PyNumberMethods, f))
+    if ((d->kind == FOP_BIN || d->kind == FOP_RBIN) && OFF_IS(nb_multiply)) return (void *)sq->sq_repeat;
+    if (d->kind == FOP_BIN && OFF_IS(nb_add)) return (void *)sq->sq_concat;
+    if (d->kind == FOP_IBIN && OFF_IS(nb_inplace_multiply)) return (void *)sq->sq_inplace_repeat;
+    if (d->kind == FOP_IBIN && OFF_IS(nb_inplace_add)) return (void *)sq->sq_inplace_concat;
+#undef OFF_IS
+    return NULL;
+}
 static void *foreign_nb_slot(PyTypeObject *t, int off) {
     return FOREIGN_SLOT(t, T->tp_as_number ? *(void **)((char *)T->tp_as_number + off) : NULL);
 }
@@ -4772,6 +4937,83 @@ static ForeignOpSlots foreign_op_slots(PyTypeObject *t, const ForeignOpDef *d) {
     return s;
 }
 
+/* --- The slots a type set itself ---------------------------------------
+   CPython's add_operators puts a wrapper in a type's dict for each slot that
+   is set when PyType_Ready starts, before inherit_slots copies the base's.
+   So the shim notes the same slots at the same moment, one bit for each
+   entry of g_foreign_ops.  Comparing a type with its base afterwards misses
+   a slot set to the function the base has (numpy.bool's comparisons), and
+   cannot tell an inherited tp_repr from a type's own.  Types are never freed. */
+typedef struct OwnSlots { PyTypeObject *type; uint64_t bits[2]; struct OwnSlots *next; } OwnSlots;
+#define OWN_SLOT_BUCKETS 1024
+static OwnSlots *g_own_slots[OWN_SLOT_BUCKETS];
+static OwnSlots **own_slots_bucket(PyTypeObject *t) {
+    return &g_own_slots[((uintptr_t)t >> 4) % OWN_SLOT_BUCKETS];
+}
+static const OwnSlots *own_slots(PyTypeObject *t) {
+    for (const OwnSlots *o = *own_slots_bucket(t); o != NULL; o = o->next)
+        if (o->type == t) return o;
+    return NULL;
+}
+static int own_slot_set(PyTypeObject *t, const ForeignOpDef *d) {
+    PySequenceMethods *sq = t->tp_as_sequence;
+    PyMappingMethods *mp = t->tp_as_mapping;
+    switch (d->kind) {
+        case FOP_BIN: case FOP_RBIN: case FOP_IBIN: case FOP_UNARY: case FOP_BOOL:
+            if (t->tp_as_number && *(void **)((char *)t->tp_as_number + d->off)) return 1;
+            return d->kind != FOP_UNARY && d->kind != FOP_BOOL && own_seq_op(t, d) != NULL;
+        case FOP_CMP:      return t->tp_richcompare != NULL;
+        case FOP_LEN:      return (mp && mp->mp_length) || (sq && sq->sq_length);
+        case FOP_HASH:     return t->tp_hash != NULL;
+        case FOP_ITER:     return t->tp_iter != NULL;
+        case FOP_NEXT:     return t->tp_iternext != NULL;
+        case FOP_GETITEM:  return (mp && mp->mp_subscript) || (sq && sq->sq_item);
+        case FOP_SETITEM:
+        case FOP_DELITEM:  return (mp && mp->mp_ass_subscript) || (sq && sq->sq_ass_item);
+        case FOP_CONTAINS: return sq && sq->sq_contains;
+        case FOP_INIT:     return t->tp_init != NULL;
+        case FOP_CALL:     return t->tp_call != NULL;
+        case FOP_REPR:     return t->tp_repr != NULL;
+        case FOP_STR:      return t->tp_str != NULL;
+        case FOP_GETATTR:  return t->tp_getattro != NULL;
+        case FOP_SETATTR:
+        case FOP_DELATTR:  return t->tp_setattro != NULL;
+        case FOP_DESCR_GET: return t->tp_descr_get != NULL;
+        case FOP_DESCR_SET:
+        case FOP_DESCR_DELETE: return t->tp_descr_set != NULL;
+        case FOP_BUFFER:   return t->tp_as_buffer && t->tp_as_buffer->bf_getbuffer;
+        case FOP_RELEASE_BUFFER: return t->tp_as_buffer && t->tp_as_buffer->bf_releasebuffer;
+        case FOP_AWAIT:    return t->tp_as_async && t->tp_as_async->am_await;
+        case FOP_AITER:    return t->tp_as_async && t->tp_as_async->am_aiter;
+        case FOP_ANEXT:    return t->tp_as_async && t->tp_as_async->am_anext;
+    }
+    return 0;
+}
+static void note_own_slots(PyTypeObject *t) {
+    if (own_slots(t) != NULL) return;
+    OwnSlots *o = (OwnSlots *)calloc(1, sizeof(OwnSlots));
+    if (o == NULL) return;
+    o->type = t;
+    for (int i = 0; g_foreign_ops[i].name != NULL; i++)
+        if (own_slot_set(t, &g_foreign_ops[i])) o->bits[i >> 6] |= (uint64_t)1 << (i & 63);
+    OwnSlots **b = own_slots_bucket(t);
+    o->next = *b;
+    *b = o;
+}
+/* 1 or 0, or -1 for a type that was never noted. */
+static int noted_own_slot(PyTypeObject *t, const ForeignOpDef *d) {
+    const OwnSlots *o = own_slots(t);
+    if (o == NULL) return -1;
+    int i = (int)(d - g_foreign_ops);
+    return (int)((o->bits[i >> 6] >> (i & 63)) & 1);
+}
+/* The first type from t along tp_base that set d's slot itself. */
+static PyTypeObject *foreign_slot_owner(PyTypeObject *t, const ForeignOpDef *d) {
+    for (; t != NULL && !FOREIGN_SLOT_STOP(t); t = t->tp_base)
+        if (noted_own_slot(t, d) == 1) return t;
+    return NULL;
+}
+
 /* Does t define op ITSELF, so that CPython's add_operators put an entry for
    it in t's own __dict__ when PyType_Ready ran?  That ran before
    inherit_slots, so it saw only the slots t's C set.  Here the shim has
@@ -4781,6 +5023,9 @@ static ForeignOpSlots foreign_op_slots(PyTypeObject *t, const ForeignOpDef *d) {
    its base has reads as inheriting it. */
 static int foreign_owns_op(PyTypeObject *t, const ForeignOpDef *d) {
     if (t == NULL || FOREIGN_SLOT_STOP(t) || d->kind == FOP_CONCAT) return 0;
+    int noted = noted_own_slot(t, d);
+    if (noted == 1) return 1;
+    if (d->kind >= FOP_CALL || (noted == 0 && d->kind != FOP_HASH)) return 0;
     ForeignOpSlots mine = foreign_op_slots(t, d), base = foreign_op_slots(t->tp_base, d);
     if (mine.a == base.a && mine.b == base.b && mine.unhashable == base.unhashable) return 0;
     return mine.a != NULL || mine.b != NULL || (d->kind == FOP_HASH && mine.unhashable);
@@ -4941,26 +5186,50 @@ static int is_text_concat_op(const ForeignOpDef *d) {
             || d->off == (int)offsetof(PyNumberMethods, nb_multiply) || d->off == (int)offsetof(PyNumberMethods, nb_inplace_multiply));
 }
 
-static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b);
-static PyObject *foreign_op_invoke(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
-    PyTypeObject *t = Py_TYPE(self);
+/* The slot is the one of ``owner'', the type a slot wrapper was read from, or
+   of self's own type when owner is NULL (an operator).  ``Base.__len__(x)''
+   called in Derived's own __len__ found Derived's again. */
+static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b, PyTypeObject *owner);
+static PyObject *foreign_op_invoke(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b, PyTypeObject *owner = NULL) {
+    PyTypeObject *t = owner ? owner : Py_TYPE(self);
     if (t != NULL && is_text_subtype(t) && !is_foreign_type(self)) {
         if (!foreign_op_present(t, d)) {
             PyObject *r = text_subtype_op(self, d, a, b);
             if (r != NULL || PyErr_Occurred()) return r;
         } else if (is_text_concat_op(d)) {
-            PyObject *r = foreign_op_invoke_slots(self, d, a, b);
+            PyObject *r = foreign_op_invoke_slots(self, d, a, b, owner);
             if (r != Py_NotImplemented) return r;
             return text_subtype_op(self, d, a, b);
         }
     }
-    return foreign_op_invoke_slots(self, d, a, b);
+    return foreign_op_invoke_slots(self, d, a, b, owner);
+}
+
+/* ``*'' and ``+'' of a type that has them as sequence slots alone, which
+   CPython runs when no number slot of either operand answered: so not when
+   the other operand has the reflected method.  NotImplemented also for a
+   repeat count that is no integer, for the operator's own TypeError. */
+extern "C" int PyIndex_Check(PyObject *);
+extern "C" int PyObject_HasAttrString(PyObject *, const char *);
+static PyObject *foreign_sequence_op(PyTypeObject *t, PyObject *self, const ForeignOpDef *d, PyObject *a) {
+    void *f = FOREIGN_SLOT(t, own_seq_op(T, d));
+    if (f == NULL) return foreign_not_implemented();
+    int concat = d->off == (int)offsetof(PyNumberMethods, nb_add)
+              || d->off == (int)offsetof(PyNumberMethods, nb_inplace_add);
+    if (concat) {
+        if (d->kind == FOP_BIN && PyObject_HasAttrString(a, "__radd__")) return foreign_not_implemented();
+        return ((binaryfunc)f)(self, a);
+    }
+    if (!PyIndex_Check(a)) return foreign_not_implemented();
+    Py_ssize_t n = PyNumber_AsSsize_t(a, PyExc_OverflowError);
+    if (n == -1 && PyErr_Occurred()) return NULL;
+    return ((ssizeargfunc)f)(self, n);
 }
 
 extern "C" PyObject *PySeqIter_New(PyObject *seq);
-static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
-    PyTypeObject *t = Py_TYPE(self);
-    const char *tn = (t && t->tp_name) ? t->tp_name : "?";
+static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b, PyTypeObject *owner) {
+    PyTypeObject *t = owner ? owner : Py_TYPE(self);
+    const char *tn = (Py_TYPE(self) && Py_TYPE(self)->tp_name) ? Py_TYPE(self)->tp_name : "?";
     if (t != NULL && is_number_subtype(t) && !foreign_op_present(t, d)) {
         PyObject *r = number_subtype_op(self, d, a, b);
         if (r != NULL || PyErr_Occurred()) return r;
@@ -4970,7 +5239,7 @@ static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, 
         case FOP_RBIN:
         case FOP_IBIN: {
             void *f = foreign_nb_slot(t, d->off);
-            if (f == NULL) return foreign_not_implemented();
+            if (f == NULL) return foreign_sequence_op(t, self, d, a);
             PyObject *x = d->kind == FOP_RBIN ? a : self;
             PyObject *y = d->kind == FOP_RBIN ? self : a;
             if (d->off == (int)offsetof(PyNumberMethods, nb_power)
@@ -5159,10 +5428,101 @@ typedef struct {
     PyTypeObject *ob_type;
     PyObject *self;
     const ForeignOpDef *op;
+    PyTypeObject *owner;      /* whose slot it is; NULL: self's type */
 } GrailMethodWrapper;
 
 static PyTypeObject GrailSlotWrapper_Type;
 static PyTypeObject GrailMethodWrapper_Type;
+
+/* A call of a wrapper for a slot that is no operator (FOP_CALL and after), with
+   the arguments its CPython wrapper function takes. */
+static PyObject *grail_getattribute(PyObject *obj, PyObject *nameObj);
+static int grail_subtype_setattro(PyObject *obj, PyObject *nameObj, PyObject *value);
+extern "C" int PyObject_GenericSetAttr(PyObject *obj, PyObject *name, PyObject *value);
+extern "C" PyObject *PyObject_GenericGetAttr(PyObject *obj, PyObject *name);
+extern "C" PyObject *PyMemoryView_FromObject(PyObject *);
+extern "C" PyObject *PyObject_CallMethod(PyObject *, const char *, const char *, ...);
+static PyObject *none_or_error(int rc) {
+    if (rc < 0) return NULL;
+    Py_INCREF(Py_None);
+    return Py_None;
+}
+static PyObject *foreign_slot_call(PyObject *self, const ForeignOpDef *op, PyObject *args,
+                                   Py_ssize_t from, PyObject *kw, PyTypeObject *owner) {
+    PyTypeObject *t = foreign_slot_owner(owner ? owner : Py_TYPE(self), op);
+    if (t == NULL) {
+        PyErr_Format(PyExc_SystemError, "'%s' object has no slot for %s", Py_TYPE(self)->tp_name, op->name);
+        return NULL;
+    }
+    Py_ssize_t n = PyTuple_Size(args) - from;
+    if (op->kind == FOP_CALL) {
+        PyObject *rest = PyTuple_GetSlice(args, from, from + n);
+        if (rest == NULL || (rest = to_real_tuple(rest)) == NULL) return NULL;
+        int kw_call = kw_call_begin(kw);
+        PyObject *r = t->tp_call(self, rest, kw);
+        kw_call_end(kw, kw_call);
+        Py_DECREF(rest);
+        return r;
+    }
+    if (kw != NULL && PyDict_Size(kw) > 0) {
+        PyErr_Format(PyExc_TypeError, "wrapper %s() takes no keyword arguments", op->name);
+        return NULL;
+    }
+    int least = 0, most = 0;
+    switch (op->kind) {
+        case FOP_GETATTR: case FOP_DELATTR: case FOP_DESCR_DELETE:
+        case FOP_BUFFER: case FOP_RELEASE_BUFFER: least = most = 1; break;
+        case FOP_SETATTR: case FOP_DESCR_SET:     least = most = 2; break;
+        case FOP_DESCR_GET:                       least = 1; most = 2; break;
+        default: break;
+    }
+    if (n < least || n > most) {
+        if (least == most)
+            PyErr_Format(PyExc_TypeError, "expected %d argument%s, got %zd", least, least == 1 ? "" : "s", n);
+        else
+            PyErr_Format(PyExc_TypeError, "__get__ expected at %s %d argument%s, got %zd",
+                         n < least ? "least" : "most", n < least ? least : most,
+                         n < least ? "" : "s", n);
+        return NULL;
+    }
+    PyObject *a = n >= 1 ? PyTuple_GetItem(args, from) : NULL;
+    PyObject *b = n >= 2 ? PyTuple_GetItem(args, from + 1) : NULL;
+    switch (op->kind) {
+        case FOP_REPR:    return t->tp_repr(self);
+        case FOP_STR:     return t->tp_str(self);
+        case FOP_GETATTR:
+            return t->tp_getattro == PyObject_GenericGetAttr ? grail_getattribute(self, a)
+                                                             : t->tp_getattro(self, a);
+        case FOP_SETATTR:
+        case FOP_DELATTR: {
+            /* The attributes of an instance of a Python subclass are in its
+               Grail half, where CPython's are in the instance dict. */
+            setattrofunc f = t->tp_setattro == PyObject_GenericSetAttr && is_subtype_body(self)
+                ? grail_subtype_setattro : t->tp_setattro;
+            return none_or_error(f(self, a, op->kind == FOP_SETATTR ? b : NULL));
+        }
+        case FOP_DESCR_GET: {
+            PyObject *obj = a == Py_None ? NULL : a, *type = b == Py_None ? NULL : b;
+            if (obj == NULL && type == NULL) {
+                PyErr_SetString(PyExc_TypeError, "__get__(None, None) is invalid");
+                return NULL;
+            }
+            return t->tp_descr_get(self, obj, type);
+        }
+        case FOP_DESCR_SET:    return none_or_error(t->tp_descr_set(self, a, b));
+        case FOP_DESCR_DELETE: return none_or_error(t->tp_descr_set(self, a, NULL));
+        case FOP_BUFFER: {
+            Py_ssize_t flags = PyNumber_AsSsize_t(a, PyExc_OverflowError);
+            if (flags == -1 && PyErr_Occurred()) return NULL;
+            return PyMemoryView_FromObject(self);
+        }
+        case FOP_RELEASE_BUFFER: return PyObject_CallMethod(a, "release", NULL);
+        case FOP_AWAIT:   return t->tp_as_async->am_await(self);
+        case FOP_AITER:   return t->tp_as_async->am_aiter(self);
+        case FOP_ANEXT:   return t->tp_as_async->am_anext(self);
+    }
+    return NULL;
+}
 
 static PyObject *foreign_wrapper_call(PyObject *self, const ForeignOpDef *op,
                                       PyObject *args, Py_ssize_t from, PyObject *kw,
@@ -5191,6 +5551,7 @@ static PyObject *foreign_wrapper_call(PyObject *self, const ForeignOpDef *op,
         Py_INCREF(Py_None);
         return Py_None;
     }
+    if (op->kind >= FOP_CALL) return foreign_slot_call(self, op, args, from, kw, owner);
     Py_ssize_t n = PyTuple_Size(args) - from;
     PyObject *a = n >= 1 ? PyTuple_GetItem(args, from) : NULL;
     PyObject *b = n >= 2 ? PyTuple_GetItem(args, from + 1) : NULL;
@@ -5204,7 +5565,7 @@ static PyObject *foreign_wrapper_call(PyObject *self, const ForeignOpDef *op,
                      want, want == 1 ? "" : "s", n);
         return NULL;
     }
-    PyObject *r = foreign_op_invoke(self, op, a, b);
+    PyObject *r = foreign_op_invoke(self, op, a, b, owner);
     if (r == NULL && !PyErr_Occurred()) {
         if (op->kind == FOP_HASH) return PyLong_FromSsize_t((Py_ssize_t)(((uintptr_t)self) >> 4));
         PyErr_SetString(PyExc_SystemError, "slot wrapper answered nothing");
@@ -5220,21 +5581,45 @@ static PyObject *slotwrapper_call(PyObject *w, PyObject *args, PyObject *kw) {
                      d->op->name, d->d_type ? d->d_type->tp_name : "?");
         return NULL;
     }
-    return foreign_wrapper_call(PyTuple_GetItem(args, 0), d->op, args, 1, kw, d->d_type);
+    PyObject *self = PyTuple_GetItem(args, 0);
+    if (self == NULL) return NULL;
+    if (d->d_type != NULL && !PyType_IsSubtype(Py_TYPE(self), d->d_type)) {
+        PyErr_Format(PyExc_TypeError, "descriptor '%s' requires a '%.100s' object but received a '%.100s'",
+                     d->op->name, d->d_type->tp_name, Py_TYPE(self)->tp_name);
+        return NULL;
+    }
+    return foreign_wrapper_call(self, d->op, args, 1, kw, d->d_type);
 }
 
-static PyObject *new_method_wrapper(PyObject *self, const ForeignOpDef *op);
+static PyObject *new_method_wrapper(PyObject *self, const ForeignOpDef *op, PyTypeObject *owner);
+
+static PyObject *slotwrapper_repr(PyObject *w) {
+    GrailSlotWrapper *d = (GrailSlotWrapper *)w;
+    return PyUnicode_FromFormat("<slot wrapper '%s' of '%s' objects>", d->op->name,
+                                d->d_type && d->d_type->tp_name ? d->d_type->tp_name : "?");
+}
+static PyObject *methodwrapper_repr(PyObject *w) {
+    GrailMethodWrapper *m = (GrailMethodWrapper *)w;
+    return PyUnicode_FromFormat("<method-wrapper '%s' of %s object at %p>", m->op->name,
+                                Py_TYPE(m->self)->tp_name, (void *)m->self);
+}
 
 static PyObject *slotwrapper_get(PyObject *w, PyObject *obj, PyObject *type) {
     (void)type;
     if (obj == NULL || obj == Py_None) { Py_INCREF(w); return w; }
-    return new_method_wrapper(obj, ((GrailSlotWrapper *)w)->op);
+    GrailSlotWrapper *d = (GrailSlotWrapper *)w;
+    if (d->d_type != NULL && !PyType_IsSubtype(Py_TYPE(obj), d->d_type)) {
+        PyErr_Format(PyExc_TypeError, "descriptor '%s' for '%.100s' objects doesn't apply to a '%.100s' object",
+                     d->op->name, d->d_type->tp_name, Py_TYPE(obj)->tp_name);
+        return NULL;
+    }
+    return new_method_wrapper(obj, d->op, d->d_type);
 }
 
 static PyObject *methodwrapper_call(PyObject *w, PyObject *args, PyObject *kw) {
     (void)kw;
     GrailMethodWrapper *m = (GrailMethodWrapper *)w;
-    return foreign_wrapper_call(m->self, m->op, args, 0, kw, NULL);
+    return foreign_wrapper_call(m->self, m->op, args, 0, kw, m->owner);
 }
 
 static PyObject *wrapper_getattro(PyObject *w, PyObject *name) {
@@ -5242,14 +5627,21 @@ static PyObject *wrapper_getattro(PyObject *w, PyObject *name) {
     if (n == NULL) return NULL;
     int bound = Py_TYPE(w) == &GrailMethodWrapper_Type;
     const ForeignOpDef *op = bound ? ((GrailMethodWrapper *)w)->op : ((GrailSlotWrapper *)w)->op;
-    PyTypeObject *owner = bound ? Py_TYPE(((GrailMethodWrapper *)w)->self) : ((GrailSlotWrapper *)w)->d_type;
+    PyTypeObject *owner = bound ? (((GrailMethodWrapper *)w)->owner ? ((GrailMethodWrapper *)w)->owner
+                                                                    : Py_TYPE(((GrailMethodWrapper *)w)->self)) : ((GrailSlotWrapper *)w)->d_type;
     if (strcmp(n, "__name__") == 0) return PyUnicode_FromString(op->name);
     if (strcmp(n, "__qualname__") == 0) {
         const char *tn = owner && owner->tp_name ? owner->tp_name : "?";
         const char *dot = strrchr(tn, '.');
         return PyUnicode_FromFormat("%s.%s", dot ? dot + 1 : tn, op->name);
     }
-    if (strcmp(n, "__doc__") == 0) { Py_INCREF(Py_None); return Py_None; }
+    int sig = strcmp(n, "__text_signature__") == 0;
+    if (sig || strcmp(n, "__doc__") == 0) {
+        const char *text = foreign_op_doc(op, sig);
+        if (text != NULL) return PyUnicode_FromString(text);
+        Py_INCREF(Py_None);
+        return Py_None;
+    }
     if (strcmp(n, "__objclass__") == 0 && owner != NULL) { Py_INCREF((PyObject *)owner); return (PyObject *)owner; }
     if (bound && strcmp(n, "__self__") == 0) {
         PyObject *s = ((GrailMethodWrapper *)w)->self;
@@ -5275,6 +5667,8 @@ static void init_wrapper_types(void) {
         ts[i]->tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_READY;
     }
     GrailSlotWrapper_Type.tp_basicsize = sizeof(GrailSlotWrapper);
+    GrailSlotWrapper_Type.tp_repr = slotwrapper_repr;
+    GrailMethodWrapper_Type.tp_repr = methodwrapper_repr;
     GrailSlotWrapper_Type.tp_call = slotwrapper_call;
     GrailSlotWrapper_Type.tp_descr_get = slotwrapper_get;
     GrailMethodWrapper_Type.tp_basicsize = sizeof(GrailMethodWrapper);
@@ -5292,7 +5686,7 @@ static PyObject *new_slot_wrapper(PyTypeObject *t, const ForeignOpDef *op) {
     return (PyObject *)w;
 }
 
-static PyObject *new_method_wrapper(PyObject *self, const ForeignOpDef *op) {
+static PyObject *new_method_wrapper(PyObject *self, const ForeignOpDef *op, PyTypeObject *owner) {
     init_wrapper_types();
     GrailMethodWrapper *m = (GrailMethodWrapper *)calloc(1, sizeof(GrailMethodWrapper));
     if (m == NULL) return PyErr_NoMemory();
@@ -5301,6 +5695,7 @@ static PyObject *new_method_wrapper(PyObject *self, const ForeignOpDef *op) {
     Py_INCREF(self);
     m->self = self;
     m->op = op;
+    m->owner = owner;
     return (PyObject *)m;
 }
 
@@ -5377,6 +5772,16 @@ static void grail_set_mro(PyTypeObject *type);   /* with PyType_Ready */
 /* ``T.__getattribute__'' for a wheel's type: object.__getattribute__ as the
    type has it, the C walk of the instance's type -- what recarray's
    ``ndarray.__getattribute__(self, 'dtype')'' asks of a subclass instance. */
+static PyObject *grail_getattribute(PyObject *obj, PyObject *nameObj) {
+    const char *name = PyUnicode_AsUTF8(nameObj);
+    if (name == NULL) return NULL;
+    PyObject *v = is_foreign(obj) ? foreign_generic_getattr(obj, name)
+                                  : PyObject_GetAttrString(obj, name);
+    if (v == NULL && !PyErr_Occurred())
+        PyErr_Format(PyExc_AttributeError, "'%.100s' object has no attribute '%.200s'",
+                     Py_TYPE(obj)->tp_name, name);
+    return v;
+}
 static PyObject *grail_getattribute_wrapper(PyObject *self, PyObject *args) {
     (void)self;
     if (args == NULL || PyTuple_Size(args) != 2) {
@@ -5386,14 +5791,7 @@ static PyObject *grail_getattribute_wrapper(PyObject *self, PyObject *args) {
     PyObject *obj = PyTuple_GetItem(args, 0);
     PyObject *nameObj = PyTuple_GetItem(args, 1);
     if (obj == NULL || nameObj == NULL) return NULL;
-    const char *name = PyUnicode_AsUTF8(nameObj);
-    if (name == NULL) return NULL;
-    PyObject *v = is_foreign(obj) ? foreign_generic_getattr(obj, name)
-                                  : PyObject_GetAttrString(obj, name);
-    if (v == NULL && !PyErr_Occurred())
-        PyErr_Format(PyExc_AttributeError, "'%.100s' object has no attribute '%.200s'",
-                     Py_TYPE(obj)->tp_name, name);
-    return v;
+    return grail_getattribute(obj, nameObj);
 }
 static PyMethodDef grail_getattribute_def = {
     "__getattribute__", (PyCFunction)(void (*)(void))grail_getattribute_wrapper, METH_VARARGS,
@@ -5747,6 +6145,9 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
        read it.  A tp_new copied from one of the shim's builtins (a float
        subtype that sets none) has no wheel type to keep it, and is made per
        read. */
+    /* object's own, for ``object.__new__(T)'' (Object class >> __new__:). */
+    if (is_type && strcmp(name, "___object_new___") == 0)
+        return PyCMethod_New(&grail_tp_new_def, (PyObject *)&PyBaseObject_Type, NULL, NULL);
     if (is_type && strcmp(name, "__new__") == 0) {
         PyTypeObject *t = subtype_real_base(start);
         if (t != NULL && t->tp_new != NULL) {
@@ -5874,7 +6275,7 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
     if (!op_known) op = foreign_op_named(name);
     if (op != NULL && foreign_op_present(start, op)) {
         if (is_type) return new_slot_wrapper(start, op);
-        return new_method_wrapper(obj, op);
+        return new_method_wrapper(obj, op, NULL);
     }
     /* PAST THE C CHAIN, GRAIL'S.  A wheel's type whose tp_base chain reaches
        one of the shim's builtin types -- object, for every cdef class --
@@ -5903,7 +6304,7 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
             if (!is_builtin_static_type(t)) continue;
             PyObject *v = PyObject_GetAttrString((PyObject *)t, name);
             if (v == NULL) PyErr_Clear();
-            return v;
+            return v != NULL && is_alternate_constructor(name) ? bind_alternate_constructor(start, v) : v;
         }
     }
     /* An INSTANCE whose MRO has str, bytes, float or complex is one: past its
@@ -6093,7 +6494,7 @@ static PyObject *foreign_str(PyObject *obj, int want_repr) {
 
 extern "C" PyObject *PyObject_Repr(PyObject *obj) {
     CHECK_pyObj(obj, "PyObject_Repr obj");
-    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 1); if (r) return r; }
+    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 1); if (r || PyErr_Occurred()) return r; }
     OopType arg = pyobj_oop(obj);
     OopType addrOop = GciPerform(server, "PyObject_Repr:", &arg, 1);
     if (check_gci_error()) return NULL;
@@ -6102,7 +6503,7 @@ extern "C" PyObject *PyObject_Repr(PyObject *obj) {
 
 extern "C" PyObject *PyObject_Str(PyObject *obj) {
     CHECK_pyObj(obj, "PyObject_Str obj");
-    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 0); if (r) return r; }
+    if (is_foreign(obj)) { PyObject *r = foreign_str(obj, 0); if (r || PyErr_Occurred()) return r; }
     OopType arg = pyobj_oop(obj);
     OopType addrOop = GciPerform(server, "PyObject_Str:", &arg, 1);
     if (check_gci_error()) return NULL;
@@ -8443,6 +8844,11 @@ static void grail_set_mro(PyTypeObject *type) {
     type->tp_mro = mro;
 }
 
+static void clear_text_slots(PyTypeObject *t) {
+    if (t->tp_richcompare == text_tp_richcompare) t->tp_richcompare = NULL;
+    if (t->tp_hash == text_tp_hash) t->tp_hash = NULL;
+}
+
 extern "C" int PyType_Ready(PyTypeObject *type) {
     /* In real CPython, this resolves bases, populates tp_dict, etc.
        For our shim, just set the READY flag and default base.
@@ -8455,6 +8861,11 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
        of builtins.bytes or str to Grail, and PyObject_Bytes(b'xy') answered
        five zero bytes from a C-level object -- np.array(b'ab') held b''. */
     if (type->tp_flags & Py_TPFLAGS_READY) return 0;
+    note_own_slots(type);
+    /* numpy copies str's and bytes' comparison and hash into str_ and bytes_.
+       That makes them those types' own, and no more: text_subtype_op is what
+       compares and hashes an instance. */
+    clear_text_slots(type);
     if (type->tp_base == NULL && type != &PyBaseObject_Type)
         type->tp_base = &PyBaseObject_Type;
     type->tp_flags |= Py_TPFLAGS_READY;
@@ -8537,6 +8948,7 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
             | Py_TPFLAGS_DICT_SUBCLASS | Py_TPFLAGS_TYPE_SUBCLASS
             | Py_TPFLAGS_BASE_EXC_SUBCLASS);
 #undef INHERIT_SLOT
+        clear_text_slots(type);
     }
     /* object's default allocator — every type needs a working tp_alloc. */
     if (type->tp_alloc == NULL)
@@ -8845,6 +9257,7 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
             type->tp_as_buffer = type->tp_base->tp_as_buffer;
     }
 
+    note_own_slots(type);
     /* The allocator, as type_ready inherits it: a spec with no Py_tp_alloc
        slot gets its base's, and object's is PyType_GenericAlloc.  It was
        left NULL, so a tp_new calling ``type->tp_alloc(type, 0)'' -- what a
@@ -8868,6 +9281,25 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
         type->tp_new = NULL;
     else if (type->tp_new == NULL && type->tp_base)
         type->tp_new = type->tp_base->tp_new;
+
+    /* __module__, as PyType_FromMetaclass stores it: the spec's name up to
+       its last dot, and no entry for a name with none (#2703).  A type that
+       declares a __module__ of its own keeps that one: Cython's function type
+       has a member, each function's module, which pickle reads. */
+    const char *dot = spec->name != NULL ? strrchr(spec->name, '.') : NULL;
+    for (PyMemberDef *mb = type->tp_members; mb != NULL && mb->name != NULL; mb++)
+        if (strcmp(mb->name, "__module__") == 0) dot = NULL;
+    for (PyGetSetDef *gs = type->tp_getset; gs != NULL && gs->name != NULL; gs++)
+        if (strcmp(gs->name, "__module__") == 0) dot = NULL;
+    if (dot != NULL && type->tp_dict != NULL
+            && PyDict_GetItemString(type->tp_dict, "__module__") == NULL) {
+        PyObject *mod = PyUnicode_FromStringAndSize(spec->name, dot - spec->name);
+        if (mod == NULL || PyDict_SetItemString(type->tp_dict, "__module__", mod) < 0) {
+            Py_XDECREF(mod);
+            return NULL;
+        }
+        Py_DECREF(mod);
+    }
 
     return (PyObject *)type;
 }
@@ -9463,9 +9895,9 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
     char name[256];
     fetch_string(nameOop, name, sizeof(name));
     PyObject *obj = (PyObject *)(intptr_t)GciOopToI64(ptrOop);
-    PyObject *value = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);
+    PyObject *value = (PyObject *)(intptr_t)GciOopToI64(valAddrOop);   /* NULL: delete */
     PyErr_Clear();
-    if (!plausible_pyobj(obj) || !plausible_pyobj(obj->ob_type) || !plausible_pyobj(value)) {
+    if (!plausible_pyobj(obj) || !plausible_pyobj(obj->ob_type) || (value != NULL && !plausible_pyobj(value))) {
         PyErr_Format(PyExc_AttributeError, "foreign object has no attribute '%s'", name);
         check_and_raise_error();
         return OOP_NIL;
@@ -9482,7 +9914,26 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
             && (obj->ob_type->tp_setattro == NULL
                 || obj->ob_type->tp_setattro == PyObject_GenericSetAttr))
         return OOP_FALSE;
-    int rc = PyObject_SetAttrString(obj, name, value);
+    int rc;
+    if (is_foreign_type(obj) && !(((PyTypeObject *)obj)->tp_flags & Py_TPFLAGS_HEAPTYPE)
+            && !is_subtype_mirror((PyTypeObject *)obj)) {
+        /* type_setattro: a static C type takes no store, and no delete. */
+        PyErr_Format(PyExc_TypeError, "cannot set '%s' attribute of immutable type '%s'",
+                     name, ((PyTypeObject *)obj)->tp_name);
+        rc = -1;
+    } else if (value != NULL) {
+        rc = PyObject_SetAttrString(obj, name, value);
+    } else if (is_foreign_type(obj)) {
+        PyObject *d = ((PyTypeObject *)obj)->tp_dict;
+        rc = d != NULL && PyDict_GetItemString(d, name) != NULL ? PyDict_DelItemString(d, name) : -1;
+        if (rc < 0) {
+            PyErr_Clear();
+            PyErr_Format(PyExc_AttributeError, "type object '%s' has no attribute '%s'",
+                         ((PyTypeObject *)obj)->tp_name, name);
+        }
+    } else {
+        rc = foreign_setattr(obj, name, NULL);
+    }
     if (rc < 0 && !PyErr_Occurred())
         PyErr_Format(PyExc_AttributeError, "cannot set attribute '%s'", name);
     buffer_cache_clear();
@@ -9534,7 +9985,9 @@ static OopType shimForeignStr(OopType ptrOop, OopType reprOop)
     PyErr_Clear();
     PyObject *r = foreign_str(obj, reprOop == OOP_TRUE);
     buffer_cache_clear();
-    if (r == NULL) { PyErr_Clear(); return OOP_NIL; }
+    /* An error the slot raised is the caller's, as in CPython; it was dropped,
+       and the proxy printed itself in place of it. */
+    if (r == NULL) { check_and_raise_error(); return OOP_NIL; }
     OopType res = pyobj_oop(r);
     check_and_raise_error();
     return res;

@@ -389,6 +389,12 @@ ShimForeignSubclass >> __floordiv__: other [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> __format__: aSpec [
+	^ self @env0:___grailBodyProxy___ __format__: aSpec
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> __ge__: other [
 	^ self @env0:___grailBodyProxy___ __ge__: other
 

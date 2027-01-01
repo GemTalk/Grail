@@ -1,6 +1,5 @@
 "
-ast.parse answers a t-string as a TemplateStr with an Interpolation per field
-(issue #4064).
+ast.parse answers a t-string as a TemplateStr with an Interpolation per field.
 "
 Class {
 	#name : 'TemplateStringTreeTestCase',
@@ -11,7 +10,7 @@ Class {
 { #category : 'Grail-Fixture' }
 TemplateStringTreeTestCase >> fixtureCheckCount [
 
-	^ 119
+	^ 132
 
 ]
 
