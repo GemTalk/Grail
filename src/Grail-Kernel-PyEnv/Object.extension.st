@@ -6839,6 +6839,7 @@ Object class >> ___pyChangeMetaclassOf: aClass to: newClass [
 			''' object layout differs from ''' @env0:,
 			(old @env0:name @env0:asString) @env0:, ''''].
 	aClass @env1:___grailSetMetaclass___: newClass.
+	PyKnownCall @env0:forgetAll.
 	^ None
 
 ]
@@ -11568,6 +11569,8 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	].
 	holder ___pyStoreDynamic___: aName @env0:asString @env0:asSymbol put: aValue.
 	self ___grailNoteMetaclassStore___: aValue.
+	"A class built again, in a class statement that ran before, has reads kept."
+	PyKnownCall @env0:forget: aName.
 	"GRAIL_DIRECT_CALLS: a CLASS-BODY store of a callable over a name the class
 	also compiles as a method -- a decorated def (FunctionDefAst stores the
 	wrapper here), a class-body ``m = other'' after ``def m'' -- must be what a
@@ -12743,6 +12746,7 @@ Object >> ___grailBeginClassBuild___ [
 		set := IdentitySet @env0:new.
 		st @env0:at: #'GrailClassBuilding' put: set].
 	set @env0:add: self.
+	self ___grailClassIsRebuilding___ ifTrue: [PyKnownCall @env0:forgetAll].
 	"The body's binding order starts here (___classBodyBindingOrder___)."
 	self ___classBodyOpenBindingRecord___.
 	"A class that defines __getattribute__ takes over attribute lookup for its
@@ -17160,6 +17164,10 @@ Object >> ___grailResetClassNamespace___ [
 				ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	self ___grailResetClassMethods___.
 	self ___grailEmptyClassHolder___.
+	"What was remembered of it may be gone from the new body, and a def found
+	further up by now may be hidden by one of the body's, which is compiled by
+	the time ___grailBeginClassBuild___ asks again."
+	PyKnownCall @env0:forgetAll.
 	^ self
 
 ]
