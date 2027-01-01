@@ -36,6 +36,13 @@ run
 | modName out clean emit harnessMod mod res tests fails errs skips status |
 modName := (System gemEnvironmentVariable: 'GRAIL_TEST_MODULE') ifNil: ['<unset>'].
 out := GsFile stdout.
+"Standard output and error are this process's own, as under ./grail
+ (scripts/grail.tpz): without the boxes sys.__stdout__.fileno() raises
+ UnsupportedOperation, as it must in a session that somebody else's program
+ drives, and test_select's test_select_mutated asks for it."
+SessionTemps current
+  at: #'GrailConsole' put: (Array with: out with: #'utf8' with: 1);
+  at: #'GrailConsoleErr' put: (Array with: GsFile stderr with: #'utf8' with: 2).
 
 "Strip the delimiter and control characters from a detail string so it
  cannot break the single-line GRAIL_RESULT format.  Also collapse any
