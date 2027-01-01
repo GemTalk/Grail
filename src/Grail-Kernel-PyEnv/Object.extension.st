@@ -6776,6 +6776,15 @@ Object class >> ___new__: positional kw: kwargs [
 		cls := positional @env0:at: 1.
 		self ___checkStaticNewClass___: cls.
 		self ___refuseUnsafeNewOf___: cls].
+	"A cls that is no class is refused by the type whose __new__ this is: a
+	built-in's own, or object's for a class written in Python (#3893)."
+	(positional @env0:isEmpty or: [((positional @env0:at: 1) @env0:isKindOf: Behavior) not]) ifTrue: [
+		| type |
+		type := (self @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil
+			ifTrue: [self] ifFalse: [object].
+		^ positional @env0:isEmpty
+			ifTrue: [type ___staticNewWithoutClass___]
+			ifFalse: [type ___checkStaticNewClass___: (positional @env0:at: 1)]].
 	"...EXCEPT when the class is a built-in whose own class-side __new__
 	CONSTRUCTS from those arguments (str, bytes, bytearray, tuple, ...).
 	``T.__new__(cls, value)'' is how a hand-written subclass __new__ forwards
@@ -6830,9 +6839,15 @@ Object class >> ___new__: positional kw: kwargs [
 { #category : 'Grail-Instance Creation' }
 Object class >> ___newOf___: cls args: args kw: kwargs [
 	"An instance of cls from the arguments after it.  A mutable built-in
-	ignores them: its __init__ is what fills the object (#3672)."
+	ignores them: its __init__ is what fills the object (#3672).  A type that
+	keeps the __new__ a subclass's call runs on its instance side
+	(___new__:kw:) runs that, with cls as the receiver."
 
-	^ self ___staticNewOf___: cls
+	| new |
+	new := self @env0:compiledMethodAt: #'___new__:kw:' environmentId: 1 otherwise: nil.
+	^ new == nil
+		ifTrue: [self ___staticNewOf___: cls]
+		ifFalse: [cls @env0:with: args with: kwargs performMethod: new]
 
 ]
 
@@ -8118,6 +8133,25 @@ Object class >> ___staticNewOf___: cls [
 		filled ___grailFillNew___.
 		^ filled].
 	^ cls == self ifTrue: [self __new__] ifFalse: [self ___emptyInstanceOf___: cls]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls _: arg [
+	"``X.__new__(cls, arg)'' for a built-in value type X (BoundMethod >>
+	_setStaticNew).  Its __new__:_: judges whether cls is a subtype."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ self ___checkStaticNewClass___: cls].
+	^ self __new__: cls _: arg
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Object class >> ___staticNewOf___: cls _: arg1 _: arg2 [
+	"``X.__new__(cls, arg1, arg2)''; see ___staticNewOf___:_:."
+
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ self ___checkStaticNewClass___: cls].
+	^ self __new__: cls _: arg1 _: arg2
 
 ]
 
@@ -21105,7 +21139,12 @@ Object >> ___pyAttrLoad___: aSym [
 			the compiled method, so a later rebinding wins, as in CPython's one
 			namespace."
 			hook @env0:isNil ifTrue: [
-				hook := self @env0:dynamicInstVarAt: #'__getattr__'].
+				hook := self @env0:dynamicInstVarAt: #'__getattr__'.
+				"A def the module's body has not reached yet is no hook: asyncio's
+				submodules import one another while its __init__ is still at its
+				imports, above ``def __getattr__''."
+				hook @env0:___isGrailUnboundDef___ ifTrue: [
+					^ self ___unboundDefAttrLoad___: s]].
 			(hook @env0:isNil
 				and: [self ___respondsTo___: #'__getattr__:'])
 					ifTrue: [hook := BoundMethod

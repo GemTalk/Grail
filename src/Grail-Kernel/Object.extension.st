@@ -2283,6 +2283,14 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 ]
 
 { #category : 'Grail-Testing' }
+Object >> ___foreignBufferProxy___ [
+	"The proxy of the C object whose buffer I export, or nil."
+
+	^ self ___foreignProxy___
+
+]
+
+{ #category : 'Grail-Testing' }
 Object >> ___foreignProxy___ [
 	"The ShimForeignObject that asks C about the receiver, when the receiver
 	stands for a C extension's own object; nil for everything else.

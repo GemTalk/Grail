@@ -55,6 +55,15 @@ PyTime class >> ___buildTime___: positional kw: kwargs for: cls [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+PyTime class >> ___clsFirstTypeFor___: cls [
+	"See Object class >> ___clsFirstTypeFor___:.  ___new__:kw: builds the
+	instance."
+
+	^ PyTime
+
+]
+
 { #category : 'Grail-Pickle' }
 PyTime class >> ___fromTimeState___: s tz: tzArg [
 	"Rebuild from the 6-byte pickle state (hour, minute, second, us-hi,
@@ -118,6 +127,24 @@ PyTime class >> ___isTimePickleState___: obj [
 	obj @env0:size @env0:= 6 ifFalse: [^ false].
 	b := (PyDate ___byteValueOf___: obj at: 1) @env0:bitAnd: 127.
 	^ b @env0:< 24
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+PyTime class >> ___newOf___: cls args: args kw: kwargs [
+	"An enum with a time base, ``class E(time, Enum)'', is no heir of PyTime in
+	Smalltalk, so it lacks the methods that fill one.  Its fields are all
+	dynamic instVars: fill one of the type's own and move them over, as
+	PyTimedelta >> ___new__:kw: does."
+
+	| filled inst |
+	(cls == self or: [cls @env0:inheritsFrom: self])
+		ifTrue: [^ super ___newOf___: cls args: args kw: kwargs].
+	filled := super ___newOf___: self args: args kw: kwargs.
+	inst := cls @env0:new.
+	filled @env0:dynamicInstanceVariables @env0:do: [:each |
+		inst @env0:dynamicInstVarAt: each put: (filled @env0:dynamicInstVarAt: each)].
+	^ inst
 
 ]
 

@@ -4501,6 +4501,11 @@ extern "C" Py_hash_t PyObject_HashNotImplemented(PyObject *v) {
     return -1;
 }
 
+/* numpy.float64, numpy.complex128: a C type over float or complex. */
+static int is_number_subtype(PyTypeObject *t) {
+    return PyType_IsSubtype(t, &PyFloat_Type) || PyType_IsSubtype(t, &PyComplex_Type);
+}
+
 static hashfunc foreign_tp_hash(PyTypeObject *t, int *unhashable) {
     *unhashable = 0;
     for (; t != NULL && !FOREIGN_SLOT_STOP(t); t = t->tp_base) {
@@ -4528,9 +4533,9 @@ static int64 foreign_compare_hash_bits(PyObject *obj) {
     if (foreign_tp_richcompare(t) != NULL) bits |= 1;
     if (foreign_tp_hash(t, &unhashable) != NULL) bits |= 2;
     if (unhashable) bits |= 4;
-    /* A subclass of float, str or bytes compares and hashes as they do
-       (float_subtype_op, text_subtype_op), whatever slots its own type lacks. */
-    if (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t)) {
+    /* A subclass of float, complex, str or bytes compares and hashes as they do
+       (number_subtype_op, text_subtype_op), whatever slots its own type lacks. */
+    if (is_number_subtype(t) || is_text_subtype(t)) {
         bits |= 1;
         if (!unhashable) bits |= 2;
     }
@@ -4578,15 +4583,15 @@ static ForeignOpSlots foreign_op_slots(PyTypeObject *t, const ForeignOpDef *d) {
             break;
         case FOP_HASH:
             s.a = (void *)foreign_tp_hash(t, &s.unhashable);
-            /* A subtype of float, str or bytes that compares but has no hash
-               slot hashes as the built-in does (float_subtype_op,
+            /* A subtype of float, complex, str or bytes that compares but has no
+               hash slot hashes as the built-in does (number_subtype_op,
                text_subtype_op), so it is hashable, by a hash of its own
                where its base has none: numpy.float64's tp_hash is a copy of
                float's, which CPython's dict lists as float64's own, and
                which is NULL in the shim.  &PyFloat_Type stands for that
                hash. */
             if (s.a == NULL && s.unhashable
-                    && (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t))) {
+                    && (is_number_subtype(t) || is_text_subtype(t))) {
                 s.a = (void *)&PyFloat_Type;
                 s.unhashable = 0;
             }
@@ -4662,11 +4667,11 @@ static Py_ssize_t foreign_seq_index(PyTypeObject *t, PyObject *self, PyObject *k
    only __hash__ (object's identity hash applies) and __contains__ (no
    sq_contains, so search by iteration) answer that way, and the
    searching is done here.  New reference, or NULL with an error. */
-/* An instance of a wheel's own SUBCLASS OF FLOAT, for an operator its type
-   does not implement itself: float's.  In CPython the subclass inherits
-   float's C slots; the shim's float has none -- Grail does float arithmetic
-   -- so the instance's value (its ob_fval, real since float_tp_new) goes to
-   the shim's number API as a float.  NULL with no error: not applicable. */
+/* An instance of a wheel's own SUBCLASS OF FLOAT OR COMPLEX, for an operator
+   its type does not implement itself: the built-in's.  In CPython the subclass
+   inherits the built-in's C slots; the shim's have none -- Grail does the
+   arithmetic -- so the instance's value (its ob_fval or cval) goes to the
+   shim's number API as a float or complex.  NULL with no error: not applicable. */
 extern "C" PyObject *PyNumber_Add(PyObject *, PyObject *);
 extern "C" PyObject *PyNumber_Subtract(PyObject *, PyObject *);
 extern "C" PyObject *PyNumber_Multiply(PyObject *, PyObject *);
@@ -4679,8 +4684,10 @@ extern "C" PyObject *PyNumber_Negative(PyObject *);
 extern "C" PyObject *PyNumber_Positive(PyObject *);
 extern "C" PyObject *PyNumber_Absolute(PyObject *);
 extern "C" PyObject *PyNumber_Long(PyObject *);
-static PyObject *float_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
-    PyObject *f = PyFloat_FromDouble(*(double *)((char *)self + 16));
+static PyObject *number_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
+    const double *v = (const double *)((char *)self + 16);
+    int is_float = PyType_IsSubtype(Py_TYPE(self), &PyFloat_Type);
+    PyObject *f = is_float ? PyFloat_FromDouble(v[0]) : PyComplex_FromDoubles(v[0], v[1]);
     if (f == NULL) return NULL;
     PyObject *x = d->kind == FOP_RBIN ? a : f, *y = d->kind == FOP_RBIN ? f : a;
     switch (d->kind) {
@@ -4703,10 +4710,11 @@ static PyObject *float_subtype_op(PyObject *self, const ForeignOpDef *d, PyObjec
             if (d->off == (int)offsetof(PyNumberMethods, nb_negative)) return PyNumber_Negative(f);
             if (d->off == (int)offsetof(PyNumberMethods, nb_positive)) return PyNumber_Positive(f);
             if (d->off == (int)offsetof(PyNumberMethods, nb_absolute)) return PyNumber_Absolute(f);
+            if (!is_float) break;      /* complex has no __float__ or __int__ */
             if (d->off == (int)offsetof(PyNumberMethods, nb_float))    return f;
             if (d->off == (int)offsetof(PyNumberMethods, nb_int))      return PyNumber_Long(f);
             break;
-        case FOP_BOOL:  return foreign_bool_obj(*(double *)((char *)self + 16) != 0.0);
+        case FOP_BOOL:  return foreign_bool_obj(v[0] != 0.0 || (!is_float && v[1] != 0.0));
         case FOP_HASH: {
             Py_hash_t h = PyObject_Hash(f);
             if (h == -1 && PyErr_Occurred()) return NULL;
@@ -4789,8 +4797,8 @@ extern "C" PyObject *PySeqIter_New(PyObject *seq);
 static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
     PyTypeObject *t = Py_TYPE(self);
     const char *tn = (t && t->tp_name) ? t->tp_name : "?";
-    if (t != NULL && PyType_IsSubtype(t, &PyFloat_Type) && !foreign_op_present(t, d)) {
-        PyObject *r = float_subtype_op(self, d, a, b);
+    if (t != NULL && is_number_subtype(t) && !foreign_op_present(t, d)) {
+        PyObject *r = number_subtype_op(self, d, a, b);
         if (r != NULL || PyErr_Occurred()) return r;
     }
     switch (d->kind) {
@@ -5552,6 +5560,17 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (strcmp(name, "__mro__") == 0 && t->tp_mro != NULL) return Py_NewRef(t->tp_mro);
         if (strcmp(name, "__doc__") == 0) return foreign_type_doc(t);
         if (strcmp(name, "__dict__") == 0) return foreign_type_dict(t);
+        /* type's getsets, which come before T's own: numpy.ufunc has a
+           ``__name__'' getset for its instances, and ``np.ufunc.__name__''
+           answered that, so copyreg's name for a ufunc was no str (#4045).
+           A str in T's dict is a name somebody stored. */
+        if (strcmp(name, "__name__") == 0 || strcmp(name, "__qualname__") == 0) {
+            PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, name) : NULL;
+            if (v != NULL && PyUnicode_Check(v)) return Py_NewRef(v);
+            const char *tn = t->tp_name ? t->tp_name : "?";
+            const char *dot = strrchr(tn, '.');
+            return PyUnicode_FromString(dot ? dot + 1 : tn);
+        }
     }
     /* ``T.__new__'': the tp_new_wrapper of the type T's tp_new comes from,
        kept in that type's dict as CPython keeps it, so every read answers
@@ -10282,7 +10301,23 @@ static OopType shimForeignDirNames(OopType ptrOop)
    bytes, C-contiguous, as a ByteArray -- asked again for every read, so the
    view sees writes through the array; mode 2: byte ``index'' set to
    ``value''.  ``memoryview(ndarray)'' raised ``a bytes-like object is
-   required''. */
+   required''.  mode 3: the bytes of a buffer of any layout, in C order, as
+   PyBytes_FromObject copies them (PyBuffer_ToContiguous), for bytes(x); nil
+   for an object that exports no buffer.  ``bytes(a[::2])'' was the items of
+   the array, one byte each. */
+static ByteType *copy_strided(const Py_buffer *v, int dim, const char *p, ByteType *to) {
+    if (dim == v->ndim) {
+        memcpy(to, p, (size_t)v->itemsize);
+        return to + v->itemsize;
+    }
+    for (Py_ssize_t i = 0; i < v->shape[dim]; i++, p += v->strides[dim]) {
+        const char *at = p;
+        if (v->suboffsets != NULL && v->suboffsets[dim] >= 0)
+            at = *(char *const *)p + v->suboffsets[dim];
+        to = copy_strided(v, dim + 1, at, to);
+    }
+    return to;
+}
 static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexOop, OopType valueOop)
 {
     PyObject *obj = (PyObject *)(intptr_t)GciOopToI64(ptrOop);
@@ -10293,8 +10328,10 @@ static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexO
         check_and_raise_error();
         return OOP_NIL;
     }
+    if (mode == 3 && !PyObject_CheckBuffer(obj)) return OOP_NIL;
     Py_buffer view;
-    int flags = PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | (mode == 2 ? PyBUF_WRITABLE : 0);
+    int flags = mode == 3 ? PyBUF_INDIRECT | PyBUF_FORMAT
+        : PyBUF_C_CONTIGUOUS | PyBUF_FORMAT | (mode == 2 ? PyBUF_WRITABLE : 0);
     if (PyObject_GetBuffer(obj, &view, flags) < 0) {
         if (!PyErr_Occurred())
             PyErr_Format(PyExc_TypeError, "memoryview: a bytes-like object is required, not '%s'",
@@ -10314,6 +10351,22 @@ static OopType shimForeignBuffer(OopType ptrOop, OopType modeOop, OopType indexO
         OopType sizeOop = GciI64ToOop(view.len);
         res = GciPerform(OOP_CLASS_BYTE_ARRAY, "new:", &sizeOop, 1);
         if (view.len > 0) GciStoreBytes(res, 1, (const ByteType *)view.buf, (int64)view.len);
+    } else if (mode == 3) {
+        OopType sizeOop = GciI64ToOop(view.len);
+        res = GciPerform(OOP_CLASS_BYTE_ARRAY, "new:", &sizeOop, 1);
+        if (view.len > 0 && (view.strides == NULL || view.shape == NULL
+                || (view.suboffsets == NULL && PyBuffer_IsContiguous(&view, 'C')))) {
+            GciStoreBytes(res, 1, (const ByteType *)view.buf, (int64)view.len);
+        } else if (view.len > 0) {
+            ByteType *copy = (ByteType *)malloc((size_t)view.len);
+            if (copy == NULL) {
+                PyErr_NoMemory();
+            } else {
+                copy_strided(&view, 0, (const char *)view.buf, copy);
+                GciStoreBytes(res, 1, copy, (int64)view.len);
+                free(copy);
+            }
+        }
     } else {
         int64 i = GciOopToI64(indexOop);
         if (i < 0 || i >= view.len)
