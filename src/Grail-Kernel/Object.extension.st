@@ -2557,7 +2557,7 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	re-enters the override.  Pinning the selector at install time removes the
 	re-entrance itself, so nothing has to be declined."
 
-	| sym v cls ov start idx |
+	| sym v cls ov start idx dispatched |
 	sym := aSymbol @env0:asSymbol.
 	"The attribute's slot, when its class gives it one (``self.m = f'' in a
 	method of the class), else the dynamic instVar -- where the attribute load
@@ -2592,12 +2592,18 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 		v == nil ifFalse: [
 			"A NEARER CLASS'S OWN DEF WINS over what an ancestor was assigned:
 			with ``A.m = f'' and a def m in its subclass B, the dispatcher that
-			``b.m = g'' puts on B must still run B's m for every other B.  Asked
-			only of a class that was given a dispatcher: the def of any other
-			would have been run instead of this one, and the whole test costs
+			``b.m = g'' puts on B must still run B's m for every other B.
+
+			The dispatcher that is running is on the first class that was given
+			one, or above it, and stands over the nearest def from there: often
+			a def that class only inherits.  So look at every class from that one
+			on.  Those below it have no def, or it would have been run instead of
+			the dispatcher, and asking each of them too makes the whole test cost
 			three times what a patched call does."
+			dispatched := false.
 			[start == cls] @env0:whileFalse: [
-				((start @env0:___grailSelfSendNameConsidered___: sym)
+				((dispatched := dispatched @env0:or: [
+						start @env0:___grailSelfSendNameConsidered___: sym])
 					and: [self @env1:___compilesPythonDef___: start name: sym]) ifTrue: [^ nil].
 				start := start @env0:superclass].
 			^ { true. v }].

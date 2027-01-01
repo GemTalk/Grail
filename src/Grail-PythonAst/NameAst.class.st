@@ -442,26 +442,30 @@ NameAst >> ___boundInNestedFunction___: aSymbol [
 
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___builtinMayBeShadowed___ [
-	"Is this the name of a builtin, in code exec() is compiling, that a global of
-	the exec's may hide by the time the code runs (#3794)?
+	"Is this the name of a builtin that a global of the module being compiled, or
+	of the exec() whose source this is, may hide by the time the code runs
+	(#3794, #3802)?
 
 	Nothing the compiler can see binds the name.  But CPython's LOAD_GLOBAL asks
-	the globals before the builtins every time, so ``g['len'] = f'' changes what a
-	function that exec() put in g calls.  An imported module's code asks the
-	module (CallAst >> ___moduleGlobalShadowName___)."
+	the globals before the builtins every time, so ``m.len = f'' changes what the
+	functions of m call, and ``g['len'] = f'' what a function that exec() put in g
+	calls."
 
-	| scope |
+	| scope sym |
+	sym := id asSymbol.
+	((builtins ___builtinNamespaceNames___) includes: sym) ifFalse: [^ false].
+	"Constants of the language, whatever a namespace holds under the name."
+	(#(#None #True #False #'__debug__') includesIdentical: sym) ifTrue: [^ false].
+	CallAst moduleClassBeingCompiled isNil ifFalse: [
+		(self ___sourceBindingShadows___: id) ifTrue: [^ false].
+		^ self ___classBodyBindsLocally___ not].
 	ModuleAst compilingDoitShadowsAssociation isNil ifTrue: [^ false].
-	CallAst moduleClassBeingCompiled isNil ifFalse: [^ false].
-	((builtins ___builtinNamespaceNames___) includes: id asSymbol) ifFalse: [^ false].
-	id asSymbol == #'__debug__' ifTrue: [^ false].
-	(self ___isEnclosingComprehensionTarget___: id) ifTrue: [^ false].
 	(self ___sourceBindingShadows___: id) ifTrue: [^ false].
 	"A global bound by now is read from its slot, always.  An empty slot does not
 	keep a call from the builtin."
 	scope := ModuleAst compilingDoitScope objectNamed: #'___pyGlobals___'.
 	((scope isKindOf: SymbolDictionary)
-		and: [(scope at: (NameAst doitScopeNameFor: id asSymbol) otherwise: nil) ~~ nil])
+		and: [(scope at: (NameAst doitScopeNameFor: sym) otherwise: nil) ~~ nil])
 			ifTrue: [^ false].
 	^ self ___classBodyBindsLocally___ not
 
@@ -1608,28 +1612,25 @@ NameAst >> ___emitIRValueCoreOn___: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 NameAst >> ___emitIRValueOn___: aBuilder [
-	"In code exec() compiled a builtin's name is the exec's global of that name,
-	if it has one when the code runs (___builtinMayBeShadowed___, #3794):
+	"A builtin's name is the module's or the exec()'s global of that name, if it
+	has one when the code runs (___builtinMayBeShadowed___, #3794, #3802):
 	___emitSmalltalkOn___:'s twin."
 
-	| shadows |
 	((ctx isKindOf: LoadAst) and: [self ___builtinMayBeShadowed___])
 		ifFalse: [^ self ___emitIRValueCoreOn___: aBuilder].
-	shadows := [aBuilder var: (GsComVarLeaf new
-		literalVariable: ModuleAst compilingDoitShadowsAssociation)].
 	aBuilder atNode: self.
 	^ aBuilder
-		ifValue: (aBuilder send: #== to: shadows value with: { aBuilder nilLit } env: 0)
+		ifValue: (aBuilder send: #== to: (self ___emitIRShadowsFlagOn___: aBuilder) with: { aBuilder nilLit } env: 0)
 		then: [aBuilder add: (self ___emitIRValueCoreOn___: aBuilder)]
 		else: [
 			aBuilder add: (aBuilder
 				ifValue: (aBuilder send: #== to: (aBuilder
-						send: #'___globalNamed___:' to: shadows value
+						send: #'___globalNamed___:' to: (self ___emitIRShadowsOn___: aBuilder)
 						with: { aBuilder obj: id asSymbol } env: 0)
 					with: { aBuilder nilLit } env: 0)
 				then: [aBuilder add: (self ___emitIRValueCoreOn___: aBuilder)]
 				else: [aBuilder add: (aBuilder
-					send: #'___globalNamed___:' to: shadows value
+					send: #'___globalNamed___:' to: (self ___emitIRShadowsOn___: aBuilder)
 					with: { aBuilder obj: id asSymbol } env: 0)])]
 
 ]
@@ -2910,15 +2911,22 @@ NameAst >> ___emitSmalltalkCoreOn___: aStream [
 
 { #category : 'other' }
 NameAst >> ___emitSmalltalkOn___: aStream [
-	"In code exec() compiled a builtin's name is the exec's global of that name,
-	if it has one when the code runs (___builtinMayBeShadowed___, #3794)."
+	"A builtin's name is the module's or the exec()'s global of that name, if it
+	has one when the code runs (___builtinMayBeShadowed___, #3794, #3802)."
 
+	| shadows |
 	((ctx isKindOf: LoadAst) and: [self ___builtinMayBeShadowed___])
 		ifFalse: [^ self ___emitSmalltalkCoreOn___: aStream].
-	aStream nextPutAll: '((___pyShadows___ @env0:== nil) ifTrue: ['.
+	shadows := self ___shadowsSource___.
+	aStream
+		nextPut: $(; nextPut: $(;
+		nextPutAll: self ___shadowsFlagSource___;
+		nextPutAll: ' @env0:== nil) ifTrue: ['.
 	self ___emitSmalltalkCoreOn___: aStream.
 	aStream
-		nextPutAll: '] ifFalse: [(___pyShadows___ @env0:___globalNamed___: #''';
+		nextPutAll: '] ifFalse: [(';
+		nextPutAll: shadows;
+		nextPutAll: ' @env0:___globalNamed___: #''';
 		nextPutAll: id asString;
 		nextPutAll: ''') ifNil: ['.
 	self ___emitSmalltalkCoreOn___: aStream.

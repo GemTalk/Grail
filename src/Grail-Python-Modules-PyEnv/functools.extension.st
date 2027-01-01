@@ -435,11 +435,11 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 
 	| out mi il reg |
 	out := OrderedCollection @env0:new.
+	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
 	aClass @env0:isMeta ifFalse: [
-		(aClass @env0:subclasses) @env0:do: [:s |
+		(il @env0:___kernelSubclassesOf___: aClass) @env0:do: [:s |
 			(self ___pyModuleOf___: s) @env0:notNil ifTrue: [out @env0:add: s]]].
 	out := self ___sortByPyName___: out.
-	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
 	(il @env0:___registeredSubclassesOf___: aClass) @env0:do: [:s |
 		((out @env0:includesIdentical: s) @env0:not
 			and: [(self ___pyModuleOf___: s) @env0:notNil])

@@ -5841,6 +5841,9 @@ Enum class >> value: positional value: keywords [
 	((positional @env0:size @env0:>= 2)
 		or: [keywords ~~ nil and: [keywords @env0:size @env0:> 0]])
 		ifTrue: [^ Enum ___grailFunctional: self positional: positional keywords: keywords].
+	positional @env0:isEmpty ifTrue: [
+		^ TypeError ___signal___:
+			'EnumType.__call__() missing 1 required positional argument: ''value'''].
 	^ Enum ___grailLookupValue: self value: (positional @env0:at: 1)
 
 ]

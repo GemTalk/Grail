@@ -31,6 +31,62 @@ Class {
 	#category : 'Grail-Modules'
 }
 
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___await___: askBlock reading: readFds writing: writeFds ms: msOrNil on: sem wakes: othersSignal [
+	"Ask, and wait until askBlock has an answer or msOrNil milliseconds have
+	passed (nil: no limit).  askBlock asks the operating system without
+	waiting and answers nil while nothing is ready; so does this method when
+	the time is up.
+
+	The scheduler signals sem when a socket of this session becomes ready.  A
+	descriptor it cannot watch (a pipe, a file, a descriptor from elsewhere) is
+	asked about again every 1 to 8 milliseconds, as ___awaitPipe___:for: does.
+
+	othersSignal: another thread may signal sem to end the wait early.
+
+	ARM FIRST, THEN ASK, and only then wait.  A socket that became ready before
+	the arming never fires its event -- the registry signals on a TRANSITION --
+	and the wait would run to the full timeout with the data already there.
+	That lost wakeup broke the Flask HTTPS test.
+
+	An answer found WITHOUT waiting yields the processor before returning.
+	CPython releases the GIL around select(2), so another thread runs even when
+	the call answers at once; Grail's threads do not preempt, so a thread
+	polling a socket that is always ready never let the thread that would make
+	progress run again (#2676, test_poplib)."
+
+	| answer deadline pause |
+	answer := askBlock value.
+	(answer notNil or: [msOrNil notNil and: [msOrNil <= 0]]) ifTrue: [
+		Processor yield.
+		^ answer].
+	msOrNil isNil ifFalse: [deadline := System _timeMs + msOrNil].
+	pause := 1.
+	[ | armedR armedW all left signalled |
+		armedR := self ___registerAll___: (self ___watchable___: readFds) forWrite: false on: sem.
+		armedW := self ___registerAll___: (self ___watchable___: writeFds) forWrite: true on: sem.
+		all := armedR size + armedW size = (readFds size + writeFds size).
+		signalled := false.
+		[answer := askBlock value.
+		answer isNil ifTrue: [
+			left := deadline isNil ifTrue: [3600000] ifFalse: [(deadline - System _timeMs) min: 3600000].
+			left > 0 ifTrue: [
+				all ifFalse: [
+					left := left min: pause.
+					pause := pause * 2 min: 8].
+				signalled := sem waitForMilliseconds: left.
+				answer := askBlock value]]
+		] ensure: [
+			self ___cancelAll___: armedR forWrite: false on: sem.
+			self ___cancelAll___: armedW forWrite: true on: sem].
+		answer isNil
+			and: [(othersSignal and: [signalled]) not
+			and: [deadline isNil or: [System _timeMs < deadline]]]
+	] whileTrue.
+	^ answer
+
+]
+
 { #category : 'Grail-Private' }
 PyRawSocket class >> ___cancelAll___: armed forWrite: forWrite on: sem [
 	"Unregister.  A FIRED event cancels itself, but the ones that did not fire
@@ -68,6 +124,20 @@ PyRawSocket class >> ___fdRegistry___ [
 	^ SessionTemps current
 		at: #GrailRawSocketFds
 		ifAbsentPut: [IdentityKeyValueDictionary new]
+
+]
+
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___fdSet___: fds [
+	"fds as select(2)'s fd_set, 1,024 bits with the lowest first in each byte."
+
+	| set |
+	set := CByteArray gcMalloc: 128.
+	set memset: 0 from: 0 to: 127.
+	fds do: [:fd | | i |
+		i := fd // 8.
+		set uint8At: i put: ((set uint8At: i) bitOr: (1 bitShift: fd \\ 8))].
+	^ set
 
 ]
 
@@ -119,6 +189,20 @@ PyRawSocket class >> ___gsSocketForFd___: fd [
 
 ]
 
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___indicesOf___: fds in: set [
+	"The 0-based indices, a Python list, of the fds whose bit is set."
+
+	| out |
+	out := list @env1:___new___.
+	set isNil ifTrue: [^ out].
+	1 to: fds size do: [:i | | fd |
+		fd := fds at: i.
+		((set uint8At: fd // 8) bitAt: fd \\ 8 + 1) = 1 ifTrue: [out add: i - 1]].
+	^ out
+
+]
+
 { #category : 'Grail-Private' }
 PyRawSocket class >> ___peeredGsSockets___ [
 	"The GsSockets that have had a peer (connect, accept, a getpeername that
@@ -136,6 +220,58 @@ PyRawSocket class >> ___peeredGsSockets___ [
 
 ]
 
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___poll___: fds events: masks ms: msOrNil waker: lockOrNil [
+	"poll(2) on fds, each with its own mask of events: an Array of what
+	happened on each.  See select.py.
+
+	lockOrNil is for the asyncio loop: a _thread lock its owner HOLDS, whose
+	release by another thread ends the wait.  The wait is then on the lock's own
+	semaphore, so a release that lands BEFORE it leaves a signal behind and the
+	wait returns at once.  Sockets signal that semaphore too; taking what is
+	left afterwards puts the lock back to held.  That can also take a release
+	that came in meanwhile, which is safe: the releaser queued its work first,
+	and the loop reads its queue after this returns.
+
+	The loop also leaves out a descriptor that has been closed, as epoll and
+	kqueue do, where poll(2) reports it (POLLNVAL) at once and every time."
+
+	| count pollfds pick sem |
+	count := fds size.
+	pollfds := CByteArray gcMalloc: (count * 8 max: 8).
+	1 to: count do: [:i |
+		pollfds int32At: i - 1 * 8 put: (fds at: i).
+		pollfds uint16At: i - 1 * 8 + 4 put: (masks at: i).
+		pollfds uint16At: i - 1 * 8 + 6 put: 0].
+	pick := [:mask | | some |
+		some := OrderedCollection new.
+		1 to: count do: [:i |
+			((masks at: i) bitAnd: mask) = 0 ifFalse: [some add: (fds at: i)]].
+		some asArray].
+	sem := lockOrNil isNil ifTrue: [Semaphore new] ifFalse: [lockOrNil _sem].
+	self
+		___await___: [ | ready |
+			ready := count = 0
+				ifTrue: [0]
+				ifFalse: [self ___readinessCall___: #poll with: { pollfds. count. 0 }].
+			lockOrNil isNil ifFalse: [
+				0 to: count - 1 do: [:i |
+					(pollfds uint16At: i * 8 + 6) = 32 ifTrue: [
+						"poll(2) skips a negative descriptor."
+						pollfds int32At: i * 8 put: -1.
+						pollfds uint16At: i * 8 + 6 put: 0.
+						ready := ready - 1]]].
+			ready > 0 ifTrue: [pollfds] ifFalse: [nil]]
+		reading: (pick value: 1 + 2 + 64 + 128)
+		writing: (pick value: 4 + 256 + 512)
+		ms: msOrNil
+		on: sem
+		wakes: lockOrNil notNil.
+	lockOrNil isNil ifFalse: [[sem tryLock] whileTrue].
+	^ (1 to: count) asArray collect: [:i | pollfds uint16At: i - 1 * 8 + 6]
+
+]
+
 { #category : 'Grail-Python Attribute Hook' }
 PyRawSocket class >> ___pythonValueAttrs___ [
 	"``family''/``type''/``proto''/``timeout'' are DATA attributes in CPython
@@ -150,6 +286,31 @@ PyRawSocket class >> ___pythonValueAttrs___ [
 		add: #'proto';
 		add: #'timeout';
 		yourself
+
+]
+
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___readinessCall___: aName with: anArray [
+	"libc's select or poll.  -1 is an errno, raised as OSError; a signal that
+	arrived during the call (EINTR) reads as nothing being ready yet, so the
+	caller asks again."
+
+	| callouts errno result |
+	callouts := SessionTemps current
+		at: #GrailReadinessCallouts
+		ifAbsentPut: [ | lib |
+			lib := CLibrary named: os @env1:___libcName.
+			SymbolDictionary new
+				at: #select put: (CCallout library: lib name: 'select' result: #'int32'
+					args: #(#'int32' #'ptr' #'ptr' #'ptr' #'ptr'));
+				at: #poll put: (CCallout library: lib name: 'poll' result: #'int32'
+					args: #(#'ptr' #'uint64' #'int32'));
+				yourself].
+	errno := Array new: 1.
+	result := (callouts at: aName) callWith: anArray errno: errno.
+	result = -1 ifFalse: [^ result].
+	(errno at: 1) = 4 ifTrue: [^ 0].
+	^ os @env1:instance @env1:___signalErrno: (errno at: 1)
 
 ]
 
@@ -198,6 +359,51 @@ PyRawSocket class >> ___registerFd___: aGsSocket [
 	fd isNil ifTrue: [^ nil].
 	self ___fdRegistry___ at: fd put: aGsSocket.
 	^ fd
+
+]
+
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___selectFds___: readFds writing: writeFds except: exceptFds ms: msOrNil [
+	"select(2) on three collections of descriptors, each below 1,024: a tuple of
+	three lists of 0-based indices, the ready ones in each.  See select.py."
+
+	| count timeout r w x |
+	count := 0.
+	{ readFds. writeFds. exceptFds } do: [:fds |
+		fds do: [:fd | count := count max: fd + 1]].
+	timeout := CByteArray gcMalloc: 16.
+	timeout memset: 0 from: 0 to: 15.
+	self
+		___await___: [
+			count = 0 ifTrue: [nil] ifFalse: [
+				r := self ___fdSet___: readFds.
+				w := self ___fdSet___: writeFds.
+				x := self ___fdSet___: exceptFds.
+				(self ___readinessCall___: #select with: { count. r. w. x. timeout }) > 0
+					ifTrue: [true]
+					ifFalse: [r := w := x := nil]]]
+		reading: readFds , exceptFds
+		writing: writeFds
+		ms: msOrNil
+		on: Semaphore new
+		wakes: false.
+	^ tuple withAll: {
+		self ___indicesOf___: readFds in: r.
+		self ___indicesOf___: writeFds in: w.
+		self ___indicesOf___: exceptFds in: x }
+
+]
+
+{ #category : 'Grail-Select' }
+PyRawSocket class >> ___watchable___: fds [
+	"The GsSockets of those fds that this session has open as sockets."
+
+	| out |
+	out := OrderedCollection new.
+	fds do: [:fd | | sock |
+		sock := self ___gsSocketForFd___: fd.
+		(sock notNil and: [sock isActive]) ifTrue: [out add: sock]].
+	^ out
 
 ]
 

@@ -359,12 +359,38 @@ _socket >> _getnameinfo: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Select' }
-_socket >> _select: readSocks _: writeSocks _: timeoutMs [
-	"Module-level entry point for select.py -- see PyRawSocket>>___select___.
+_socket >> _poll_fds: fds _: masks _: timeoutMs _: wakeLock [
+	"select.py's wait on fds, each with its mask of poll events: what happened
+	on each, 0 for nothing.  timeoutMs is None to wait without a limit.
+	wakeLock is None, or a _thread lock whose release ends the wait."
 
-	select.py imports _socket rather than socket for this: it is a primitive,
-	and asking the PUBLIC facade for it was backwards even while the facade was
-	the only socket module there was."
+	^ tuple @env0:withAll: (PyRawSocket
+		@env0:___poll___: fds @env0:asArray
+		events: masks @env0:asArray
+		ms: (timeoutMs == None ifTrue: [nil] ifFalse: [timeoutMs])
+		waker: (wakeLock == None ifTrue: [nil] ifFalse: [wakeLock]))
+
+]
+
+{ #category : 'Grail-Select' }
+_socket >> _select_fds: readFds _: writeFds _: exceptFds _: timeoutMs [
+	"select.select's wait: a tuple of three lists of the 0-based indices that
+	are ready.  timeoutMs is None to wait without a limit."
+
+	^ PyRawSocket
+		@env0:___selectFds___: readFds @env0:asArray
+		writing: writeFds @env0:asArray
+		except: exceptFds @env0:asArray
+		ms: (timeoutMs == None ifTrue: [nil] ifFalse: [timeoutMs])
+
+]
+
+{ #category : 'Grail-Select' }
+_socket >> _select: readSocks _: writeSocks _: timeoutMs [
+	"SUPERSEDED by _select_fds and _poll_fds, which select.py uses now.  Until a
+	database's own select module has been redeployed, it still calls this and
+	the form below; they and the ___select___ methods of PyRawSocket can go
+	when env-1 methods can be removed (rowan/needs-newer-rowan.txt)."
 
 	^ PyRawSocket ___select___: readSocks _: writeSocks _: timeoutMs
 
@@ -372,8 +398,7 @@ _socket >> _select: readSocks _: writeSocks _: timeoutMs [
 
 { #category : 'Grail-Select' }
 _socket >> _select: readSocks _: writeSocks _: timeoutMs _: wakeLock [
-	"select.py's _select_waking: as above, but releasing wakeLock (a
-	_thread lock its owner holds) from another green thread ends the wait."
+	"SUPERSEDED by _poll_fds, as above."
 
 	^ PyRawSocket ___select___: readSocks _: writeSocks _: timeoutMs wake: wakeLock
 

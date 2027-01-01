@@ -163,14 +163,15 @@ Env1PlumbingSendsTestCase >> tearDown [
 
 { #category : 'Grail-Tests-Env1Plumbing' }
 Env1PlumbingSendsTestCase >> testGrailSessionAcceptance [
-	"Issue #1155's acceptance criteria, on the text arm: no SessionDict method
-	reports size, at:, class, printString, value or new -- all of them Grail's
-	env-0 argument checks -- and the thirteen methods that call self._dict()
+	"Issue #1155's acceptance criteria, on the text arm: no method of the
+	Python SessionDict (_PySessionDict; the one in use is native) reports size,
+	at:, class, printString, value or new -- all of them Grail's env-0 argument
+	checks -- and the thirteen methods that call self._dict()
 	report it (setdefault, for importlib._bootstrap's locks, is the
 	thirteenth)."
 
 	| cls methods callers bad |
-	cls := self ___sessionModule___ @env1:__getattribute__: 'SessionDict'.
+	cls := self ___sessionModule___ @env1:__getattribute__: '_PySessionDict'.
 	methods := self ___methodsOf___: { cls. cls class } kind: #curPos.
 	self assert: methods size >= 12.
 	bad := OrderedCollection new.

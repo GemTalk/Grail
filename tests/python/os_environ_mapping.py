@@ -1,7 +1,7 @@
 # Regression fixture: os.environ is an os._Environ, and a MutableMapping.
 #
 # CPython's os.environ is an instance of os._Environ, a MutableMapping
-# subclass.  Grail's is a Smalltalk class (os_Environ) that had no name in
+# subclass.  Grail's was a Smalltalk class (os_Environ) that had no name in
 # the os module, so ``os._Environ'' was an AttributeError.  rich's pretty
 # printer names it at import time, and every rich module failed: 17 of pip's
 # submodules in the package census.  The same class also lacked part of the
