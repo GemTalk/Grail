@@ -2677,6 +2677,16 @@ Object >> ___isGrailUnboundDef___ [
 
 ]
 
+{ #category : 'Grail-Python Support' }
+Object >> ___isHandleOf___: aSymbol in: aModule [
+	"Am I the handle that reading aModule's own def aSymbol as a value stores in
+	its slot, so that a call of the name may be the direct send it is while the
+	slot is empty?  BoundMethod says."
+
+	^ false
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___isPyStr___ [
 	"Is the receiver a Python ``str''?  False here; CharacterCollection and
