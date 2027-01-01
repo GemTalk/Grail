@@ -143,8 +143,10 @@ class BaseSelectorEventLoop(base_events.BaseEventLoop):
         self._csock = None
         self._internal_fds -= 1
 
-    def _make_self_pipe(self):
-        if isinstance(self._selector, _WakingSelector):  # GRAIL: needs none
+    def _make_self_pipe(self, for_signals=False):
+        # GRAIL: this selector is woken without one; add_signal_handler asks for
+        # it, as signal.set_wakeup_fd() writes to a descriptor.
+        if not for_signals and isinstance(self._selector, _WakingSelector):
             self._ssock = self._csock = None
             return
         # A self-socket, really. :-)

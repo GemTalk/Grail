@@ -204,7 +204,8 @@ is gone. What runs today:
 | the loop waits *inside* `select`, so a socket or a timer wakes it | done | `a_timer_fires_while_waiting_on_io`, `the_loop_sleeps_rather_than_spins` |
 | **an ASGI app is served over HTTP** | **done** | `AsgiServerTestCase` — 28 probes, all agreeing with CPython |
 | transports / protocols / streams: `create_server`, `create_connection`, `create_datagram_endpoint`, `start_tls`, `start_server`, `open_connection`, `sendfile` | done | `AsyncioTransportsTestCase` |
-| signal handlers, pipes, subprocesses, Unix sockets | **missing** | CPython's `unix_events.py`, of which only the loop class is here |
+| signal handlers, pipes, subprocesses | done | `AsyncioSignalsPipesProcessesTestCase`. A signal handler runs for a signal the program sends itself; one from another process never reaches Python code in Grail |
+| Unix sockets | **missing** | Grail's `socket` has no `AF_UNIX` (#3363) |
 | `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier` | **done** | vendored from upstream; `test_asyncio.test_locks` 64/75 |
 | `Queue`, `PriorityQueue`, `LifoQueue` | **done** | vendored from upstream; `test_asyncio.test_queues` 51/59, the other 8 all need `TaskGroup` |
 | `TaskGroup` | **done** | vendored from upstream; `test_asyncio.test_taskgroups` 40/48, plus 48 more that need `eager_task_factory` |
