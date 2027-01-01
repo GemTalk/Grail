@@ -32,9 +32,11 @@ import typing
 # ``cannot specify both default and default_factory'' (GemTalk/Grail#1884).
 import werkzeug.routing
 
-# The app's own modules: one that sorts after this one (upgrade_wire.py), and
-# one that sorts before dataclasses (app_fields.py).
+# The app's own modules: one that sorts after this one (upgrade_wire.py), a
+# package whose submodules import one another (upgrade_pkg), and one that sorts
+# before dataclasses (app_fields.py).
 import upgrade_wire
+import upgrade_pkg
 import app_fields
 
 
@@ -488,6 +490,7 @@ def describe(stored):
         'point': [s['point'].x, s['point'].y, s['point'].norm1()],
         'bag': [s['bag'].items, s['bag'].label, Bag().items, Bag().label],
         'wired': upgrade_wire.wired(3),
+        'served': upgrade_pkg.served(),
         'app_fields': app_fields.note_tags(),
         'tagged': [s['tagged'].value, s['tagged'].tag],
         'color': [s['color'].name, s['color'].value],
