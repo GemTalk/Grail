@@ -42,6 +42,18 @@ PyDict class >> ___kwDefaultsCell___: names values: values [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDict class >> new [
+	"An empty dict of the kernel's default size, which is 5.  The kernel searches
+	its table of primes for the size each time, which was most of what ``{}'' and the
+	keywords of a call cost.  A subclass goes the kernel's way, by its new:."
+
+	^ self == PyDict
+		ifTrue: [(self _basicNew: 10) _initializeWithoutClear: 5]
+		ifFalse: [super new]
+
+]
+
 { #category : 'Grail-Mutation' }
 PyDict >> ___appendToOrder___: aKey [
 	"Add a new key's entry.  First drop the deleted entries when they
