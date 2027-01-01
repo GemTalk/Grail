@@ -405,10 +405,8 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector in: aClass [
 	in the program's hands are untouched, and their older stamp is exactly what
 	marks them as predating the change.
 
-	An inherited @staticmethod's handle is its definer's, remembered under the
-	class it was read through (BoundMethod class >>
-	___staticHandleOf___:selector:); those go too, as the class may now inherit
-	another.
+	A @staticmethod or @classmethod is pinned on the metaclass, and its handles
+	are BoundMethod's (___internedFor___:selector:), by the class read through.
 
 	NOT THE HANDLES OF OTHER CLASSES.  The pin is aClass's alone, and a store
 	or delete on a class changes no function of its base's: CPython's
@@ -417,7 +415,6 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector in: aClass [
 	| temps tbl s pyName idx reads changed |
 	temps := SessionTemps @env0:current.
 	tbl := temps @env0:at: #'GrailUnboundMethodCache' otherwise: nil.
-	tbl == nil ifTrue: [^ self].
 	s := aSelector @env0:asString.
 	(s @env0:endsWith: ':kw:')
 		ifTrue: [pyName := (s @env0:copyFrom: 2 to: s @env0:size @env0:- 4) @env0:asSymbol]
@@ -428,15 +425,18 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector in: aClass [
 				ifFalse: [s @env0:copyFrom: 1 to: idx @env0:- 1]) @env0:asSymbol].
 	changed := [:cls | cls == aClass
 		or: [(cls @env0:isKindOf: Behavior) and: [cls @env0:inheritsFrom: aClass]]].
-	aClass @env0:isMeta ifTrue: [
+	aClass @env0:isMeta ifTrue: [ | home |
+		home := aClass @env0:thisClass.
 		(temps @env0:at: #'GrailBoundMethodCache' otherwise: nil) @env0:ifNotNil: [:bound |
-			bound @env0:keysAndValuesDo: [:cls :per | | handle |
-				handle := per @env0:at: pyName otherwise: nil.
-				(handle ~~ nil and: [(handle @env0:receiver) ~~ cls])
-					ifTrue: [per @env0:removeKey: pyName ifAbsent: [nil]]]]].
-	tbl @env0:keysAndValuesDo: [:cls :per |
-		((per @env0:includesKey: pyName) and: [changed @env0:value: cls])
-			ifTrue: [per @env0:removeKey: pyName ifAbsent: [nil]]].
+			bound @env0:keysAndValuesDo: [:cls :per |
+				((per @env0:includesKey: pyName)
+					and: [cls == home or: [(cls @env0:isKindOf: Behavior)
+						and: [cls @env0:inheritsFrom: home]]])
+							ifTrue: [per @env0:removeKey: pyName ifAbsent: [nil]]]]].
+	tbl == nil ifFalse: [
+		tbl @env0:keysAndValuesDo: [:cls :per |
+			((per @env0:includesKey: pyName) and: [changed @env0:value: cls])
+				ifTrue: [per @env0:removeKey: pyName ifAbsent: [nil]]]].
 	"...and the ones remembered for a read off a built-in type (Behavior >>
 	___grailBuiltinTypeRead___:), or ``dict.update'' would answer the dropped
 	handle while a subclass's inherited read answers the new one."
