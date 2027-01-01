@@ -468,7 +468,7 @@ CPythonShimTestCase >> testACTypesDescriptorsReadAsCPythons [
 	"A C type's __dict__ holds the operators that type itself defines, and each
 	reads as CPython's: slot wrappers, methods, members and method-wrappers have
 	their kind and their type in the repr, a docstring and a signature
-	(#2700, #2705).  Values are CPython's."
+	(#2700, #2702).  Values are CPython's."
 
 	| soPath |
 	soPath := importlib grailDir , '/lib/_grail_demo.so'.
@@ -483,14 +483,14 @@ def t(f):
 def own(T):
     return sorted({re.sub('' at 0x[0-9a-f]+'', '''', repr(v)) for v in T.__dict__.values() if ''descriptor'' in type(v).__name__})
 b = d.make_box(3)
-repr((own(d.BoxChild), own(d.Cell), own(d.Buf), own(d.Init), re.sub(''0x[0-9a-f]+'', '''', repr(b.__add__)), d.Box.__add__.__doc__, d.Box.__radd__.__doc__, d.Box.__len__.__doc__, b.__neg__.__doc__, d.Box.__add__.__text_signature__, d.Box.__len__.__text_signature__, d.BoxChild.__add__.__objclass__, b.__add__.__self__ is b))') equals: '(["<slot wrapper ''__neg__'' of ''_grail_demo.BoxChild'' objects>"], ["<member ''value'' of ''_grail_demo.Cell'' objects>", "<method ''__reversed__'' of ''_grail_demo.Cell'' objects>", "<method ''describe'' of ''_grail_demo.Cell'' objects>", "<method ''get'' of ''_grail_demo.Cell'' objects>", "<slot wrapper ''__add__'' of ''_grail_demo.Cell'' objects>", "<slot wrapper ''__radd__'' of ''_grail_demo.Cell'' objects>"], ["<method ''inline'' of ''_grail_demo.Buf'' objects>", "<method ''values'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__add__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__buffer__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__radd__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__release_buffer__'' of ''_grail_demo.Buf'' objects>"], ["<member ''args'' of ''_grail_demo.Init'' objects>", "<member ''kw'' of ''_grail_demo.Init'' objects>", "<slot wrapper ''__init__'' of ''_grail_demo.Init'' objects>"], "<method-wrapper ''__add__'' of _grail_demo.Box object at >", ''Return self+value.'', ''Return value+self.'', ''Return len(self).'', ''-self'', ''($self, value, /)'', ''($self, /)'', <class ''_grail_demo.Box''>, True)'
+repr((own(d.BoxChild), own(d.Cell), own(d.Buf), own(d.Init), re.sub(''0x[0-9a-f]+'', '''', repr(b.__add__)), d.Box.__add__.__doc__, d.Box.__radd__.__doc__, d.Box.__len__.__doc__, b.__neg__.__doc__, d.Box.__add__.__text_signature__, d.Box.__len__.__text_signature__, d.BoxChild.__add__.__objclass__, b.__add__.__self__ is b, [T.__dict__.get(''__module__'') for T in (d.InitHeap, d.Row, d.Sealed, d.Box)]))') equals: '(["<slot wrapper ''__neg__'' of ''_grail_demo.BoxChild'' objects>"], ["<member ''value'' of ''_grail_demo.Cell'' objects>", "<method ''__reversed__'' of ''_grail_demo.Cell'' objects>", "<method ''describe'' of ''_grail_demo.Cell'' objects>", "<method ''get'' of ''_grail_demo.Cell'' objects>", "<slot wrapper ''__add__'' of ''_grail_demo.Cell'' objects>", "<slot wrapper ''__radd__'' of ''_grail_demo.Cell'' objects>"], ["<method ''inline'' of ''_grail_demo.Buf'' objects>", "<method ''values'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__add__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__buffer__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__radd__'' of ''_grail_demo.Buf'' objects>", "<slot wrapper ''__release_buffer__'' of ''_grail_demo.Buf'' objects>"], ["<member ''args'' of ''_grail_demo.Init'' objects>", "<member ''kw'' of ''_grail_demo.Init'' objects>", "<slot wrapper ''__init__'' of ''_grail_demo.Init'' objects>"], "<method-wrapper ''__add__'' of _grail_demo.Box object at >", ''Return self+value.'', ''Return value+self.'', ''Return len(self).'', ''-self'', ''($self, value, /)'', ''($self, /)'', <class ''_grail_demo.Box''>, True, [''_grail_demo'', ''_grail_demo'', ''_grail_demo'', None])'
 
 ]
 
 { #category : 'Grail-Tests - CPython Slot Semantics' }
 CPythonShimTestCase >> testACTypesMethodChecksItsSelf [
 	"A method or operator of a C type taken off the type refuses an object of
-	another type, or none: np.ndarray.sum(3) answered 3 (#2702).  Values are
+	another type, or none: np.ndarray.sum(3) answered 3.  Values are
 	CPython's."
 
 	| soPath |
@@ -1371,7 +1371,7 @@ repr([
 { #category : 'Grail-Tests - CPython Slot Semantics' }
 CPythonShimTestCase >> testAStaticCTypeRefusesStoresAndObjectNew [
 	"A C type that is no heap type cannot be changed, and object.__new__ of a C
-	type says what CPython says (#2704, #2695).  Values are CPython's."
+	type says what CPython says (#2695, #2707).  Values are CPython's."
 
 	| soPath |
 	soPath := importlib grailDir , '/lib/_grail_demo.so'.

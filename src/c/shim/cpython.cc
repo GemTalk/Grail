@@ -9671,6 +9671,19 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
     else if (type->tp_new == NULL && type->tp_base)
         type->tp_new = type->tp_base->tp_new;
 
+    /* __module__, as PyType_FromMetaclass stores it: the spec's name up to
+       its last dot, and no entry for a name with none (#2703). */
+    const char *dot = spec->name != NULL ? strrchr(spec->name, '.') : NULL;
+    if (dot != NULL && type->tp_dict != NULL
+            && PyDict_GetItemString(type->tp_dict, "__module__") == NULL) {
+        PyObject *mod = PyUnicode_FromStringAndSize(spec->name, dot - spec->name);
+        if (mod == NULL || PyDict_SetItemString(type->tp_dict, "__module__", mod) < 0) {
+            Py_XDECREF(mod);
+            return NULL;
+        }
+        Py_DECREF(mod);
+    }
+
     return (PyObject *)type;
 }
 
