@@ -6013,6 +6013,52 @@ PythonParser >> ___readStarExpressionErrorAt___: start [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readStarNamedExpression___ [
+	"Read CPython's star_named_expression with the error rules on, the longest
+	that parses, and leave the cursor after it.  Answer whether there is one;
+	if not, the cursor stays.  An error with a message of its own stands.
+
+	Right after an expression, invalid_expression has read this one with the
+	error rules off, for the missing comma, and CPython keeps what it read.
+	So an error inside it is not raised, nor one in the braces after it: ``a, b c (d e)'' is plain invalid syntax, and ``a, *b c
+	(d e)'' the missing comma."
+
+	| start stop failedAt last |
+	start := position.
+	(expressionHead notEmpty and: [expressionHead last + 1 = start
+		and: [(self ___canStartExpression___: self peek)
+		and: [self ___invalidExpressionOpensAt___: expressionHead first]]]) ifTrue: [
+			stop := (self ___endOfParseBy___: #parseExpression from: start withErrorRules: false)
+				ifNil: [tokens size]].
+	[(self matchOp: '*')
+		ifTrue: [self parseBitwiseOr]
+		ifFalse: [
+			self ___checkStrayEquals___: (self ___withWalrus___: true do: [self parseExpression]).
+			stop isNil ifTrue: [self ___signalBraceErrorBefore___: self peek].
+			self ___signalStringInterruptionBefore___: self peek.
+			self ___signalDictionaryErrorBefore___: self peek.
+			self ___signalLegacyCallBefore___: self peek.
+			self ___signalMissingCommaBefore___: self peek.
+			self ___signalOperandErrorBefore___: self peek].
+	 ^ true]
+		on: SyntaxError do: [:ex | | at |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [
+				at := self ___positionOf___: ex.
+				(stop notNil and: [at notNil and: [at > (tokens at: start) position
+					and: [at < (tokens at: stop) position]]]) ifFalse: [ex pass]].
+			failedAt := self ___tokenIndexOfError___: ex.
+			ex return: nil].
+	failedAt > start ifTrue: [
+		last := self ___endOfLongestRunFrom___: start before: failedAt + 1 parsing: [
+			(self matchOp: '*')
+				ifTrue: [self parseBitwiseOr]
+				ifFalse: [self ___withWalrus___: true do: [self parseExpression]]]].
+	position := last isNil ifTrue: [start] ifFalse: [(tokens indexOf: last) + 1].
+	^ last notNil
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readStarredExpressionFrom___: start [
 	"Read the operand of the ``*'' before the token at start as CPython's
 	starred_expression does, as an expression with the error rules on, and
@@ -7421,6 +7467,35 @@ PythonParser >> ___signalDictionaryErrorBefore___: aTok [
 			on: SyntaxError do: [:ex |
 				(self ___isDictionaryError___: ex) ifTrue: [named := ex].
 				ex return: nil]].
+	named isNil ifFalse: [self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalErrorAfterTuple___: aTuple [
+	"Raise the error CPython names in what follows aTuple, a statement without
+	parentheses that ends before the cursor, if it names one.
+
+	CPython's invalid_assignment is ``star_named_expression ','
+	star_named_expressions* ':' expression'', and star_named_expressions is
+	itself a list, so the rule reads on past a missing comma: ``a, b c: d'' is
+	``only single target (not tuple) can be annotated'', and an error in what
+	it reads on the way is raised there (``a, b (c d)'', ``a, b 1 {c: }'').
+	Plain invalid syntax is the caller's to place."
+
+	| named first |
+	named := nil.
+	first := tokens detect: [:each | each position = aTuple position] ifNone: [nil].
+	self ___lookAheadAt___: position do: [
+		[ | colon |
+		 self ___signalRuleErrorBefore___: self peek.
+		 [self ___readStarNamedExpression___] whileTrue: [self matchOp: ','].
+		 (self atOp: ':') ifTrue: [
+			colon := self advance.
+			self ___refuseAnnotationOf___: aTuple from: first after: colon]]
+				on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [named := ex].
+					ex return: nil]].
 	named isNil ifFalse: [self ___resignalInvalidSyntax___: named as: (self ___messageOf___: named)]
 
 ]
@@ -9670,6 +9745,9 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 	((lastStmt isKindOf: PassAst)
 		or: [(lastStmt isKindOf: BreakAst) or: [lastStmt isKindOf: ContinueAst]])
 			ifTrue: [self ___signalStatementBeforeIfAt___: position - 1].
+	((lastStmt isKindOf: ExprAst) and: [(lastStmt value isKindOf: TupleAst)
+		and: [(self ___isParenthesizedTuple___: lastStmt value) not]])
+			ifTrue: [self ___signalErrorAfterTuple___: lastStmt value].
 	^ self ___invalidSyntaxAt___: tok
 
 ]
