@@ -602,6 +602,17 @@ PyRawSocket >> ___isNonBlocking___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___isStream___ [
+	"Whether this is a SOCK_STREAM socket; if not, it is a datagram one.  It
+	reads the field because ``self type'' on a socket.socket is the Python
+	property that makes a SocketKind, which took longer than the read or the
+	send that asked."
+
+	^ sockType @env0:isNil or: [sockType @env0:= 1]
+
+]
+
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> ___msgRecv___: bufsize _: flags [
 	"(data, msg_flags, address), the read behind recvmsg and recvmsg_into
@@ -621,10 +632,10 @@ PyRawSocket >> ___msgRecv___: bufsize _: flags [
 	(self ___peeks___: flags)
 		ifTrue: [
 			res := self ___peek___: bufsize.
-			self type @env0:= 1 ifTrue: [
+			self ___isStream___ ifTrue: [
 				^ tuple @env0:withAll: { res @env0:at: 1 . 0 . None }]]
 		ifFalse: [
-			self type @env0:= 1 ifTrue: [
+			self ___isStream___ ifTrue: [
 				^ tuple @env0:withAll: { self ___recvBytes___: bufsize . 0 . None }].
 			res := self ___recvDatagram___: bufsize].
 	data := res @env0:at: 1.
@@ -644,7 +655,7 @@ PyRawSocket >> ___msgSend___: data _: flags _: address [
 	socket is a datagram socket, else as send does.  A stream socket ignores
 	the address, as Darwin's sendmsg() does for a connected one."
 
-	(address == None or: [self type @env0:= 1]) ifTrue: [
+	(address == None or: [self ___isStream___]) ifTrue: [
 		^ self ___socketSend___: data _: flags].
 	^ self ___socketSendto___: data _: flags _: address
 
@@ -750,71 +761,23 @@ PyRawSocket >> ___notReadyNow___ [
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> ___peek___: bufsize [
 	"{ data . address }: what the next read would answer, left queued, for
-	MSG_PEEK (#3202).  GsSocket has no peek, but its descriptor is an
-	ordinary socket: this waits for readiness with the socket's timeout as
-	every read does, then asks the C library's recv() -- recvfrom() for a
-	datagram -- with MSG_PEEK and MSG_DONTWAIT (64 on Linux, 128 on Darwin),
-	so the call itself never blocks the gem.  What was peeked at is still
-	in the kernel's queue, so select() and the next read find it there.
-
-	A STREAM socket peeks at up to bufsize bytes, and its address is None,
-	as a read's is.  A DATAGRAM socket peeks at the whole next datagram, as
-	___recvDatagram___: reads it, for the caller to cut (and recvmsg to
-	report cut), and the address is its sender's.
+	MSG_PEEK (#3202).  GsSocket has no peek, so the C library does it
+	(___recvWith___:flags:).  What was peeked at is still in the kernel's
+	queue, so select() and the next read find it there.
 
 	A TLS socket refuses: what is queued on its descriptor is ciphertext."
 
-	| sock datagram ms size buffer address length flags n |
-	sock := self @env0:___ensureOpen.
-	(sock @env0:isKindOf: GsSecureSocket) ifTrue: [
+	((self @env0:___ensureOpen) @env0:isKindOf: GsSecureSocket) ifTrue: [
 		^ OSError ___signalNew___: {
 			self ___errno: 'EOPNOTSUPP' .
 			'MSG_PEEK is not supported on a TLS socket' } kw: nil].
-	datagram := self type @env0:~= 1.
-	datagram ifFalse: [
-		bufsize @env0:= 0 ifTrue: [^ { ByteArray @env0:new . None }].
-		(self ___neverConnected___: sock) ifTrue: [^ self ___notConnected___]].
-	size := datagram
-		ifTrue: [(bufsize @env0:+ 1) @env0:max: 65536]
-		ifFalse: [bufsize].
-	buffer := CByteArray @env0:gcMalloc: size.
-	address := CByteArray @env0:gcMalloc: 128.
-	length := CByteArray @env0:gcMalloc: 4.
-	flags := 2 @env0:bitOr: (os ___isDarwin ifTrue: [128] ifFalse: [64]).
-	ms := self @env0:___timeoutMs.
-	"Ready, then peek; ready again if the peek finds nothing after all."
-	[ms @env0:isNil
-		ifTrue: [
-			[(sock @env0:readWillNotBlockWithin: 0) == true]
-				@env0:whileFalse: [sock @env0:_waitForReadReady]]
-		ifFalse: [
-			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
-				^ self ___notReadyNow___]].
-	 n := datagram
-		ifTrue: [
-			length @env0:uint32At: 0 put: 128.
-			(os instance) ___libc: #recvfrom
-				with: { sock @env0:id . buffer . size . flags . address . length }
-				ifFail: [:errno | self ___peekFailed___: errno]]
-		ifFalse: [
-			(os instance) ___libc: #recv
-				with: { sock @env0:id . buffer . size . flags }
-				ifFail: [:errno | self ___peekFailed___: errno]].
-	 n @env0:isNil] @env0:whileTrue.
-	^ {
-		n @env0:= 0
-			ifTrue: [ByteArray @env0:new]
-			ifFalse: [buffer @env0:byteArrayFrom: 0 numBytes: n] .
-		datagram
-			ifTrue: [PyRawSocket ___socketArgs___: #peeked_address with: {
-				address @env0:byteArrayFrom: 0 numBytes: (length @env0:uint32At: 0) }]
-			ifFalse: [None] }
+	^ self ___recvWith___: bufsize flags: 2
 
 ]
 
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> ___peekFailed___: errno [
-	"nil, to wait and peek again, for a peek that found nothing to read
+	"nil, to wait and read or peek again, for a read that found nothing
 	(EAGAIN, which is EWOULDBLOCK) or was interrupted (EINTR); anything else
 	is raised as its OSError."
 
@@ -954,7 +917,7 @@ PyRawSocket >> ___recvBytes___: bufsize [
 	(or the wait) the readiness check below would answer.  ssl.py's
 	SSLSocket._create probes an unconnected socket with exactly this call and
 	accepts only ENOTCONN or EINVAL."
-	(self type @env0:= 1 and: [self ___neverConnected___: sock]) ifTrue: [
+	(self ___isStream___ and: [self ___neverConnected___: sock]) ifTrue: [
 		^ self ___notConnected___].
 	ms := self @env0:___timeoutMs.
 	ba := ByteArray @env0:new: bufsize.
@@ -974,40 +937,16 @@ PyRawSocket >> ___recvBytes___: bufsize [
 
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> ___recvDatagram___: bufsize [
-	"{ data . address }: the next datagram, WHOLE, and its sender, for
-	recvfrom (___recvfromBytes___:) and recvmsg (___msgRecv___:_:), which cut
-	it to bufsize themselves.  recvmsg has to see what was cut to report it.
+	"{ data . address }: the next datagram and its sender, for recvfrom
+	(___recvfromBytes___:) and recvmsg (___msgRecv___:_:), which cut it to
+	bufsize themselves: one byte more than that is read, because recvmsg has
+	to see that it was cut to report it.
 
-	It calls the primitive once, after waiting for readiness with the
-	socket's timeout as recv does, and works around the primitive's two
-	defects (#2826, for GemTalk): it ignores maxBytes and answers the whole
-	datagram, which is why the caller cuts it; and it answers false for an
-	empty datagram, so false after a positive readiness check is that empty
-	datagram, whose sender the primitive does not report.  maxBytes asks for
-	more than bufsize all the same, so a primitive that honoured it would
-	still show a caller that the datagram was longer.  GsSocket >> recvfrom:
-	answers { data . { af . port . nil . ip } }, so the address tuple is
-	rebuilt here in CPython's (host, port) order."
+	GsSocket's own primitive is not used.  It answers false for an empty
+	datagram, without its sender (#3233), and ignores the number of bytes it
+	is asked for (#2826, for GemTalk)."
 
-	| sock ms res info |
-	sock := self @env0:___ensureOpen.
-	ms := self @env0:___timeoutMs.
-	ms @env0:isNil
-		ifTrue: [
-			[(sock @env0:readWillNotBlockWithin: 0) == true]
-				@env0:whileFalse: [sock @env0:_waitForReadReady]]
-		ifFalse: [
-			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
-				^ self ___notReadyNow___]].
-	"true is EINTR: read again."
-	[res := sock @env0:_recvfrom: ((bufsize @env0:+ 1) @env0:max: 65536).
-	 res == true] @env0:whileTrue.
-	res == false ifTrue: [^ { ByteArray @env0:new . None }].
-	(res @env0:isKindOf: Array) ifFalse: [^ self @env0:___fail: 'recvfrom failed'].
-	info := res @env0:at: 2.
-	^ { self @env0:___toByteArray: (res @env0:at: 1) .
-		tuple @env0:withAll: { ((info @env0:at: 4) @env0:ifNil: ['']) @env0:asString .
-		  ((info @env0:at: 2) @env0:ifNil: [0]) } }
+	^ self ___recvWith___: bufsize flags: 0
 
 ]
 
@@ -1033,13 +972,71 @@ PyRawSocket >> ___recvfromBytes___: bufsize [
 	self @env0:___ensureOpen.
 	bufsize @env0:< 0 ifTrue: [
 		^ ValueError ___signal___: 'negative buffersize in recvfrom'].
-	self type @env0:= 1 ifTrue: [
+	self ___isStream___ ifTrue: [
 		^ tuple @env0:withAll: { self ___recvBytes___: bufsize . None }].
 	res := self ___recvDatagram___: bufsize.
 	data := res @env0:at: 1.
 	data @env0:size @env0:> bufsize ifTrue: [
 		data := data @env0:copyFrom: 1 to: bufsize].
 	^ tuple @env0:withAll: { data . res @env0:at: 2 }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___recvWith___: bufsize flags: someFlags [
+	"{ data . address }: one read of a datagram, or of what a STREAM socket has,
+	with the C library's recvfrom() or recv() on the GsSocket's descriptor,
+	which is an ordinary socket.  someFlags is 0, or 2 for MSG_PEEK.
+
+	This waits for readiness with the socket's timeout as every read does,
+	then reads with MSG_DONTWAIT (64 on Linux, 128 on Darwin), so the call
+	itself never blocks the gem.
+
+	A STREAM socket reads up to bufsize bytes, and its address is None.  A
+	DATAGRAM socket is asked for one byte more than bufsize, for the caller to
+	cut (and recvmsg to report cut), and the address is the sender's.  No
+	datagram is longer than 65535 bytes."
+
+	| sock datagram ms size buffer address length flags n |
+	sock := self @env0:___ensureOpen.
+	datagram := self ___isStream___ @env0:not.
+	datagram ifFalse: [
+		bufsize @env0:= 0 ifTrue: [^ { ByteArray @env0:new . None }].
+		(self ___neverConnected___: sock) ifTrue: [^ self ___notConnected___]].
+	size := datagram
+		ifTrue: [(bufsize @env0:+ 1) @env0:min: 65536]
+		ifFalse: [bufsize].
+	buffer := CByteArray @env0:gcMalloc: size.
+	address := CByteArray @env0:gcMalloc: 128.
+	length := CByteArray @env0:gcMalloc: 4.
+	flags := someFlags @env0:bitOr: (os ___isDarwin ifTrue: [128] ifFalse: [64]).
+	ms := self @env0:___timeoutMs.
+	"Ready, then read; ready again if the read finds nothing after all."
+	[ms @env0:isNil
+		ifTrue: [
+			[(sock @env0:readWillNotBlockWithin: 0) == true]
+				@env0:whileFalse: [sock @env0:_waitForReadReady]]
+		ifFalse: [
+			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+				^ self ___notReadyNow___]].
+	 n := datagram
+		ifTrue: [
+			length @env0:uint32At: 0 put: 128.
+			(os instance) ___libc: #recvfrom
+				with: { sock @env0:id . buffer . size . flags . address . length }
+				ifFail: [:errno | self ___peekFailed___: errno]]
+		ifFalse: [
+			(os instance) ___libc: #recv
+				with: { sock @env0:id . buffer . size . flags }
+				ifFail: [:errno | self ___peekFailed___: errno]].
+	 n @env0:isNil] @env0:whileTrue.
+	^ {
+		n @env0:= 0
+			ifTrue: [ByteArray @env0:new]
+			ifFalse: [buffer @env0:byteArrayFrom: 0 numBytes: n] .
+		datagram
+			ifTrue: [self ___senderIn___: address size: (length @env0:uint32At: 0)]
+			ifFalse: [None] }
 
 ]
 
@@ -1060,6 +1057,75 @@ PyRawSocket >> ___resolvedConnectCode___: sock on: host port: port timeoutMs: ms
 	^ code @env0:= (self ___errno: 'EINPROGRESS')
 		ifTrue: [self ___errno: (ms @env0:notNil ifTrue: ['EWOULDBLOCK'] ifFalse: ['ECONNREFUSED'])]
 		ifFalse: [code]
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___sendEmptyDatagram___: flags to: address [
+	"Send a datagram that carries no bytes, answering 0: to address, a (host,
+	port) as ___socketSendto___:_:_: is given it, or to the connected peer
+	when address is nil.  An empty datagram is a datagram, and its receiver
+	reads b''; GsSocket cannot send one -- write:from: has nothing to write and
+	the UDP primitive fails -- so the C library's sendto() does, on the
+	descriptor (#3233).
+
+	MSG_DONTWAIT (64 on Linux, 128 on Darwin) keeps the call from blocking the
+	gem: with no room the wait is for writability, with the socket's timeout,
+	as ___socketSend___:_: waits.  Of the caller's flags only MSG_DONTWAIT is
+	acted on, as for any send."
+
+	| sock to buffer raw length callFlags ms deadline left n |
+	sock := self @env0:___ensureOpen.
+	address @env0:isNil
+		ifTrue: [to := nil. length := 0]
+		ifFalse: [
+			raw := PyRawSocket ___socketArgs___: #datagram_address with: {
+				self . address @env0:at: 1 . address @env0:at: 2 }.
+			length := raw @env0:size.
+			to := CByteArray @env0:withAll: raw nullTerminate: false].
+	buffer := CByteArray @env0:gcMalloc: 1.
+	callFlags := os ___isDarwin ifTrue: [128] ifFalse: [64].
+	ms := ((self ___isNonBlocking___) or: [self ___dontWait___: flags])
+		ifTrue: [0]
+		ifFalse: [self @env0:___timeoutMs].
+	ms @env0:isNil ifFalse: [
+		deadline := Time @env0:millisecondClockValue @env0:+ ms].
+	[n := (os instance) ___libc: #sendto
+		with: { sock @env0:id . buffer . 0 . callFlags . to . length }
+		ifFail: [:errno |
+			((errno @env0:= (self ___errno: 'EAGAIN'))
+				or: [errno @env0:= (self ___errno: 'EINTR')]) ifFalse: [
+					^ self ___raiseErrno___: errno].
+			nil].
+	 n @env0:isNil] @env0:whileTrue: [
+		ms == 0 ifTrue: [^ self ___raiseErrno: 'EAGAIN' as: BlockingIOError].
+		left := ms @env0:isNil
+			ifTrue: [1000]
+			ifFalse: [(deadline @env0:- Time @env0:millisecondClockValue) @env0:max: 0].
+		(ms @env0:notNil and: [left @env0:= 0]) ifTrue: [
+			^ TimeoutError ___signal___: 'timed out'].
+		sock @env0:writeWillNotBlockWithin: left].
+	^ n
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___senderIn___: aCByteArray size: size [
+	"(host, port) of a datagram's sender, from the struct sockaddr recvfrom()
+	filled in.  An IPv4 one is read here: the port at 2 and the address at 4,
+	both in network order, on Darwin and Linux both."
+
+	| at host |
+	(sockFamily @env0:isNil or: [sockFamily @env0:= 2]) ifFalse: [
+		^ PyRawSocket ___socketArgs___: #peeked_address with: {
+			aCByteArray @env0:byteArrayFrom: 0 numBytes: size }].
+	at := [:i | aCByteArray @env0:uint8At: i].
+	host := (at @env0:value: 4) @env0:asString.
+	5 @env0:to: 7 do: [:i |
+		host := (host @env0:, '.') @env0:, (at @env0:value: i) @env0:asString].
+	^ tuple @env0:withAll: {
+		host .
+		((at @env0:value: 2) @env0:* 256) @env0:+ (at @env0:value: 3) }
 
 ]
 
@@ -1228,6 +1294,8 @@ PyRawSocket >> ___socketSend___: data _: flags [
 
 	| sock ba n ms deadline left ready |
 	sock := self @env0:___ensureOpen.
+	(data @env0:size @env0:= 0 and: [self ___isStream___ @env0:not]) ifTrue: [
+		^ self ___sendEmptyDatagram___: flags to: nil].
 	(self ___isNonBlocking___ or: [self ___dontWait___: flags]) ifTrue: [
 		([sock @env0:writeWillNotBlock] @env0:on: Error
 			do: [:e | e @env0:return: true]) == false ifTrue: [
@@ -1269,6 +1337,11 @@ PyRawSocket >> ___socketSendall___: data _: flags [
 	sock := self @env0:___ensureOpen.
 	ba := self @env0:___toByteArray: data.
 	size := ba @env0:size.
+	"CPython's loop sends before it asks what is left, so on a datagram
+	socket sendall(b'') sends the empty datagram."
+	(size @env0:= 0 and: [self ___isStream___ @env0:not]) ifTrue: [
+		self ___sendEmptyDatagram___: flags to: nil.
+		^ None].
 	total := 0.
 	ms := self @env0:___timeoutMs.
 	(ms @env0:notNil and: [self ___isNonBlocking___ @env0:not]) ifTrue: [
@@ -1305,7 +1378,7 @@ PyRawSocket >> ___socketSendto___: data _: flags _: address [
 
 	| sock ba host port sent failure code |
 	sock := self @env0:___ensureOpen.
-	self type @env0:= 1 ifTrue: [
+	self ___isStream___ ifTrue: [
 		(self ___neverConnected___: sock) ifTrue: [^ self ___notConnected___].
 		"A connected stream socket sends to its peer whatever the address says,
 		as Linux and Darwin do: so it is a send, with send's timeout.  The UDP
@@ -1314,6 +1387,8 @@ PyRawSocket >> ___socketSendto___: data _: flags _: address [
 		testSendto)."
 		^ self ___socketSend___: data _: flags].
 	ba := self @env0:___toByteArray: data.
+	ba @env0:isEmpty ifTrue: [
+		^ self ___sendEmptyDatagram___: flags to: address].
 	host := (address @env0:at: 1) @env0:asString.
 	port := address @env0:at: 2.
 	sent := [sock @env0:sendUdp: (self @env0:___toRawString: ba)
