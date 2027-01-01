@@ -5341,7 +5341,7 @@ PythonParser >> ___parseOneSourceStatement___ [
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___parseParenExpr___ [
 
-	| startTok expr exprs |
+	| startTok expr exprs isField |
 	startTok := self advance. "consume '('"
 
 	"Empty tuple"
@@ -5367,10 +5367,13 @@ PythonParser >> ___parseParenExpr___ [
 	in, so ``f'{*}''' is its field error, ``expecting a valid expression after
 	'{''' (___signalFieldStrayIn___:...), where ``f'{(*)}''' is ``Invalid
 	star expression''."
-	expr := (self ___fstringNesting___ > 0 and: [startTok == tokens first])
+	isField := self ___fstringNesting___ > 0 and: [startTok == tokens first].
+	expr := isField
 		ifTrue: [self parseStarExpression]
 		ifFalse: [self ___parseLeadingStarExpression___].
-	self ___checkStrayEquals___: expr.
+	"Nor has a field a named expression, whose rule refuses an ``='':
+	``f'{a.b=1}''' is the ``='' of a debug field (#3977)."
+	isField ifFalse: [self ___checkStrayEquals___: expr].
 
 	"Check for comprehension (generator expression) — ``for`` or ``async for`` opens the clause"
 	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
@@ -5390,11 +5393,11 @@ PythonParser >> ___parseParenExpr___ [
 		exprs add: expr.
 		(self atOp: ')') ifFalse: [
 			exprs add: self parseStarExpression.
-			self ___checkStrayEquals___: exprs last.
+			isField ifFalse: [self ___checkStrayEquals___: exprs last].
 			[self matchOp: ','] whileTrue: [
 				(self atOp: ')') ifFalse: [
 					exprs add: self parseStarExpression.
-					self ___checkStrayEquals___: exprs last.
+					isField ifFalse: [self ___checkStrayEquals___: exprs last].
 				].
 			].
 		].
@@ -9005,10 +9008,12 @@ PythonParser >> ___startsReadFrom___: anIndex sideBySide: aBoolean [
 { #category : 'Grail-target validation' }
 PythonParser >> ___startsWithExcludedAtom___: aNode [
 	"CPython's ``!(list|tuple|genexp|'True'|'None'|'False')'' lookahead: does
-	the source at aNode begin with one of those?"
+	the source at aNode begin with one of those?  Not when aNode is in
+	parentheses of its own, which make it a group: ``(True) = 1'' (#3977)."
 
 	| index |
 	index := self ___tokenIndexAt___: aNode position.
+	(self ___isParenthesized___: aNode) ifTrue: [^ false].
 	^ index > 0 and: [self ___startsWithExcludedAtomAt___: index]
 
 ]
@@ -11000,8 +11005,10 @@ PythonParser >> parseCallArgList [
 						"CPython's invalid_kwarg: only a bare name takes a keyword
 						value.  True/False/None, any other expression, and a missing
 						value are each refused with their own message."
-						((expr isKindOf: ConstantAst) and: [(expr value == true)
-							or: [(expr value == false) or: [expr value == nil]]]) ifTrue: [
+						"The keyword itself, as its token: ``f((True)=1)'' is the
+						expression below (#3977)."
+						(#('True' 'False' 'None') anySatisfy: [:k |
+							(exprStartTok isKeyword: k) and: [(tokens at: position - 2) == exprStartTok]]) ifTrue: [
 								^ self ___syntaxError___: 'cannot assign to ' , exprStartTok value asString
 									from: exprStartTok to: eqTok].
 						"A bare NAME, that is: the name token directly before the
