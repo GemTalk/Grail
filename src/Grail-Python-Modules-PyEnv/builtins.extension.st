@@ -12460,12 +12460,15 @@ builtins >> vars: anObject [
 	dynamic-instVar API — signaling from inside an on:Error handler
 	around dynamicInstVarPairs on a special (immediate) object loops
 	the signal machinery into AlmostOutOfStack."
-	((anObject == nil)
+	(((anObject == nil)
 		or: [(anObject == None)
 		or: [(anObject isKindOf: Number)
 		or: [(anObject isKindOf: Boolean)
 		or: [(anObject isKindOf: CharacterCollection)
-		or: [(anObject @env0:class @env0:isPointers) @env0:not]]]]]) ifTrue: [
+		or: [(anObject @env0:class @env0:isPointers) @env0:not]]]]])
+		"...but an instance of a Python SUBCLASS of int, float, str or bytes has
+		a __dict__, like any other (#3943)."
+		and: [(anObject @env0:class ___grailIsPythonClass___) @env0:not]) ifTrue: [
 		TypeError ___signal___: 'vars() argument must have __dict__ attribute'].
 	"A WHEEL'S OWN OBJECT OR TYPE answers __dict__ in C -- a type's is a
 	read-only view of its own entries -- and one with none is CPython's

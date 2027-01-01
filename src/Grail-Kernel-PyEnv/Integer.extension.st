@@ -25,7 +25,7 @@ Integer class >> ___allocate___: cls value: v [
 		TypeError ___signal___: (('int.__new__(' @env0:, nm) @env0:, '): ')
 			@env0:, (nm @env0:, ' is not a subtype of int')].
 	inst := cls @env0:new.
-	inst @env0:dynamicInstVarAt: #value put: v.
+	inst @env0:dynamicInstVarAt: #'___builtinValue___' put: v.
 	^ inst
 
 ]

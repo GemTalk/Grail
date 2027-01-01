@@ -105,7 +105,7 @@ AbstractPyFloat >> ___new__: positional kw: keywords [
 		@env0:on: AbstractException
 		do: [:ex | (self ___hasUserInit___) ifTrue: [ex @env0:return: nil] ifFalse: [ex @env0:pass]].
 	v == nil ifFalse: [
-		inst @env0:dynamicInstVarAt: #value put: v].
+		inst @env0:dynamicInstVarAt: #'___builtinValue___' put: v].
 	^ inst
 
 ]
@@ -146,11 +146,14 @@ AbstractPyFloat >> ___pyAttrLoad___: aSym [
 AbstractPyFloat >> ___pyHiddenStateNames___ [
 	"The dynamic instVars that are Grail's IMPLEMENTATION rather than Python
 	attributes: a subclass instance of this root keeps its builtin value under
-	#value.  The __dict__ view and __getstate__ leave them out -- otherwise
+	#___builtinValue___, or #value (see value).  The __dict__ view and
+	__getstate__ leave it out -- otherwise
 	``vars(MyInt(7))'' answered {'value': 7} and a pickle of it carried that as
 	instance state, which CPython would read back as a real attribute."
 
-	^ #( #value )
+	^ (self @env0:dynamicInstVarAt: #'___builtinValue___') == nil
+		ifTrue: [#( #value )]
+		ifFalse: [#( #'___builtinValue___' )]
 
 ]
 
@@ -194,7 +197,7 @@ AbstractPyFloat >> __format__: aSpec [
 	| b |
 	b := builtins instance.
 	(b ___formatSpecArgument___: aSpec) @env0:isEmpty ifTrue: [^ self __str__].
-	^ b ___formatValue___: (self @env0:dynamicInstVarAt: #value) spec: aSpec
+	^ b ___formatValue___: (self @env0:value) spec: aSpec
 		typeName: (b ___pyTypeNameOf___: self)
 
 ]

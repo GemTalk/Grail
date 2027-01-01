@@ -286,6 +286,37 @@ PythonParser class >> ___locationIn___: aSource from: aStart to: anEnd [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser class >> ___locationIn___: aSource from: aStart upToTheEndOf: aLast [
+	"The location, as ___locationIn___:from:to: answers one, of CPython's
+	RAISE_SYNTAX_ERROR_STARTING_FROM: from aStart to where the tokenizer
+	stands, after the token whose last character is at aLast.
+
+	When that is on a later line than aStart, CPython still turns its byte
+	offset there into characters by the text of the FIRST line, the one the
+	error shows, and counts to one past that line's end at most
+	(_PyPegen_byte_offset_to_character_offset).  So ``f(**k,\n *b, not c\n)''
+	ends at column 7 of line 2, not at 8, where its ``not'' ends."
+
+	| loc endLoc line bytes chars |
+	aLast > aSource size ifTrue: [^ self ___locationIn___: aSource from: aStart to: aLast].
+	loc := self ___locationIn___: aSource from: aStart to: nil.
+	endLoc := self ___sourceLocationIn___: aSource at: aLast.
+	(loc isNil or: [endLoc isNil]) ifTrue: [^ loc].
+	loc @env0:at: 5 put: (endLoc @env0:at: 1).
+	loc @env0:at: 6 put: (endLoc @env0:at: 2).
+	(endLoc @env0:at: 1) = (loc @env0:at: 2) ifTrue: [^ loc].
+	bytes := (aSource copyFrom: aLast - (endLoc @env0:at: 2) + 1 to: aLast) encodeAsUTF8 size.
+	line := self ___withoutNewline___: (loc @env0:at: 4).
+	chars := 0.
+	[bytes > 0 and: [chars < line size]] whileTrue: [
+		chars := chars + 1.
+		bytes := bytes - (line copyFrom: chars to: chars) encodeAsUTF8 size].
+	loc @env0:at: 6 put: (bytes > 0 ifTrue: [chars + 1] ifFalse: [chars]).
+	^ loc
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser class >> ___parse___: aString with: parser [
 	"aString parsed by parser, already told what kind of input it reads
 	(parse:evalInput:, parseFuncTypeInput:): the module, or the SyntaxError
@@ -7784,6 +7815,63 @@ PythonParser >> ___signalUnexpectedUnindentAt___: aDedent [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok readTo: anIndex [
+	"Raise invalid_arguments' error for a ``*'' after a ``**'', from the comma
+	before it to where CPython's tokenizer stands, after the last token read
+	(RAISE_SYNTAX_ERROR_STARTING_FROM).
+
+	That is the token at anIndex, or one past it that invalid_legacy_expression
+	has read: after every name in the arguments so far it tries the rest as the
+	operand of a ``print'', and ``+ 1, c'' after the ``b'' of ``*b + 1, c'' is
+	one.  An error in there is the one raised: ``f(**k, *b + 1, c d)'' is the
+	missing comma."
+
+	| last |
+	last := anIndex.
+	(tokens indexOf: openTok) + 1 to: anIndex - 2 do: [:k | | next end |
+		next := tokens at: k + 1.
+		((tokens at: k) isName and: [#('+' '-' '*' '[') anySatisfy: [:op | next isOp: op]]) ifTrue: [
+			end := self ___endOfLegacyArgumentFrom___: k + 1.
+			end isNil ifFalse: [last := last max: (tokens indexOf: end) + 1]]].
+	^ PythonParser ___signal___: SyntaxError
+		message: 'iterable argument unpacking follows keyword argument unpacking'
+		located: (PythonParser ___locationIn___: source
+			from: commaTok position
+			upToTheEndOf: (tokens at: (last min: tokens size)) endPosition)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok star: anIndex [
+	"The operand of the ``*'' at token anIndex, which follows a ``**'', has been
+	parsed.  Read the rest of the starred list that invalid_arguments has there,
+	``a=',' ','.(starred_expression !'=')+'', and raise its error.  An error
+	inside one of its items is raised instead.  The list ends at the first
+	argument that is not starred, whose first token has been read (#3497)."
+
+	| star failed |
+	star := anIndex.
+	[((self atOp: ',') or: [self atOp: ')']) ifFalse: [
+		self ___signalStarredTrailerErrorFrom___: star + 1].
+	self atOp: ','] whileTrue: [
+		self advance.
+		star := position.
+		(self atOp: '*') ifFalse: [
+			^ self ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok readTo: star].
+		self advance.
+		[self ___invalidStarExpressionIn___: [
+			self ___withWalrus___: false do: [self parseExpression]]]
+				on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+					failed := self ___tokenIndexOfError___: ex.
+					ex return: nil].
+		failed isNil ifFalse: [
+			^ self ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok readTo: failed]].
+	^ self ___signalUnpackingAfterKeywordsFrom___: commaTok in: openTok readTo: position
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___singleInput___: aBoolean [
 	"Parse by CPython's interactive rule rather than as a module (PythonParser
 	class >> parse:evalInput:)."
@@ -9809,15 +9897,11 @@ PythonParser >> parseCallArgList [
 								the tokenizer stands, the token that stopped it (#3511)."
 								((sawKwargsUnpack and: [pending isNil])
 									and: [(self ___messageOf___: ex) = 'invalid syntax']) ifFalse: [ex pass].
-								^ PythonParser ___signal___: SyntaxError
-									message: 'iterable argument unpacking follows keyword argument unpacking'
-									in: source
-									from: commaTok position
-									to: (tokens at: ((self ___tokenIndexOfError___: ex) min: tokens size)) endPosition].
+								^ self ___signalUnpackingAfterKeywordsFrom___: commaTok
+									in: openTok readTo: (self ___tokenIndexOfError___: ex)].
 					(sawKwargsUnpack and: [pending isNil]) ifTrue: [
-						^ self ___syntaxError___:
-							'iterable argument unpacking follows keyword argument unpacking'
-							from: commaTok to: self lastToken].
+						^ self ___signalUnpackingAfterKeywordsFrom___: commaTok
+							in: openTok star: (tokens indexOf: argStartTok)].
 					((self atOp: ',') or: [self atOp: ')']) ifFalse: [
 						self ___signalStarredTrailerErrorFrom___: (tokens indexOf: argStartTok) + 1].
 					args add: (StarredAst new
@@ -9856,6 +9940,13 @@ PythonParser >> parseCallArgList [
 					"Check for keyword argument: name=value"
 					(self atOp: '=') ifTrue: [
 						| name value eqTok |
+						"A walrus is no ``expression'', so invalid_kwarg does not
+						match it: ``f(b := 1 = 2)'' is plain invalid syntax at the
+						``=''.  After a keyword or ``**'' the first pass read no
+						further than the ``:='' (#3504)."
+						((expr isKindOf: NamedExprAst) and: [(tokens at: exprStart + 1) isOp: ':=']) ifTrue: [
+							^ self ___syntaxError___: 'invalid syntax'
+								at: (firstPositional ifTrue: [tokens at: exprStart + 1] ifFalse: [self peek])].
 						eqTok := self advance.
 						"CPython's invalid_kwarg: only a bare name takes a keyword
 						value.  True/False/None, any other expression, and a missing
