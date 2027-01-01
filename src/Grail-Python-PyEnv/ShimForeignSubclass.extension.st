@@ -116,6 +116,30 @@ ShimForeignSubclass class >> __mro__ [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___definesProtocolMethod___: aName selectors: selectorArray [
+	"My own __enter__ and __exit__ stand for the C base's, so they count only
+	where it has them."
+
+	| sym |
+	sym := aName @env0:asSymbol.
+	^ (self ___dynamicClassAttr___: sym) @env0:notNil
+		or: [(self ___methodDefinedFrom___: self @env0:class upTo: ShimForeignSubclass name: sym)
+			or: [(self ___foreignBaseDunder___: sym) ~~ nil]]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___foreignBaseDunder___: baseSym [
+	"The C base's method baseSym, bound to the body, or nil."
+
+	| found |
+	found := self ___pyAttrForeignBaseLoad___: baseSym.
+	(found == nil or: [found @env0:value == None]) ifTrue: [^ nil].
+	^ found @env0:value
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> ___init__: positional kw: kwargs [
 	<grailNotAnAttribute>
 	"The C base's __init__, its tp_init, which a CPython subtype inherits
@@ -182,13 +206,15 @@ ShimForeignSubclass >> ___pyAttrStore___: aName put: aValue [
 ShimForeignSubclass >> ___typeDunder___: baseSym [
 	"A special method the Python classes do not define is the C base's, read
 	off the body: ``class It(np.nditer)'' is a context manager too.  See
-	ShimForeignObject >> ___typeDunder___:."
+	ShimForeignObject >> ___typeDunder___:, whose names these are."
 
 	(super ___typeDunder___: baseSym) @env0:ifNotNil: [:found | ^ found].
-	(grailForeignBody @env0:isNil
-		or: [self ___methodDefinedFrom___: self @env0:class upTo: ShimForeignSubclass name: baseSym])
-			ifTrue: [^ nil].
-	^ self @env0:___grailBodyProxy___ ___typeDunder___: baseSym
+	(#( #'__round__' #'__trunc__' #'__floor__' #'__ceil__' #'__complex__' #'__bytes__'
+		#'__length_hint__' #'__sizeof__' #'__enter__' #'__exit__') @env0:includesIdentical: baseSym)
+			ifFalse: [^ nil].
+	(self ___methodDefinedFrom___: self @env0:class upTo: ShimForeignSubclass name: baseSym)
+		ifTrue: [^ nil].
+	^ self ___foreignBaseDunder___: baseSym
 
 ]
 
@@ -234,9 +260,30 @@ ShimForeignSubclass >> __divmod__: other [
 
 ]
 
+{ #category : 'Grail-Context Manager' }
+ShimForeignSubclass >> __enter__ [
+	"The C base's, for ``super().__enter__()'' and a plain call."
+
+	^ (self ___foreignBaseDunder___: #'__enter__')
+		@env0:ifNil: [super __enter__]
+		ifNotNil: [:method | method ___pyCallValue___: #() kw: nil]
+
+]
+
 { #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> __eq__: other [
 	^ self @env0:___grailBodyProxy___ __eq__: other
+
+]
+
+{ #category : 'Grail-Context Manager' }
+ShimForeignSubclass >> __exit__: excType _: excValue _: excTb [
+	"The C base's: see __enter__."
+
+	^ (self ___foreignBaseDunder___: #'__exit__')
+		@env0:ifNil: [super __exit__: excType _: excValue _: excTb]
+		ifNotNil: [:method |
+			method ___pyCallValue___: { excType. excValue. excTb } kw: nil]
 
 ]
 
