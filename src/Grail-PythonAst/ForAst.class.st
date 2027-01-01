@@ -364,30 +364,24 @@ ForAst >> ___emitIRTargetBindFrom___: stepNode on: aBuilder [
 		^ self ___emitIRStoreTargetBindFrom___: stepNode on: aBuilder].
 	itemSym := self ___irItemTempSymbol___.
 	itemLeaf := (aBuilder leafFor: itemSym) ifNil: [aBuilder tempNamed: itemSym].
-	"THE ITERATOR PROTOCOL IS STAMPED AT THE ITERABLE; ONLY THE NAME BINDINGS ARE
-	 STAMPED AT THE TARGET.  The caller stamps ``target'' before calling this,
+	"THE ITERATOR PROTOCOL IS STAMPED AT THE ITERABLE, THE UNPACK AND THE NAME
+	 BINDINGS AT THE TARGET.  The caller stamps ``target'' before calling this,
 	 which is right for the Name branch above -- that statement IS the binding --
-	 and wrong for both statements here: ``___itemN___'' is Grail's own temp.
+	 and wrong for the step here: ``___itemN___'' is Grail's own temp.
 
 	 It is also observable.  An iterator-protocol raise must be attributed to the
 	 ITERATOR EXPRESSION's columns (tests/python/for_traceback_positions.py's
-	 tuple_target_span), and with both statements left at the target a
-	 ``for a, b in LateBreak():'' whose __next__ raises reported the TARGET:
+	 tuple_step_span), and with the step left at the target a
+	 ``for a, b in PairsThenBreak():'' whose __next__ raises reported the TARGET.
 
-	     IR before:  colno 12..16  ``a, b''
-	     IR after:   colno 20..31  ``LateBreak()''   == the text path
-
-	 What the fixture's LateBreak actually raises is the UNPACK of its first
-	 item, the int 1 -- the step that used to be a separate ``normalize'' and is
-	 now the value-count check below, still stamped here.  CPython attributes
-	 that TypeError to the TARGET (colno 12..16), so this span agrees with the
-	 text path but not with CPython (#1583)."
+	 A value-count error is the other way round: CPython blames the unpack on
+	 the target, ``k, v'' in ``for k, v in [(1, 2), (3,)]:'' (#1583)."
 	aBuilder atNode: iter.
 	aBuilder add: (aBuilder assign: itemLeaf from: stepNode).
 	"The text's value-count check, send for send -- see ___unpackCheckArgs___.
 	It also unpacks an item that is not a sequence through its iterator."
-	self ___emitIRUnpackCheck___: itemLeaf on: aBuilder.
 	aBuilder atNode: target.
+	self ___emitIRUnpackCheck___: itemLeaf on: aBuilder.
 	self ___emitIRForUnpack___: target source: [aBuilder var: itemLeaf] on: aBuilder
 
 ]
@@ -495,15 +489,17 @@ ForAst >> ___emitNestedUnpackOn: aStream target: aTarget source: childExpr holde
 ForAst >> ___emitUnpackCheckOn: aStream item: itemTemp [
 	"``item := item ___unpackCheck___: n star: b after: m.'' -- assigned back,
 	because with a star the check answers the materialised LIST the elements
-	are then read from.  See ___unpackCheckArgs___."
+	are then read from.  See ___unpackCheckArgs___.  Recorded against the
+	target, where CPython blames UNPACK_SEQUENCE (#1583)."
 
 	| args |
 	args := self ___unpackCheckArgs___.
-	aStream nextPutAll: itemTemp; nextPutAll: ' := '; nextPutAll: itemTemp;
-		nextPutAll: ' ___unpackCheck___: '; nextPutAll: (args at: 1) printString;
-		nextPutAll: ' star: '; nextPutAll: ((args at: 2) ifTrue: ['true'] ifFalse: ['false']);
-		nextPutAll: ' after: '; nextPutAll: (args at: 3) printString;
-		nextPutAll: '.'; lf
+	target ___mapOperationOn___: aStream during: [
+		aStream nextPutAll: itemTemp; nextPutAll: ' := '; nextPutAll: itemTemp;
+			nextPutAll: ' ___unpackCheck___: '; nextPutAll: (args at: 1) printString;
+			nextPutAll: ' star: '; nextPutAll: ((args at: 2) ifTrue: ['true'] ifFalse: ['false']);
+			nextPutAll: ' after: '; nextPutAll: (args at: 3) printString].
+	aStream nextPutAll: '.'; lf
 
 ]
 
