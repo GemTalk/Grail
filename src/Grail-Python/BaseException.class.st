@@ -106,6 +106,7 @@ BaseException class >> ___beginHandler___: payload token: aTokenOrNil [
 
 	| st saved |
 	self ___probeStack___: 40.
+	self ___nowSeen___: payload.
 	st := self ___threadExceptionState___.
 	saved := st at: #'GrailCurrentException' otherwise: nil.
 	st at: #'GrailHandlerDepth'
@@ -3096,6 +3097,27 @@ BaseException class >> ___isRetryBlock___: anObject [
 
 ]
 
+{ #category : 'Grail-Signaling' }
+BaseException class >> ___isSeen___: anException [
+	"Must the traceback of anException be built, though the except clause taking
+	it cannot look at it (ExceptHandlerAst >> ___cannotSeeItsException___)?
+
+	Not when nobody else can either: the raise made the object
+	(BaseException >> ___signal___:), and no finally, __exit__ or other handler
+	has run for it on the way (___beginHandler___:token:).  It is then gone once
+	the clause has taken it.
+
+	But the frames the catch unwinds are renewed from that walk, for whoever
+	holds one (___refreshLiveFramesUnwoundBy___:catcher:), so also when this
+	process has handed out a frame."
+
+	| frames |
+	(anException dynamicInstVarAt: #'___unseen___') == true ifFalse: [^ true].
+	frames := GsProcess _current environmentAt: #'GrailFrameIdentity' ifAbsent: [nil].
+	^ (frames isNil or: [frames isEmpty]) not
+
+]
+
 { #category : 'Grail-Signalling' }
 BaseException class >> ___leaveWith___: aBlock exit: exitBlock [
 	"Evaluate aBlock, a with statement's body and handlers, and then exitBlock,
@@ -4838,6 +4860,17 @@ BaseException class >> ___noteStackOverflowConverted___ [
 
 ]
 
+{ #category : 'Grail-Signaling' }
+BaseException class >> ___nowSeen___: anObject [
+	"anObject, an exception as a rule, is about to be shown to Python code, or is
+	raised by code that holds it: see ___isSeen___:."
+
+	(anObject isKindOf: BaseException) ifFalse: [^ self].
+	(anObject dynamicInstVarAt: #'___unseen___') == true ifTrue: [
+		anObject dynamicInstVarAt: #'___unseen___' put: false]
+
+]
+
 { #category : 'Grail-Python Positions' }
 BaseException class >> ___ownCurPosStoresIn___: src [
 	"Private to the position readers: the index of every ``___curPos___ :=''
@@ -6328,6 +6361,7 @@ BaseException class >> ___signalCarrying___: payload [
 	#signal was impossible, and nowhere else."
 
 	| carrier |
+	self ___nowSeen___: payload.
 	((payload @env0:isKindOf: AbstractException)
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
@@ -6382,6 +6416,7 @@ BaseException class >> ___signalOnward___: payload [
 	memory on the way out (#3458)."
 
 	| carrier |
+	self ___nowSeen___: payload.
 	((payload @env0:isKindOf: AbstractException)
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
