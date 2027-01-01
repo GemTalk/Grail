@@ -11,9 +11,8 @@ UTF-8 strictly: storing a surrogate escape raised NotImplementedError (#3315),
 and reading a value that is not UTF-8 raised a Smalltalk error no ``except''
 sees, which ended the program.
 
-Grail's os.environ reads the live environment, where CPython's is a snapshot
-taken at startup, so no row reads back what os.putenv stored: a child process
-is asked instead.
+os.environ is a copy of the environment, so no row reads back what os.putenv
+stored: a child process is asked instead.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

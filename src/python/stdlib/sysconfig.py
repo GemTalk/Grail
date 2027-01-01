@@ -148,9 +148,15 @@ def get_config_vars(*args):
     vars['EXT_SUFFIX'] = '.so'
     vars['SO'] = '.so'
     # CPython's configure default (--with-tzpath), which zoneinfo reads for
-    # TZPATH.  Grail reads the same system directories CPython does.
+    # TZPATH: the host's own tz database.  A small container has none, so the
+    # copy every GemStone product ships comes last (as in the time module,
+    # ___tzRoots___).
     vars['TZPATH'] = ('/usr/share/zoneinfo:/usr/lib/zoneinfo:'
                       '/usr/share/lib/zoneinfo:/etc/zoneinfo')
+    product = os.environ.get('GEMSTONE')
+    if product:
+        vars['TZPATH'] += (os.pathsep + product
+                           + '/pub/timezone/usr/share/zoneinfo')
     if not args:
         return vars
     return [vars.get(name) for name in args]

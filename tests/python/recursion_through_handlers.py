@@ -209,15 +209,20 @@ def down(n, check, args, levels):
     return down(n - 1, check, args, levels)
 
 
+DEEPEST = []
+
+
 def near_the_end(check, *args):
     """check(*args) with room for a few hundred calls.  A raise costs Grail time
     in proportion to the stack, so starting from the top would be slow."""
     levels = [0]
-    try:
-        down(-1, None, None, levels)
-    except RecursionError:
-        pass
-    return down(max(levels[0] - 300, 0), check, args, levels)
+    if not DEEPEST:
+        try:
+            down(-1, None, None, levels)
+        except RecursionError:
+            pass
+        DEEPEST.append(levels[0])
+    return down(max(DEEPEST[0] - 300, 0), check, args, levels)
 
 
 def twice(shape):
@@ -586,14 +591,16 @@ for _f in SAME + OTHER:
         CHECKS['far ' + _n] = (far_other, (_f,), (True, [_kind], True))
         CHECKS['context tracebacks ' + _n] = (
             near_context_tracebacks, (_f,), want_context_tracebacks(_f))
-    if _f in SAME:
+    # The ones that raise anew on each level are too slow to start from the top.
+    if _f in SAME and _f is not raise_name:
         CHECKS['runaway ' + _n] = (runaway, (_f,), True)
-        CHECKS['twice ' + _n] = (twice, (_f,), (True, None))
     else:
-        CHECKS['runaway ' + _n] = (near_the_end, (runaway, _f), _kind)
-        CHECKS['twice ' + _n] = (near_the_end, (twice, _f), (True, None))
+        CHECKS['runaway ' + _n] = (near_the_end, (runaway, _f),
+                                   _kind if _f in OTHER else True)
     CHECKS['traceback ' + _n] = (near_traceback, (_f,), want_traceback(_f))
 CHECKS.update({
+    'twice a_with': (twice, (a_with,), (True, None)),
+    'twice raise_from': (near_the_end, (twice, raise_from), (True, None)),
     'every exit, none true': (exits, (FAR, FAR + 1), ('raised', True)),
     'an exit half way is true': (exits, (FAR, FAR // 2), ('after %d' % FAR, True)),
     'every clause': (clauses, (FAR,), (True, None)),

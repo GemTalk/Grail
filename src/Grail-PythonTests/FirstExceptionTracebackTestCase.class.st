@@ -78,6 +78,36 @@ FirstExceptionTracebackTestCase >> testNeitherKindOfRaiseIsPrivileged [
 
 ]
 
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingAClassFirst [
+	self assertCheckPasses: 'raising_a_class_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingAnExistingExceptionFirst [
+	self assertCheckPasses: 'raising_an_existing_exception_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingAnExistingExceptionFromNoneFirst [
+	self assertCheckPasses: 'raising_an_existing_exception_from_none_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testRaisingWhatACallAnswersFirst [
+	self assertCheckPasses: 'raising_what_a_call_answers_first'.
+
+]
+
+{ #category : 'Grail-Tests' }
+FirstExceptionTracebackTestCase >> testThrowingIntoAGeneratorFirst [
+	self assertCheckPasses: 'throwing_into_a_generator_first'.
+
+]
+
 { #category : 'Grail-Private' }
 FirstExceptionTracebackTestCase >> withCaptureDisarmedDo: aBlock [
 	"Run aBlock in the state a brand-new session is in: no Grail memo saying the

@@ -4292,6 +4292,19 @@ builtins >> ___consoleErrorWrite___: aString [
 
 ]
 
+{ #category : 'Grail-Console' }
+builtins >> ___consoleFlush___: descriptor [
+	"Push what is waiting in the console's sink, for the one whose sink is the
+	program's own descriptor 1 or 2 (os class >> ___isStandardDescriptor___:).
+	No other sink is sent anything (___consoleWrite___:)."
+
+	(os ___isStandardDescriptor___: descriptor) ifFalse: [^ self].
+	((SessionTemps @env0:current
+		@env0:at: (descriptor @env0:= 2 ifTrue: [#'GrailConsoleErr'] ifFalse: [#'GrailConsole']))
+			@env0:at: 1) @env0:flush
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___consoleReadLine___ [
 	"One line from the console -- the session's stdin provider when there is
@@ -10385,7 +10398,9 @@ builtins >> _print: positional kw: kwargs [
 		through -- test_print_flush asserts a RuntimeError raised by a
 		file-like object's flush reaches the caller -- so swallowing it here
 		would turn a reported failure into a silent one."
-		target @env0:isNil ifFalse: [target @env1:flush]].
+		target @env0:isNil
+			ifFalse: [target @env1:flush]
+			ifTrue: [self ___consoleFlush___: 1]].
 	^ None
 
 ]
@@ -11460,8 +11475,7 @@ builtins >> iter: anObject [
 	(result ___hasProtocolForCall___: '__next__')
 		ifFalse: [
 			TypeError ___signal___: ('iter() returned non-iterator of type ''' @env0:,
-				(result @env0:class @env0:name @env0:asString) @env0:,
-				'''')
+				result ___pyTypeNameForError___ @env0:, '''')
 		].
 	^ result
 

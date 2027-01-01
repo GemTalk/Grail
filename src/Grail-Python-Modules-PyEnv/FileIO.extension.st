@@ -644,7 +644,8 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 	    file's GsFile, and so its position -- which is what sharing a
 	    descriptor means in CPython too.  closefd=False leaves it open when
 	    the new object closes;
-	  * one os.open handed out: _pyio.open, which is built on os's
+	  * one os may use (os class >> ___maySessionUse___:), os.open's and a
+	    script's standard streams: _pyio.open, which is built on os's
 	    descriptor functions, opens it.
 
 	Any other number is EBADF, the answer os gives for the same reason (see
@@ -676,7 +677,7 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 				buffering @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #_lineBuffering put: true].
 				inst @env0:dynamicInstVarAt: #mode put: mode.
 				^ inst].
-	(os ___openFds @env0:includes: fd) ifTrue: [
+	(os ___maySessionUse___: fd) ifTrue: [
 		^ self ___pyioOpen___: { fd. mode. buffering.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
