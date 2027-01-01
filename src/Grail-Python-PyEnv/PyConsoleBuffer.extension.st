@@ -27,7 +27,7 @@ PyConsoleBuffer >> __exit__: a _: b _: c [
 	"close() is a no-op, as on the text stream, so leaving a ``with'' block does
 	not silence the console."
 
-	^ false
+	^ None
 
 ]
 

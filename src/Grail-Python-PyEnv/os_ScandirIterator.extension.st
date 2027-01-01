@@ -22,7 +22,7 @@ os_ScandirIterator >> __exit__: excType _: excValue _: excTb [
 	"Answer false so an exception inside the ``with'' still propagates."
 
 	self close.
-	^ false
+	^ None
 
 ]
 
