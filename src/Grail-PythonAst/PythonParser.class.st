@@ -11392,12 +11392,21 @@ PythonParser >> parseFStringLiteral [
 						character -- a quote may be the fill, as in f'{s:''^7}' -- and only braces
 						are structure; inside a field nested in the spec (depth > 0)
 						it is expression text again."
-						((ch == $' or: [ch == $"]) and: [inSpec not or: [bracketDepth > 0]]) ifTrue: [
+						((ch == $' or: [ch == $"]) and: [inSpec not or: [bracketDepth > 0]]) ifTrue: [ | literalEnd |
+							"An f-string is passed whole, as the tokenizer passed it, up
+							to its closing quote."
+							literalEnd := PythonTokenizer ___endOfFStringIn___: value at: pos.
+							literalEnd isNil
+								ifFalse: [
+									inSpec ifTrue: [pos to: literalEnd - 2 do: [:k | specBuf nextPut: (value at: k)]].
+									pos := literalEnd - 1.
+									ch := value at: pos]
+								ifTrue: [
 							strQuote := ch.
 							strTriple := self ___isTripleQuoteIn: value at: pos.
 							strTriple ifTrue: [
 								inSpec ifTrue: [specBuf nextPut: ch; nextPut: ch].
-								pos := pos + 2].
+								pos := pos + 2]].
 							inSpec ifTrue: [specBuf nextPut: ch].
 							pos := pos + 1.
 						] ifFalse: [
