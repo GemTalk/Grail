@@ -174,4 +174,10 @@ done
 # needs more -- FastAPI with its TestClient uses ~300 MB warm, and the first
 # run after install.sh, which compiles every module it imports, runs out at
 # 400 MB (docs/Support_FastAPI.md, Phase 5).  GRAIL_TEMPOBJ_KB overrides it.
-exec topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;" -- "${PRE[@]}" "${OPTS[@]}" "$@"
+#
+# The stack, in the VM's units (GRAIL_STACK_DEPTH overrides it).  CPython lets
+# a program recurse 1,000 calls deep.  At the VM's default of 1000 a recursive
+# constructor got 564, and a function that recurses through a ``try'' and an
+# imported name 291; at 16000 they get 4,340 and 2,239 (#3933).  It costs 2 MB.
+# More is not better: a runaway recursion fills it before it raises.
+exec topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;GEM_MAX_SMALLTALK_STACK_DEPTH=${GRAIL_STACK_DEPTH:-16000};" -- "${PRE[@]}" "${OPTS[@]}" "$@"

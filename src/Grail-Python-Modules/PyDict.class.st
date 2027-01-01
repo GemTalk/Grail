@@ -30,6 +30,18 @@ PyDict class >> ___grailInstancesHaveNoDict___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyDict class >> ___kwDefaultsCell___: names values: values [
+	"The cell of a function's keyword-only defaults: a one-slot Array holding
+	the dict __kwdefaults__ answers (FunctionDefAst >> emitKwDefaultsCellOn:)."
+
+	| dict |
+	dict := self new.
+	1 to: names size do: [:i | dict at: (names at: i) put: (values at: i)].
+	^ { dict }
+
+]
+
 { #category : 'Grail-Mutation' }
 PyDict >> ___appendToOrder___: aKey [
 	"Add a new key's entry.  First drop the deleted entries when they

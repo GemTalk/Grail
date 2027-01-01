@@ -477,6 +477,25 @@ BoundMethod >> ___instanceCallableTypeName___ [
 
 ]
 
+{ #category : 'Grail-Testing' }
+BoundMethod >> ___isHandleOf___: aSymbol in: aModule [
+	"See Object >> ___isHandleOf___:in:.  A module's slot holds me once the
+	program has read the def as a value (module >> ___functionHandleFor___:),
+	and my call would end in the same send.
+
+	Not when that send could differ: __defaults__ or __kwdefaults__ assigned in
+	a shape that only my own call path binds (___writeDefaultsThrough___:value:
+	leaves the attribute here), or a selector pinned in this session
+	(___pinnedSelectorFor___:receiver:)."
+
+	^ receiver == aModule
+		and: [selector == aSymbol
+		and: [GrailPinnedSelectors == nil
+		and: [(self dynamicInstVarAt: #'__defaults__') == nil
+		and: [(self dynamicInstVarAt: #'__kwdefaults__') == nil]]]]
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___isSlotWrapper___ [
 	"A native slot method: one of UnboundMethod class >> ___slotWrapperNames___

@@ -4670,6 +4670,31 @@ Object class >> ___grailOwnClassCellValueForSuper___ [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailOwnModuleAccessor___ [
+	"Give this class, made by type() or the functional Enum API, a __module__ of
+	its own where a built-in base would answer for it.  date, io.BytesIO and
+	functools.partial answer theirs from a class-side method, which every
+	subclass inherits and which is found before the value stored on the class:
+	``type('Y', (date,), {}).__module__'' was 'datetime', whatever was stored
+	(#3944).  A class statement compiles this pair on every class (ClassDefAst);
+	a base that one made has the setter, and passes its getter on rightly."
+
+	| provider |
+	provider := self @env0:class @env0:whichClassIncludesSelector: #'__module__' environmentId: 1.
+	(provider == nil
+		or: [(provider @env0:includesSelector: #'__module__:' environmentId: 1)
+		or: [provider @env0:isMeta @env0:not]]) ifTrue: [^ self].
+	self @env0:class
+		___compileMethod: '__module__
+	^ self ___classAttrOwnOrInherited___: #''__module__'''
+			category: 'Grail-Class Attrs';
+		___compileMethod: '__module__: ___1
+	self ___classHolderAttrStore___: #''__module__'' put: ___1.'
+			category: 'Grail-Class Attrs'
+
+]
+
 { #category : 'Grail-Class Attrs' }
 Object class >> ___grailOwnPropertyNames___ [
 	"No @property declared here.  ClassDefAst compiles a class-side override
@@ -6526,6 +6551,8 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'os_DirEntry' put: #('DirEntry' 'posix').
 		t @env0:at: #'os_ScandirIterator' put: #('ScandirIterator' 'posix').
 		t @env0:at: #'struct_time' put: #('struct_time' 'time').
+		t @env0:at: #'PyStructPasswd' put: #('struct_passwd' 'pwd').
+		t @env0:at: #'PyStructGroup' put: #('struct_group' 'grp').
 		"os.stat_result -- a structseq CPython defines in posixmodule and publishes
 		from os; pickle saves it by that name."
 		t @env0:at: #'PyStatResult' put: #('stat_result' 'os').
@@ -6535,6 +6562,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PyStatvfsResult' put: #('statvfs_result' 'os').
 		t @env0:at: #'PyWaitidResult' put: #('waitid_result' 'posix').
 		t @env0:at: #'PyTerminalSize' put: #('terminal_size' 'os').
+		t @env0:at: #'PySchedParam' put: #('sched_param' 'posix').
 		t @env0:at: #'PyClassMethodDescriptor' put: #('classmethod_descriptor' 'builtins').
 
 		"struct.  ``error'' and ``Struct'' are too generic to claim as
@@ -21832,7 +21860,8 @@ Object >> ___pyAttrLoad___: aSym [
 				(((Python @env0:at: #Enum otherwise: nil) @env0:notNil)
 					and: [(Enum ___grailRecordFor: self @env0:class) @env0:notNil]) ifTrue: [
 					| mv |
-					mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil].
+					mv := self @env0:dynamicInstVarAt: #'___builtinValue___' ifAbsent: [nil].
+					mv == nil ifTrue: [mv := self @env0:dynamicInstVarAt: #value ifAbsent: [nil]].
 					"Delegate ONLY when the value's data type has aSym as a real compiled
 					method (int>>numerator, str>>title) -- a non-throwing check.  An
 					earlier try/``mv ___pyAttrLoad___`` version RAISED+caught an
