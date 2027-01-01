@@ -2685,10 +2685,9 @@ CPythonShim >> foreignSequenceCheck: cPtr [
 CPythonShim >> foreignSetAttr: cPtr name: aString value: aValue [
 	"Store an attribute on a wheel's own C object in C, as C's own
 	PyObject_SetAttrString would: a type's tp_dict, or an instance's data
-	descriptor, tp_setattro or instance dict.  Answers true when stored, and
-	false when C has nowhere to put it (no such descriptor, no instance dict);
-	a refusal -- a read-only member -- raises, translated like any shim
-	error."
+	descriptor, tp_setattro or instance dict.  Answers true when stored.  A
+	refusal -- a read-only member, or no such descriptor and no instance dict
+	-- raises, translated like any shim error."
 
 	^ self ___shimUserAction: #shimForeignSetAttr
 		withArgs: { cPtr . aString . (self wrap: aValue) memoryAddress }

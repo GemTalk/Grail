@@ -9890,10 +9890,9 @@ static OopType shimForeignGetAttr(OopType ptrOop, OopType nameOop)
    PyObject_SetAttrString stores on a wheel's own object -- tp_dict for a
    type, otherwise its descriptor, tp_setattro or instance dict.  Answers
    true when stored; a refusal (a read-only member, a setter that raised)
-   raises.  FALSE, with no error, means C has nowhere to put it -- an
-   instance with no descriptor of that name, no tp_setattro and no
-   __dict__ -- and the proxy keeps it itself, which is all a store reached
-   before C was asked. */
+   raises, and so does a name C has nowhere to put: an instance with no
+   descriptor of that name, no tp_setattro and no __dict__, in
+   PyObject_GenericSetAttr's words (#4133). */
 static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAddrOop)
 {
     char name[256];
@@ -9916,8 +9915,19 @@ static OopType shimForeignSetAttr(OopType ptrOop, OopType nameOop, OopType valAd
     if (is_foreign(obj) && !is_foreign_type(obj) && foreign_dict_slot(obj) == NULL
             && !foreign_has_data_descr(obj->ob_type, name)
             && (obj->ob_type->tp_setattro == NULL
-                || obj->ob_type->tp_setattro == PyObject_GenericSetAttr))
-        return OOP_FALSE;
+                || obj->ob_type->tp_setattro == PyObject_GenericSetAttr)) {
+        PyObject *own = PyObject_GetAttrString((PyObject *)obj->ob_type, name);
+        PyErr_Clear();
+        if (own != NULL)
+            PyErr_Format(PyExc_AttributeError, "'%.100s' object attribute '%.200s' is read-only",
+                         obj->ob_type->tp_name, name);
+        else
+            PyErr_Format(PyExc_AttributeError, "'%.100s' object has no attribute '%.200s' and "
+                         "no __dict__ for setting new attributes", obj->ob_type->tp_name, name);
+        Py_XDECREF(own);
+        check_and_raise_error();
+        return OOP_NIL;
+    }
     int rc;
     if (is_foreign_type(obj) && !(((PyTypeObject *)obj)->tp_flags & Py_TPFLAGS_HEAPTYPE)
             && !is_subtype_mirror((PyTypeObject *)obj)) {

@@ -312,9 +312,8 @@ ShimForeignObject >> ___pyAttrStore___: aName put: aValue [
 	object's own instance dict.
 
 	A store C refuses raises, as in CPython (a read-only member says
-	``readonly attribute'').  One C has nowhere to put -- no descriptor of
-	that name and no instance dict -- keeps object's behaviour, the proxy's
-	own storage, which is where every store went before C was asked."
+	``readonly attribute'').  So does one C has nowhere to put, with no
+	descriptor of that name and no instance dict (#4133)."
 
 	((CPythonShim @env0:current) @env0:foreignSetAttr: cPtr
 		name: aName @env0:asString value: aValue) == true ifTrue: [^ aValue].
