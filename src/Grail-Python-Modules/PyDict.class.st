@@ -335,8 +335,16 @@ PyDict >> associationAt: aKey [
 
 { #category : 'Grail-Iteration' }
 PyDict >> associationsDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super associationsDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: (self associationAt: k)]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k |
+		k := keys at: i.
+		k == nil ifFalse: [aBlock value: (self associationAt: k)].
+		i := i + 1]
 
 ]
 
@@ -492,15 +500,36 @@ PyDict >> hashFunction: aKey [
 
 { #category : 'Grail-Iteration' }
 PyDict >> keysAndValuesDo: aBlock [
+	"The order list's size is read at each step, as CPython's walks index the
+	live entries: the block may run Python code that empties this dict --
+	a value's __repr__ that clears it -- and the walk then ends.  The
+	kernel's do: reads the size once, and went on past the end: an OffsetError
+	no Python code can catch, which ended the process (#2834)."
+
+	| keys i |
 	rehashing == true ifTrue: [^ super keysAndValuesDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: k value: (self at: k)]]
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k |
+		k := keys at: i.
+		k == nil ifFalse: [aBlock value: k value: (self at: k)].
+		i := i + 1]
 
 ]
 
 { #category : 'Grail-Iteration' }
 PyDict >> keysDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super keysDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: k]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k |
+		k := keys at: i.
+		k == nil ifFalse: [aBlock value: k].
+		i := i + 1]
 
 ]
 
@@ -566,7 +595,15 @@ PyDict >> removeKey: aKey otherwise: aValue [
 
 { #category : 'Grail-Iteration' }
 PyDict >> valuesDo: aBlock [
+	| keys i |
 	rehashing == true ifTrue: [^ super valuesDo: aBlock].
-	self ___order___ do: [:k | k == nil ifFalse: [aBlock value: (self at: k)]]
+	"See keysAndValuesDo:."
+	keys := self ___order___.
+	i := 1.
+	[i <= keys size] whileTrue: [
+		| k |
+		k := keys at: i.
+		k == nil ifFalse: [aBlock value: (self at: k)].
+		i := i + 1]
 
 ]
