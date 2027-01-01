@@ -43,8 +43,8 @@ Where the in-scope tiers stand:
 | P1 | 92 | 0 | 1 | 93 |
 | P2 | 34 | 0 | 2 | 36 |
 | P3 | 75 | 2 | 4 | 81 |
-| P4 | 76 | 2 | 4 | 82 |
-| **In-scope** | **277** | **4** | **11** | **292** |
+| P4 | 76 | 3 | 3 | 82 |
+| **In-scope** | **277** | **5** | **10** | **292** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -106,7 +106,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **281 are wired into the harness** (P1 92 · P2 34 · P3 77 · P4 78) and **277 of those score OK**.
+Of the 292 in-scope modules, **282 are wired into the harness** (P1 92 · P2 34 · P3 77 · P4 79) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -493,7 +493,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_ssl` | ssl — C/OpenSSL TLS; needed by the secure net stack. *(edge — see below)* |
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
-|  | `test_thread` | _thread — starting threads, and locks. |
+| ❗ | `test_thread` | _thread — starting threads, and locks. |
 |  | `test_threading` | threading — on GemStone's cooperative threads. Tests that need two threads running at once do not apply. |
 |  | `test_threading_local` | threading.local. |
 | ✅ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
@@ -862,7 +862,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 <!-- not-ok-rows -->
 **0 of the 318 rows on the committed board are not OK.**
 
-Wired, but not on the board until the next nightly measures them: `test_glob`, `test_select`, `test_selectors`, `test_shutil`.
+Wired, but not on the board until the next nightly measures them: `test_glob`, `test_select`, `test_selectors`, `test_shutil`, `test_thread`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
