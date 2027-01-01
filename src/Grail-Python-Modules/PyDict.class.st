@@ -120,6 +120,23 @@ PyDict >> ___odictAdopt___ [
 ]
 
 { #category : 'Grail-OrderedDict' }
+PyDict >> ___odictFirstKey___ [
+	"The oldest key, of an OrderedDict that is not empty.  A run of deleted
+	entries before it is dropped once it is 32 long, or popping every key oldest
+	first would walk all of the run each time."
+
+	| o index |
+	o := self ___order___.
+	index := 1.
+	[(o at: index) == nil] whileTrue: [index := index + 1].
+	index > 32 ifTrue: [
+		o removeFrom: 1 to: index - 1.
+		index := 1].
+	^ o at: index
+
+]
+
+{ #category : 'Grail-OrderedDict' }
 PyDict >> ___odictMove___: aKey last: aBoolean [
 	"Move aKey's entry to the end, or to the front; answer whether there is
 	one.  An entry that is there already stays, and no iterator minds."
@@ -323,14 +340,21 @@ PyDict >> ___removeStored___: aStoredKey [
 	identity, so no key's __eq__ runs: a deletion compares its key once, in
 	___storedKey___:, as CPython's does.  The order list normally holds the
 	same object.  Where it holds an equal one instead,
-	___removeKeyFromOrder___: finds it by comparing."
+	___removeKeyFromOrder___: finds it by comparing.  The newest key needs no
+	search, and takes the deleted entries before it along, so removing keys
+	newest first never searches."
 
 	| o index value |
 	o := self ___order___.
-	index := o indexOfIdentical: aStoredKey.
-	index = 0
-		ifTrue: [self ___removeKeyFromOrder___: aStoredKey]
-		ifFalse: [o at: index put: nil].
+	(o size > 0 and: [(o at: o size) == aStoredKey])
+		ifTrue: [
+			o removeLast.
+			[o size > 0 and: [(o at: o size) == nil]] whileTrue: [o removeLast]]
+		ifFalse: [
+			index := o indexOfIdentical: aStoredKey.
+			index = 0
+				ifTrue: [self ___removeKeyFromOrder___: aStoredKey]
+				ifFalse: [o at: index put: nil]].
 	value := super removeKey: aStoredKey otherwise: nil.
 	self ___bumpVersion___.
 	^ value

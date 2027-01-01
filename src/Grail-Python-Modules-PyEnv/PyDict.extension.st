@@ -29,7 +29,7 @@ PyDict >> ___odictPopFirst___ [
 	| key |
 	self @env0:___odictAdopt___.
 	self @env0:size @env0:== 0 ifTrue: [^ KeyError ___signal___: 'dictionary is empty'].
-	key := self @env0:___order___ @env0:detect: [:each | each @env0:~~ nil].
+	key := self @env0:___odictFirstKey___.
 	^ tuple @env0:with: key with: (self @env0:___removeStored___: key)
 
 ]
