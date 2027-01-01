@@ -5,7 +5,10 @@ Python says after the class changes (#1440, #2809).
 Each check asks three times, changes something, and asks again.
 """
 
+import abc
 import dataclasses
+import enum
+import types
 
 
 def outcome(f, *args):
@@ -209,6 +212,206 @@ def stores_by_other_ways():
     return out + [put(e, 4)]
 
 
+def is_plain():
+    A, B = made()
+    b = B()
+    out = [(isinstance(b, A), isinstance(b, int), isinstance(b, (str, A)), isinstance(A(), B),
+            isinstance(b, object), isinstance(b, type), isinstance(b, (int, (str, B))))
+           for _ in range(3)]
+
+    class N(int):
+        pass
+    out += [(isinstance(N(3), int), isinstance(N(3), float), isinstance(N(3), A),
+             isinstance(3, N)) for _ in range(3)]
+    return out
+
+
+def is_after_new_bases():
+    class X:
+        pass
+
+    class Y:
+        pass
+
+    class P(X):
+        pass
+
+    class Q(P):
+        pass
+    q = Q()
+    out = [(isinstance(q, X), isinstance(q, Y)) for _ in range(3)]
+    P.__bases__ = (Y,)
+    out.append((isinstance(q, X), isinstance(q, Y)))
+    P.__bases__ = (X, Y)
+    out.append((isinstance(q, X), isinstance(q, Y)))
+    q.__class__ = X
+    return out + [(isinstance(q, Q), isinstance(q, X))]
+
+
+def is_by_metaclass():
+    class Meta(type):
+        def __instancecheck__(cls, o):
+            out.append('asked')
+            return len(out) % 2 == 0
+
+    class Later(type):
+        pass
+    out = []
+
+    class C(metaclass=Meta):
+        pass
+
+    class D(metaclass=Later):
+        pass
+
+    class E:
+        pass
+    e = E()
+    got = [isinstance(e, C) for _ in range(4)]
+    got += [isinstance(e, D) for _ in range(3)]
+    Later.__instancecheck__ = lambda cls, o: True
+    got.append(isinstance(e, D))
+    del Later.__instancecheck__
+    got.append(isinstance(e, D))
+    return got, out
+
+
+def is_by_abc():
+    class A(abc.ABC):
+        pass
+
+    class S(abc.ABC):
+        @classmethod
+        def __subclasshook__(cls, c):
+            return hasattr(c, 'sized')
+
+    class E:
+        pass
+    e = E()
+    out = [(isinstance(e, A), isinstance(e, S)) for _ in range(3)]
+    A.register(E)
+    return out + [isinstance(e, A) for _ in range(3)]
+
+
+def is_by_dunder_class():
+    """Each instance may claim another class."""
+    class A:
+        pass
+
+    class Claims:
+        def __init__(self, c):
+            self.c = c
+
+        @property
+        def __class__(self):
+            return self.c
+
+    class Proxy:
+        def __init__(self, o):
+            object.__setattr__(self, 'o', o)
+
+        def __getattribute__(self, name):
+            return getattr(object.__getattribute__(self, 'o'), name)
+    return [(isinstance(Claims(c), A), isinstance(Claims(c), int), isinstance(Claims(c), Claims),
+             isinstance(Proxy(c()), A), isinstance(Proxy(c()), int)) for c in (A, int, A, int)]
+
+
+def is_library():
+    class Color(enum.Enum):
+        RED = 1
+
+    class Num(enum.IntEnum):
+        ONE = 1
+    both = ExceptionGroup('g', [ValueError()])
+
+    class G(ExceptionGroup):
+        pass
+    return [(isinstance(Color.RED, Color), isinstance(Color.RED, int), isinstance(Num.ONE, int),
+             isinstance(Num.ONE, enum.Enum), isinstance(both, Exception),
+             isinstance(G('g', [ValueError()]), Exception), isinstance(Color, type),
+             isinstance(Color.RED, types.FunctionType)) for _ in range(3)]
+
+
+def absent_names():
+    A, B = made()
+    b = B()
+
+    def asks():
+        return hasattr(b, 'x'), getattr(b, 'x', 'default'), outcome(getattr, b, 'x')
+    out = [asks() for _ in range(3)]
+    b.x = 1
+    out.append(asks())
+    del b.x
+    out.append(asks())
+    b.__dict__['x'] = 'in dict'
+    out.append(asks())
+    b.__dict__.clear()
+    out.append(asks())
+    A.x = 'on the class'
+    out.append(asks())
+    del A.x
+    out += [asks(), asks()]
+    A.__getattr__ = lambda self, name: 'hook ' + name
+    out.append(asks())
+    del A.__getattr__
+    out.append(asks())
+    A.__getattribute__ = lambda self, name: 'all ' + name
+    out.append(asks())
+    del A.__getattribute__
+    out.append(asks())
+    b.__class__ = type('Z', (), {'x': 'of Z'})
+    return out + [asks()]
+
+
+def absent_slots():
+    class S:
+        __slots__ = ('x',)
+    s, t = S(), S()
+    out = [(hasattr(s, 'x'), getattr(s, 'x', 'default')) for _ in range(3)]
+    t.x = 1
+    out.append((hasattr(s, 'x'), hasattr(t, 'x'), getattr(t, 'x', 'default')))
+    s.x = None
+    del t.x
+    out.append((hasattr(s, 'x'), getattr(s, 'x', 'default'), hasattr(t, 'x')))
+
+    class K:
+        def fill(self):
+            self.x = 1
+    k = K()
+    out += [hasattr(k, 'x') for _ in range(3)]
+    k.fill()
+    return out + [hasattr(k, 'x'), hasattr(K(), 'x')]
+
+
+def no_repr():
+    """``__repr__ = None'' refuses repr(), on a class over a built-in too."""
+    class A:
+        __repr__ = None
+
+    class L(list):
+        __repr__ = None
+
+    class I(int):
+        __repr__ = None
+
+    class Meta(type):
+        __repr__ = None
+
+    class M(metaclass=Meta):
+        pass
+
+    class Later:
+        pass
+    later = Later()
+    out = [outcome(repr, o) for o in (A(), L((1,)), I(3), M) for _ in range(2)]
+    out.append(repr(later).startswith('<'))
+    Later.__repr__ = None
+    out.append(outcome(repr, later))
+    Later.__repr__ = lambda self: 'fine'
+    return out + [repr(later), repr([1, 'a', None, 2.5, (3,), {4: {5}}]), repr(len), repr(int),
+                  repr(b'b'), repr(range(3)), repr(types.ModuleType('m'))]
+
+
 RESULTS = {
     'stores_meet_a_property': [(0, 0), (1, 1), (2, 2), (('p', 1), 2), (('p', 2), 2), ['after', 'again'], 2,
                               'AttributeError', 2, ('last', 'last'), (0, 0), (1, 1), (2, 2), (('p', 1), 2),
@@ -238,13 +441,57 @@ RESULTS = {
                             ('got', ('to data', 'to data too')), 1, 'tuple',
                             ['FrozenInstanceError', 'FrozenInstanceError', 'FrozenInstanceError'], 1, (0, 0),
                             (1, 1), (2, 2), (('got', (4,)), 2)],
+    'is_plain': [(True, False, True, False, True, False, True),
+                (True, False, True, False, True, False, True),
+                (True, False, True, False, True, False, True), (True, False, False, False),
+                (True, False, False, False), (True, False, False, False)],
+    'is_after_new_bases': [(True, False), (True, False), (True, False), (False, True), (True, True),
+                          (False, True)],
+    'is_by_metaclass': ([False, True, False, True, False, False, False, True, False],
+                       ['asked', 'asked', 'asked', 'asked']),
+    'is_by_abc': [(False, False), (False, False), (False, False), True, True, True],
+    'is_by_dunder_class': [(True, False, True, True, False), (False, True, True, False, True),
+                          (True, False, True, True, False), (False, True, True, False, True)],
+    'is_library': [(True, False, True, True, True, True, True, False),
+                  (True, False, True, True, True, True, True, False),
+                  (True, False, True, True, True, True, True, False)],
+    'absent_names': [(False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (True, 1, 1),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (True, 'in dict', 'in dict'),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (True, 'on the class', 'on the class'),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (True, 'hook x', 'hook x'),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (True, 'all x', 'all x'),
+                    (False, 'default', ('AttributeError', "'B' object has no attribute 'x'")),
+                    (True, 'of Z', 'of Z')],
+    'absent_slots': [(False, 'default'), (False, 'default'), (False, 'default'), (False, True, 1),
+                    (True, None, False), False, False, False, True, False],
+    'no_repr': [('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"),
+               ('TypeError', "'NoneType' object is not callable"), True,
+               ('TypeError', "'NoneType' object is not callable"), 'fine',
+               "[1, 'a', None, 2.5, (3,), {4: {5}}]", '<built-in function len>', "<class 'int'>",
+               "b'b'", 'range(0, 3)', "<module 'm'>"],
 }
 
 
 def actual():
     return {f.__name__: f() for f in (
         stores_meet_a_property, stores_meet_a_descriptor, stores_meet_setattr,
-        stores_meet_methods, stores_in_slots, stores_change_class, stores_by_other_ways)}
+        stores_meet_methods, stores_in_slots, stores_change_class, stores_by_other_ways,
+        is_plain, is_after_new_bases, is_by_metaclass, is_by_abc, is_by_dunder_class,
+        is_library, absent_names, absent_slots, no_repr)}
 
 
 def mismatches():

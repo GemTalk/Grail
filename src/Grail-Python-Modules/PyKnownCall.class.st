@@ -58,6 +58,9 @@ an instance that takes it itself, #noMethod when the class has no method of the
 name either, and false where a property, a descriptor or a refusal may have a
 say, which the store asks each time.
 
+So is WHAT isinstance(o, C) ANSWERS, under #instances: C -> o's class -> true,
+false, or #ask where it is not the same for every instance, or for good.
+
 WHAT KEEPS A PLAN TRUE.  It is made only from a full load that has just answered
 a plain bound method (noteLoad:of:name:).  A value of the instance's own is
 asked for at each load.  A store on any class under the name empties the table
@@ -89,6 +92,22 @@ Class {
 	],
 	#category : 'Grail-Modules'
 }
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> answerFor: aClass isInstanceOf: anotherClass [
+	"What isinstance(o, anotherClass) came to for an o of aClass: true, false, #ask
+	or nil (note:for:isInstanceOf:)."
+
+	| table answers byClass |
+	table := System __sessionStateAt: 29.
+	table == nil ifTrue: [^ nil].
+	answers := (table at: 1) at: #instances otherwise: nil.
+	answers == nil ifTrue: [^ nil].
+	byClass := answers at: anotherClass otherwise: nil.
+	byClass == nil ifTrue: [^ nil].
+	^ byClass at: aClass otherwise: nil
+
+]
 
 { #category : 'Grail-Known Calls' }
 PyKnownCall class >> forget: aName [
@@ -181,6 +200,37 @@ PyKnownCall class >> metaclassOf: aClass leaves: aSym [
 			and: [(aClass @env1:___grailMetaclassPropertyEntry___: aSym) == nil
 			and: [(meta @env1:___classChainRawLookup___: aSym) == nil
 			and: [(meta @env1:___grailMetaclassClassAttr___: aSym) == nil]]]]
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> note: aBoolean for: anObject isInstanceOf: aClass [
+	"isinstance(anObject, aClass) has just come to aBoolean.  Remember it when all
+	instances of anObject's class get that answer: it is a plain Python class that
+	says nothing of __class__, and aClass has no metaclass to ask, nor a check of
+	its own but int's and float's, which look at the class alone."
+
+	| cls owner fixed answers byClass |
+	cls := anObject class.
+	(cls inheritsFrom: PythonInstance) ifFalse: [^ self].
+	(aClass isKindOf: Behavior) ifFalse: [^ self].
+	owner := aClass class whichClassIncludesSelector: #'__instancecheck__:' environmentId: 1.
+	fixed := (self takesMarks: cls name: #'__class__')
+		and: [(owner == nil or: [owner == Integer class or: [owner == Float class]])
+		and: [(aClass @env1:___grailMetaclass___) == nil
+		and: [(anObject @env1:___declaresOwnClassAttr___: #'__class__') not
+		and: [#( #'__class__' #'__getattribute__:' ) allSatisfy: [:sel | | home |
+			home := cls whichClassIncludesSelector: sel environmentId: 1.
+			home == nil or: [(home @env1:___grailIsPythonClass___) ~~ true]]]]]].
+	answers := (self tableToFill at: 1) at: #instances otherwise: nil.
+	(answers == nil or: [answers size > 1000]) ifTrue: [
+		answers := IdentityKeyValueDictionary new.
+		(self tableToFill at: 1) at: #instances put: answers].
+	byClass := answers at: aClass otherwise: nil.
+	(byClass == nil or: [byClass size > 500]) ifTrue: [
+		byClass := IdentityKeyValueDictionary new.
+		answers at: aClass put: byClass].
+	byClass at: cls put: (fixed ifTrue: [aBoolean] ifFalse: [#ask])
 
 ]
 

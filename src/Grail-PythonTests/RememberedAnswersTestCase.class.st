@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 RememberedAnswersTestCase >> fixtureCheckCount [
 
-	^ 7
+	^ 16
 
 ]
 

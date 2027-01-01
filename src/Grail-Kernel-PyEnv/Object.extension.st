@@ -23496,6 +23496,26 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___pyKnownAbsent___: aName [
+	"Has an earlier read on an instance of my class found that it has no attribute
+	aName (PyKnownCall class >> noteAbsent:in:), and have I none of my own?  A
+	caller that only wants to know need not raise AttributeError to be told."
+
+	| table byName sym idx |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifTrue: [^ false].
+	byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
+	byName == nil ifTrue: [^ false].
+	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	sym := aName @env0:asSymbol.
+	(byName @env0:at: sym otherwise: nil) == #absent ifFalse: [^ false].
+	idx := self ___pySlotIndexFor___: sym.
+	(idx == 0 or: [(self ___pySlotAt___: idx) == nil]) ifFalse: [^ false].
+	^ (self @env0:dynamicInstVarAt: sym) == nil
+
+]
+
 { #category : 'Grail-Python Protocol' }
 Object >> ___pyKwargsSplat___ [
 	"___pyKwargsSplatFor___: with no callee to name."
