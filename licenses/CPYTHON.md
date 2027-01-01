@@ -141,6 +141,7 @@ Foundation License Version 2.
 | `src/python/stdlib/logging/config.py` | `Lib/logging/config.py` | Verbatim from 3.14.8. Replaces Grail's stub |
 | `src/python/stdlib/test/test_logging.py`, `test/support/logging_helper.py` | `Lib/test/` | Verbatim from 3.14.8 |
 | `src/python/stdlib/test/test_select.py`, `test/test_selectors.py` | `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/asyncio/`, `src/python/stdlib/test/test_asyncio/` | `Lib/asyncio/`, `Lib/test/test_asyncio/` | Verbatim from 3.14.8, except four files whose edits are marked GRAIL, `base_events.py`, `coroutines.py`, `selector_events.py` and `tasks.py`, and `unix_events.py`, which has only part of CPython's (#3926, #4052) |
 | `src/python/stdlib/tempfile.py`, `src/python/stdlib/test/test_tempfile.py` | `Lib/tempfile.py`, `Lib/test/test_tempfile.py` | Verbatim from 3.14.8. The module replaces Grail's earlier small `tempfile`, which always used `/tmp` (#3596) |
 
 Per PSF License clause 3, these are modified copies: the `support`
