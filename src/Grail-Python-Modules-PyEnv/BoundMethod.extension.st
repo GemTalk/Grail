@@ -212,6 +212,54 @@ BoundMethod class >> ___grailOriginalAt___: aShadowSelector in: aClass before: a
 ]
 
 { #category : 'Grail-Dynamic Rebinding' }
+BoundMethod class >> ___grailPinDispatched___: aSelector in: aClass [
+	"Record that aSelector has a ``___grailOrig_'' shadow on aClass, so a
+	BoundMethod handed out before the change still reaches the original.
+
+	PER CLASS: the generation is kept per (selector, class), and a reader
+	compares a handle's stamp with the pin of the class whose shadow it would
+	run.  One generation per selector let a pin on any class re-date every
+	capture of that selector on every other (___pinnedSelectorFor___:receiver:).
+
+	PER SESSION.  A pin goes with a shadow, and the shadows are transient
+	session methods (Behavior >> ___compileSessionMethod:category:), so the
+	pins must die with the session too.  They lived in two class variables,
+	which ``never committed'' did not make true: assigning one wrote the
+	class's variable association and its dictionary, three persistent objects
+	on every patch (measured) that a committing session would have kept, and
+	that two patching sessions conflicted on.
+
+	The readers stay as cheap as a class-variable read, which is what the
+	per-call path needs (a SessionTemps probe there was measured at 118% of a
+	whole Python call): the first pin of a session installs session-method
+	copies of them that read the pin holder's associations as literals
+	(___grailSessionPinHolder___).  A session that never patches runs the
+	persistent readers, whose class variables are now never set -- nothing is
+	pinned, at the cost of one nil test."
+
+	| holder gen pins byClass |
+	PyKnownCall @env0:forgetAll.
+	holder := self ___grailSessionPinHolder___.
+	gen := (holder @env0:at: #'___grailSessionPinGeneration___') @env0:+ 1.
+	holder @env0:at: #'___grailSessionPinGeneration___' put: gen.
+	"The generation the pin happened at.  A BoundMethod stamped with an EARLIER
+	one predates the change and redirects; one stamped later was looked up
+	afterwards and must see the change."
+	pins := holder @env0:at: #'___grailSessionPins___'.
+	byClass := pins @env0:at: aSelector @env0:asSymbol otherwise: nil.
+	byClass == nil ifTrue: [
+		byClass := IdentityKeyValueDictionary @env0:new.
+		pins @env0:at: aSelector @env0:asSymbol put: byClass].
+	byClass @env0:at: aClass put: gen.
+	"The handles ``Cls.m'' already answers stay: a dispatcher hides no method
+	from a read off the class, and a later handle runs the same original
+	(UnboundMethod >> ___grailPinnedMethodFor___:receiver:).  CPython's
+	``Cls.m'' is one function before and after ``c.m = f'' (#3817)."
+	^ aSelector
+
+]
+
+{ #category : 'Grail-Dynamic Rebinding' }
 BoundMethod class >> ___grailPinGeneration___ [
 	"The current pin generation, for stamping a handle at construction.  nil
 	until something is pinned, which reads as ``older than every pin''."
@@ -251,51 +299,15 @@ BoundMethod class >> ___grailPinnedAt___: aSelector in: aClass [
 
 { #category : 'Grail-Dynamic Rebinding' }
 BoundMethod class >> ___grailPinSelector___: aSelector in: aClass [
-	"Record that aSelector has a ``___grailOrig_'' shadow on aClass, so a
-	BoundMethod handed out before the change still reaches the original.
+	"___grailPinDispatched___:in:, for a method that is gone or replaced: also
+	EVICT THE INTERNED UNBOUND HANDLES for this selector, aClass's and its
+	subclasses'.  ``Cls.m'' is interned per (class, selector), so without this
+	there is only ever ONE handle and the generation stamp cannot separate a
+	capture taken before the change from a lookup made after it -- the
+	pre-change object would simply be handed back, still carrying its old stamp,
+	and a fresh ``Cls.m'' would wrongly resolve to the shadow."
 
-	PER CLASS: the generation is kept per (selector, class), and a reader
-	compares a handle's stamp with the pin of the class whose shadow it would
-	run.  One generation per selector let a pin on any class re-date every
-	capture of that selector on every other (___pinnedSelectorFor___:receiver:).
-
-	PER SESSION.  A pin goes with a shadow, and the shadows are transient
-	session methods (Behavior >> ___compileSessionMethod:category:), so the
-	pins must die with the session too.  They lived in two class variables,
-	which ``never committed'' did not make true: assigning one wrote the
-	class's variable association and its dictionary, three persistent objects
-	on every patch (measured) that a committing session would have kept, and
-	that two patching sessions conflicted on.
-
-	The readers stay as cheap as a class-variable read, which is what the
-	per-call path needs (a SessionTemps probe there was measured at 118% of a
-	whole Python call): the first pin of a session installs session-method
-	copies of them that read the pin holder's associations as literals
-	(___grailSessionPinHolder___).  A session that never patches runs the
-	persistent readers, whose class variables are now never set -- nothing is
-	pinned, at the cost of one nil test."
-
-	| holder gen pins byClass |
-	PyKnownCall @env0:forgetAll.
-	holder := self ___grailSessionPinHolder___.
-	gen := (holder @env0:at: #'___grailSessionPinGeneration___') @env0:+ 1.
-	holder @env0:at: #'___grailSessionPinGeneration___' put: gen.
-	"The generation the pin happened at.  A BoundMethod stamped with an EARLIER
-	one predates the change and redirects; one stamped later was looked up
-	afterwards and must see the change."
-	pins := holder @env0:at: #'___grailSessionPins___'.
-	byClass := pins @env0:at: aSelector @env0:asSymbol otherwise: nil.
-	byClass == nil ifTrue: [
-		byClass := IdentityKeyValueDictionary @env0:new.
-		pins @env0:at: aSelector @env0:asSymbol put: byClass].
-	byClass @env0:at: aClass put: gen.
-	"EVICT THE INTERNED UNBOUND HANDLES for this selector, aClass's and its
-	subclasses'.  ``Cls.m'' is
-	interned per (class, selector), so without this there is only ever ONE
-	handle and the generation stamp cannot separate a capture taken before the
-	change from a lookup made after it -- the pre-change object would simply be
-	handed back, still carrying its old stamp, and a fresh ``Cls.m'' would
-	wrongly resolve to the shadow."
+	self ___grailPinDispatched___: aSelector in: aClass.
 	UnboundMethod ___grailForgetInterned___: aSelector @env0:asSymbol in: aClass.
 	^ aSelector
 
@@ -409,8 +421,9 @@ BoundMethod class >> ___internedFor___: aReceiver selector: aSymbol [
 	per := tbl @env0:at: aReceiver ifAbsentPut: [KeyValueDictionary @env0:new].
 	inst := per @env0:at: aSymbol otherwise: nil.
 	inst == nil ifFalse: [^ inst].
-	(aReceiver @env0:isKindOf: Behavior) ifFalse: [
-		inst := importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
+	inst := (aReceiver @env0:isKindOf: Behavior)
+		ifTrue: [self ___staticHandleOf___: aReceiver selector: aSymbol]
+		ifFalse: [importlib @env0:___recordedFunctionHandleOf___: aReceiver selector: aSymbol].
 	inst == nil ifTrue: [
 		inst := self @env0:new.
 		inst @env0:_setReceiver: aReceiver selector: aSymbol.
@@ -533,6 +546,29 @@ BoundMethod class >> ___new__: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___staticHandleOf___: aClass selector: aSymbol [
+	"The handle of the @staticmethod aSymbol that aClass inherits: its
+	definer's own, for ``S.s is B.s'' (#3817).  nil when aClass defines it, or it
+	is a @classmethod, which binds to the class it is read from."
+
+	| definer names |
+	(aClass @env0:isMeta or: [(aClass @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
+			environmentId: 1) == nil]) ifTrue: [^ nil].
+	"By who holds the method, not by who defined one: a ``del'' leaves the
+	definer's tables as they were."
+	definer := UnboundMethod definerOf: aClass @env0:class
+		family: (importlib @env0:___pythonNameFamilyOf___: aSymbol) selector: aSymbol.
+	definer @env0:isMeta ifFalse: [^ nil].
+	definer := definer @env0:thisClass.
+	definer == aClass ifTrue: [^ nil].
+	names := importlib @env0:___ownMethodTable___: #'___staticMethodNames___' of: definer.
+	^ (names ~~ nil and: [names @env0:includes: aSymbol])
+		ifTrue: [self ___internedFor___: definer selector: aSymbol]
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Instance creation' }
 BoundMethod class >> ___staticNewTypeOf___: aClass under: anOwner [
 	"The built-in value type (___isStaticNewType___:) aClass is a Python
 	subtype of, when anOwner -- the class whose ``__new__'' super() found --

@@ -13603,6 +13603,44 @@ Object >> ___grailDefiningClassOf___: aMethod [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailDeleteDefsNamed___: aName in: aSide [
+	"``del Cls.m'': remove what the class body's def m compiled to on aSide, the
+	receiver or its metaclass, and answer whether there was any."
+
+	| owned |
+	owned := self ___grailOwnDefSelectorsOf___: aName in: aSide.
+	owned @env0:isEmpty ifTrue: [^ false].
+	(aSide == self
+		ifTrue: [owned @env0:asArray @env0:, (self ___grailPropertyAccessorsOf___: aName @env0:asSymbol)]
+		ifFalse: [owned]) @env0:do: [:sel |
+			"KEEP THE FUNCTION ALIVE FOR ANYTHING THAT ALREADY HOLDS IT.  CPython's
+			``del D.m'' removes the class-dict entry, but a bound method captured
+			beforehand holds the FUNCTION and still runs it.  Grail's BoundMethod
+			holds a receiver and a SELECTOR, so removing the selector made that
+			capture fall through to the inherited method instead -- ``D.m'' became
+			``Base.m'' for a caller that had never asked for Base.
+
+			The original is set aside under a selector of its own, and the
+			selector pinned so BoundMethod >> ___pinnedSelectorFor___:receiver:
+			redirects to it.  Guarded as rebinding a builtin is: a failure to
+			preserve must cost the capture, never the delete."
+			[importlib @env0:___setAside___: sel of: aSide]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			aSide @env1:___removeSelector: sel environmentId: 1].
+	"Its entry points for other argument counts go with it.  Each calls the
+	def's keyword form, so one left behind reached the base's, which sent
+	the entry point's own selector again and recursed."
+	((aSide @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
+		((aSide @env0:categoryOfSelector: sel environmentId: 1)
+			@env0:= (aSide == self ifTrue: [#'Grail-Fixed Arity Forwarders'] ifFalse: [#'Grail-Class Side Forwarders']))
+				and: [self @env0:___grailSelectorMatchesPythonName___: sel
+					name: aName @env0:asString]])
+		@env0:do: [:sel | aSide @env1:___removeSelector: sel environmentId: 1].
+	^ true
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailDerivedDataDescriptorFor: aSym [
 	"A data descriptor (a property, or an object with __set__ / __delete__)
@@ -16221,6 +16259,32 @@ Object >> ___grailOwnDeclaredSlotNames___ [
 	(self @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
 		ifFalse: [^ #()].
 	^ (self ___pyDeclaredSlotNames___ @env0:collect: [:n | n @env0:asSymbol]) @env0:asArray
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailOwnDefSelectorsOf___: aName in: aSide [
+	"The selectors that a def aName of this class's own body, or a ``aName = n''
+	the body compiled as a method, has on aSide: the class, or for a
+	@staticmethod or @classmethod its metaclass.
+
+	A Python def compiles to BOTH a fixed-arity selector (``spam'', ``spam:'',
+	...) and a varargs selector ``_spam:kw:'' -- match both so the method is fully
+	removed (a surviving ``_name:kw:'' still answers getattr via the symVA probe).
+	Which selectors those are is ___grailSelectorMatchesPythonName___:name:,
+	shared with the self-send dispatcher; matching on the first keyword alone, as
+	this did, ALSO matched ``_spam:kw:'' when the name being deleted was
+	``_spam'', so ``del C._spam'' removed the varargs entry point of the unrelated
+	def ``spam''.
+
+	By category, so that a class attribute's accessors are not taken for a def,
+	and the class's own only: deleting an inherited method raises."
+
+	^ (aSide @env0:selectorsForEnvironment: 1) @env0:select: [:sel | | category |
+		(self @env0:___grailSelectorMatchesPythonName___: sel name: aName @env0:asString)
+			and: [category := aSide @env0:categoryOfSelector: sel environmentId: 1.
+				(category @env0:= #'Grail-Class Methods' or: [category @env0:= #'Grail-Method Aliases'])
+			and: [(aSide @env0:whichClassIncludesSelector: sel environmentId: 1) == aSide]]]
 
 ]
 
@@ -20339,7 +20403,7 @@ Object >> ___pyAttrDelete___: aName [
 	Add a class-side delete mechanism alongside the metaclass dynamic
 	store (see [[___dynInstVars___-on-metaclass]]) if/when that lands."
 
-	| sym owned enumCls rec isDef |
+	| sym enumCls rec deleted |
 	"An attribute NAMED '' is kept in the object's __dict__, not as a dynamic
 	instVar (___pyAttrStore___:put:, #2763)."
 	(aName @env0:size == 0 and: [(self isKindOf: Behavior) not]) ifTrue: [
@@ -20431,11 +20495,6 @@ Object >> ___pyAttrDelete___: aName [
 		(self ___classAttrOverlayRemove___: self name: sym) ifTrue: [
 			importlib @env0:___nameDeleted___: sym from: self wasDef: false.
 			^ self].
-		"A def, or the method a class body's ``m = n'' compiled for one."
-		isDef := [:sel | | category |
-			category := self @env0:categoryOfSelector: sel environmentId: 1.
-			category @env0:= #'Grail-Class Methods'
-				or: [category @env0:= #'Grail-Method Aliases']].
 		"Class receiver — remove from ___dynInstVars___ dict (Python user
 		class).  Built-in / non-Python classes have no ___dynInstVars___
 		slot and immediately AttributeError."
@@ -20474,12 +20533,8 @@ Object >> ___pyAttrDelete___: aName [
 						@abc.abstractmethod answered hasattr(A, 'foo') True (test_abc
 						test_update_del).  Only a name with no own def ends here; one
 						with a def goes on to the removal below."
-						((self @env0:selectorsForEnvironment: 1) @env0:detect: [:sel |
-							(self @env0:___grailSelectorMatchesPythonName___: sel
-								name: aName @env0:asString)
-								and: [(isDef @env0:value: sel)
-								and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]]
-							ifNone: [nil]) == nil ifTrue: [
+						((self ___grailOwnDefSelectorsOf___: aName in: self) @env0:isEmpty
+							and: [(self ___grailOwnDefSelectorsOf___: aName in: self @env0:class) @env0:isEmpty]) ifTrue: [
 								importlib @env0:___nameDeleted___: sym from: self wasDef: false.
 								^ self]
 					]
@@ -20493,45 +20548,11 @@ Object >> ___pyAttrDelete___: aName [
 		selectors at all) are untouched -- ``del Season.SPRING'' still
 		AttributeErrors, matching CPython.  whichClassIncludesSelector:
 		== self keeps it OWN-only: deleting an inherited method raises."
-		owned := (self @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
-			"A Python def compiles to BOTH a fixed-arity selector (``spam'',
-			``spam:'', ...) and a varargs selector ``_spam:kw:'' -- match both so
-			the method is fully removed (a surviving ``_name:kw:'' still answers
-			getattr via the symVA probe).  Which selectors those are is
-			___grailSelectorMatchesPythonName___:name:, shared with the
-			self-send dispatcher; matching on the first keyword alone, as this
-			did, ALSO matched ``_spam:kw:'' when the name being deleted was
-			``_spam'', so ``del C._spam'' removed the varargs entry point of the
-			unrelated def ``spam''."
-			(self @env0:___grailSelectorMatchesPythonName___: sel
-				name: aName @env0:asString)
-				and: [(isDef @env0:value: sel)
-				and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]].
-		owned @env0:isEmpty ifFalse: [
-			(owned @env0:asArray @env0:, (self ___grailPropertyAccessorsOf___: sym)) @env0:do: [:sel |
-				"KEEP THE FUNCTION ALIVE FOR ANYTHING THAT ALREADY HOLDS IT.  CPython's
-				``del D.m'' removes the class-dict entry, but a bound method captured
-				beforehand holds the FUNCTION and still runs it.  Grail's BoundMethod
-				holds a receiver and a SELECTOR, so removing the selector made that
-				capture fall through to the inherited method instead -- ``D.m'' became
-				``Base.m'' for a caller that had never asked for Base.
-
-				The original is set aside under a selector of its own, and the
-				selector pinned so BoundMethod >> ___pinnedSelectorFor___:receiver:
-				redirects to it.  Guarded as rebinding a builtin is: a failure to
-				preserve must cost the capture, never the delete."
-				[importlib @env0:___setAside___: sel of: self]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-				self @env1:___removeSelector: sel environmentId: 1].
-			"Its entry points for other argument counts go with it.  Each calls the
-			def's keyword form, so one left behind reached the base's, which sent
-			the entry point's own selector again and recursed."
-			((self @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
-				((self @env0:categoryOfSelector: sel environmentId: 1)
-					@env0:= #'Grail-Fixed Arity Forwarders')
-						and: [self @env0:___grailSelectorMatchesPythonName___: sel
-							name: aName @env0:asString]])
-				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
+		deleted := self ___grailDeleteDefsNamed___: aName in: self.
+		"A @staticmethod or @classmethod, which compiles onto the metaclass: the
+		class dict holds it as it holds any def (#2655)."
+		deleted := (self ___grailDeleteDefsNamed___: aName in: self @env0:class) or: [deleted].
+		deleted ifTrue: [
 			"So do the forwarders a property put over the spellings of a base's
 			method (___grailInstallPropertyCallForwarders___).  Left behind, a read
 			took one for a def of mine: after ``del C.m'' over a base's
