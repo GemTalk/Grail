@@ -7524,7 +7524,12 @@ PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFie
 	| fieldTokens prefixEnd stray |
 	fieldTokens := self ___fieldTokensIn___: aWrappedSource.
 	prefixEnd := (fieldTokens size to: 1 by: -1)
-		detect: [:k | self ___isExpression___: (aWrappedSource copyFrom: 1 to: (fieldTokens at: k) endPosition) , ')']
+		detect: [:k | | text |
+			text := aWrappedSource copyFrom: 1 to: (fieldTokens at: k) endPosition.
+			"A starred expression stands in a field as in a tuple, and alone in
+			parentheses it does not (#4001)."
+			(self ___isExpression___: text , ')')
+				or: [(fieldTokens first isOp: '*') and: [self ___isExpression___: text , ',)']]]
 		ifNone: [0].
 	stray := prefixEnd < fieldTokens size ifTrue: [fieldTokens at: prefixEnd + 1] ifFalse: [nil].
 	"A field the f-string ended inside of: CPython's lexer error, whenever the
