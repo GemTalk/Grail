@@ -1,6 +1,7 @@
 """The module before the edit: see v2.py."""
 
 import collections.abc
+import dataclasses
 import typing
 
 T = typing.TypeVar("T")
@@ -30,6 +31,15 @@ class Gives:
     def __mro_entries__(self, bases):
         calls.append(len(self.classes))
         return self.classes
+
+
+def tagged(cls):
+    cls.tags = getattr(cls, "tags", 0) + 1
+    return cls
+
+
+class Meta(type):
+    pass
 
 
 class Stack(typing.Generic[T]):
@@ -82,6 +92,62 @@ class Pair(typing.Tuple[T, U]):
 
 
 class New[A]:
+    def answer(self):
+        return "old"
+
+
+@dataclasses.dataclass
+class Data[A]:
+    """A decorator that stores on the finished class."""
+
+    held: int = 1
+
+    def answer(self):
+        return "old"
+
+
+@tagged
+@tagged
+class Tagged[A](Base):
+    def answer(self):
+        return "old"
+
+
+class Metaed[A](metaclass=Meta):
+    seen = 1
+
+    def who(self):
+        return __class__.__name__, A.__name__
+
+    def answer(self):
+        return "old"
+
+
+class Child[A](New[A]):
+    def answer(self):
+        return super().answer()
+
+
+class Leaf(New[int]):
+    def answer(self):
+        return "old"
+
+
+if True:
+    class Inner[A](list[A]):
+        def answer(self):
+            return "old"
+
+
+class Twice[A]:
+    def answer(self):
+        return "first"
+
+
+FirstTwice = Twice
+
+
+class Twice[A]:
     def answer(self):
         return "old"
 
@@ -179,4 +245,5 @@ class Typed(typing.TypedDict):
 
 NAMES = ["Stack", "Table", "Below", "Row", "View", "Keys", "Pair", "New",
          "One", "Two", "Nothing", "Second", "First", "Gains", "Loses",
-         "Speaks", "Fewer", "Plainer", "Untupled", "Err", "More", "Made"]
+         "Speaks", "Fewer", "Plainer", "Untupled", "Err", "More", "Made",
+         "Data", "Tagged", "Metaed", "Child", "Leaf", "Inner", "Twice"]

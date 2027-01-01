@@ -41,11 +41,13 @@ SubscriptedBaseRebuildTestCase >> load: aSource [
 
 { #category : 'Grail-Helpers' }
 SubscriptedBaseRebuildTestCase >> names [
-	"The classes a rebuild keeps.  Not New: a PEP 695 ``class New[A]'' is built
-	inside a generated function and is still replaced (#2509).  Nor Named and
-	Typed, whose metaclass builds a class of its own."
+	"The classes a rebuild keeps.  Not Named and Typed, whose metaclass builds a
+	class of its own.  New and those after it are PEP 695 classes, which the
+	parser puts inside a generated function (GenericClassAst, #2509), or derive
+	from one.  Nor Twice, which v1.py and v2.py define twice: the first of two
+	statements takes the class the second one registered (#3895)."
 
-	^ #(#Stack #Table #Below #Row #View #Keys #Pair #One #Two #Nothing #Second #First #Gains #Loses #Speaks #Fewer #Plainer #Untupled #Err #More #Made)
+	^ #(#Stack #Table #Below #Row #View #Keys #Pair #One #Two #Nothing #Second #First #Gains #Loses #Speaks #Fewer #Plainer #Untupled #Err #More #Made #New #Data #Tagged #Metaed #Child #Leaf #Inner)
 
 ]
 
