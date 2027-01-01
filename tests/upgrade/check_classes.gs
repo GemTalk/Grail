@@ -86,6 +86,11 @@ out nextPutAll: 'check_classes: walked ' , seen size printString , ' objects, '
 		named := grailDicts inject: nil into: [:found :dict |
 			found ifNil: [ | v | v := dict at: cls name otherwise: nil.
 				(v notNil and: [v isBehavior and: [v name = cls name]]) ifTrue: [v] ifFalse: [nil]]].
+		"weakref.WeakSet is a Python class, and Grail has a Smalltalk one of the
+		same name.  A Python class is verify_phase.py's to check."
+		(named notNil and: [(cls whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) notNil
+			and: [(named whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) isNil]])
+				ifTrue: [named := nil].
 		(named notNil and: [(symList detect: [:dict | (dict at: cls name otherwise: nil) == cls]
 				ifNone: [nil]) isNil]) ifTrue: [
 			report value: false value: 'current.' , cls name

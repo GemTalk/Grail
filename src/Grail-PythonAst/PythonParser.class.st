@@ -1044,6 +1044,22 @@ PythonParser >> ___checkedFStringConversionIn___: aFieldText at: anIndex token: 
 
 ]
 
+{ #category : 'Grail-target validation' }
+PythonParser >> ___checkEqualsAfterFirstTarget___: first [
+	"The parser is at the ``='' after a statement's first assignment target, of
+	a statement that fails.  CPython's error pass reads the target as named
+	expressions, so its last element before an ``='' gets
+	invalid_named_expression's error (___checkStrayEquals___:).  A comma
+	before the ``='' ends the last one: ``x, = a or b = 1''."
+
+	| last |
+	last := ((first isKindOf: TupleAst) and: [(self ___isParenthesizedTuple___: first) not])
+		ifTrue: [(self lastToken isOp: ',') ifTrue: [^ self]. first elts last]
+		ifFalse: [first].
+	self ___checkStrayEquals___: last
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___checkFeaturesOf___: aFutureImport [
 	"future_check_features (Python/future.c:8-62): each name a future
@@ -1086,23 +1102,8 @@ PythonParser >> ___checkFirstAssignTarget___: first [
 	assignment, and it gets the plain message, as every later target does
 	(setStoreCtx:)."
 
-	| bad last rhs |
-	true ifTrue: [
-		last := ((first isKindOf: TupleAst) and: [(self ___isParenthesizedTuple___: first) not])
-			ifTrue: [first elts last] ifFalse: [first].
-		(last notNil and: [(self ___isBitwiseOrLevel___: last)
-			and: [(self ___startsWithExcludedAtom___: last) not]]) ifTrue: [
-				rhs := self ___rhsAfterEqualsIsBitwiseOr___.
-				rhs notNil ifTrue: [
-					(last isKindOf: NameAst) ifTrue: [
-						(self ___invalidTarget___: first kind: #star) isNil ifFalse: [
-							^ self ___syntaxError___:
-								'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
-								from: last to: rhs]]
-					ifFalse: [
-						^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: last)
-							, ' here. Maybe you meant ''=='' instead of ''=''?'
-							node: last]]]].
+	| bad |
+	self ___checkEqualsAfterFirstTarget___: first.
 	bad := self ___invalidTarget___: first kind: #star.
 	bad isNil ifFalse: [
 		^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: bad)
@@ -11279,13 +11280,19 @@ PythonParser >> parseClassDefWithDecorators: decorators [
 		| result openIdx |
 		openIdx := position - 1.
 		result := self parseCallArgList.
-		"A class's bases are arguments, but not a generator expression:
-		``class C(x for x in y)'' is invalid syntax at the ``for''."
-		(result first anySatisfy: [:b | b isKindOf: GeneratorExpAst]) ifTrue: [
-			| k |
-			k := openIdx + 1.
-			[k < position and: [((tokens at: k) isKeyword: 'for') not]] whileTrue: [k := k + 1].
-			^ self ___invalidSyntaxAt___: (tokens at: k)].
+		"A class's bases are arguments, but not a generator expression without
+		parentheses of its own, which spans the class's: ``class C(x for x in
+		y)'' is invalid syntax at the ``for'' (#4041)."
+		(result first size = 1 and: [(result first first isKindOf: GeneratorExpAst)
+			and: [result first first position = (tokens at: openIdx) position]]) ifTrue: [
+				| k depth |
+				k := openIdx + 1.
+				depth := 0.
+				[k < position and: [depth > 0 or: [((tokens at: k) isKeyword: 'for') not]]] whileTrue: [
+					(#('(' '[' '{') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth + 1].
+					(#(')' ']' '}') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth - 1].
+					k := k + 1].
+				^ self ___invalidSyntaxAt___: (tokens at: k)].
 		bases := result first.
 		keywords := result last.
 		self expect: #OP value: ')'.
@@ -11795,12 +11802,13 @@ PythonParser >> parseExpressionOrAssignment [
 
 	"Regular assignment: x = value (possibly chained: x = y = value)"
 	(tok notNil and: [tok isOp: '=']) ifTrue: [
-		| targets value |
+		| targets value equalsIndex |
 		(self ___invalidTarget___: expr kind: #star) isNil
 			ifFalse: [self ___checkFirstAssignTarget___: expr].
 		targets := Array new.
 		self setStoreCtx: expr.
 		targets add: expr.
+		equalsIndex := position.
 		[self matchOp: '='] whileTrue: [
 			| nextExpr aTok |
 			targetsStart := position.
@@ -11810,6 +11818,12 @@ PythonParser >> parseExpressionOrAssignment [
 				(nextExpr isKindOf: YieldAst) | (nextExpr isKindOf: YieldFromAst) ifTrue: [
 					^ self ___syntaxError___: 'assignment to yield expression not possible'
 						node: nextExpr].
+				"A later target that cannot be assigned to fails the statement,
+				and the first ``='' may be the error then: ``x = a or b = 1''
+				(#3978)."
+				(self ___invalidTarget___: nextExpr kind: #star) isNil ifFalse: [
+					self ___lookAheadAt___: equalsIndex do: [
+						self ___checkEqualsAfterFirstTarget___: expr]].
 				self setStoreCtx: nextExpr.
 				targets add: nextExpr.
 			] ifFalse: [
@@ -14707,11 +14721,14 @@ PythonParser >> peekComparisonOp [
 		"Check for 'not in'.  A bare ``not'' ends the comparison here, but
 		CPython's notin_bitwise_or has read the token after it, looking for
 		the ``in'', so its generic error lands on that token: noted for
-		___tokenReadPast___: (#3213)."
+		___tokenReadPast___: (#3213).  It counts as read: ``(b c not'' ends
+		in an open bracket."
 		| next |
 		next := position + 1 <= tokens size ifTrue: [tokens at: position + 1] ifFalse: [nil].
 		(next notNil and: [next isKeyword: 'in']) ifTrue: [^NotInAst].
 		bareNotIndex := position.
+		tokens == sourceTokens ifTrue: [
+			furthestRead := furthestRead max: (position + 1 min: tokens size)].
 		^nil
 	].
 	^nil

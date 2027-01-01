@@ -2,16 +2,12 @@
 
 ## Status
 
-**Implemented**, backed by GemStone ephemerons. The Smalltalk layer
-lives in [`src/weakref/WeakReference.gs`](../src/weakref/WeakReference.gs);
-the Python `weakref` module is re-implemented on top of it in
-[`src/python/stdlib/weakref.py`](../src/python/stdlib/weakref.py),
-exposed to Python through the Smalltalk-backed `_weakref` module
-(also in `WeakReference.gs`). The replacement is API-compatible with
-CPython for the surface Grail's bundled stdlib uses: `ref`, `proxy`,
-`WeakValueDictionary`, `WeakKeyDictionary`, `WeakSet`, `WeakMethod`,
-`finalize` (plus stubs for the rarely-used `getweakrefcount` /
-`getweakrefs`).
+**Implemented**, backed by GemStone ephemerons. The Smalltalk layer is the
+`WeakReference*` classes in [`src/Grail-Python`](../src/Grail-Python) and their
+Python-visible methods in [`src/Grail-Python-PyEnv`](../src/Grail-Python-PyEnv).
+[`src/python/stdlib/weakref.py`](../src/python/stdlib/weakref.py) is CPython
+3.14.8's `weakref.py` and `_weakrefset.py` over them, with its deviations listed
+at its top. See [Python module](#python-module) for what still differs.
 
 ## What CPython's `weakref` does
 
@@ -59,7 +55,7 @@ WeakReferenceHolder    (dbTransient wrapper)
   instVarNames: #( ephemeron callback dead )
 
 WeakReferenceEphemeron (regular, beEphemeron: true on instances)
-  instVarNames: #( referent holder )
+  instVarNames: #( referent holder reference callback serial weakReference )
 ```
 
 - **`WeakReference`** is a plain persistent object. `holder` points at
@@ -161,42 +157,61 @@ exist — but they do.
 
 ## Python module
 
-`src/python/stdlib/weakref.py` is mostly pure Python on top of `ref`,
-which is a thin function delegating to `_weakref.ref(obj, callback)`.
-The Smalltalk-backed `_weakref` module exposes `ref:` / `ref:_:` and a
-`_collect` Grail extension that triggers GC + drains the finalization
-queue (the equivalent of CPython's `gc.collect()` for weakref tests).
+`weakref.ref` is the Smalltalk class `WeakReference`, and a Python subclass of it
+is a subclass of that. `ref(x)` and `proxy(x)` without a callback answer one
+shared object for each referent (`SharedWeakReferences`), as in CPython.
 
-The `proxy`, `WeakValueDictionary`, `WeakKeyDictionary`, `WeakSet`,
-`WeakMethod` and `finalize` classes are pure-Python wrappers around
-`ref` callbacks for auto-pruning. Two compile-shape gotchas surfaced
-during the Python-side work and are documented in the code:
+**When a callback runs.** The collector finds that an object is unreachable, and
+the VM delivers `mourn` to the ephemerons on the running process, at its next
+message send. So:
 
-1. Python lambdas in Grail compile to 2-arg `ExecBlock`s
-   (`positional, kwargs`), so `_weakref.ref:_:` wraps the Python
-   callback in a 1-arg Smalltalk block before storing.
-2. A nested `def` inside `__init__` captures the parent frame's
-   parameter slots — `finalize`'s ref callback is built in a separate
-   helper (`_make_finalize_callback`) so its closure doesn't pin the
-   referent through `__init__`'s `obj` parameter.
+* A callback runs in the middle of whatever Python code is running. CPython's do
+  too, but only where that code drops a last reference.
+* Dropping the last reference does nothing until a collection. `gc.collect()`
+  collects and then runs what is due.
+* Every reference to a dead object is dead before the first callback runs, and
+  callbacks run newest first (`WeakReferenceEphemeron class >> _mournBatch:`).
 
-`getweakrefcount` / `getweakrefs` raise `NotImplementedError`. GemStone
-doesn't track reference counts, and a per-target registry just to
-support these introspection helpers would cost continuous overhead for
-APIs almost nobody calls.
+**The weak containers** cannot let a callback remove an entry, since it may be
+running inside the container's own `dict`. Their callback is a `WeakRemovals`,
+which only notes the dead reference. The container drops what was noted on its
+next use, and at `gc.collect()`.
+
+**`getweakrefs()` and `getweakrefcount()`** look for the object's references with
+a collection and a scan of the session's memory. Nothing is recorded as
+references are made. Measured with 200,000 other objects in memory, the scan took
+0.6 ms; the collection comes on top of that.
+
+**Commits.** A committed reference reads as dead in every later session (above). A
+weak container's entries are the session's own (`__session_local__`), so a
+container committed with entries is empty in the next session.
+
+**What still differs from CPython:**
+
+* Grail makes references to `list`, `dict`, `bytearray`, `object()`, exceptions
+  and some built-in iterators, which CPython refuses.
+* CPython's collector does not run the callback of a reference that is itself
+  part of the garbage. Grail does not check for that.
+* A nested function keeps every variable of the enclosing function that any
+  nested block there uses, so a closure can keep an object alive that CPython
+  would free. `WeakMethod` makes its callback in a function of its own for that
+  reason.
 
 ## Tests
 
-- **Smalltalk layer:** [`src/weakref/WeakReferenceTestCase.gs`](../src/weakref/WeakReferenceTestCase.gs)
+- **Smalltalk layer:** [`WeakReferenceTestCase`](../src/Grail-PythonTests/WeakReferenceTestCase.class.st)
   exercises `WeakReference`, `WeakValueDictionary`, `WeakKeyDictionary`
   and `WeakSet` directly. Auto-discovered via `PythonTestCase suite`.
   Death tests use the `collectGarbage` helper, which scavenges then
   explicitly drains the ephemeron finalization queue.
 
-- **Python layer:** [`src/smalltalk/PythonTests/WeakrefModuleTestCase.gs`](../src/smalltalk/PythonTests/WeakrefModuleTestCase.gs)
+- **Python layer:** [`WeakrefModuleTestCase`](../src/Grail-PythonTests/WeakrefModuleTestCase.class.st)
   exercises `weakref.ref` / `proxy` / collections / `finalize` from the
   Python surface, loaded via `importlib.loadModuleFromPath:` against
   [`tests/python/weakref_basic.py`](../tests/python/weakref_basic.py).
+  `WeakrefIsCPythonsTestCase` compares
+  [`tests/python/weakref_is_cpythons.py`](../tests/python/weakref_is_cpythons.py)
+  with CPython's answers.
 
 - **Commit safety (cross-session):** [`tests/scripts/runEphemeronCommitTest.gs`](../tests/scripts/runEphemeronCommitTest.gs)
   builds a Grail `WeakReference`, commits the UserGlobals graph that

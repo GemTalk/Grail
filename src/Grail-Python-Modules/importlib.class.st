@@ -310,8 +310,12 @@ importlib class >> ___assignBases___: newBases to: aClass [
 				oldEntry isNil
 					ifTrue: [reg removeKey: aClass ifAbsent: [nil]]
 					ifFalse: [reg at: aClass put: oldEntry]].
+			PyKnownCall forgetAll.
 			ex pass].
 	(self ___basesRecordOf___: aClass) == newArray ifFalse: [^ self].
+	"The known method calls are of what the old bases had: now, for the steps
+	below may run Python code, and again after them."
+	PyKnownCall forgetAll.
 	self ___restructureForBases___: aClass.
 	records do: [:each |
 		(each at: 1) == aClass ifFalse: [self ___restructureForBases___: (each at: 1)]].
@@ -319,7 +323,8 @@ importlib class >> ___assignBases___: newBases to: aClass [
 	class below it, keeps in a slot."
 	aClass ___grailClassesBelow___ do: [:each | each ___grailForwardMergedDataDescriptors___].
 	self ___rehomeSubclass___: aClass.
-	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0
+	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0.
+	PyKnownCall forgetAll
 ]
 
 { #category : 'Grail-Naming' }
@@ -3310,6 +3315,31 @@ importlib class >> ___codegenTraceDirInvalidate___ [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___commandLinesFor___: aCode [
+	"The lines of the code given to ./grail -c, as a list, when aCode is a
+	function of it, and an empty list otherwise.  Code that exec() runs is named
+	<string> too: the first def from aCode's line on has to be aCode's."
+
+	| source lines first defName i |
+	source := SessionTemps current at: #'GrailCommandSource' otherwise: nil.
+	(source ~~ nil and: [(aCode dynamicInstVarAt: #'co_filename') = '<string>'])
+		ifFalse: [^ list withAll: #()].
+	first := aCode @env1:___pyAttrLoad___: #'co_firstlineno'.
+	defName := (aCode @env1:___pyAttrLoad___: #'co_name') asString.
+	lines := source @env1:splitlines: true.
+	(first between: 1 and: lines size) ifFalse: [^ list withAll: #()].
+	(defName beginsWith: '<') ifTrue: [^ lines].
+	i := first.
+	[i <= lines size and: [(lines at: i) includesString: 'def ']] whileFalse: [
+		i := i + 1.
+		i > lines size ifTrue: [^ list withAll: #()]].
+	^ ((lines at: i) includesString: 'def ' , defName)
+		ifTrue: [lines]
+		ifFalse: [list withAll: #()]
+
+]
+
 { #category : 'Grail-Class Enumeration' }
 importlib class >> ___committedCanonicalClassesDo: aBlock [
 	"Private to the enumeration API: evaluate aBlock with every CLASS in the
@@ -3421,7 +3451,7 @@ importlib class >> ___committedModuleWithFile___: aPath [
 				reg keysAndValuesDo: [:aName :inst |
 					(found isNil
 						and: [inst isCommitted
-						and: [((self ___codeFilenameOf___: (inst dynamicInstVarAt: #'__file__')) = aPath) == true]])
+						and: [((self ___moduleCodeFilename___: inst) = aPath) == true]])
 							ifTrue: [found := inst]]]]].
 	^ found
 
@@ -3883,6 +3913,39 @@ importlib class >> ___decodedNames___: aListing [
 				name isNil ifFalse: [names add: name]]
 			ifFalse: [names add: each asString]].
 	^ names asArray
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___dedented___: aString [
+	"aString without the white space that starts every line of it, blank lines
+	apart: CPython's _PyUnicode_Dedent."
+
+	| lines margin stream blank |
+	(aString isEmpty or: [(aString at: 1) ~= Character space and: [(aString at: 1) ~= Character tab
+		and: [(aString at: 1) ~= Character lf]]]) ifTrue: [^ aString].
+	lines := aString @env1:split: (String with: Character lf).
+	blank := [:line | line allSatisfy: [:c | c = Character space or: [c = Character tab]]].
+	margin := nil.
+	lines do: [:line | | n |
+		(blank value: line) ifFalse: [
+			n := 0.
+			margin == nil
+				ifTrue: [
+					[(line at: n + 1) = Character space or: [(line at: n + 1) = Character tab]]
+						whileTrue: [n := n + 1].
+					margin := line copyFrom: 1 to: n]
+				ifFalse: [
+					[n < margin size and: [(line at: n + 1) = (margin at: n + 1)]]
+						whileTrue: [n := n + 1].
+					margin := margin copyFrom: 1 to: n]]].
+	(margin == nil or: [margin isEmpty]) ifTrue: [^ aString].
+	stream := WriteStream on: aString class new.
+	lines doWithIndex: [:line :i |
+		i > 1 ifTrue: [stream nextPut: Character lf].
+		(blank value: line) ifFalse: [
+			stream nextPutAll: (line copyFrom: margin size + 1 to: line size)]].
+	^ stream contents
 
 ]
 
@@ -7822,6 +7885,20 @@ importlib class >> ___inferredSlotsInvalidate___ [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___initCommandAttrsOf___: aModule [
+	"The attributes CPython gives the ``__main__'' of -c: no __file__ or
+	__cached__, None for __spec__ and __package__, and BuiltinImporter for
+	__loader__."
+
+	aModule dynamicInstVarAt: #'__spec__' put: None.
+	aModule @env1:__name__: '__main__'.
+	aModule @env1:__package__: None.
+	aModule dynamicInstVarAt: #'__loader__' put: (self ___builtinImporter___ ifNil: [None]).
+	SessionTemps current at: #'GrailCommandModule' put: aModule
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___initializingModuleName___ [
 	"The module whose body is running right now, or nil outside any import."
 
@@ -9450,7 +9527,7 @@ importlib class >> ___irFileOf___: aModuleOrNil else: aPathOrNil [
 	| path |
 	path := aModuleOrNil isNil
 		ifTrue: [nil]
-		ifFalse: [[aModuleOrNil dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil]].
+		ifFalse: [[self ___moduleCodeFilename___: aModuleOrNil] on: Error do: [:ex | ex return: nil]].
 	(path isNil or: [path == None]) ifTrue: [path := aPathOrNil].
 	(path isNil or: [path == None]) ifTrue: [^ nil].
 	^ (self ___codeFilenameOf___: path) asString
@@ -10032,7 +10109,7 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 			, 'builder is no longer cached'].
 	inst := self ___irModuleNamed___: modName.
 	inst isNil ifTrue: [^ 'module ''' , modName , ''' is not loaded'].
-	path := [inst dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
+	path := [self ___moduleCodeFilename___: inst] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: modName].
 	path isNil ifTrue: [^ 'module ''' , modName , ''' has no source file'].
 	path := (self ___codeFilenameOf___: path) asString.
@@ -10289,7 +10366,7 @@ importlib class >> ___irPathOfModule___: aModuleInstance named: aModuleName [
 	there is neither."
 
 	| path |
-	path := [aModuleInstance dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
+	path := [self ___moduleCodeFilename___: aModuleInstance] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: aModuleName].
 	(path isNil or: [path == None]) ifTrue: [^ nil].
 	^ (self ___codeFilenameOf___: path) asString
@@ -11527,6 +11604,22 @@ importlib class >> ___isCallableMetaclass___: aMetaclass [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+importlib class >> ___isCommandLine___: aLine at: aNumber [
+	"Is aLine line aNumber of the code given to ./grail -c?  A traceback shows
+	that code's lines, as CPython's does.  Code that exec() runs is named
+	<string> too, and shows none."
+
+	| source lines |
+	source := SessionTemps current at: #'GrailCommandSource' otherwise: nil.
+	(source == nil or: [(aNumber isKindOf: Integer) not or: [(aLine isKindOf: CharacterCollection) not]])
+		ifTrue: [^ false].
+	lines := source @env1:splitlines.
+	^ (aNumber between: 1 and: lines size)
+		and: [(lines at: aNumber) trimSeparators = aLine trimSeparators]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___isCurrentModule___: aName [
 	"Whether aName was built under the current runtime generation (an install
@@ -11783,14 +11876,13 @@ importlib class >> ___isPossiblyShadowing___: aPath [
 	"CPython's _PyModule_IsPossiblyShadowing: is aPath, a module's file or a
 	package's __init__.py, directly in the directory the running program put at
 	sys.path[0]?  That is the entry as it was when the program started
-	(___installSysPath0___:), whatever sys.path holds now.  ./grail runs a -c
-	string from a file of its own, in a directory of its own, and CPython's
-	entry for one is the current directory."
+	(___installSysPath0___:), whatever sys.path holds now.  CPython's entry for
+	a -c string is the current directory, wherever that is by now."
 
 	| home dir i |
 	aPath isNil ifTrue: [^ false].
 	(sys @env1:___hasInterpreterOption___: 'IP') ifTrue: [^ false].
-	home := (System gemEnvironmentVariable: 'GRAIL_ARGV0') = '-c'
+	home := (SessionTemps current includesKey: #'GrailCommandSource')
 		ifTrue: [[(os @env1:instance) @env1:getcwd]
 			on: AbstractException do: [:ex | ex return: nil]]
 		ifFalse: [SessionTemps current at: #GrailSysScriptDir otherwise: nil].
@@ -12408,6 +12500,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 	module ___forgetSessionGlobalsOf___: moduleName.
 	rerun ifFalse: [module ___withPersistentGlobalStores___: [
 	moduleInstance @env0:dynamicInstVarAt: #'__spec__' put: nil.
+	aFile = '<string>' ifTrue: [self ___initCommandAttrsOf___: moduleInstance] ifFalse: [
 	self
 		___initModuleAttrsFrom___: (self
 			___specFor___: moduleName
@@ -12416,7 +12509,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			locations: ((pathString endsWith: '__init__.py')
 				ifTrue: [{ aFile copyFrom: 1 to: aFile size - '/__init__.py' size }]
 				ifFalse: [nil]))
-		on: moduleInstance.
+		on: moduleInstance].
 	"Register BEFORE execution so circular imports resolve.  The parent
 	package gets the module only once the body has run, as in CPython
 	(#3507): ___moduleAfterBodyOf___:built:deployed: binds it."
@@ -13538,6 +13631,20 @@ importlib class >> ___moduleClassKeys___ [
 		map := IdentityKeyValueDictionary new.
 		tmps at: #'GrailModuleClassKeys' put: map].
 	^ map
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___moduleCodeFilename___: aModule [
+	"The co_filename of aModule's code: its __file__ (___codeFilenameOf___:), or
+	<string> for the ``__main__'' of ./grail -c, which has no __file__.  Nil for
+	a module with neither."
+
+	| file |
+	file := aModule dynamicInstVarAt: #'__file__'.
+	^ (file == nil and: [aModule == (SessionTemps current at: #'GrailCommandModule' otherwise: nil)])
+		ifTrue: ['<string>']
+		ifFalse: [self ___codeFilenameOf___: file]
 
 ]
 
@@ -16530,7 +16637,7 @@ importlib class >> ___replayExitCallbacksOf___: aModuleName [
 	Straight into atexit's session state, whose shape src/python/stdlib/atexit.py
 	gives, so that binding a module does not import atexit."
 
-	| seen deps record state callbacks |
+	| seen deps record module state callbacks |
 	seen := self ___exitCallbacksRegistered___.
 	(seen includes: aModuleName asString) ifTrue: [^ self].
 	(self ___grailNeedsNamespaceOf___: aModuleName) ifTrue: [
@@ -16542,6 +16649,13 @@ importlib class >> ___replayExitCallbacksOf___: aModuleName [
 		(deps at: 2) do: [:pair | self ___replayExitCallbacksOf___: (pair at: 1)]].
 	record := self ___bodyRecord___: #'GrailCanonicalExitCallbacks' of: aModuleName.
 	(record isNil or: [record isEmpty]) ifTrue: [^ self].
+	"A module that another imports is not bound yet, and its callback reads its
+	globals: logging's shutdown() a list that __session_init__ makes.  Bound
+	here, as an import would; this method is then done for it (seen)."
+	module := self ___canonicalModules___ at: aModuleName asString otherwise: nil.
+	(module notNil and: [
+		(module class ___sessionInstances___ at: module class otherwise: nil) isNil])
+			ifTrue: [self ___canonicalInstanceForModuleClass___: module class].
 	state := (Python at: #gemstone) @env1:instance @env1:sessionDict: 'atexit'.
 	callbacks := state @env1:get: 'callbacks'.
 	(callbacks == nil or: [callbacks == None]) ifTrue: [
@@ -17785,6 +17899,9 @@ importlib class >> ___sourceStringForPath___: pathString [
 	(builtins >> ___signalNullByteAt___:inScript:)."
 
 	| file contents builtinsModule text nullIndex |
+	pathString = '<string>' ifTrue: [
+		(SessionTemps current at: #'GrailCommandSource' otherwise: nil)
+			ifNotNil: [:source | ^ source]].
 	file := self ___openServerFile___: pathString mode: 'rb'.
 	contents := file contentsAsUtf8.
 	file close.
@@ -19871,6 +19988,20 @@ importlib class >> resetSessionForReinstall [
 	"6. And the IR builders: they were built by the old codegen."
 	self ___irBuilderCacheReset___.
 	^ toEvict @env0:size
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> runCommand: aString [
+	"Run aString as ``__main__'', as ``python3 -c'' does: its code is in the
+	file <string>, and it imports from the current directory.  Common leading
+	white space is dropped, as CPython has done since 3.14."
+
+	(sys @env1:___hasInterpreterOption___: 'IP')
+		ifFalse: [self @env1:___installSysPath0___: ''].
+	self ___grailAppFromEnvironment___.
+	SessionTemps current at: #'GrailCommandSource' put: (self ___dedented___: aString).
+	^ self ___runTopFile___: '<string>'
 
 ]
 

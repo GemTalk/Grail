@@ -1945,6 +1945,21 @@ cy_type_names(PyObject *tuple)
     return out;
 }
 
+/* type_names(type) -> (tp_name, name, qualname, module): what C code prints of
+   a type, and what the three getters answer. */
+static PyObject *
+grail_type_names(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 1 || !PyType_Check(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "type_names() takes a type");
+        return NULL;
+    }
+    PyTypeObject *t = (PyTypeObject *)args[0];
+    return Py_BuildValue("(sNNN)", t->tp_name, PyType_GetName(t),
+                         PyType_GetQualName(t), PyType_GetModuleName(t));
+}
+
 static PyObject *
 grail_cython(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
 {
@@ -2565,6 +2580,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"sig_demo", (PyCFunction)(void *)grail_sig_demo, METH_FASTCALL,
      "sig_demo($module, a, /, b=2, *, c=None)\n--\n\nA function with a text signature."},
     {"cython", (PyCFunction)(void *)grail_cython, METH_FASTCALL, NULL},
+    {"type_names", (PyCFunction)(void *)grail_type_names, METH_FASTCALL, NULL},
     {"match_kw", (PyCFunction)(void *)grail_match_kw, METH_FASTCALL | METH_KEYWORDS, NULL},
     {"keep", (PyCFunction)(void *)grail_keep, METH_FASTCALL, NULL},
     {"kept", (PyCFunction)(void *)grail_kept, METH_FASTCALL, NULL},

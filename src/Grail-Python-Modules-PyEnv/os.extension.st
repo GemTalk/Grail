@@ -39,6 +39,18 @@ os class >> ___clockTicksSysconfName [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os class >> ___closedStandardFds___ [
+	"Which of 0, 1 and 2 were closed when ./grail was started.  Topaz has
+	/dev/null open there, and it stays: were the number free, the next thing the
+	gem opened for itself, a socket or a file of the database, would have it, and
+	pass for the program's.  So os says that it is not open, until the program
+	puts something there with dup2."
+
+	^ SessionTemps @env0:current @env0:at: #'GrailClosedStandardFds' otherwise: #()
+
+]
+
 { #category : 'Grail-Initialization' }
 os class >> ___constants___ [
 	"This platform's row of ___constantsDarwin___:."
@@ -193,10 +205,11 @@ os class >> ___fdCallouts [
 	v13: the ones from chflags to ttyname_r below, v14: the ones from getgroups
 	to tcgetpgrp, v15: stat, statx and utimensat, v16: the ones that take a
 	directory's descriptor, v17: fcopyfile, v18: the ones only Linux has,
-	v19: sendfile), so a session that cached the older table does not answer nil for the new one."
+	v19: sendfile, v20: sendto and bind), so a session that cached the older
+	table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v19'
+		@env0:at: #'Grail_os_fd_callouts_v20'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -397,12 +410,18 @@ os class >> ___fdCallouts [
 			value, { fd . cmd . #'int32' . arg }."
 			d @env0:at: #fcntl put: (CCallout @env0:library: lib name: 'fcntl'
 				result: #'int32' args: #(#'int32' #'int32') varArgsAfter: 2).
-			"A socket's descriptor, for what GsSocket cannot do: MSG_PEEK
-			(PyRawSocket >> ___peek___:)."
+			"A socket's descriptor, for what GsSocket cannot do: MSG_PEEK and
+			reading a datagram (PyRawSocket >> ___recvWith___:flags:), and
+			sending an empty one (___sendEmptyDatagram___:to:), and bind()
+			without SO_REUSEADDR (bind:)."
+			d @env0:at: #bind put: (CCallout @env0:library: lib name: 'bind'
+				result: #'int32' args: #(#'int32' #'ptr' #'uint32')).
 			d @env0:at: #recv put: (CCallout @env0:library: lib name: 'recv'
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32')).
 			d @env0:at: #recvfrom put: (CCallout @env0:library: lib name: 'recvfrom'
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32' #'ptr' #'ptr')).
+			d @env0:at: #sendto put: (CCallout @env0:library: lib name: 'sendto'
+				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32' #'ptr' #'uint32')).
 			d @env0:at: #pipe put: (CCallout @env0:library: lib name: 'pipe'
 				result: #'int32' args: #(#'ptr')).
 			d @env0:at: #dup2 put: (CCallout @env0:library: lib name: 'dup2'
@@ -447,6 +466,16 @@ os class >> ___inheritableFds___ [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os class >> ___isClosedStandardFd___: n [
+	"Whether n was closed when ./grail was started and the program has put
+	nothing there since (___closedStandardFds___)."
+
+	^ (self ___closedStandardFds___ @env0:includes: n)
+		and: [(self ___openFds @env0:includes: n) @env0:not]
+
+]
+
 { #category : 'Grail-Error Messages' }
 os class >> ___isDarwin [
 	"Which platform's errno numbering and libc naming applies.  The errnos a
@@ -471,6 +500,7 @@ os class >> ___isStandardDescriptor___: n [
 
 	| key box |
 	(n @env0:between: 0 and: 2) ifFalse: [^ false].
+	(self ___closedStandardFds___ @env0:includes: n) ifTrue: [^ false].
 	key := n @env0:= 2 ifTrue: [#'GrailConsoleErr'] ifFalse: [#'GrailConsole'].
 	box := SessionTemps @env0:current @env0:at: key otherwise: nil.
 	^ box ~~ nil
@@ -1313,6 +1343,7 @@ os >> ___dupTarget___: n [
 	the stone, or its log -- so those are EBADF, as they are for os.close."
 
 	n @env0:< 0 ifTrue: [^ self ___signalErrno: 9].
+	(self @env0:class ___closedStandardFds___ @env0:includes: n) ifTrue: [^ n].
 	self ___libc: #fcntl with: { n. 1. #'int32'. 0 } ifFail: [:errno | ^ n].
 	^ self ___fd: n
 
@@ -1682,10 +1713,12 @@ os >> ___fspathClassAttrOf___: anObject [
 { #category : 'Grail-File Descriptors' }
 os >> ___fstatOrErrno___: aDescriptor [
 	"fstat(2)'s GsFileStat for aDescriptor, or the errno it failed with.  A
-	negative descriptor is EBADF without asking the primitive."
+	negative descriptor is EBADF without asking the primitive, and so is a
+	standard one that was closed when ./grail was started."
 
 	| result |
-	aDescriptor @env0:< 0 ifTrue: [^ 9].
+	(aDescriptor @env0:< 0
+		or: [self @env0:class ___isClosedStandardFd___: aDescriptor]) ifTrue: [^ 9].
 	result := GsFile @env0:_fstat: aDescriptor isLstat: false.
 	((result @env0:isKindOf: GsFileStat) or: [result @env0:isKindOf: SmallInteger])
 		ifTrue: [^ result].
@@ -3099,7 +3132,8 @@ os >> ___statOfDescriptor___: n ifFail: aBlock [
 	"The os.stat_result of the open file n, or aBlock's answer for the errno."
 
 	| buffer result |
-	n @env0:< 0 ifTrue: [^ aBlock @env0:value: 9].
+	(n @env0:< 0 or: [self @env0:class ___isClosedStandardFd___: n])
+		ifTrue: [^ aBlock @env0:value: 9].
 	(self @env0:class ___fdCallouts @env0:at: #fstat otherwise: nil) == nil ifFalse: [
 		buffer := CByteArray @env0:gcMalloc: 144.
 		self ___libc: #fstat with: { n. buffer }

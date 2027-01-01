@@ -73,10 +73,13 @@ ClassRecordEphemeron class >> _bucketsIn: aDictionary records: records byClass: 
 
 { #category : 'Grail-Weak-finalization' }
 ClassRecordEphemeron class >> _deferCallbackOf: aHolder [
-	"Inside a sweep, keep aHolder's callback for its end and answer true."
+	"Inside a sweep, or _holdingCallbacksDo:, keep aHolder's callback for its
+	end and answer true."
 
 	| deferred |
 	deferred := SessionTemps current at: #'GrailClassSweep' otherwise: nil.
+	deferred == nil ifTrue: [
+		deferred := SessionTemps current at: #'GrailHeldCallbacks' otherwise: nil].
 	deferred == nil ifTrue: [^ false].
 	deferred add: aHolder.
 	^ true
@@ -142,6 +145,22 @@ ClassRecordEphemeron class >> _functionTableNames [
 	those."
 
 	^ #( #'GrailBlockMethodCodes' #'___ExecBlockStaticSlotsTable___' )
+
+]
+
+{ #category : 'Grail-Weak-finalization' }
+ClassRecordEphemeron class >> _holdingCallbacksDo: aBlock [
+	"Evaluate aBlock, and only then the callbacks of the weak references whose
+	objects died meanwhile."
+
+	| temps held |
+	temps := SessionTemps current.
+	(temps at: #'GrailHeldCallbacks' otherwise: nil) == nil ifFalse: [^ aBlock value].
+	held := OrderedCollection new.
+	temps at: #'GrailHeldCallbacks' put: held.
+	^ aBlock ensure: [
+		temps removeKey: #'GrailHeldCallbacks' ifAbsent: [nil].
+		held do: [:holder | holder _runCallback]]
 
 ]
 

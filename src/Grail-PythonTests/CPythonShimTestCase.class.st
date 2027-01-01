@@ -1462,6 +1462,32 @@ repr([d.capi(''tuple_slice_inline'', t) for t in ((''x'', ''i4'', (2,)), (), (1,
 
 ]
 
+{ #category : 'Grail-Tests - PyTypeObject' }
+CPythonShimTestCase >> testATypesNamesInCAreCPythons [
+	"tp_name of a class statement's class is its bare name, and a C type's has
+	its module (#3841): re.search('a', Out()) said ``got '__main__.Out'''.  The
+	name, qualname and module C asks for are the class's own.  Values are
+	CPython's, from the same extension."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, collections, re
+def f():
+    class In: pass
+    return In
+class Out:
+    class Nested: pass
+class Meta(type): pass
+class S(d.Plain): pass
+M = type(''M'', (), {''__module__'': ''pkg.mod'', ''__qualname__'': ''A.M''})
+def got(o):
+    try: re.search(''a'', o)
+    except TypeError as e: return str(e).split(''got '')[1]
+repr([d.type_names(c)[:3] for c in (f(), Out.Nested, Meta, M, S, d.Plain, int, collections.deque, collections.Counter)] + [d.type_names(M)[3], d.type_names(collections.deque)[3], d.type_names(int)[3], got(f()()), got(Out()), got(M()), got(collections.deque())])') equals: '[(''In'', ''In'', ''f.<locals>.In''), (''Nested'', ''Nested'', ''Out.Nested''), (''Meta'', ''Meta'', ''Meta''), (''M'', ''M'', ''A.M''), (''S'', ''S'', ''S''), (''_grail_demo.Plain'', ''Plain'', ''Plain''), (''int'', ''int'', ''int''), (''collections.deque'', ''deque'', ''deque''), (''Counter'', ''Counter'', ''Counter''), ''pkg.mod'', ''collections'', ''builtins'', "''In''", "''Out''", "''M''", "''collections.deque''"]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testATypesOwnNewIsFoundBeforeItsBases [
 	"T.__new__ is T's own tp_new even after a base's __new__ was read and
@@ -3320,7 +3346,7 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 			'inherits_init' 'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
 			'make_plain' 'match_kw'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
-			'sum_inline' 'unicode_compare').
+			'sum_inline' 'type_names' 'unicode_compare').
 
 ]
 
