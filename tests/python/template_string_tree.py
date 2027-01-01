@@ -16,7 +16,7 @@ SOURCES = [
     "t'{x:.2f}'", "t'{ x }'", "t'{x=}'", "t'{x = }'", "t'{x = !s:>3}'", "t'{x=:3}'",
     "t'{{{x}}}'", "t'{x}{y}'", "t'a' t'b{x}'", "t'{x}' t'{y}'", "t'a{x}b' t'c{y}d'",
     "rt'\\n{x}'", "t'\\n{x}\\t'", "T'{x}'", "tr'{x}\\d'", "t'é{x}é'",
-    "t'''a\n{x}\n  b'''", "t'''{\nx}'''", "t'{[a for a in x]}'",
+    "t'''a\n{x}\n  b'''", "t'''{\nx}'''", "t'{x, y}'", "t'{*x, y}'", "t'{[a for a in x]}'",
     "t'{(lambda: 1)}'", "t'{f(x, k=1)}'", "t'{t\"{x}\"}'", "t'{f\"{x}\"}'", "f'{t\"{x}\"}'",
     "t'{x:{y}{z}}'", "t'{x:a{y!r}b}'", "t'{\"s\"}'", "t'{d[\"k\"]}'", "t'{x!a}'",
     "f(t'{x}', t'b')", "[t'{x}', 1]", "t'{x}'.strings", "t'{yy.z}' + t'{1}'",
@@ -28,6 +28,10 @@ for s in SOURCES:
     r[s] = ast.dump(tree.body, include_attributes=True)
     r[s + ' unparsed'] = ast.unparse(tree)
 
+# A tuple without parentheses of its own, in either kind of string.
+for s in ["f'{x, y}'", "f'{x,}'", "f'{ x , y }'", "f'{x, y!r}'", "f'{x:{w, z}}'", "f'{(x, y)}'",
+          "f'{(x), (y)}'", "f'''{\nx,\ny\n}'''", "f'é{x, y}'"]:
+    r[s] = ast.dump(ast.parse(s).body[0].value, include_attributes=True)
 r['names'] = [type(n).__name__ for n in ast.walk(ast.parse("t'a{x:{w}}'"))]
 
 # A tree made into code answers the template the source does.
@@ -128,6 +132,10 @@ EXPECTED = {
     "t'''a\n{x}\n  b''' unparsed": "t'a\\n{x}\\n  b'",
     "t'''{\nx}'''": "TemplateStr(values=[Interpolation(value=Name(id='x', ctx=Load(), lineno=2, col_offset=0, end_lineno=2, end_col_offset=1), str='\\nx', conversion=-1, lineno=1, col_offset=4, end_lineno=2, end_col_offset=2)], lineno=1, col_offset=0, end_lineno=2, end_col_offset=5)",
     "t'''{\nx}''' unparsed": 't"""{\nx}"""',
+    "t'{x, y}'": "TemplateStr(values=[Interpolation(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=7), str='x, y', conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=8)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=9)",
+    "t'{x, y}' unparsed": "t'{x, y}'",
+    "t'{*x, y}'": "TemplateStr(values=[Interpolation(value=Tuple(elts=[Starred(value=Name(id='x', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=5), Name(id='y', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=8), str='*x, y', conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=9)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=10)",
+    "t'{*x, y}' unparsed": "t'{*x, y}'",
     "t'{[a for a in x]}'": "TemplateStr(values=[Interpolation(value=ListComp(elt=Name(id='a', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), generators=[comprehension(target=Name(id='a', ctx=Store(), lineno=1, col_offset=10, end_lineno=1, end_col_offset=11), iter=Name(id='x', ctx=Load(), lineno=1, col_offset=15, end_lineno=1, end_col_offset=16), is_async=0)], lineno=1, col_offset=3, end_lineno=1, end_col_offset=17), str='[a for a in x]', conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=18)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=19)",
     "t'{[a for a in x]}' unparsed": "t'{[a for a in x]}'",
     "t'{(lambda: 1)}'": "TemplateStr(values=[Interpolation(value=Lambda(args=arguments(), body=Constant(value=1, lineno=1, col_offset=12, end_lineno=1, end_col_offset=13), lineno=1, col_offset=4, end_lineno=1, end_col_offset=13), str='(lambda: 1)', conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=15)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=16)",
@@ -168,6 +176,15 @@ EXPECTED = {
     "t'{await_}' unparsed": "t'{await_}'",
     "t'{x if y else z}'": "TemplateStr(values=[Interpolation(value=IfExp(test=Name(id='y', ctx=Load(), lineno=1, col_offset=8, end_lineno=1, end_col_offset=9), body=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), orelse=Name(id='z', ctx=Load(), lineno=1, col_offset=15, end_lineno=1, end_col_offset=16), lineno=1, col_offset=3, end_lineno=1, end_col_offset=16), str='x if y else z', conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=17)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=18)",
     "t'{x if y else z}' unparsed": "t'{x if y else z}'",
+    "f'{x, y}'": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=7), conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=8)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=9)",
+    "f'{x,}'": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=5), conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=6)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=7)",
+    "f'{ x , y }'": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), Name(id='y', ctx=Load(), lineno=1, col_offset=8, end_lineno=1, end_col_offset=9)], ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=9), conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=11)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=12)",
+    "f'{x, y!r}'": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), Name(id='y', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=7), conversion=114, lineno=1, col_offset=2, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=11)",
+    "f'{x:{w, z}}'": "JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=4), conversion=-1, format_spec=JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='w', ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=7), Name(id='z', ctx=Load(), lineno=1, col_offset=9, end_lineno=1, end_col_offset=10)], ctx=Load(), lineno=1, col_offset=6, end_lineno=1, end_col_offset=10), conversion=-1, lineno=1, col_offset=5, end_lineno=1, end_col_offset=11)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=11), lineno=1, col_offset=2, end_lineno=1, end_col_offset=12)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=13)",
+    "f'{(x, y)}'": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), Name(id='y', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=9), conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=11)",
+    "f'{(x), (y)}'": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=4, end_lineno=1, end_col_offset=5), Name(id='y', ctx=Load(), lineno=1, col_offset=9, end_lineno=1, end_col_offset=10)], ctx=Load(), lineno=1, col_offset=3, end_lineno=1, end_col_offset=11), conversion=-1, lineno=1, col_offset=2, end_lineno=1, end_col_offset=12)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=13)",
+    "f'''{\nx,\ny\n}'''": "JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=2, col_offset=0, end_lineno=2, end_col_offset=1), Name(id='y', ctx=Load(), lineno=3, col_offset=0, end_lineno=3, end_col_offset=1)], ctx=Load(), lineno=2, col_offset=0, end_lineno=3, end_col_offset=1), conversion=-1, lineno=1, col_offset=4, end_lineno=4, end_col_offset=1)], lineno=1, col_offset=0, end_lineno=4, end_col_offset=4)",
+    "f'é{x, y}'": "JoinedStr(values=[Constant(value='é', lineno=1, col_offset=2, end_lineno=1, end_col_offset=4), FormattedValue(value=Tuple(elts=[Name(id='x', ctx=Load(), lineno=1, col_offset=5, end_lineno=1, end_col_offset=6), Name(id='y', ctx=Load(), lineno=1, col_offset=8, end_lineno=1, end_col_offset=9)], ctx=Load(), lineno=1, col_offset=5, end_lineno=1, end_col_offset=9), conversion=-1, lineno=1, col_offset=4, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=0, end_lineno=1, end_col_offset=11)",
     'names': ['Module', 'Expr', 'TemplateStr', 'Constant', 'Interpolation', 'Name', 'JoinedStr', 'Load', 'FormattedValue', 'Name', 'Load'],
     "value of t'a{x}b'": ((('a', 'b'), [(3, 'x', None, '')]), (('a', 'b'), [(3, 'x', None, '')]), (('a', 'b'), [(3, 'x', None, '')])),
     "value of t'{x!r:>{w}}'": ((('', ''), [(3, 'x', 'r', '>5')]), (('', ''), [(3, 'x', 'r', '>5')]), (('', ''), [(3, 'x', 'r', '>5')])),

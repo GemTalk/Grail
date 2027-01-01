@@ -26,7 +26,8 @@ Class {
 		'source',
 		'type_ignore',
 		'useTempsForBlock',
-		'hasDeclarations'
+		'hasDeclarations',
+		'laterErrors'
 	],
 	#category : 'Grail-Parser'
 }
@@ -470,6 +471,31 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 ]
 
 { #category : 'Grail-parsing' }
+ModuleAst class >> ___placeByTextRead___: aRecord in: aLocation [
+	"Give aLocation, a parser error's (filename, lineno, offset, text,
+	end_lineno, end_offset), the text and the columns CPython's parser gives
+	it, from what the parse recorded (PythonParser >>
+	___noteTextReadFor___:with:).
+
+	The text is the line read back from the file the error names, when a
+	module's source was parsed and there is such a file; else the line parsed,
+	without its newline once the tokenizer had read past it.  Both columns are
+	then characters of that text, whichever line the end is on."
+
+	| text |
+	text := (aRecord at: 4)
+		ifTrue: [self ___programText___: (aLocation at: 1) line: (aLocation at: 2)]
+		ifFalse: [None].
+	text == None ifTrue: [
+		text := aLocation at: 4.
+		(aRecord at: 1) ifTrue: [text := PythonParser ___withoutNewline___: text]].
+	aLocation at: 4 put: text.
+	aLocation at: 3 put: (PythonParser ___charactersIn___: text beforeByte: (aRecord at: 2)).
+	aLocation at: 6 put: (PythonParser ___charactersIn___: text beforeByte: (aRecord at: 3))
+
+]
+
+{ #category : 'Grail-parsing' }
 ModuleAst class >> ___programText___: aFilename line: aLineno [
 	"Line aLineno of the file aFilename, its newline kept, or None -- what
 	CPython's PyErr_ProgramTextObject gives a SyntaxError its compiler raises:
@@ -705,11 +731,15 @@ ModuleAst class >> ___resignalSyntaxError___: ex message: msg [
 	 ___syntaxError___:node: -- has the text CPython's compiler gives it, read
 	 back from the file the error is reported in: none for '<string>', so
 	 compile('return 1', '<string>', 'exec').text is None (test_exceptions
-	 test_string_source).  A parser error keeps the line it was found on."
+	 test_string_source).  A parser error's text is settled by
+	 ___placeByTextRead___:in:, and a lexer error keeps the line it is on."
 	([ex @env0:dynamicInstVarAt: #'___compileStage___']
 		@env0:on: AbstractException do: [:e2 | e2 @env0:return: nil]) == true
 			ifTrue: [loc @env0:at: 4 put:
 				(self ___programText___: (loc @env0:at: 1) line: (loc @env0:at: 2))].
+	([ex @env0:dynamicInstVarAt: #'___textRead___']
+		@env0:on: AbstractException do: [:e2 | e2 @env0:return: nil]) ifNotNil: [:read |
+			self ___placeByTextRead___: read in: loc].
 	"``ex class'', not SyntaxError: an indentation problem is an
 	 IndentationError and the class is observable -- test_bad_indentation asks for
 	 it by name, and ``except IndentationError'' is a thing people write.  A
@@ -750,17 +780,65 @@ ModuleAst class >> ___selectorIsReserved___: aString [
 ]
 
 { #category : 'Grail-parsing' }
-ModuleAst class >> ___syntaxError___: aMessage node: aNode [
-	"A SyntaxError CPython's compiler raises after the parse, located at the
-	node it is about: the statement for ``'return' outside function'', the
-	expression for ``'yield' outside function''.  Unlocated, the boundary
-	placed every one of them at the end of the source."
+ModuleAst class >> ___signalEarliestOf___: someBlocks [
+	"Raise the SyntaxError that stands first in the source of those
+	someBlocks raise, the earlier block's where two stand at one place, and
+	one with no location last.  Nothing where none raises."
+
+	| first line column |
+	someBlocks do: [:each |
+		[each value] on: SyntaxError do: [:ex | | exLine exColumn |
+			exLine := ex dynamicInstVarAt: #'lineno'.
+			exColumn := ex dynamicInstVarAt: #'offset'.
+			((exLine isKindOf: Integer) and: [exColumn isKindOf: Integer]) ifFalse: [
+				exLine := SmallInteger maximumValue.
+				exColumn := 0].
+			(first isNil or: [exLine < line or: [exLine = line and: [exColumn < column]]]) ifTrue: [
+				first := each.
+				line := exLine.
+				column := exColumn].
+			ex return: nil]].
+	first isNil ifFalse: [first value]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___signalLaterErrorsOf___: aModule allowAwait: allowAwait [
+	"Raise the error CPython has for aModule, whose parse noted errors for
+	after it (PythonParser >> ___noteError___:from:to:by:).  Its symbol table
+	comes before its compiler, and each goes through the source in order.
+	The symbol table meets a function's defaults before its parameters, which
+	is the order the parser noted them in, so the first noted of a kind stands
+	for all of them.  It also refuses a name declared global after its use,
+	one bound as ``__debug__'', and an await outside a function."
+
+	| noted |
+	noted := [:aKind |
+		(aModule laterErrors detect: [:each | (each at: 1) == aKind] ifNone: [nil])
+			ifNil: [[]]
+			ifNotNil: [:error |
+				[self ___syntaxError___: (error at: 2) from: (error at: 3) to: (error at: 4)]]].
+	self ___signalEarliestOf___: {
+		noted value: #symbolTable.
+		noted value: #comprehension.
+		[self ___validateDeclarations___: aModule].
+		[self ___validateForbiddenNamesIn___: aModule].
+		[self ___validateAsyncPlacement___: aModule scope: (allowAwait ifTrue: [#async] ifFalse: [#module])] }.
+	self ___signalEarliestOf___: {
+		noted value: #compiler.
+		[self ___validateContext___: aModule] }
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___syntaxError___: aMessage from: aStart to: anEnd [
+	"___syntaxError___:node: for the source between two positions, the second
+	included: nil for a point, and a nil aStart for an error with no place."
 
 	| src loc endLine |
 	src := AbstractNode ___currentModuleSource___.
-	(src isNil or: [aNode position isNil]) ifTrue: [^ SyntaxError signal: aMessage].
-	loc := PythonParser ___locationIn___: src
-		from: aNode position to: (aNode endPosition ifNil: [aNode position]) + 1.
+	(src isNil or: [aStart isNil]) ifTrue: [^ SyntaxError signal: aMessage].
+	loc := PythonParser ___locationIn___: src from: aStart to: (anEnd ifNil: [aStart]) + 1.
 	loc isNil ifTrue: [^ SyntaxError signal: aMessage].
 	"CPython's compiler reports its columns in UTF-8 BYTES and never converts
 	 them, unlike its parser: a ten-character line with one two-byte
@@ -778,6 +856,17 @@ ModuleAst class >> ___syntaxError___: aMessage node: aNode [
 		do: [:ex |
 			ex dynamicInstVarAt: #'___compileStage___' put: true.
 			ex pass]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___syntaxError___: aMessage node: aNode [
+	"A SyntaxError CPython's compiler raises after the parse, located at the
+	node it is about: the statement for ``'return' outside function'', the
+	expression for ``'yield' outside function''.  Unlocated, the boundary
+	placed every one of them at the end of the source."
+
+	^ self ___syntaxError___: aMessage from: aNode position to: aNode endPosition
 
 ]
 
@@ -1147,6 +1236,9 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 		node handlers doWithIndex: [:handler :index |
 			(handler type isNil and: [index < node handlers size]) ifTrue: [
 				^ self ___syntaxError___: 'default ''except:'' must be last' node: handler].
+			handler isStar == true ifTrue: [
+				handler body ___rejectExceptStarFlowControl___: false
+					inFunction: (#(#module #class) includes: fnSym) not].
 			self ___validateContext___: handler fn: fnSym loop: inLoop scopes: scopes].
 		self ___validateContext___: node finalbody fn: fnSym loop: inLoop scopes: scopes.
 		^ self].
@@ -1865,8 +1957,11 @@ ModuleAst class >> parseSource: sourceString allowTopLevelAwait: allowAwait eval
 	| module |
 	module := self ___parse___: (PythonTokenizer translateNewlines: sourceString)
 		evalInput: isEvalInput.
-	self ___validateDeclarations___: module.
-	self ___validateContext___: module.
+	module laterErrors isNil
+		ifTrue: [
+			self ___validateDeclarations___: module.
+			self ___validateContext___: module]
+		ifFalse: [self ___signalLaterErrorsOf___: module allowAwait: allowAwait].
 	self ___validateAsyncPlacement___: module scope: (allowAwait ifTrue: [#async] ifFalse: [#module]).
 	self ___validatePatternsIn___: module.
 	self ___validateForbiddenNamesIn___: module.
@@ -3406,6 +3501,21 @@ ModuleAst >> isSingleExpressionBody [
 	| statements |
 	statements := body body.
 	^ statements size = 1 and: [statements first isKindOf: ExprAst]
+
+]
+
+{ #category : 'Grail-other' }
+ModuleAst >> laterErrors [
+	"The errors the parse found that CPython raises after it, or nil
+	(PythonParser >> ___noteError___:from:to:by:)."
+
+	^ laterErrors
+
+]
+
+{ #category : 'Grail-other' }
+ModuleAst >> laterErrors: aCollection [
+	laterErrors := aCollection
 
 ]
 
