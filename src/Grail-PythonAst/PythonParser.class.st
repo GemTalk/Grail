@@ -53,6 +53,7 @@ Class {
 		'numberRefusal',
 		'unclosedBrackets',
 		'defersUnclosedBracket',
+		'tokenizerError',
 		'sourceTokens',
 		'furthestRead',
 		'expressionHeadNamed',
@@ -361,11 +362,14 @@ PythonParser class >> ___parse___: aString with: parser [
 		module := [parser ___defersUnclosedBracket___: true; source: text; parseModule]
 			on: SyntaxError
 			do: [:ex |
+				(parser ___tokenizerErrorPrecedes___: ex)
+					ifTrue: [parser ___signalTokenizerError___].
 				(parser ___unclosedBracketPrecedes___: ex)
 					ifTrue: [parser ___signalUnclosedBracket___].
 				parser ___signalLegacyOperandBefore___: ex.
 				ex pass].
 		module source: given.
+		parser ___signalTokenizerError___.
 		parser ___signalPendingTabError___.
 		parser ___checkFutureImportsIn___: module.
 		module]
@@ -4267,6 +4271,33 @@ PythonParser >> ___namedExpressionReadsToTheEndFrom___: anIndex [
 
 	self ___endOfParseBy___: #___parseNamedExpression___ from: anIndex withErrorRules: true.
 	^ furthestRead >= tokens size
+
+]
+
+{ #category : 'Grail-initialization' }
+PythonParser >> ___newTokenizer___ [
+	"A tokenizer for the source, told what kind of input it is.
+
+	Eval, single and func_type input are read without the newline CPython adds
+	to exec input (PythonTokenizer class >> on:endsInNewline:).  Single input
+	reached the parser without it (PythonParser class >> ___execInputText___:evalInput:)
+	but the tokenizer was told it had one, so a backslash ending it was
+	``unexpected EOF while parsing'' where CPython, reading on into nothing,
+	reports the backslash itself, and a last line of only whitespace was blank."
+
+	| tokenizer |
+	tokenizer := PythonTokenizer on: source
+		endsInNewline: (evalInput ~~ true
+			and: [singleInput ~~ true and: [funcTypeInput ~~ true]]).
+	"PyCF_TYPE_COMMENTS (``ast.parse(..., type_comments=True)''): the tokenizer
+	reads ``# type:'' comments instead of skipping them, and this parse gives
+	each to the node it types or refuses it (PythonTypeComment)."
+	(SessionTemps current at: #'GrailTypeComments' otherwise: false) == true
+		ifTrue: [tokenizer collectTypeComments].
+	"A bracket left open at the end is this parse's to report, when it was
+	asked to (___unclosedBracketPrecedes___:)."
+	defersUnclosedBracket == true ifTrue: [tokenizer deferUnclosedBracket].
+	^ tokenizer
 
 ]
 
@@ -8536,6 +8567,18 @@ PythonParser >> ___signalSyntaxError___: aMessage from: startTok to: endTok [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalTokenizerError___ [
+	"Raise the tokenizer's error that source: put off, if there is one, by
+	reading the source again.  The error has no tokens of this parse."
+
+	tokenizerError isNil ifTrue: [^ self].
+	sourceTokens := nil.
+	unclosedBrackets := nil.
+	self ___newTokenizer___ tokenize
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalTryWithoutHandler___ [
 	"``expected 'except' or 'finally' block'', where CPython puts it.  Its
 	invalid_try_stmt raises the error with RAISE_SYNTAX_ERROR once the
@@ -9518,6 +9561,45 @@ PythonParser >> ___tokenIndexOfError___: aSyntaxError [
 	| index |
 	index := self ___tokenIndexOf___: aSyntaxError.
 	^ index isNil ifTrue: [position] ifFalse: [index]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___tokenizerErrorPrecedes___: aSyntaxError [
+	"Would CPython report the tokenizer's error that source: put off, and not
+	aSyntaxError, which the parse of the tokens before it raised?
+
+	An error its lexer RAISES wins over nearly every other, because a parse
+	that fails reads the rest of the source to look for one
+	(_PyPegen_tokenize_full_source_to_check_for_errors).  Two errors come
+	without that reading: an unexpected indent or unindent
+	(_PyPegen_set_syntax_error returns before it), and the text after a single
+	statement, which is looked at only when the parse succeeded.
+
+	At the others the lexer only stops (PythonTokenizer >> stoppedQuietly), and
+	the parser raises the error if it asks for the token there.  So the parse,
+	or a rule of the error pass (___errorPassReadsToTheEndFrom___:message:),
+	has to read that far: ``x = = 1'' stands before a bad dedent further on."
+
+	| message index |
+	tokenizerError isNil ifTrue: [^ false].
+	message := self ___messageOf___: aSyntaxError.
+	((message beginsWith: 'multiple statements found ')
+		or: [#('unexpected indent' 'unexpected unindent') includes: message]) ifTrue: [^ false].
+	tokenizerError == #raised ifTrue: [^ true].
+	tokens == sourceTokens ifFalse: [^ true].
+	furthestRead >= tokens size ifTrue: [^ true].
+	(self ___isDictionaryError___: aSyntaxError) ifTrue: [^ false].
+	index := self ___tokenIndexOf___: aSyntaxError.
+	index isNil ifTrue: [^ false].
+	"Placed past a bare ``not'' or a type statement's name
+	(___tokenReadPast___:), the parse failed at it."
+	(bareNotIndex = (index - 1)
+		or: [index > 1 and: [(tokens at: index - 1) == typeNameToken]])
+			ifTrue: [index := index - 1].
+	(index to: tokens size) do: [:i |
+		(tokens at: i) type == #NEWLINE ifTrue: [^ false]].
+	^ self ___errorPassReadsToTheEndFrom___: index message: message
 
 ]
 
@@ -14839,33 +14921,29 @@ PythonParser >> source: aString [
 
 	| tokenizer |
 	source := PythonTokenizer translateNewlines: aString.
-	"Eval, single and func_type input are read without the newline CPython adds
-	to exec input (PythonTokenizer class >> on:endsInNewline:).  Single input
-	reached the parser without it (PythonParser class >> ___execInputText___:evalInput:)
-	but the tokenizer was told it had one, so a backslash ending it was
-	``unexpected EOF while parsing'' where CPython, reading on into nothing,
-	reports the backslash itself, and a last line of only whitespace was blank."
-	tokenizer := PythonTokenizer on: source
-		endsInNewline: (evalInput ~~ true
-			and: [singleInput ~~ true and: [funcTypeInput ~~ true]]).
-	"PyCF_TYPE_COMMENTS (``ast.parse(..., type_comments=True)''): the tokenizer
-	reads ``# type:'' comments instead of skipping them, and this parse gives
-	each to the node it types or refuses it (PythonTypeComment)."
-	(SessionTemps current at: #'GrailTypeComments' otherwise: false) == true
-		ifTrue: [tokenizer collectTypeComments].
-	"A bracket left open at the end is this parse's to report, when it was
-	asked to (___unclosedBracketPrecedes___:)."
-	defersUnclosedBracket == true ifTrue: [tokenizer deferUnclosedBracket].
+	tokenizer := self ___newTokenizer___.
 	"An error the TOKENIZER raises comes after any TabError it noted, which is
-	on an earlier line, so CPython's lexer would have stopped at the TabError."
+	on an earlier line, so CPython's lexer would have stopped at the TabError.
+	The top-level parse goes through the tokens before either, for an error of
+	its own may come first (___tokenizerErrorPrecedes___:)."
+	tokenizerError := nil.
 	tokens := [tokenizer tokenize]
 		on: SyntaxError
 		do: [:ex |
 			tabErrorPosition := tokenizer tabErrorPosition.
+			defersUnclosedBracket == true
+				ifTrue: [
+					tabErrorPosition isNil ifTrue: [
+						tokenizerError := tokenizer stoppedQuietly
+							ifTrue: [#stopped]
+							ifFalse: [#raised]].
+					ex return: tokenizer tokensBeforeError].
 			((ex isKindOf: TabError) not and: [tabErrorPosition notNil])
 				ifTrue: [self ___signalPendingTabError___].
 			ex pass].
-	unclosedBrackets := tokenizer unclosedBrackets.
+	unclosedBrackets := tokenizerError == #stopped
+		ifTrue: [tokenizer openBrackets]
+		ifFalse: [tokenizer unclosedBrackets].
 	sourceTokens := tokens.
 	tabErrorPosition := tokenizer tabErrorPosition.
 	typeComments := tokenizer typeComments.

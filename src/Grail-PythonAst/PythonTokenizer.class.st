@@ -29,7 +29,8 @@ Class {
 		'continuedIndent',
 		'typeComments',
 		'typeIgnores',
-		'commentStart'
+		'commentStart',
+		'stoppedQuietly'
 	],
 	#classVars : [
 		'FormFeed',
@@ -1056,6 +1057,7 @@ PythonTokenizer >> ___refuseContinuationAtEndFrom___: aBackslash [
 	"A continuation at aBackslash into the end of the source: CPython's E_EOF,
 	right after the backslash with end_offset -1 (Parser/pegen_errors.c:85-89)."
 
+	stoppedQuietly := true.
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: 'unexpected EOF while parsing'
 		in: source at: aBackslash + 1 endOffset: -1
@@ -1077,6 +1079,7 @@ PythonTokenizer >> ___refuseContinuationAtEndOfInput___: aBackslash [
 { #category : 'Grail-tokenizing' }
 PythonTokenizer >> ___refuseContinuationLocatedAt___: anIndex [
 
+	stoppedQuietly := true.
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: 'unexpected character after line continuation character'
 		in: source at: anIndex endOffset: 0
@@ -1438,6 +1441,7 @@ PythonTokenizer >> handleIndentation: indent [
 		 hundredth is E_TOODEEP, an IndentationError at the start of its line with
 		 end_offset 0, as CPython reports it.  Grail kept indenting."
 		indentStack size >= 100 ifTrue: [
+			stoppedQuietly := true.
 			PythonParser ___signalLocated___: IndentationError
 				message: 'too many levels of indentation'
 				in: source
@@ -1466,7 +1470,11 @@ PythonTokenizer >> handleIndentation: indent [
 			 newline, the one exec input is read with whether or not it has one.
 			 A last line with none in eval or single input (tokenizeLine) ends at
 			 its last character: a last line of one space after an
-			 indented block is offset 1."
+			 indented block is offset 1.
+
+			 It gives the parser none of the line's DEDENTs."
+			[tokens notEmpty and: [tokens last type == #DEDENT]] whileTrue: [tokens removeLast].
+			stoppedQuietly := true.
 			PythonParser ___signalLocated___: IndentationError
 				message: 'unindent does not match any outer indentation level'
 				in: source
@@ -1557,6 +1565,14 @@ PythonTokenizer >> isStringStart [
 		^(pair = 'rb' or: [pair = 'br' or: [pair = 'fr' or: [pair = 'rf' or: [pair = 'tr' or: [pair = 'rt']]]]])
 	].
 	^false
+
+]
+
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> openBrackets [
+	"The brackets open at the cursor, as unclosedBrackets answers them."
+
+	^ openBrackets asArray
 
 ]
 
@@ -1703,6 +1719,18 @@ PythonTokenizer >> sourceSize [
 ]
 
 { #category : 'Grail-accessing' }
+PythonTokenizer >> stoppedQuietly [
+	"Did tokenize end in an error for which CPython's lexer raises no
+	exception?  It only stops, and its parser raises the error when it asks
+	for the token there: a backslash that continues no line, or the end of the
+	input after one, a line dedented to no open block, and too many
+	indentation levels (tokenizer_error, Parser/pegen_errors.c)."
+
+	^ stoppedQuietly == true
+
+]
+
+{ #category : 'Grail-accessing' }
 PythonTokenizer >> tabErrorPosition [
 	"Where the first line whose tabs and spaces disagree begins, or nil."
 
@@ -1800,6 +1828,9 @@ PythonTokenizer >> tokenizeLine [
 			atLineStart := true.
 			^self
 		].
+		"A backslash readIndentation left is refused, and while CPython's lexer
+		 is still reading the indentation: the line has no INDENT or DEDENT."
+		(ch == $\ and: [parenDepth == 0]) ifTrue: [self ___continueLine___].
 		"Emit INDENT/DEDENT tokens based on indentation change"
 		parenDepth == 0 ifTrue: [
 			self handleIndentation: indent.
@@ -2586,6 +2617,18 @@ PythonTokenizer >> tokenizeString [
 		].
 		true
 	] whileTrue.
+
+]
+
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> tokensBeforeError [
+	"The tokens before the error tokenize raised, and an ENDMARKER that stands
+	for it."
+
+	self addToken: #ENDMARKER value: '' line: line position: position.
+	typeComments isNil ifFalse: [
+		typeComments do: [:each | each resolveNextTokenIn: tokens]].
+	^ tokens
 
 ]
 
