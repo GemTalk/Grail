@@ -5016,39 +5016,17 @@ Enum class >> ___grailSuperNewGuard: cls [
 	The owner test is deliberately ``defined ON cls'' rather than the resolved
 	walk target: guarding the individual storage constructors was tried and is
 	incomplete, because IntEnum/StrEnum/Flag each expose a different one and
-	the walk from a BadSuper(IntEnum) lands on AbstractPyInt's, not Enum's.
-
-	And only when the MRO puts an enum class before one with a __new__ of its
-	own (___grailSuperNewReachesEnum:): EnumType stores Enum.__new__ on every
-	enum class it makes, so IntEnum has it, and ``class E(int, Enum)'' finds
-	int's first (#3913)."
+	the walk from a BadSuper(IntEnum) lands on AbstractPyInt's, not Enum's."
 
 	| owner |
 	((cls @env0:isKindOf: Behavior)
 		and: [Enum ___grailBuildingSet @env0:includes: cls]) ifFalse: [^ nil].
 	owner := cls @env0:whichClassIncludesSelector: #'___new__:kw:'
 		environmentId: 1.
-	(owner == cls and: [Enum ___grailSuperNewReachesEnum: cls]) ifTrue: [
+	owner == cls ifTrue: [
 		^ TypeError ___signal___:
 			'do not use `super().__new__; call the appropriate __new__ directly'].
 	^ nil
-
-]
-
-{ #category : 'Grail-Enum Metaclass' }
-Enum class >> ___grailSuperNewReachesEnum: cls [
-	"Does ``super().__new__'' in cls find Enum.__new__?  Of the classes after cls
-	in its MRO, the first with a __new__ decides: an enum class has Enum's, a
-	data type its own, and a plain mixin none."
-
-	| mro |
-	mro := cls ___pyAttrLoad___: #'__mro__'.
-	2 @env0:to: mro @env0:size do: [:i | | each |
-		each := mro @env0:at: i.
-		each == object ifTrue: [^ true].
-		(Enum ___grailIsEnumBase: each) ifTrue: [^ true].
-		(Enum ___grailIsDataTypeBase: each) ifTrue: [^ false]].
-	^ true
 
 ]
 
