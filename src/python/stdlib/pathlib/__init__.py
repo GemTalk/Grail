@@ -71,6 +71,17 @@ class _PathParents(Sequence):
         return self._path._from_parsed_parts(self._drv, self._root,
                                              self._tail[:-idx - 1])
 
+    # GRAIL: CPython inherits Sequence's __contains__, which builds and compares
+    # every ancestor.  Equal paths have as many parts, so only one ancestor can
+    # be equal to *other*, and this builds that one (#3974).  A subclass of a
+    # path can say what equals what, so it gets Sequence's answer.
+    def __contains__(self, other):
+        plain = (PosixPath, PurePosixPath, PureWindowsPath, WindowsPath)
+        if type(other) not in plain or type(self._path) not in plain:
+            return super().__contains__(other)
+        above = len(self._tail) - len(other._tail)
+        return above > 0 and self[above - 1] == other
+
     def __repr__(self):
         return "<{}.parents>".format(type(self._path).__name__)
 

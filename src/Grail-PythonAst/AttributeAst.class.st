@@ -107,7 +107,7 @@ AttributeAst >> ___emitIRValueOn___: aBuilder [
 			to: aBuilder selfNode
 			with: { aBuilder obj: self ___mangledAttr___ asSymbol.
 				aBuilder inBlockDo: [aBuilder add: (aBuilder
-					send: #'___pyAttrLoad___:' to: aBuilder selfNode
+					send: self ___loadSelector___ to: aBuilder selfNode
 					with: { aBuilder obj: self ___mangledAttr___ asSymbol } env: 1)] }
 			env: 0].
 	recv := value ___emitIRValueOn___: aBuilder.
@@ -116,7 +116,7 @@ AttributeAst >> ___emitIRValueOn___: aBuilder [
 	(self ___attrAccessorSelector___) ifNotNil: [:acc |
 		^ aBuilder send: acc asSymbol to: recv with: #() env: 1].
 	^ aBuilder
-		send: #'___pyAttrLoad___:'
+		send: self ___loadSelector___
 		to: recv
 		with: { aBuilder obj: self ___mangledAttr___ asSymbol }
 		env: 1
@@ -193,7 +193,7 @@ AttributeAst >> ___emitSmalltalkOn___: aStream [
 		aStream
 			nextPutAll: '(self @env0:dynamicInstVarAt: #''';
 			nextPutAll: self ___mangledAttr___;
-			nextPutAll: ''' ifAbsent: [self @env1:___pyAttrLoad___: #''';
+			nextPutAll: ''' ifAbsent: [self @env1:'; nextPutAll: self ___loadSelector___; nextPutAll: ' #''';
 			nextPutAll: self ___mangledAttr___;
 			nextPutAll: '''])'.
 		^self
@@ -217,7 +217,7 @@ AttributeAst >> ___emitSmalltalkOn___: aStream [
 		aStream nextPut: $ ; nextPutAll: acc; nextPut: $).
 		^ self].
 	value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' @env1:___pyAttrLoad___: #'''.
+	aStream nextPutAll: ' @env1:'; nextPutAll: self ___loadSelector___; nextPutAll: ' #'''.
 	aStream nextPutAll: self ___mangledAttr___.
 	aStream nextPutAll: ''''.
 
@@ -284,6 +284,28 @@ AttributeAst >> ___isOwnClassPropertyRead___ [
 	| names |
 	names := CallAst classPropertyNames.
 	^ names notNil and: [names includes: self ___mangledAttr___ asSymbol]
+
+]
+
+{ #category : 'Grail-Direct Calls' }
+AttributeAst >> ___loadSelector___ [
+	"What loads this attribute: ___pyAttrLoad___:, or, for the callee of a call,
+	___pyMethodToCall___:, which may answer a PyKnownCall in place of a bound
+	method.  A call emits an attribute callee only to send it value:value:
+	(CallAst >> ___emitIRGeneralCallOn___:, ___emitSmalltalkOn___:), so nothing
+	else can get hold of the PyKnownCall.
+
+	A dunder keeps the full load, whose own branches answer many of them, and
+	so does a name starting ``___'', which is Grail's."
+
+	| name |
+	((parent isKindOf: CallAst)
+		and: [parent function == self
+		and: [importlib ___directCallsEnabled___]]) ifFalse: [^ #'___pyAttrLoad___:'].
+	name := self ___mangledAttr___ asString.
+	^ ((name at: 1 ifAbsent: [$_]) == $_ and: [(name at: 2 ifAbsent: [$_]) == $_])
+		ifTrue: [#'___pyAttrLoad___:']
+		ifFalse: [#'___pyMethodToCall___:']
 
 ]
 

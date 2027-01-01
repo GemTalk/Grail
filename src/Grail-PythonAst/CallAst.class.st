@@ -3398,10 +3398,11 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 	  ([:___f___ | ___f___ == nil
 	      ifTrue: [self name: arg1 _: arg2]      -- or, varargs: self _name: {args} kw: kw
 	      ifFalse: [___f___ @env1:___pyCallValue___: { args } kw: kw]]
-	      value: (self @env0:dynamicInstVarAt: #name))
+	      value: (self @env0:___reboundGlobalAt___: #name))
 
-	The probe reads the module's dynamic-instVar storage: absent (nil) -> fast
-	self-send to the def's compiled method; present -> the name was rebound at
+	The probe reads the module's dynamic-instVar storage (Object >>
+	___reboundGlobalAt___:): absent, or the def's own handle (nil) -> fast
+	self-send to the def's compiled method; else -> the name was rebound at
 	runtime, call whatever it holds via ___pyCallValue___:kw:.  As in the text,
 	the argument expressions appear ONCE PER BRANCH (only one branch runs, so
 	each is still evaluated at most once); the two branches get separate node
@@ -3444,7 +3445,7 @@ CallAst >> ___emitIRModuleSelfSendOn___: aBuilder varargs: isVarargs [
 		instance := aBuilder assign: mLeaf from: instance.
 		receiver := [aBuilder var: mLeaf]].
 	probeVal := aBuilder
-		send: #'dynamicInstVarAt:'
+		send: #'___reboundGlobalAt___:'
 		to: instance
 		with: { aBuilder obj: function id asSymbol } env: 0.
 	"The assignment is the comparison's receiver, not a statement of its own:
@@ -5828,12 +5829,12 @@ CallAst >> ___printModuleSendProbeEndOn___: aStream [
 
 	self class classBeingCompiled isNil ifTrue: [
 		aStream
-			nextPutAll: ']] @env0:value: (self @env0:dynamicInstVarAt: #';
+			nextPutAll: ']] @env0:value: (self @env0:___reboundGlobalAt___: #';
 			nextPutAll: function id asString;
 			nextPutAll: '))'.
 		^ self].
 	aStream
-		nextPutAll: ']] @env0:value: (___m___ @env0:dynamicInstVarAt: #';
+		nextPutAll: ']] @env0:value: (___m___ @env0:___reboundGlobalAt___: #';
 		nextPutAll: function id asString;
 		nextPutAll: ')] @env0:value: ';
 		nextPutAll: self ___moduleStoreReceiverExpr___;
@@ -7852,8 +7853,9 @@ CallAst >> printLocalsCallOn: aStream [
 CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 	"Emit a probe-then-branch self-send for a module-level function
 	call.  Probes the module's dynamic-instVar storage at the call
-	site: absent → fast self-send to the def's compiled method;
-	present → call whatever value the name was rebound to.  Pre-fix,
+	site (Object >> ___reboundGlobalAt___:): absent, or the def's own
+	handle → fast self-send to the def's compiled method; else → call
+	whatever value the name was rebound to.  Pre-fix,
 	this emitted an unconditional ``(self name: args)'' which bypassed
 	any later ``name = <other>'' rebinding and called the original
 	def.
@@ -7862,7 +7864,7 @@ CallAst >> printModuleSelfSendOn: aStream selector: aSelector [
 		([:___f___ | ___f___ == nil
 			ifTrue: [self name: arg]
 			ifFalse: [___f___ @env1:___pyCallValue___: { arg } kw: nil]]
-			value: (self @env0:dynamicInstVarAt: #name))
+			value: (self @env0:___reboundGlobalAt___: #name))
 
 	``___pyCallValue___:kw:'' is defined on Object to raise TypeError
 	(``'<typename>' object is not callable'') and overridden on

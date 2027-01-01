@@ -481,6 +481,25 @@ BoundMethod >> ___instanceCallableTypeName___ [
 
 ]
 
+{ #category : 'Grail-Testing' }
+BoundMethod >> ___isHandleOf___: aSymbol in: aModule [
+	"See Object >> ___isHandleOf___:in:.  A module's slot holds me once the
+	program has read the def as a value (module >> ___functionHandleFor___:),
+	and my call would end in the same send.
+
+	Not when that send could differ: __defaults__ or __kwdefaults__ assigned in
+	a shape that only my own call path binds (___writeDefaultsThrough___:value:
+	leaves the attribute here), or a selector pinned in this session
+	(___pinnedSelectorFor___:receiver:)."
+
+	^ receiver == aModule
+		and: [selector == aSymbol
+		and: [GrailPinnedSelectors == nil
+		and: [(self dynamicInstVarAt: #'__defaults__') == nil
+		and: [(self dynamicInstVarAt: #'__kwdefaults__') == nil]]]]
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___isSlotWrapper___ [
 	"A native slot method: one of UnboundMethod class >> ___slotWrapperNames___
@@ -548,6 +567,15 @@ BoundMethod >> _setObjectNew [
 	would send is ``object()'' (#3844)."
 
 	sel0 := #'___staticNewWithoutClass___'
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> _setPinGeneration: aGeneration [
+	"Count as made when aGeneration was the latest pin (PyKnownCall >>
+	boundMethod)."
+
+	pinGeneration := aGeneration
 
 ]
 
@@ -642,6 +670,14 @@ BoundMethod >> definingClass [
 { #category : 'Grail-Comparison' }
 BoundMethod >> hash [
 	^ receiver identityHash bitXor: selector hash
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> pinGeneration [
+	"The latest pin when I was made, or nil: see _setReceiver:selector:."
+
+	^ pinGeneration
 
 ]
 

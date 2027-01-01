@@ -258,9 +258,9 @@ ExecBlockAttrs class >> ___closureBaseDepthFrom___: aBlock cells: cells [
 	Usually zero, and it was assumed zero -- wrongly.  A def WITH DEFAULTS is
 	emitted inside an extra block that holds the evaluated defaults,
 
-	    f := ([ | ___default_a___ |
-	             ___default_a___ := 1.
-	             [:pos :kw | ... ] ] value)
+	    f := ([:___defs___ | | ___default_a___ |
+	             ___default_a___ := ___defs___ at: 1.
+	             [:pos :kw | ... ] ] value: { 1 })
 	           shallowCopy ... ___pyClosure___: { PyCell reader: [x] }
 
 	-- and the ___pyClosure___: cascade is OUTSIDE that wrapper.  So the
