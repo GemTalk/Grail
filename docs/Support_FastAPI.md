@@ -17,8 +17,9 @@ The headline, up front, because it decides whether the rest is worth reading:
   compiled Rust extension with no pure-Python fallback. *(measured)* The
   first is now mostly gone: Grail has a working asyncio loop, including
   socket I/O, because GemStone's ProcessScheduler already supplied every
-  primitive a loop is built from — what remains there is transports and
-  protocols, plus anyio (§3).
+  primitive a loop is built from, and since #3926 it is CPython's own selector
+  event loop, with transports, protocols, streams and TLS. What remains there
+  is signal handlers, pipes, subprocesses and Unix sockets, plus anyio (§3).
 * **Every route to FastAPI needs the async work.** Starlette is ASGI in both
   the 0.27 and 1.6 lines, so there is no synchronous path to sidestep it.
   The pydantic question is a genuine fork; the async question is not.
@@ -202,7 +203,8 @@ is gone. What runs today:
 | I/O: `add_reader`/`add_writer`, `sock_recv`, `sock_recv_into`, `sock_sendall`, `sock_accept` | done | `AsyncioIoTestCase` — 14 probes, all agreeing with CPython |
 | the loop waits *inside* `select`, so a socket or a timer wakes it | done | `a_timer_fires_while_waiting_on_io`, `the_loop_sleeps_rather_than_spins` |
 | **an ASGI app is served over HTTP** | **done** | `AsgiServerTestCase` — 28 probes, all agreeing with CPython |
-| transports / protocols / streams | **missing** | no `create_server`, `create_connection`, `StreamReader` |
+| transports / protocols / streams: `create_server`, `create_connection`, `create_datagram_endpoint`, `start_tls`, `start_server`, `open_connection`, `sendfile` | done | `AsyncioTransportsTestCase` |
+| signal handlers, pipes, subprocesses, Unix sockets | **missing** | CPython's `unix_events.py`, of which only the loop class is here |
 | `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier` | **done** | vendored from upstream; `test_asyncio.test_locks` 64/75 |
 | `Queue`, `PriorityQueue`, `LifoQueue` | **done** | vendored from upstream; `test_asyncio.test_queues` 51/59, the other 8 all need `TaskGroup` |
 | `TaskGroup` | **done** | vendored from upstream; `test_asyncio.test_taskgroups` 40/48, plus 48 more that need `eager_task_factory` |
@@ -282,11 +284,12 @@ That is the argument for doing transports next rather than anyio first: the
 cheap end-to-end test is what surfaces the runtime defects, and there are
 evidently more of them than the primitive tests imply.
 
-**What is left, in order:** transports and protocols (uvicorn asks for
-`loop.create_server(protocol_factory, ...)`, so it still cannot be pointed at
-this loop unmodified), then streams (`open_connection` / `start_server`,
-`StreamReader` / `StreamWriter`), then the synchronisation primitives and
-`TaskGroup` / `timeout` that anyio 4 needs. Then anyio's 15k lines of cancel
+**What was left then, in order:** transports and protocols (uvicorn asks for
+`loop.create_server(protocol_factory, ...)`), then streams (`open_connection` /
+`start_server`, `StreamReader` / `StreamWriter`), then the synchronisation
+primitives and `TaskGroup` / `timeout` that anyio 4 needs. All of these are here
+now: #3926 replaced Grail's loop with CPython's `base_events.py` and
+`selector_events.py`. Then anyio's 15k lines of cancel
 scopes, task groups and thread bridging on top. *(estimate: anyio is still the
 long pole, but façade work rather than runtime work)*
 
