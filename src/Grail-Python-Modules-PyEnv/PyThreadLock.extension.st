@@ -152,7 +152,7 @@ PyThreadLock >> __enter__ [
 PyThreadLock >> __exit__: excType _: excValue _: tb [
 	self @env0:_sem @env0:signal.
 	PyThreadLock @env0:___yieldIfSliceSpent___.
-	^ false
+	^ None
 
 ]
 

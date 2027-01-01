@@ -83,7 +83,7 @@ CatchWarnings >> __enter__ [
 CatchWarnings >> __exit__: excType _: excValue _: tb [
 	"Put back exactly what was there: the filter LIST OBJECT, the dedupe
 	state, and whatever showwarning was -- including nothing, which restores
-	the built-in.  Returning false lets any exception propagate (we don't
+	the built-in.  Answering None lets any exception propagate (we don't
 	suppress)."
 
 	| current |
@@ -118,6 +118,6 @@ CatchWarnings >> __exit__: excType _: excValue _: tb [
 		ifTrue: [_owner ___setModuleHook___: #'showwarning'
 			to: _savedShowwarning]
 		ifFalse: [_owner ___clearModuleHook___: #'showwarning'].
-	^ false
+	^ None
 
 ]
