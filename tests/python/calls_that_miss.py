@@ -358,6 +358,41 @@ check('handle_with_other_defaults', lambda: handle_after(
     lambda A, B: setattr(A.m, '__defaults__', ('+',))), [WAS] * 2 + [('A.m', 1, '+')] * 4)
 
 
+def class_handles():
+    """A classmethod and a staticmethod read off a class, kept and called."""
+    class A:
+        n = 'A'
+        @classmethod
+        def c0(cls): return cls.n
+        @classmethod
+        def c(cls, a, b='-'): return cls.n, a, b
+        @classmethod
+        def v(cls, *a, **k): return cls.n, a, k
+        @staticmethod
+        def s(a): return 's', a
+
+    class B(A):
+        n = 'B'
+    r = []
+    hs = [(K.c0, K.c, K.v, K.s) for K in (A, B)]
+    for turn in range(4):
+        for c0, c, v, s in hs:
+            r.append((c0(), c(1), c(1, 2), c(1, b=3), v(), v(1, 2, 3, 4), v(k=1), s(1), s(a=2)))
+        if turn == 1:
+            A.c0 = A.c = A.s = NEW
+            A.n = 'A2'
+    return r, A.c0(), B().c(1), A.c(1)
+
+
+def class_rows(n): return (n, (n, 1, '-'), (n, 1, 2), (n, 1, 3), (n, (), {}), (n, (1, 2, 3, 4), {}),
+                           (n, (), {'k': 1}), ('s', 1), ('s', 2))
+
+
+check('class_handles', class_handles, (
+    [class_rows(n) for n in ('A', 'B', 'A', 'B', 'A2', 'B', 'A2', 'B')],
+    ('new', 0), ('new', 2), ('new', 1)))
+
+
 def handle_errors():
     class A:
         def m1(self, a): return a
