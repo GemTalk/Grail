@@ -3007,10 +3007,17 @@ CharacterCollection >> __rmod__: other [
 
 	The string case delegates to __mod__:, which is real printf -- reachable
 	only by calling the dunder directly (``'a'.__rmod__('%s!')''), since two
-	strings never get past str.__mod__."
+	strings never get past str.__mod__.
 
-	(other @env0:isKindOf: CharacterCollection) ifFalse: [^ NotImplemented].
-	^ other __mod__: self
+	A str subclass on the left whose own __mod__ declined gets here from the
+	operator too: ``S('a%s') % 'b''' is 'ab' in CPython, which asks str's slot
+	again for the right operand.  The text is formatted, so that S.__mod__ is
+	not asked a second time."
+
+	| template |
+	(other @env0:___isPyStr___) ifFalse: [^ NotImplemented].
+	template := other @env0:___pyPlainStr___.
+	^ (template @env0:== nil ifTrue: [other] ifFalse: [template ___asExactStr___]) __mod__: self
 
 ]
 

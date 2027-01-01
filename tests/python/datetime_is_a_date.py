@@ -79,6 +79,8 @@ t('datetime < date', lambda: dt < d)
 t('date >= datetime', lambda: d >= dt)
 t('date - datetime', lambda: d - dt)
 t('datetime - date', lambda: dt - d)
+t('date.__sub__ of a datetime', lambda: date.__sub__(dt, d))
+t('date.__add__ of a datetime', lambda: date.__add__(dt, timedelta(1)))
 t('date in [datetime]', lambda: d in [dt])
 t('dict keyed by date, looked up by datetime', lambda: {d: 1}.get(dt))
 t('set of a date and a datetime', lambda: len({d, dt}))
@@ -129,6 +131,8 @@ EXPECTED = {
     'date >= datetime': 'TypeError',
     'date - datetime': 'TypeError',
     'datetime - date': 'TypeError',
+    'date.__sub__ of a datetime': 'NotImplemented',
+    'date.__add__ of a datetime': 'NotImplemented',
     'date in [datetime]': 'False',
     'dict keyed by date, looked up by datetime': 'None',
     'set of a date and a datetime': '2',
