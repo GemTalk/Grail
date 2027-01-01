@@ -42,3 +42,26 @@ PropertyDescriptor >> ___pyAttrStore___: aName put: aValue [
 	^ AttributeError @env0:___signalNoDict___: aName on: self
 
 ]
+
+{ #category : 'Grail-Attribute Access' }
+PropertyDescriptor >> ___pyHiddenStateNames___ [
+	"A property's __name__ is a field of the C object in CPython, not an entry
+	of a subclass instance's __dict__.  Its __doc__ IS an entry there
+	(property_init_impl stores it with PyObject_SetAttr)."
+
+	^ #( #'__name__' )
+
+]
+
+{ #category : 'Grail-Introspection' }
+PropertyDescriptor >> __dict__ [
+	<grailSubclassInstanceDict>
+	"``p.__dict__'' for an instance of a Python SUBCLASS of property: the live
+	view of its attributes, as other built-ins' subclasses give.  Stores on one
+	worked and nothing listed them (#3892).  A property itself has no __dict__."
+
+	self @env0:class == PropertyDescriptor ifTrue: [
+		^ AttributeError ___signal___: '''property'' object has no attribute ''__dict__'''].
+	^ self ___grailInstanceDictView___
+
+]

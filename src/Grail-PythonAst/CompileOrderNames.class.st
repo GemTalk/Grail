@@ -283,13 +283,13 @@ CompileOrderNames >> visit: aNode [
 ]
 
 { #category : 'Grail-co_names' }
-CompileOrderNames >> visitComprehension: generators element: elements [
+CompileOrderNames >> visitComprehension: aComprehension elements: elements [
 	"An inlined comprehension's targets are fast locals while it runs, and
 	no longer once it is done."
 
 	| saved |
 	saved := claimed copy.
-	[super visitComprehension: generators element: elements]
+	[super visitComprehension: aComprehension elements: elements]
 		ensure: [claimed := saved]
 
 ]

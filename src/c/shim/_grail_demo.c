@@ -60,6 +60,7 @@ int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 #endif
 enum { GRAIL_DEALLOC_QUARANTINE = 1 };   /* as cpython.cc numbers the modes */
 #include <errno.h>
+#include <fenv.h>
 #include <stdarg.h>
 #include <stdint.h>
 
@@ -190,6 +191,45 @@ grail_same_object(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     return PyBool_FromLong(args[0] == args[1]);
 }
 
+/* metaclass_in_c(cls, meta): Py_TYPE(cls), whether that is the object meta
+   crosses as, and whether cls is a type and meta one of its metaclass's
+   bases -- the comparisons pydantic_core and PyO3 make to know a class. */
+static PyObject *
+grail_metaclass_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "metaclass_in_c() takes 2 arguments");
+        return NULL;
+    }
+    PyTypeObject *mt = Py_TYPE(args[0]);
+    return Py_BuildValue("(Oiii)", (PyObject *)mt, (PyObject *)mt == args[1],
+                         PyType_IsSubtype(mt, &PyType_Type),
+                         PyType_IsSubtype(mt, (PyTypeObject *)args[1]));
+}
+
+/* iter_check(x): PyIter_Check. */
+static PyObject *
+grail_iter_check(PyObject *module, PyObject *x)
+{
+    (void)module;
+    return PyBool_FromLong(PyIter_Check(x));
+}
+
+/* instance_in_c(a, b, sub): PyObject_IsInstance, or PyObject_IsSubclass. */
+static PyObject *
+grail_instance_in_c(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "instance_in_c() takes 3 arguments");
+        return NULL;
+    }
+    int r = args[2] == Py_True ? PyObject_IsSubclass(args[0], args[1])
+                               : PyObject_IsInstance(args[0], args[1]);
+    return r < 0 ? NULL : PyBool_FromLong(r);
+}
+
 /* ------------------------------------------------------------------ */
 /* Box: the shape of numpy's _ArrayFunctionDispatcher and dtype as     */
 /* Grail sees them -- an object of the wheel's own type, never a Grail */
@@ -313,6 +353,23 @@ static PyTypeObject MyFloat_Type = {
     .tp_flags = Py_TPFLAGS_DEFAULT,
 };
 
+/* Cplx: numpy.complex128's hash in miniature.  It compares by a slot of its
+   own, and its tp_hash is the one complex has, copied before PyType_Ready. */
+static PyObject *cplx_richcompare(PyObject *a, PyObject *b, int op) {
+    const double *x = (const double *)((char *)a + sizeof(PyObject));
+    PyObject *v = PyComplex_FromDoubles(x[0], x[1]);
+    PyObject *r = v ? PyObject_RichCompare(v, b, op) : NULL;
+    Py_XDECREF(v);
+    return r;
+}
+static PyTypeObject Cplx_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Cplx",
+    .tp_basicsize = sizeof(PyComplexObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_richcompare = cplx_richcompare,
+};
+
 /* Marker, Dual and DualC: numpy's scalar types in miniature.  numpy.float64
    has two bases, (numpy.floating, float), set in tp_bases before
    PyType_Ready -- float's layout is the instance's, and float is in the MRO
@@ -335,6 +392,128 @@ static PyTypeObject DualC_Type = {
     .tp_name = "_grail_demo.DualC",
     .tp_basicsize = sizeof(PyComplexObject),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+};
+
+/* Guard: a context manager, as numpy.nditer is, with the special methods a
+   type keeps in its method table (round(), math.trunc(), bytes()).  __exit__
+   answers what it was given in Guard.seen and suppresses a KeyError.  Its
+   instances have a __name__ of their own, as a ufunc does. */
+typedef struct { PyObject_HEAD PyObject *seen; } GuardObject;
+static PyObject *guard_enter(PyObject *self, PyObject *unused) {
+    (void)unused;
+    return Py_NewRef(self);
+}
+static PyObject *guard_exit(PyObject *self, PyObject *args) {
+    PyObject *type = PyTuple_GetItem(args, 0);
+    if (type == NULL) return NULL;
+    Py_INCREF(args);
+    Py_XSETREF(((GuardObject *)self)->seen, args);
+    return PyBool_FromLong(type == PyExc_KeyError);
+}
+static PyObject *guard_round(PyObject *self, PyObject *args) {
+    (void)self;
+    return Py_BuildValue("(sO)", "round", args);
+}
+static PyObject *guard_trunc(PyObject *self, PyObject *unused) {
+    (void)self; (void)unused;
+    return PyUnicode_FromString("trunc");
+}
+static PyObject *guard_bytes(PyObject *self, PyObject *unused) {
+    (void)self; (void)unused;
+    return PyBytes_FromString("guard");
+}
+static PyObject *guard_seen(PyObject *self, void *closure) {
+    (void)closure;
+    PyObject *seen = ((GuardObject *)self)->seen;
+    return Py_NewRef(seen ? seen : Py_None);
+}
+static PyObject *guard_name(PyObject *self, void *closure) {
+    (void)self; (void)closure;
+    return PyUnicode_FromString("a guard");
+}
+static void guard_dealloc(PyObject *self) {
+    Py_XDECREF(((GuardObject *)self)->seen);
+    Py_TYPE(self)->tp_free(self);
+}
+static PyMethodDef guard_methods[] = {
+    {"__enter__", guard_enter, METH_NOARGS, NULL},
+    {"__exit__", guard_exit, METH_VARARGS, NULL},
+    {"__round__", guard_round, METH_VARARGS, NULL},
+    {"__trunc__", guard_trunc, METH_NOARGS, NULL},
+    {"__bytes__", guard_bytes, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyGetSetDef guard_getset[] = {
+    {"seen", guard_seen, NULL, NULL, NULL},
+    {"__name__", guard_name, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyTypeObject Guard_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Guard",
+    .tp_basicsize = sizeof(GuardObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = PyType_GenericNew,
+    .tp_dealloc = guard_dealloc,
+    .tp_methods = guard_methods,
+    .tp_getset = guard_getset,
+};
+
+/* Grid: a 2 x 3 array of int16 whose buffer has strides, columns first, as
+   numpy's for an array's transpose: no contiguous request is granted.  It has
+   an __index__ that refuses, as ndarray has. */
+typedef struct { PyObject_HEAD Py_ssize_t shape[2], strides[2]; short items[6]; } GridObject;
+static PyObject *grid_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    (void)args; (void)kwds;
+    GridObject *g = (GridObject *)type->tp_alloc(type, 0);
+    if (g == NULL) return NULL;
+    g->shape[0] = 2; g->shape[1] = 3;
+    g->strides[0] = 2; g->strides[1] = 4;
+    for (short i = 0; i < 6; i++) g->items[i] = (short)(i + 1);
+    return (PyObject *)g;
+}
+static int grid_getbuffer(PyObject *self, Py_buffer *view, int flags) {
+    GridObject *g = (GridObject *)self;
+    if ((flags & PyBUF_STRIDES) != PyBUF_STRIDES
+            || (flags & PyBUF_C_CONTIGUOUS) == PyBUF_C_CONTIGUOUS) {
+        PyErr_SetString(PyExc_BufferError, "Grid is not contiguous");
+        view->obj = NULL;
+        return -1;
+    }
+    view->buf = g->items;
+    view->obj = Py_NewRef(self);
+    view->len = sizeof(g->items);
+    view->itemsize = sizeof(short);
+    view->readonly = 1;
+    view->ndim = 2;
+    view->format = (flags & PyBUF_FORMAT) ? (char *)"h" : NULL;
+    view->shape = g->shape;
+    view->strides = g->strides;
+    view->suboffsets = NULL;
+    view->internal = NULL;
+    return 0;
+}
+static PyObject *grid_index(PyObject *self) {
+    (void)self;
+    PyErr_SetString(PyExc_TypeError, "only one item can be an index");
+    return NULL;
+}
+static PyObject *grid_item(PyObject *self, Py_ssize_t i) {
+    if (i < 0 || i >= 6) { PyErr_SetNone(PyExc_IndexError); return NULL; }
+    return PyLong_FromLong(((GridObject *)self)->items[i]);
+}
+static PyBufferProcs grid_as_buffer = { .bf_getbuffer = grid_getbuffer };
+static PyNumberMethods grid_as_number = { .nb_index = grid_index };
+static PySequenceMethods grid_as_sequence = { .sq_item = grid_item };
+static PyTypeObject Grid_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Grid",
+    .tp_basicsize = sizeof(GridObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = grid_new,
+    .tp_as_buffer = &grid_as_buffer,
+    .tp_as_number = &grid_as_number,
+    .tp_as_sequence = &grid_as_sequence,
 };
 
 /* Text: numpy.str_ in miniature -- a str subtype whose instance str's own
@@ -948,6 +1127,38 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         if (r == NULL) return NULL;
         return PyTuple_Pack(2, r, PyBool_FromLong(r == a));
     }
+    if (IS("last_argument")) return Py_BuildValue("nO", nargs, args[nargs - 1]);
+    if (IS("index_check")) return PyBool_FromLong(PyIndex_Check(a));
+    if (IS("raises_invalid")) {        /* a() leaves FE_INVALID raised? */
+        feclearexcept(FE_ALL_EXCEPT);
+        PyObject *r = PyObject_CallNoArgs(a);
+        int raised = fetestexcept(FE_INVALID);
+        if (r == NULL) return NULL;
+        Py_DECREF(r);
+        return PyBool_FromLong(raised != 0);
+    }
+    if (IS("as_ulong")) {
+        unsigned long v = PyLong_AsUnsignedLong(a);
+        if (v == (unsigned long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLong(v);
+    }
+    if (IS("as_ulonglong")) {
+        unsigned long long v = PyLong_AsUnsignedLongLong(a);
+        if (v == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLongLong(v);
+    }
+    if (IS("as_ulonglong_mask")) {
+        unsigned long long v = PyLong_AsUnsignedLongLongMask(a);
+        if (v == (unsigned long long)-1 && PyErr_Occurred()) return NULL;
+        return PyLong_FromUnsignedLongLong(v);
+    }
+    if (IS("long_as_double")) {
+        double v = PyLong_AsDouble(a);
+        if (v == -1.0 && PyErr_Occurred()) return NULL;
+        return PyFloat_FromDouble(v);
+    }
+    if (IS("long_from_double")) return PyLong_FromDouble(PyFloat_AsDouble(a));
+    if (IS("type_new")) return ((PyTypeObject *)a)->tp_new((PyTypeObject *)a, b, NULL);
     if (IS("as_ascii")) return PyUnicode_AsASCIIString(a);
     if (IS("as_latin1")) return PyUnicode_AsLatin1String(a);
     if (IS("as_encoded")) return PyUnicode_AsEncodedString(a, PyUnicode_AsUTF8(b), NULL);
@@ -1740,6 +1951,11 @@ typedef struct { PyBaseExceptionObject base; Py_ssize_t code; } CodedErrorObject
 static PyObject *
 coded_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
+    if (PyTuple_GET_SIZE(args) == 1 && PyUnicode_Check(PyTuple_GET_ITEM(args, 0))
+            && PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(args, 0), "refused") == 0) {
+        PyErr_SetString(PyExc_LookupError, "no such CodedError");
+        return NULL;
+    }
     PyObject *self = ((PyTypeObject *)PyExc_ValueError)->tp_new(type, args, kwds);
     if (self != NULL) ((CodedErrorObject *)self)->code = 42;
     return self;
@@ -1750,6 +1966,19 @@ coded_code(PyObject *self, void *closure)
     (void)closure;
     return PyLong_FromSsize_t(((CodedErrorObject *)self)->code);
 }
+static PyObject *
+coded_repr(PyObject *self)
+{
+    return PyUnicode_FromFormat("<coded %zd %R>", ((CodedErrorObject *)self)->code,
+                                ((CodedErrorObject *)self)->base.args);
+}
+static int
+coded_init(PyObject *self, PyObject *args, PyObject *kwds)
+{
+    if (((PyTypeObject *)PyExc_ValueError)->tp_init(self, args, kwds) < 0) return -1;
+    ((CodedErrorObject *)self)->code += PyTuple_GET_SIZE(args);
+    return 0;
+}
 static PyGetSetDef coded_getset[] = { {"code", coded_code, NULL, NULL, NULL}, {0} };
 static PyTypeObject CodedError_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
@@ -1757,8 +1986,59 @@ static PyTypeObject CodedError_Type = {
     .tp_basicsize = sizeof(CodedErrorObject),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
     .tp_new = coded_new,
+    .tp_init = coded_init,
     .tp_getset = coded_getset,
+    .tp_repr = coded_repr,
 };
+
+/* One that prints itself and has everything else from its base. */
+static PyObject *
+plain_str(PyObject *self)
+{
+    return PyUnicode_FromFormat("plain %R", ((PyBaseExceptionObject *)self)->args);
+}
+static PyTypeObject PlainError_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.PlainError",
+    .tp_basicsize = sizeof(PyBaseExceptionObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_str = plain_str,
+};
+
+/* error_as(how, type, value): raise type from C each way C can.  None is
+   CodedError, and True PlainError. */
+static PyObject *
+grail_raise_as(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "error_as() takes 3 arguments");
+        return NULL;
+    }
+    PyObject *t = args[1] == Py_None ? (PyObject *)&CodedError_Type
+                : args[1] == Py_True ? (PyObject *)&PlainError_Type : args[1];
+    const char *how = PyUnicode_AsUTF8(args[0]);
+    if (how == NULL) return NULL;
+    if (strcmp(how, "object") == 0) PyErr_SetObject(t, args[2]);
+    else if (strcmp(how, "none") == 0) PyErr_SetNone(t);
+    else if (strcmp(how, "string") == 0) PyErr_SetString(t, PyUnicode_AsUTF8(args[2]));
+    else if (strcmp(how, "format") == 0) PyErr_Format(t, "%U and %d", args[2], 7);
+    else if (strcmp(how, "restore") == 0) {
+        PyObject *a, *b, *c;
+        PyErr_SetObject(t, args[2]);
+        PyErr_Fetch(&a, &b, &c);
+        PyErr_Restore(a, b, c);
+    }
+    else if (strcmp(how, "cause") == 0) {
+        PyObject *a, *b, *c, *cause = PyObject_CallFunction(PyExc_KeyError, "s", "why");
+        PyErr_SetObject(t, args[2]);
+        PyErr_Fetch(&a, &b, &c);
+        PyErr_NormalizeException(&a, &b, &c);
+        PyException_SetCause(b, cause);
+        PyErr_Restore(a, b, c);
+    }
+    return NULL;
+}
 
 /* Leave a function on an error with an object of its own still to release. */
 static PyObject *
@@ -1943,6 +2223,21 @@ cy_type_names(PyObject *tuple)
     for (Py_ssize_t i = 0; i < n; i++)
         PyList_SET_ITEM(out, i, PyUnicode_FromString(((PyTypeObject *)PyTuple_GET_ITEM(tuple, i))->tp_name));
     return out;
+}
+
+/* type_names(type) -> (tp_name, name, qualname, module): what C code prints of
+   a type, and what the three getters answer. */
+static PyObject *
+grail_type_names(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    (void)module;
+    if (nargs != 1 || !PyType_Check(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "type_names() takes a type");
+        return NULL;
+    }
+    PyTypeObject *t = (PyTypeObject *)args[0];
+    return Py_BuildValue("(sNNN)", t->tp_name, PyType_GetName(t),
+                         PyType_GetQualName(t), PyType_GetModuleName(t));
 }
 
 static PyObject *
@@ -2542,6 +2837,10 @@ static PyMethodDef grail_demo_methods[] = {
      METH_FASTCALL, "ml_name of a builtin function, else None."},
     {"same_object", (PyCFunction)(void *)grail_same_object,
      METH_FASTCALL, "Whether two arguments are one C object."},
+    {"metaclass_in_c", (PyCFunction)(void *)grail_metaclass_in_c, METH_FASTCALL, NULL},
+    {"error_as", (PyCFunction)(void *)grail_raise_as, METH_FASTCALL, NULL},
+    {"iter_check", (PyCFunction)grail_iter_check, METH_O, NULL},
+    {"instance_in_c", (PyCFunction)(void *)grail_instance_in_c, METH_FASTCALL, NULL},
     {"make_box", (PyCFunction)(void *)grail_make_box,
      METH_FASTCALL, "A Box holding a value."},
     {"getattr_in_c", (PyCFunction)(void *)grail_getattr_in_c,
@@ -2565,6 +2864,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"sig_demo", (PyCFunction)(void *)grail_sig_demo, METH_FASTCALL,
      "sig_demo($module, a, /, b=2, *, c=None)\n--\n\nA function with a text signature."},
     {"cython", (PyCFunction)(void *)grail_cython, METH_FASTCALL, NULL},
+    {"type_names", (PyCFunction)(void *)grail_type_names, METH_FASTCALL, NULL},
     {"match_kw", (PyCFunction)(void *)grail_match_kw, METH_FASTCALL | METH_KEYWORDS, NULL},
     {"keep", (PyCFunction)(void *)grail_keep, METH_FASTCALL, NULL},
     {"kept", (PyCFunction)(void *)grail_kept, METH_FASTCALL, NULL},
@@ -2672,9 +2972,24 @@ grail_demo_exec(PyObject *mod) {
             || PyModule_AddObjectRef(mod, "DualC", (PyObject *)&DualC_Type) < 0
             || PyModule_AddObjectRef(mod, "Buf", (PyObject *)&Buf_Type) < 0)
         return -1;
+    PlainError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
+    if (PyType_Ready(&PlainError_Type) < 0
+            || PyModule_AddObjectRef(mod, "PlainError", (PyObject *)&PlainError_Type) < 0)
+        return -1;
     CodedError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
     if (PyType_Ready(&CodedError_Type) < 0
             || PyModule_AddObjectRef(mod, "CodedError", (PyObject *)&CodedError_Type) < 0)
+        return -1;
+    Cplx_Type.tp_base = &PyComplex_Type;
+    Cplx_Type.tp_hash = PyComplex_Type.tp_hash;
+    if (PyType_Ready(&Cplx_Type) < 0
+            || PyModule_AddObjectRef(mod, "Cplx", (PyObject *)&Cplx_Type) < 0)
+        return -1;
+    if (PyType_Ready(&Grid_Type) < 0
+            || PyModule_AddObjectRef(mod, "Grid", (PyObject *)&Grid_Type) < 0)
+        return -1;
+    if (PyType_Ready(&Guard_Type) < 0
+            || PyModule_AddObjectRef(mod, "Guard", (PyObject *)&Guard_Type) < 0)
         return -1;
     if (PyType_Ready(&KwInit_Type) < 0
             || PyModule_AddObjectRef(mod, "KwInit", (PyObject *)&KwInit_Type) < 0)

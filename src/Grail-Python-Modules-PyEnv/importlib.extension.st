@@ -140,10 +140,10 @@ importlib class >> ___callerModuleName___ [
 	fileToName := KeyValueDictionary @env0:new.
 	[mods @env0:keysAndValuesDo: [:k :m |
 		| f |
-		f := [m @env0:dynamicInstVarAt: #'__file__']
+		f := [importlib @env0:___moduleCodeFilename___: m]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 		(f @env0:notNil and: [f @env0:~~ None]) ifTrue: [
-			fileToName @env0:at: (importlib @env0:___codeFilenameOf___: f) @env0:asString
+			fileToName @env0:at: f @env0:asString
 				put: k @env0:asString]]]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	[(frame @env0:~~ nil) and: [frame @env0:~~ None]] @env0:whileTrue: [
@@ -737,8 +737,6 @@ importlib class >> ___installScriptDir___: pathString [
 
 	| p i dir cwd abs |
 	pathString == nil ifTrue: [^ nil].
-	(SessionTemps @env0:current @env0:at: #GrailScriptDirIsCwd otherwise: false)
-		ifTrue: [^ self ___installCwdDir___].
 	(sys ___hasInterpreterOption___: 'IP') ifTrue: [^ nil].
 	p := [pathString @env0:asString]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
@@ -777,7 +775,8 @@ importlib class >> ___installSysPath0___: aDir [
 	script's own directory, for runPath:) and ___installCwdDir___ (the working
 	directory, for runModule: and the launcher's ``-m'').  They deliberately
 	share ONE remembered entry (#GrailSysScriptDir), because CPython's
-	sys.path[0] is a single slot and the last program to START owns it:
+	sys.path[0] is a single slot and the last program to START owns it
+	(runCommand:, for -c, installs ``'''', the directory current at each import):
 	``python3 -m pkg'' does not leave a previous script's directory behind.
 	Giving each caller its own SessionTemp would let a session accumulate one
 	stale entry per KIND of start, which is the unbounded growth the
@@ -795,7 +794,6 @@ importlib class >> ___installSysPath0___: aDir [
 	| idx sm sysPath prev |
 	aDir == nil ifTrue: [^ nil].
 	(aDir @env0:isKindOf: CharacterCollection) ifFalse: [^ nil].
-	aDir @env0:isEmpty ifTrue: [^ nil].
 	"The sys MODULE instance, via sys.modules -- ``sys'' names the class here,
 	and the path list lives on the instance.  Same route as ___sysPathRoots___,
 	and guarded for the same reason: the list Python reads, so a program that

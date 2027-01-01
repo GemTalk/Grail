@@ -1196,3 +1196,11 @@ class MutableSequence(Sequence):
 
 MutableSequence.register(list)
 MutableSequence.register(bytearray)
+
+# GRAIL: CPython's weakref registers WeakSet and derives the two dictionaries
+# from MutableMapping.  Grail's is loaded before this module, by abc.py.
+import weakref as _weakref
+MutableSet.register(_weakref.WeakSet)
+MutableMapping.register(_weakref.WeakValueDictionary)
+MutableMapping.register(_weakref.WeakKeyDictionary)
+del _weakref

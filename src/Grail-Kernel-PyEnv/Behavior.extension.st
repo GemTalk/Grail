@@ -401,9 +401,18 @@ Behavior >> ___grailBuiltinTypeRead___: aSym [
 	Only a method handle is kept.  It names its receiver and selector, so it
 	runs whatever method an install puts there later.  A name that reads as
 	anything else, or is missing, is kept as false, which says ``read it''.
-	That mark goes in before the first read, which comes back here."
+	That mark goes in before the first read, which comes back here.
+
+	A Python class's reads are remembered too, in PyKnownCall's table, which a
+	store on any class empties."
 
 	| temps byType reads known |
+	temps := System @env0:__sessionStateAt: 29.
+	temps == nil ifFalse: [
+		reads := (temps @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
+		reads == nil ifFalse: [
+			known := reads @env0:at: aSym otherwise: nil.
+			known == nil ifFalse: [^ known == false ifTrue: [nil] ifFalse: [known]]]].
 	temps := SessionTemps @env0:current.
 	byType := temps @env0:at: #'GrailBuiltinTypeReads' otherwise: nil.
 	byType == nil ifTrue: [
@@ -413,8 +422,9 @@ Behavior >> ___grailBuiltinTypeRead___: aSym [
 	reads == nil ifTrue: [
 		"A Python class, or one still being built: not kept here at all, since
 		an entry would keep the class alive for the session."
-		((self ___respondsTo___: #___dynInstVars___) or: [self @env0:isCommitted @env0:not])
-			ifTrue: [^ nil].
+		(self ___respondsTo___: #___dynInstVars___)
+			ifTrue: [^ self ___grailPythonClassRead___: aSym].
+		self @env0:isCommitted ifFalse: [^ nil].
 		reads := ((self ___respondsTo___: #___pythonBuiltinTypeModule___)
 			and: [self ___pythonBuiltinTypeModule___ @env0:= 'builtins'])
 				ifTrue: [IdentityKeyValueDictionary @env0:new]
@@ -1200,6 +1210,26 @@ Behavior >> ___grailOwnsPythonDef___: aSym family: family forwarders: includeFor
 
 ]
 
+{ #category : 'Grail-Attribute Lookup' }
+Behavior >> ___grailPythonClassRead___: aSym [
+	"The handle a read of the method aSym off me, a Python class, answers, which
+	PyKnownCall then remembers; or nil when the ordinary read has to find what
+	the name is.
+
+	The mark goes in first, for the full read comes back to
+	___grailBuiltinTypeRead___:."
+
+	| table known |
+	(aSym @env0:isKindOf: Symbol) ifFalse: [^ nil].
+	table := PyKnownCall @env0:markReadOf: self name: aSym.
+	table == nil ifTrue: [^ nil].
+	known := self ___pyAttrLoad___: aSym.
+	known @env0:class == UnboundMethod ifTrue: [
+		PyKnownCall @env0:noteRead: known of: self name: aSym in: table].
+	^ known
+
+]
+
 { #category : 'Grail-Rebound Defaults' }
 Behavior >> ___grailRebind___: aSelector code: aCode receiverOffset: anOffset value: aValue kw: isKw initial: anInitialBlock [
 	"``f.__defaults__ = t'' or ``f.__kwdefaults__ = d'' that changes the SHAPE
@@ -1738,6 +1768,23 @@ Behavior >> ___installSessionMethod: aMethod as: aSelector environmentId: envId 
 	^ self
 
 ]
+
+{ #category : 'Grail-Known Calls' }
+Behavior >> ___pyMethodToCall___: aSym [
+	"My attribute aSym, about to be called: the handle remembered for it
+	(___grailPythonClassRead___:), or the full load's answer."
+
+	| table reads known |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifFalse: [
+		reads := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
+		reads == nil ifFalse: [
+			known := reads @env0:at: aSym otherwise: nil.
+			(known == nil or: [known == false]) ifFalse: [^ known]]].
+	^ self ___pyAttrLoad___: aSym
+
+]
+
 
 { #category : 'Grail-Python Metadata' }
 Behavior >> ___pythonClassDefines: aName [

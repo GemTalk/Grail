@@ -174,12 +174,23 @@ SessionTemps current at: #'GrailConsole'
   Without it they share the box above and land on stdout. "
 SessionTemps current at: #'GrailConsoleErr'
     put: (Array with: GsFile stderr with: #'utf8' with: 2).
+" The descriptors the caller passed are the program's (#3990).  A standard one it
+  closed is closed to the program, and its stream is None, as in CPython. "
+(System gemEnvironmentVariable: 'GRAIL_INHERITED_FDS') ifNotNil:[:text |
+    (text subStrings: ' ') do:[:each | (os @env1:___openFds) add: each asNumber ] ].
+(System gemEnvironmentVariable: 'GRAIL_CLOSED_FDS') ifNotNil:[:text |
+    | closed |
+    closed := (text subStrings: ' ') collect:[:each | each asNumber ].
+    SessionTemps current at: #'GrailClosedStandardFds' put: closed .
+    closed do:[:each |
+        sys @env1:___sessionStreams___
+            at: (#( #'__stdin__' #'__stdout__' #'__stderr__' ) at: each + 1) put: None ] ].
 [
     options := sys @env1:___interpreterOptions___: args .
     haveDashD := false .
     dashDashOfs + options size < args size ifTrue:[
         " after '--'  we expect optional -D, then -V, or -m <module>, or a filename "
-        | anArg path haveDashM moduleName argIdx label argv0 uncaught |
+        | anArg path command haveDashM moduleName argIdx label uncaught |
         haveDashM := false .
         argIdx := dashDashOfs + 1 .
         anArg := args at: argIdx .
@@ -234,37 +245,37 @@ SessionTemps current at: #'GrailConsoleErr'
                     on: Error do:[:ex | ex return: nil ] .
             ].
         ] ifFalse:[
-            path := anArg .
-            (GsFile exists: path) ifFalse: [
+        anArg = '-c' ifTrue:[
+            " -c code: ./grail has made sure that it is there. "
+            command := sys @env1:___decodedArgument___: (args at: argIdx + 1) .
+        ] ifFalse:[
+            path := sys @env1:___decodedArgument___: anArg .
+            " A name that is not UTF-8 is one GsFile cannot be asked about; ./grail
+              has looked. "
+            ((path isKindOf: (Python at: #PyStrSurrogate)) or:[ GsFile exists: path ]) ifFalse: [
                 " CPython's shape, measured on 3.14.6:
                     <argv0>: can't open file '<path>': [Errno 2] No such file or directory
                   and exit status 2.  The wrapper normally catches this before a
                   gem is even started; this is the same answer for anyone who
                   drives grail.tpz through topaz directly. "
-                GsFile stderr nextPutAll: 'grail: can''t open file ''' , path ,
+                GsFile stderr nextPutAll: 'grail: can''t open file ''' , anArg ,
                     ''': [Errno 2] No such file or directory'; lf; flush.
                 status := 2 .
                 path := nil .
             ].
         ].
-        " -c materialises the code in a temp file, so sys.argv[0] would name it.
-          CPython's -c leaves '-c' there; the wrapper says so through the
-          environment.  Best-effort and never fatal. "
-        argv0 := System gemEnvironmentVariable: 'GRAIL_ARGV0' .
-        argv0 isNil ifFalse:[
-            [ sys @env1:___setArgv0___: argv0 ]
-                on: Error, BaseException do:[:ex | ex return: nil ] ].
+        ].
         " Name this session in the shared cache, so a long-running script is
           identifiable from  gslist  -- another window, a dashboard -- rather
           than showing as the stock 'TopazL'.  31 characters is the limit (32
           raises OutOfRange), and the whole thing is best-effort: a script must
           run even if it cannot be labelled. "
-        (status = 0 and:[ haveDashM or:[ path notNil ]]) ifTrue:[
+        (status = 0 and:[ haveDashM or:[ path notNil or:[ command notNil ]]]) ifTrue:[
             label := haveDashM
                 ifTrue:[ moduleName ]
-                ifFalse:[ (path subStrings: '/') isEmpty
-                    ifTrue:[ path ]
-                    ifFalse:[ (path subStrings: '/') last ]].
+                ifFalse:[ command notNil ifTrue:[ '-c' ] ifFalse:[ (anArg subStrings: '/') isEmpty
+                    ifTrue:[ anArg ]
+                    ifFalse:[ (anArg subStrings: '/') last ]]].
             (label size > 3 and:[ (label copyFrom: label size - 2 to: label size) = '.py' ])
                 ifTrue:[ label := label copyFrom: 1 to: label size - 3 ].
             label := 'grail ' , label .
@@ -275,12 +286,9 @@ SessionTemps current at: #'GrailConsoleErr'
         [
             haveDashM
                 ifTrue: [ importlib runModule: moduleName ]
-                ifFalse: [
-                    " -c: its code is in a temporary directory, and the one to
-                      import from is the current directory. "
-                    argv0 = '-c' ifTrue:[
-                        SessionTemps current at: #GrailScriptDirIsCwd put: true ].
-                    importlib runPath: path ].
+                ifFalse: [ command == nil
+                    ifTrue: [ importlib runPath: path ]
+                    ifFalse: [ importlib runCommand: command ] ].
         ] on: Error, BaseException do: [:ex |
             | msg |
             " Error, BaseException  and not  Error  alone.  Grail's Python
@@ -443,6 +451,16 @@ SessionTemps current at: #'GrailConsoleErr'
 ] ensure: [
     SessionTemps current removeKey: #'GrailConsole' ifAbsent: [] .
     SessionTemps current removeKey: #'GrailConsoleErr' ifAbsent: [] ].
+" Topaz ends standard output with a newline when what GsFile stdout wrote does
+  not end in one, which a program reading it would see (#3990).  The program has
+  nothing more to write, so that goes to /dev/null.  Not for -D, where topaz may
+  have something to say. "
+haveDashD ifFalse:[
+    GsFile stdout flush .
+    (CCallout library: nil name: 'dup2' result: #int32 args: #(#int32 #int32)) callWith: {
+        (CCallout library: nil name: 'open' result: #int32 args: #(#'const char*' #int32 #int32))
+            callWith: { '/dev/null' . 1 . 0 } .
+        1 } ].
 " The exit status, last, so the ensure: above has already run: ExitClientError
   leaves topaz immediately and does NOT unwind through an ensure: (measured).
   topaz -l propagates the status verbatim (0 -> 0, 3 -> 3, 255 -> 255, measured),
