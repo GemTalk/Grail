@@ -17412,7 +17412,7 @@ importlib class >> ___runModule___: aName found: aBlock otherwise: failBlock [
 	| finder found path temps |
 	self @env1:___installCwdDir___.
 	finder := importlib @env1:instance @env1:import_module: '_grail_main'.
-	found := finder @env1:find: aName.
+	found := finder @env1:find: aName _: self @env1:extraSearchRoots.
 	(found @env1:__getitem__: 2) == None
 		ifFalse: [^ failBlock value: (found @env1:__getitem__: 2)].
 	path := found @env1:__getitem__: 1.

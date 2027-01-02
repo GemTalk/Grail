@@ -13,7 +13,7 @@ class _Error(Exception):
     pass
 
 
-def _details(mod_name):
+def _details(mod_name, roots):
     import importlib.machinery
     import importlib.util
     if mod_name.startswith("."):
@@ -40,6 +40,8 @@ def _details(mod_name):
                           RuntimeWarning, "<frozen runpy>", 128)
     try:
         spec = importlib.util.find_spec(mod_name)
+        if spec is None and roots and not pkg_name:
+            spec = importlib.machinery.PathFinder.find_spec(mod_name, roots)
     except (ImportError, AttributeError, TypeError, ValueError) as ex:
         msg = "Error while finding module specification for {!r} ({}: {})"
         if mod_name.endswith(".py"):
@@ -52,7 +54,7 @@ def _details(mod_name):
         if mod_name == "__main__" or mod_name.endswith(".__main__"):
             raise _Error("Cannot use package as __main__ module")
         try:
-            return _details(mod_name + ".__main__")
+            return _details(mod_name + ".__main__", roots)
         except _Error as e:
             if mod_name not in sys.modules:
                 raise  # No module loaded; being a package is irrelevant
@@ -73,14 +75,16 @@ def _details(mod_name):
     return mod_name, None
 
 
-def find(mod_name):
+def find(mod_name, roots=()):
     """Answer [name, path, None] or [None, None, why there is nothing to run].
 
+    roots are the directories Smalltalk code added to the search (importlib
+    class >> addSearchRoot:), which find_spec() does not know.
     path is None for a module that is not a source file on disk (one in a zip
     archive, say), which runpy runs.
     """
     try:
-        name, path = _details(mod_name)
+        name, path = _details(mod_name, list(roots))
     except _Error as e:
         return [None, None, str(e)]
     return [name, path, None]
