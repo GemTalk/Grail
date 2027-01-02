@@ -52,11 +52,16 @@ PyGeneratorBase class >> withBlock: aBlock name: aName qualname: aQualname code:
 	inventing a code object.  A generator expression passes one: its code
 	is CPython's ``<genexpr>'' code object (#2822)."
 
-	| gen |
+	| gen assignedNames |
 	gen := self withBlock: aBlock.
 	aName @env0:ifNotNil: [gen @env0:dynamicInstVarAt: #'__name__' put: aName].
 	aQualname @env0:ifNotNil: [gen @env0:dynamicInstVarAt: #'__qualname__' put: aQualname].
 	gen ___setCodeThunk___: aCodeThunk.
+	"The code is the function's at the time of the call, so one a program has
+	assigned is taken now, not when gi_code is read."
+	assignedNames := SessionTemps @env0:current @env0:at: #'GrailAssignedCodeNames' otherwise: nil.
+	(assignedNames == nil or: [aName == nil]) ifFalse: [
+		(assignedNames @env0:includes: aName) ifTrue: [gen ___adoptAssignedCode___]].
 	^ gen
 
 ]
@@ -109,6 +114,20 @@ PyGeneratorBase >> ___addCapturedLocalsTo___: aDict [
 		(v @env0:== PyCell @env0:___emptyMarker___ @env0:or: [aDict @env0:includesKey: nm])
 			ifFalse: [aDict @env0:at: nm put: v]].
 	^ aDict
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___adoptAssignedCode___ [
+	"Take as this new generator's code the one a program assigned to its
+	function's __code__, if it did (BoundMethod class >>
+	___noteAssignedCode___:of:)."
+
+	| compiled assigned |
+	compiled := self ___methodCode___.
+	compiled == nil ifTrue: [^ self].
+	assigned := BaseException @env0:___codeAssignedOver___: compiled.
+	assigned == compiled ifFalse: [codeObject := assigned]
 
 ]
 
@@ -572,11 +591,17 @@ PyGeneratorBase >> ___frameCode___ [
 
 	A def compiled to a METHOD answers nil: its frame already finds the
 	function's code from its home, which IS the def, and its gi_code is that
-	same object (___methodCode___).  Read through the memoized gi_code, so a
-	frame walk builds nothing after the first."
+	same object (___methodCode___).  Once a program has assigned a __code__ in
+	this session that is no longer certain, and the generator answers the code
+	it was made with (#3680).  Read through the memoized gi_code, so a frame
+	walk builds nothing after the first."
 
 	| code |
-	codeFunction @env0:isNil ifTrue: [^ nil].
+	codeFunction @env0:isNil ifTrue: [
+		(SessionTemps @env0:current @env0:at: #'GrailAssignedCodes' otherwise: nil) == nil
+			ifTrue: [^ nil].
+		code := self ___methodCode___.
+		^ code == nil ifTrue: [nil] ifFalse: [codeObject @env0:ifNil: [code]]].
 	codeThunk @env0:isNil ifTrue: [^ nil].
 	code := self ___codeObjectOrSignal___: 'gi_code'.
 	^ code @env0:== (ExecBlockAttrs @env0:slotAt: codeFunction attr: '__code__')

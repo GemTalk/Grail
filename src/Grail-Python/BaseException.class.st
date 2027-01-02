@@ -623,6 +623,24 @@ BaseException class >> ___classBodyHelperClassNameFor___: aSelector [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException class >> ___codeAssignedOver___: aCode [
+	"The code object a program assigned to the __code__ of the function aCode
+	was compiled for, when it did so in this session (BoundMethod class >>
+	___noteAssignedCode___:of:); otherwise aCode, which may be nil.
+
+	A def compiled to a method keeps its code in its class's table, and its
+	frame is found from the method.  Neither knows the function object, which
+	is where ``f.__code__ = new'' stores (#3680)."
+
+	| table |
+	aCode isNil ifTrue: [^ nil].
+	table := SessionTemps current at: #'GrailAssignedCodes' otherwise: nil.
+	table isNil ifTrue: [^ aCode].
+	^ table at: aCode otherwise: aCode
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException class >> ___codeForBlockMethod___: aBlockMethod name: aName [
 	"The PyCode of the function whose block aBlockMethod compiles, when one was
 	stamped in this session and it is named aName; nil otherwise."
@@ -3302,7 +3320,8 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 		that f_code is __code__ -- see ___codeForMethod___:name:ip:aCode:."
 		"Element 10 is the code a generator's own frame runs on, when the generator
 		said (___generatorFrameCodeOf___:)."
-		code := (pair @env0:atOrNil: 10) ifNil: [(self ___realCodeForMethod___: meth name: name) ifNil: [
+		code := (pair @env0:atOrNil: 10) ifNil: [
+			(self ___codeAssignedOver___: (self ___realCodeForMethod___: meth name: name)) ifNil: [
 			"A nested or exec()'d def runs as a block; element 7 is that block's
 			method when it differs from the home in element 1."
 			((pair @env0:size @env0:>= 7) ifTrue: [
@@ -8627,7 +8646,7 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 					and: [(real @env0:dynamicInstVarAt: #'co_firstlineno')
 							@env0:= (catchCode @env0:dynamicInstVarAt: #'co_firstlineno')
 					and: [(real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename]])
-						ifTrue: [real]
+						ifTrue: [BaseException ___codeAssignedOver___: real]
 						ifFalse: [catchCode]]].
 	own notNil ifTrue: [filename := own].
 	"The function's OWN PyCode when it has one in a code table, so the frame's
@@ -8638,7 +8657,7 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 	the answer it always had."
 	real := BaseException ___realCodeForMethod___: aMethod name: aName.
 	(real notNil and: [(real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename])
-		ifTrue: [^ real].
+		ifTrue: [^ BaseException ___codeAssignedOver___: real].
 	^ PyCode @env0:name: aName filename: filename
 		firstlineno: (BaseException ___firstLineForFrameNamed___: aName method: aMethod)
 

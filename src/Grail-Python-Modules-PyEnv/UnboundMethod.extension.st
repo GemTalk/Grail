@@ -3114,6 +3114,9 @@ UnboundMethod >> __setattr__: name _: value [
 	(self ___lacksDict___ and: [name @env0:asSymbol @env0:~~ #'__class__']) ifTrue: [
 		^ BoundMethod @env0:___refuseAttribute___: name of: self ___pyTypeNameForError___].
 	BoundMethod @env0:___checkFunctionAttrWritable___: name writing: value.
+	name @env0:asSymbol == #'__code__' ifTrue: [
+		BoundMethod @env0:___noteAssignedCode___: value
+			of: (self ___codeForClass___: self ___metadataClass___)].
 	(self ___writeDefaultsThrough___: name value: value)
 		ifTrue: [^ ExecBlock @env0:___pyNone___].
 	"The PEP 649 pair: the setters' side effects, not a plain store (see
