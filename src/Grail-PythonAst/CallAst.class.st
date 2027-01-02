@@ -1258,6 +1258,28 @@ CallAst class >> classBodyDecoratorScope: anAssociationOrNil [
 
 ]
 
+{ #category : 'Grail-Module Compile Context' }
+CallAst class >> classBodyDefaultStores [
+	"A block that emits the stores of a class-body def's parameter defaults, for
+	the decorator chain being emitted over that def, or nil.
+
+	CPython evaluates a def's decorator expressions, then its defaults, and only
+	then makes the function and calls the decorators with it.  The chain is one
+	nested expression, so the stores go into it: where the method is read, after
+	every decorator expression and before the first decorator is called
+	(FunctionDefAst >> printMethodDecoratorChainOn:decorators:index:className:baseName:)."
+
+	^ self ___compileContext___ at: #'classBodyDefaultStores' otherwise: nil
+
+]
+
+{ #category : 'Grail-Module Compile Context' }
+CallAst class >> classBodyDefaultStores: aBlockOrNil [
+
+	self ___compileContext___ at: #'classBodyDefaultStores' put: aBlockOrNil
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> classBodyDeletedNames [
 	"The names the class body being emitted deletes somewhere (ClassDefAst >>

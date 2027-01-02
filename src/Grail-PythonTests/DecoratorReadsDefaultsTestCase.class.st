@@ -14,7 +14,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DecoratorReadsDefaultsTestCase >> fixtureCheckCount [
 
-	^ 23
+	^ 24
 
 ]
 
@@ -29,5 +29,12 @@ DecoratorReadsDefaultsTestCase >> fixtureModuleName [
 DecoratorReadsDefaultsTestCase >> fixturePath [
 
 	^ 'tests/python/decorator_reads_defaults.py'
+
+]
+
+{ #category : 'Grail-Fixture' }
+DecoratorReadsDefaultsTestCase >> fixtureResultsName [
+
+	^ #'r'
 
 ]

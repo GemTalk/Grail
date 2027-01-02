@@ -32,3 +32,10 @@ ClassMemberHashesTestCase >> fixturePath [
 	^ 'tests/python/class_member_hashes.py'
 
 ]
+
+{ #category : 'Grail-Fixture' }
+ClassMemberHashesTestCase >> fixtureResultsName [
+
+	^ #'r'
+
+]

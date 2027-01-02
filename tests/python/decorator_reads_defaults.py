@@ -131,6 +131,81 @@ local(1)
 local(2)
 
 
+def told(name):
+    """A decorator whose expression and whose call are both noted."""
+    noted('eval ' + name)
+
+    def apply(f):
+        noted('apply %s %r' % (name, getattr(f, '__defaults__', '-')))
+        return f
+
+    return apply
+
+
+ORDER_OF = {}
+
+
+def since(name):
+    ORDER_OF[name] = ORDER[since.start :]
+    del ORDER[since.start :]
+
+
+since.start = len(ORDER)
+
+
+class Order:
+    @told('a')
+    @told('b')
+    def two(self, x=noted('x'), *, y=noted('y')):
+        pass
+
+    since('two decorators')
+
+    @staticmethod
+    @told('s')
+    def static(x=noted('static x')):
+        pass
+
+    since('staticmethod')
+
+    @classmethod
+    @told('c')
+    def klass(cls, x=noted('class x')):
+        pass
+
+    since('classmethod')
+
+    @told('o')
+    @classmethod
+    def outside(cls, x=noted('outside x')):
+        pass
+
+    since('over a classmethod')
+
+    @property
+    @told('g')
+    def prop(self, x=noted('prop x')):
+        return x
+
+    since('property')
+
+    @prop.setter
+    @told('set')
+    def prop(self, value, x=noted('setter x')):
+        pass
+
+    since('setter')
+
+    value = 1
+
+    @told(str(value))
+    def reads(self, x=noted(value)):
+        return x
+
+    value = 2
+    since('reads a class name')
+
+
 class Sub(C):
     def __init__(self, **k):
         super().__init__(**k)
@@ -143,6 +218,8 @@ r['shared is the same object'] = [C().shared(), C().shared() is SHARED]
 r['evaluated once, in order'] = ORDER
 r['static and class calls'] = [C.static(), C.klass(), C().prop, C().cached]
 r['after the class'] = [C.method.__defaults__, C.method.__kwdefaults__, C.in_an_if.__defaults__]
+r['order'] = ORDER_OF
+r['the defaults are kept'] = [Order().reads(), Order().prop, Order.two.__kwdefaults__]
 
 # CPython 3.14.
 EXPECTED = {
@@ -159,7 +236,15 @@ EXPECTED = {
     'generator': [(1,), None, '(self, a=1)'],
     'inner': [(1, 2), {'kw': 3}, '(self, a=1, b=2, *, kw=3)'],
     'outer': [(1, 2), {'kw': 3}, '(self, a=1, b=2, *, kw=3)'],
-    'order': [('first',), None, "(self, a='first')"],
+    'order': {
+        'two decorators': ['eval a', 'eval b', 'x', 'y', "apply b ('x',)", "apply a ('x',)"],
+        'staticmethod': ['eval s', 'static x', "apply s ('static x',)"],
+        'classmethod': ['eval c', 'class x', "apply c ('class x',)"],
+        'over a classmethod': ['eval o', 'outside x', "apply o '-'"],
+        'property': ['eval g', 'prop x', "apply g ('prop x',)"],
+        'setter': ['eval set', 'setter x', "apply set ('setter x',)"],
+        'reads a class name': ['eval 1', 1, 'apply 1 (1,)'],
+    },
     'in an if': [(11,), None, '(self, a=11)'],
     'local 1': [(1,), {'b': 2}, '(self, a=1, *, b=2)'],
     'local 2': [(2,), {'b': 3}, '(self, a=2, *, b=3)'],
@@ -169,6 +254,7 @@ EXPECTED = {
     'evaluated once, in order': ['first', 'after the def'],
     'static and class calls': [5, (6, 1), 7, 9],
     'after the class': [(None, 2), {'c': 'x'}, (11,)],
+    'the defaults are kept': [1, 'prop x', {'y': 'y'}],
 }
 
 
