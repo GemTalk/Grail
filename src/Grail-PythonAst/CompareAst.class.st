@@ -65,8 +65,10 @@ CompareAst >> ___chainTempNames___ [
 { #category : 'Grail-other' }
 CompareAst >> ___chainValueTemp___ [
 	"The temp that holds what a non-final comparison answered while its truth
-	value is asked, or nil when each of them answers a Boolean."
+	value is asked, or nil when each of them answers a Boolean or there is
+	no chain."
 
+	opTemps ifNil: [^ nil].
 	^ (opTemps at: cmpopList size) ifNotNil: [:t | t asString]
 
 ]
