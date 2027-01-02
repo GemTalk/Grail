@@ -51,6 +51,25 @@ _thread >> ___postSignal___: signum [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+_thread >> ___processSignals___: aName _: arguments [
+	"What _signal asks of the process's signals, by the name of a call that
+	PyProcessSignals knows, with a tuple of integers: an integer, or a tuple of
+	them.  None where the signals are not the program's."
+
+	| answer |
+	PyProcessSignals @env0:isActive ifFalse: [^ None].
+	(aName @env0:= 'deliver') ifTrue: [
+		self @env0:class @env0:___runPendingSignals___.
+		^ None].
+	answer := PyProcessSignals @env0:call: aName @env0:asSymbol
+		with: (Array @env0:withAll: arguments).
+	^ (answer @env0:isKindOf: Integer)
+		ifTrue: [answer]
+		ifFalse: [tuple @env0:withAll: answer]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 _thread >> ___setSignal___: signum _: what [
 	"_signal's way to the process's signals: 'catch', 'ignore', 'end' or
 	'restore' signum, or 'note' that there is a wakeup descriptor
@@ -63,6 +82,14 @@ _thread >> ___setSignal___: signum _: what [
 	(what @env0:= 'end') ifTrue: [PyProcessSignals @env0:endAt: signum].
 	(what @env0:= 'restore') ifTrue: [PyProcessSignals @env0:restore: signum].
 	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> ___structSiginfo___ [
+	"The type of what signal.sigwaitinfo() answers."
+
+	^ PyStructSiginfo
 
 ]
 

@@ -1367,6 +1367,15 @@ else
     bad "signals sent to a program" "$(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
 fi
 
+# alarm, setitimer, pause, and the calls that block signals and wait for them.
+# Linux has two more of those.
+if ./grail tests/scripts/program_timers.py >"$OUT_FILE" 2>"$ERR_FILE" \
+        && grep -Eq '^(49|54) checks, 0 failed$' "$OUT_FILE"; then
+    ok
+else
+    bad "a program's timers and blocked signals" "$(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
 # --- report ----------------------------------------------------------------
 
 echo "grail launcher: $pass passed, $fail failed"

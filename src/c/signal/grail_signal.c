@@ -23,13 +23,16 @@
  * that runs Smalltalk, which is the one that calls these functions.
  */
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -42,13 +45,19 @@
  * flags[SERVED]: Smalltalk sets it when a break gets through to it, to TOO_EARLY
  * when that came where no handler may raise.  flags[TICKS]: it counts there when
  * it changes processes.  flags[WAITING]: the main thread waits, and looks for a
- * signal itself every 20 ms.  Smalltalk reads and writes them where they are
- * (grail_signal_flags). */
+ * signal itself every 20 ms.  masked[n]: the main thread has
+ * signal n blocked (pthread_sigmask, sigwait), so that one that arrives is only
+ * noted.  The thread's real mask stays as it is, for it is the VM's.  Smalltalk
+ * reads and writes them where they are (grail_signal_flags). */
 #define SERVED NUMBERS
 #define TOO_EARLY 2
 #define TICKS (NUMBERS + 1)
 #define WAITING (NUMBERS + 2)
-static volatile unsigned char flags[NUMBERS + 3];
+static volatile unsigned char flags[NUMBERS + 3 + NUMBERS];
+#define masked (flags + NUMBERS + 3)
+
+/* Of the last signal n that arrived: what sigwaitinfo(2) tells. */
+static volatile int64_t info[NUMBERS][6];
 
 static void (*soft_break)(void);
 
@@ -232,8 +241,21 @@ static void end_by(int number)
     pthread_kill(pthread_self(), number);
 }
 
-static void arrived(int number)
+static void arrived(int number, siginfo_t *from, void *context)
 {
+    (void)context;
+    if (from) {
+        info[number][0] = from->si_code;
+        info[number][1] = from->si_errno;
+        info[number][2] = from->si_pid;
+        info[number][3] = from->si_uid;
+        info[number][4] = from->si_status;
+        info[number][5] = from->si_band;
+    }
+    if (masked[number]) {
+        flags[number] = 1;
+        return;
+    }
     if (fatal[number]) {
         /* The session ends in good order, unless it does not come to it: C it
          * called has not returned.  The same signal a second later ends the
@@ -250,7 +272,8 @@ static void arrived(int number)
     if (reminder) sem_post(reminder);
 }
 
-static int install(int number, void (*handler)(int))
+/* Have arrived() take the signal, or nobody: ignore. */
+static int install(int number, int ignore)
 {
     struct sigaction action, old;
     sigset_t one, mask;
@@ -267,13 +290,17 @@ static int install(int number, void (*handler)(int))
             && old.sa_handler != SIG_IGN && sigismember(&mask, number) != 1)
         return -1;
     memset(&action, 0, sizeof action);
-    action.sa_handler = handler;
     /* The VM's own reads are restarted, not failed.  But topaz ends the read of
      * a line at a terminal when its handler of SIGINT says so. */
     action.sa_flags = SA_RESTART;
     if (number == SIGINT && old.sa_handler != SIG_DFL && old.sa_handler != SIG_IGN)
         action.sa_flags = old.sa_flags & SA_RESTART;
     action.sa_flags |= SA_ONSTACK;
+    if (ignore) action.sa_handler = SIG_IGN;
+    else {
+        action.sa_sigaction = arrived;
+        action.sa_flags |= SA_SIGINFO;
+    }
     sigemptyset(&action.sa_mask);
     if (sigaction(number, &action, 0)) return -1;
     pthread_sigmask(SIG_UNBLOCK, &one, 0);
@@ -291,13 +318,13 @@ int grail_signal_catch(int number, int ends)
 {
     if (number < 1 || number >= NUMBERS) return -1;
     fatal[number] = (unsigned char)(ends != 0);
-    return install(number, arrived);
+    return install(number, 0);
 }
 
 /* SIG_IGN, really, so that a child inherits it. */
 int grail_signal_ignore(int number)
 {
-    if (install(number, SIG_IGN)) return -1;
+    if (install(number, 1)) return -1;
     flags[number] = 0;
     return 0;
 }
@@ -334,19 +361,108 @@ int grail_signal_restore(int number)
     return sigaction(number, &gems_action[number], 0);
 }
 
-/* The lowest number that has arrived, which is then no longer noted; or 0. */
+/* The lowest number that has arrived and is not blocked, which is then no
+ * longer noted; or 0. */
 int grail_signal_take(void)
 {
     int number;
     flags[0] = 0;
     for (number = 1; number < NUMBERS; number++)
-        if (flags[number]) {
+        if (flags[number] && !masked[number]) {
             int more;
             flags[number] = 0;
             for (more = number + 1; more < NUMBERS; more++)
-                if (flags[more]) flags[0] = 1;
+                if (flags[more] && !masked[more]) flags[0] = 1;
             return number;
         }
+    return 0;
+}
+
+/* Sets of signals are 64 bits here, signal 1 the lowest. */
+#define BIT(number) ((uint64_t)1 << ((number) - 1))
+
+/* Have the main thread's blocked signals be set; answers what they were.  One
+ * that has arrived and is blocked no more is for the next grail_signal_take. */
+uint64_t grail_signal_mask(uint64_t set)
+{
+    uint64_t old = 0;
+    int number;
+    for (number = 1; number < NUMBERS; number++) {
+        if (masked[number]) old |= BIT(number);
+        masked[number] = (unsigned char)((set & BIT(number)) != 0);
+        if (flags[number] && !masked[number]) flags[0] = 1;
+    }
+    if (flags[0] && reminder) sem_post(reminder);
+    return old;
+}
+
+/* The blocked signals that have arrived. */
+uint64_t grail_signal_pending(void)
+{
+    uint64_t set = 0;
+    int number;
+    for (number = 1; number < NUMBERS; number++)
+        if (flags[number] && masked[number]) set |= BIT(number);
+    return set;
+}
+
+/* The lowest of set that has arrived, which is then no longer noted; or 0. */
+int grail_signal_take_one_of(uint64_t set)
+{
+    int number;
+    for (number = 1; number < NUMBERS; number++)
+        if ((set & BIT(number)) && flags[number]) {
+            flags[number] = 0;
+            return number;
+        }
+    return 0;
+}
+
+/* Field which of what is known of the last signal number: see info. */
+int64_t grail_signal_info(int number, int which)
+{
+    return info[number][which];
+}
+
+/* Send the signal to the thread that runs Smalltalk, as raise(3) does. */
+int grail_signal_raise(int number)
+{
+    return pthread_kill(pthread_self(), number);
+}
+
+/* A timer has been turned off.  CPython has run the handler of its last signal
+ * by now; here that may not have been served yet, and would come as if the timer
+ * still ran. */
+static void turned_off(int number)
+{
+    if (!masked[number]) flags[number] = 0;
+}
+
+int64_t grail_signal_alarm(unsigned int seconds)
+{
+    unsigned int left = alarm(seconds);
+    if (!seconds) turned_off(SIGALRM);
+    return left;
+}
+
+/* times: seconds and microseconds of the value, then of the interval.  Sets the
+ * timer to them if set, and has in them what it was.  0, or an errno. */
+int grail_signal_itimer(int which, int set, int64_t *times)
+{
+    struct itimerval new, old;
+    if (set) {
+        new.it_value.tv_sec = times[0];
+        new.it_value.tv_usec = (suseconds_t)times[1];
+        new.it_interval.tv_sec = times[2];
+        new.it_interval.tv_usec = (suseconds_t)times[3];
+    }
+    if (set ? setitimer(which, &new, &old) : getitimer(which, &old)) return errno;
+    if (set && !times[0] && !times[1])
+        turned_off(which == ITIMER_REAL ? SIGALRM : which == ITIMER_VIRTUAL ? SIGVTALRM : SIGPROF);
+    times[0] = old.it_value.tv_sec;
+    times[1] = old.it_value.tv_usec;
+    times[2] = old.it_interval.tv_sec;
+    times[3] = old.it_interval.tv_usec;
     return 0;
 }
 

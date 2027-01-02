@@ -6808,7 +6808,7 @@ os >> system: command [
 			PyProcessSpawner ___cString___: '-c'.
 			PyProcessSpawner ___cString___: command }
 		env: nil cwd: nil umask: -1 streams: #(-1 -1 -1) keep: #() closing: false
-		options: { None. false. false. #(). #(). None }.
+		options: { None. false. false. nil. #(). None }.
 	(result @env0:at: 1) == nil ifTrue: [^ self ___signalErrno: (result @env0:at: 2)].
 	^ PyProcessSignals @env0:___waitAsSystem___: [
 		(self waitpid: (result @env0:at: 1) _: 0) @env0:at: 2]

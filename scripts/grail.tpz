@@ -192,7 +192,9 @@ GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
 " The signals sent to this process are the program's from here on (#4117). "
 PyProcessSignals ___start___:
     ((((System gemEnvironmentVariable: 'GRAIL_IGNORED_SIGNALS') ifNil:[ '' ])
-        subStrings: ' ') asArray collect:[:each | each asNumber ]).
+        subStrings: ' ') asArray collect:[:each | each asNumber ])
+    blocked: (Integer fromHexString:
+        ((System gemEnvironmentVariable: 'GRAIL_BLOCKED_SIGNALS') ifNil:[ '0' ])).
 [
     options := sys @env1:___interpreterOptions___: args .
     haveDashD := false .

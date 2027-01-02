@@ -71,7 +71,7 @@ _posixsubprocess >> _fork_exec: positional kw: kwargs [
 			group @env0:< 0 ifTrue: [None] ifFalse: [group].
 			false.
 			(a @env0:at: 16) ___isTruthy___.
-			#().
+			nil.
 			"SIGPIPE and SIGXFSZ, which CPython ignores."
 			((a @env0:at: 15) ___isTruthy___ ifTrue: [#(13 25)] ifFalse: [#()]).
 			None }.
@@ -84,7 +84,7 @@ _posixsubprocess >> _fork_exec: positional kw: kwargs [
 		___start___: (self ___cStrings___: #('/bin/sh'))
 		argv: (self ___cStrings___: #('sh' '-c' 'exit 255'))
 		env: nil cwd: nil umask: -1 streams: #(-1 -1 -1) keep: #() closing: true
-		options: { None. false. false. #(). #(). None }) @env0:at: 1
+		options: { None. false. false. nil. #(). None }) @env0:at: 1
 
 ]
 

@@ -10,7 +10,8 @@ PyProcessSpawner class >> ___attributes___: options into: buffer [
 	parent's mask and with the signals its parent ignores, and the gem blocks
 	SIGTERM, SIGHUP, SIGQUIT and SIGUSR1 and ignores SIGINT and SIGIO for itself:
 	a child could not be terminated or interrupted.  In CPython, whose own
-	mask is empty, it can."
+	mask is empty, it can.  The program's mask is signal.pthread_sigmask()'s
+	(PyProcessSignals class >> blocked)."
 
 	| flags defaults |
 	flags := 0.
@@ -22,7 +23,7 @@ PyProcessSpawner class >> ___attributes___: options into: buffer [
 	(options @env0:at: 3) ___isTruthy___ ifTrue: [
 		flags := flags @env0:bitOr: (os ___isDarwin ifTrue: [16r400] ifFalse: [16r80])].
 	self ___call___: #'posix_spawnattr_setsigmask'
-		with: { buffer. self ___signals___: ((options @env0:at: 4) @env0:ifNil: [#()]) }.
+		with: { buffer. self ___signals___: ((options @env0:at: 4) @env0:ifNil: [PyProcessSignals @env0:blocked]) }.
 	defaults := self ___signals___: ((options @env0:at: 5) @env0:ifNil: [#()]).
 	self ___gemsOwnSignals___ @env0:do: [:n |
 		(self ___callouts___ @env0:at: #sigaddset) @env0:callWith: { defaults. n }].

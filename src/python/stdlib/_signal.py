@@ -18,12 +18,14 @@
 #
 # signal.py is CPython's own, vendored verbatim: it star-imports this module
 # and converts the integers to the Signals / Handlers IntEnums anyio imports.
-# pthread_sigmask / sigpending / sigwait are deliberately absent, so signal.py
-# defines no Sigmasks enum -- the shape CPython has on a platform without them.
-# alarm is absent too, as it is on Windows: nothing would deliver SIGALRM's
-# handler to the main thread.  It was a no-op answering 0, so code that asked
-# hasattr(signal, 'alarm') armed an alarm that never fired and waited for it:
-# test_socket's sendall-interrupted tests block forever on a full socket.
+#
+# The timers (alarm, setitimer), pause, and the calls that block signals and
+# wait for them work where the process is the program's.  Elsewhere they raise
+# NotImplementedError: an alarm that never comes leaves the program waiting.
+#
+# The thread that runs Smalltalk runs every Python thread, and its signal mask
+# is the VM's business.  So each Python thread's is kept here or, for the main
+# thread's, in the library, which then only notes a signal that arrives.
 
 from sys import platform as _platform
 
@@ -100,6 +102,22 @@ _STOP_BY_DEFAULT = frozenset((SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU))
 SIG_DFL = 0
 SIG_IGN = 1
 
+ITIMER_REAL = 0
+ITIMER_VIRTUAL = 1
+ITIMER_PROF = 2
+
+if _platform == 'linux':
+    SIG_BLOCK = 0
+    SIG_UNBLOCK = 1
+    SIG_SETMASK = 2
+else:
+    SIG_BLOCK = 1
+    SIG_UNBLOCK = 2
+    SIG_SETMASK = 3
+
+# The ones CPython ignores as it starts: a write to a closed pipe is an error.
+_IGNORED_AT_START = frozenset((SIGPIPE, SIGXFSZ))
+
 import _thread
 from operator import index as _index
 from _grail_session import SessionDict as _SessionDict
@@ -112,15 +130,23 @@ from _grail_session import SessionDict as _SessionDict
 # session has not set has the handler CPython starts with (_handler).
 _handlers = _SessionDict("_signal._handlers")
 
+# By thread identifier, for a thread other than the main one that has asked:
+# the signals it has blocked, and the ones of them sent to it meanwhile.
+_thread_masks = _SessionDict("_signal._thread_masks")
+
+# 'handlers' has how many handlers have run in this session (pause).
+_counts = _SessionDict("_signal._counts")
+
 
 def _handler(signalnum):
     """The handler for signalnum: the one this session set, else the one
     CPython installs at startup -- default_int_handler for SIGINT, SIG_DFL
-    for every other signal, and SIG_IGN for one the caller left ignored."""
+    for every other signal, and SIG_IGN for one the caller left ignored and
+    for SIGPIPE and SIGXFSZ."""
     handler = _handlers.get(signalnum)
     if handler is not None:
         return handler
-    if _thread.___isIgnoredAtStart___(signalnum):
+    if signalnum in _IGNORED_AT_START or _thread.___isIgnoredAtStart___(signalnum):
         return SIG_IGN
     return default_int_handler if signalnum == SIGINT else SIG_DFL
 
@@ -187,6 +213,8 @@ def raise_signal(signalnum, /):
         raise OSError(22, 'Invalid argument')
     handler = _handler(signalnum)
     if not callable(handler):
+        if handler != SIG_IGN and _is_blocked(signalnum):
+            return None
         if handler == SIG_IGN or signalnum in _DISCARDED_BY_DEFAULT:
             return None
         if signalnum not in _STOP_BY_DEFAULT:
@@ -195,6 +223,8 @@ def raise_signal(signalnum, /):
             "signal %d's default action would end or stop the process, "
             "which in Grail is the gem; raise_signal does not deliver it"
             % signalnum)
+    if _is_blocked(signalnum):
+        return
     _write_wakeup_fd(signalnum)
     if not _on_main_thread():
         _thread.___postSignal___(signalnum)
@@ -204,6 +234,7 @@ def raise_signal(signalnum, /):
         frame = sys._getframe(1)
     except ValueError:
         frame = None
+    _note_handler()
     handler(signalnum, frame)
 
 
@@ -214,6 +245,7 @@ def ___arrived___(signalnum):
     if not callable(handler):
         return
     _write_wakeup_fd(signalnum)
+    _note_handler()
     if handler is default_int_handler:
         return True
     import sys
@@ -236,6 +268,7 @@ def _run_pending():
                 frame = sys._getframe(1)
             except ValueError:
                 frame = None
+            _note_handler()
             handler(signalnum, frame)
 
 
@@ -280,8 +313,313 @@ def _write_unraisable(exc, err_msg):
     sys.___writeUnraisable___(exc, err_msg)
 
 
+def _note_handler():
+    _counts['handlers'] = _counts.get('handlers', 0) + 1
+
+
+def _process_call(function, name, *args):
+    """PyProcessSignals' call name, for signal.function."""
+    answer = _thread.___processSignals___(name, args)
+    if answer is None:
+        raise NotImplementedError(
+            "signal.%s needs the signals of the process, which here are the "
+            "database session's; it works in a program that ./grail runs"
+            % function)
+    return answer
+
+
+def _c_int(value):
+    value = _index(value)
+    if value > 2**31 - 1:
+        raise OverflowError("signed integer is greater than maximum")
+    if value < -2**31:
+        raise OverflowError("signed integer is less than minimum")
+    return value
+
+
+def _sleep(seconds):
+    """Let other threads run and signals in."""
+    import time
+    time.sleep(seconds)
+
+
+def _until(ready, seconds=None):
+    """What ready() answers once that is true, or None after so many seconds."""
+    from time import monotonic
+    end = None if seconds is None else monotonic() + seconds
+    pause = 0.001
+    while not (answer := ready()):
+        if end is not None:
+            left = end - monotonic()
+            if left <= 0:
+                return None
+            pause = min(pause, left)
+        _sleep(pause)
+        pause = min(pause * 2, 0.016)
+    return answer
+
+
 def pause():
-    raise NotImplementedError("signal.pause is not supported in Grail")
+    _process_call('pause', 'pending')
+    before = _counts.get('handlers', 0)
+    _until(lambda: _counts.get('handlers', 0) != before)
+
+
+class ItimerError(OSError):
+    pass
+
+ItimerError.__module__ = 'signal'
+
+
+def _default_ends_it(signalnum):
+    """The program is about to have signalnum sent to it.  Where it has set no
+    handler the process still has the gem's, and the default action is due."""
+    if _handler(signalnum) == SIG_DFL and not (
+            signalnum in _DISCARDED_BY_DEFAULT or signalnum in _STOP_BY_DEFAULT):
+        _thread.___setSignal___(signalnum, 'end')
+
+
+def alarm(seconds, /):
+    seconds = _c_int(seconds)
+    _process_call('alarm', 'pending')
+    if seconds:
+        _default_ends_it(SIGALRM)
+    return _process_call('alarm', 'alarm', seconds % 2**32)
+
+
+def _timeval(seconds):
+    """seconds as a struct timeval's two fields, rounded up (timeval_from_double)."""
+    if isinstance(seconds, float):
+        if seconds != seconds:
+            raise ValueError("Invalid value NaN (not a number)")
+        if not -2.0**63 <= seconds * 1e9 < 2.0**63:
+            raise OverflowError("timestamp out of range for C PyTime_t")
+        from math import ceil
+        ns = ceil(seconds * 1e9)
+    else:
+        try:
+            ns = _index(seconds) * 10**9
+        except TypeError:
+            raise TypeError("'%s' object cannot be interpreted as an integer "
+                            "or float" % type(seconds).__name__) from None
+        if not -2**63 <= ns < 2**63:
+            raise OverflowError("timestamp out of range for C PyTime_t")
+    return divmod(-(-ns // 1000), 10**6)
+
+
+def _itimer(function, which, *times):
+    answer = _process_call(function, 'timer', which, *times)
+    if isinstance(answer, int):
+        import os
+        raise ItimerError(answer, os.strerror(answer))
+    return (answer[0] + answer[1] / 1000000.0, answer[2] + answer[3] / 1000000.0)
+
+
+def setitimer(which, seconds, interval=0.0, /):
+    which = _c_int(which)
+    times = _timeval(seconds) + _timeval(interval)
+    _process_call('setitimer', 'pending')
+    if which in (ITIMER_REAL, ITIMER_VIRTUAL, ITIMER_PROF) and any(times):
+        _default_ends_it((SIGALRM, SIGVTALRM, SIGPROF)[which])
+    return _itimer('setitimer', which, *times)
+
+
+def getitimer(which, /):
+    return _itimer('getitimer', _c_int(which))
+
+
+def siginterrupt(signalnum, flag, /):
+    """Nothing to do: a call that waits looks for a signal itself here, and is
+    never restarted by the system."""
+    _c_int(flag)
+    signalnum = _signal_number(_c_int(signalnum))
+    if signalnum in (SIGKILL, SIGSTOP) or signalnum in _RESERVED:
+        raise OSError(22, 'Invalid argument')
+
+
+def _sigset(sigset):
+    """The numbers in sigset (_Py_Sigset_Converter)."""
+    numbers = set()
+    for each in sigset:
+        number = _index(each)
+        if not -2**63 <= number < 2**63:
+            number = -1
+        if number <= 0 or number >= NSIG:
+            raise ValueError("signal number %d out of range [1; %d]"
+                             % (number, NSIG - 1))
+        if number in _RESERVED:
+            import warnings
+            warnings.warn("invalid signal number %d, please use "
+                          "valid_signals()" % number, RuntimeWarning, 1)
+        else:
+            numbers.add(number)
+    return numbers
+
+
+def _bits(numbers):
+    bits = 0
+    for number in numbers:
+        bits |= 1 << (number - 1)
+    return bits
+
+
+def _numbers(bits):
+    return {number for number in range(1, NSIG) if bits >> (number - 1) & 1}
+
+
+def _main_mask():
+    """What the main thread has blocked, or None where signals are not the
+    program's."""
+    bits = _thread.___processSignals___('blocked', ())
+    return None if bits is None else set(bits)
+
+
+def _mask_of(ident):
+    """A thread's blocked signals, and those that wait for it: not the main
+    thread's.  A thread starts with the mask of the one that starts it, which is
+    taken to be the main one."""
+    found = _thread_masks.get(ident)
+    if found is None:
+        found = _thread_masks[ident] = (_main_mask() or set(), set())
+    return found
+
+
+def _is_blocked(signalnum):
+    """Whether the calling thread has signalnum blocked; then it waits for it."""
+    if not _main_mask() and not _thread_masks:
+        return False
+    if _on_main_thread():
+        if signalnum not in _main_mask():
+            return False
+        _process_call('raise_signal', 'raise', signalnum)
+        return True
+    mask, pending = _mask_of(_thread.get_ident())
+    if signalnum not in mask:
+        return False
+    pending.add(signalnum)
+    return True
+
+
+def _take_hold(numbers):
+    """See to it that Grail is told of each of numbers, which are to wait: the
+    gem acts on some that the program has no handler for."""
+    for number in numbers:
+        if _handler(number) == SIG_DFL and number not in _STOP_BY_DEFAULT:
+            _thread.___setSignal___(
+                number, 'catch' if number in _DISCARDED_BY_DEFAULT else 'end')
+
+
+def _change(how, old, numbers):
+    if how == SIG_BLOCK:
+        return old | numbers
+    if how == SIG_UNBLOCK:
+        return old - numbers
+    if how == SIG_SETMASK:
+        return set(numbers)
+    raise OSError(22, 'Invalid argument')
+
+
+def pthread_sigmask(how, mask, /):
+    how = _c_int(how)
+    numbers = _sigset(mask) - {SIGKILL, SIGSTOP}
+    _process_call('pthread_sigmask', 'pending')
+    if _on_main_thread():
+        old = _main_mask()
+        new = _change(how, old, numbers)
+        _take_hold(new - old)
+        _process_call('pthread_sigmask', 'mask', _bits(new))
+        # The handlers of those that waited run before this returns.
+        _thread.___processSignals___('deliver', ())
+        return old
+    ident = _thread.get_ident()
+    old, pending = _mask_of(ident)
+    new = _change(how, old, numbers)
+    _thread_masks[ident] = (new, pending & new)
+    for number in sorted(pending - new):
+        raise_signal(number)
+    return old
+
+
+def sigpending():
+    pending = _numbers(_process_call('sigpending', 'pending'))
+    if not _on_main_thread():
+        mask, own = _mask_of(_thread.get_ident())
+        pending = (pending & mask) | own
+    return pending
+
+
+def _sigwait(function, sigset, seconds=None):
+    """The one of sigset that arrives first, or None after so many seconds.
+    The main thread need not have blocked them: they do not reach a handler
+    while it waits for them here."""
+    numbers = _sigset(sigset)
+    bits = _bits(numbers)
+    _process_call(function, 'pending')
+    _take_hold(numbers)
+    if not _on_main_thread():
+        own = _mask_of(_thread.get_ident())[1]
+        def take():
+            for number in sorted(own & numbers):
+                own.remove(number)
+                return number
+            return _process_call(function, 'takeOneOf',
+                                 bits & _process_call(function, 'pending'))
+        return _until(take, seconds)
+    old = _process_call(function, 'mask', _bits(_main_mask() | numbers))
+    try:
+        return _until(lambda: _process_call(function, 'takeOneOf', bits), seconds)
+    finally:
+        _process_call(function, 'mask', old)
+
+
+def sigwait(sigset, /):
+    return _sigwait('sigwait', sigset)
+
+
+if _platform == 'linux':
+    struct_siginfo = _thread.___structSiginfo___()
+
+    def _siginfo(signalnum):
+        return struct_siginfo((signalnum,) + tuple(
+            _process_call('sigwaitinfo', 'info', signalnum, which)
+            for which in range(6)))
+
+    def sigwaitinfo(sigset, /):
+        return _siginfo(_sigwait('sigwaitinfo', sigset))
+
+    def sigtimedwait(sigset, timeout, /):
+        seconds, microseconds = _timeval(timeout)
+        if seconds < 0:
+            raise ValueError("timeout must be non-negative")
+        signalnum = _sigwait('sigtimedwait', sigset,
+                             seconds + microseconds / 1000000.0)
+        return None if signalnum is None else _siginfo(signalnum)
+
+
+def pthread_kill(thread_id, signalnum, /):
+    """Every thread's handlers run on the main one, as in CPython, so which
+    thread it is matters only if that has the signal blocked."""
+    thread_id = _index(thread_id)
+    signalnum = _c_int(signalnum)
+    import sys
+    sys.audit("signal.pthread_kill", thread_id, signalnum)
+    import threading
+    if not any(each.ident == thread_id for each in threading.enumerate()):
+        raise ProcessLookupError(3, 'No such process')
+    if signalnum < 0 or signalnum >= NSIG or signalnum in _RESERVED:
+        raise OSError(22, 'Invalid argument')
+    if signalnum == 0:
+        return
+    if thread_id != threading.main_thread().ident:
+        if thread_id in _thread_masks or _main_mask():
+            mask, pending = _mask_of(thread_id)
+            if signalnum in mask:
+                pending.add(signalnum)
+                return
+    elif signalnum in (_main_mask() or ()):
+        _process_call('pthread_kill', 'raise', signalnum)
+        return
+    raise_signal(signalnum)
 
 
 def default_int_handler(signum, frame):
@@ -349,7 +687,11 @@ def valid_signals():
 # test_functions_module_attr passes them by; Grail's are Python functions, and
 # a routine that is not built-in must name signal -- where pydoc shows it -- as
 # its module.
-for _function in (signal, getsignal, raise_signal, pause,
+for _function in (signal, getsignal, raise_signal, pause, alarm, setitimer,
+                  getitimer, siginterrupt, pthread_sigmask, sigpending, sigwait,
+                  pthread_kill,
                   default_int_handler, strsignal, valid_signals, set_wakeup_fd):
     _function.__module__ = 'signal'
+if _platform == 'linux':
+    sigwaitinfo.__module__ = sigtimedwait.__module__ = 'signal'
 del _function

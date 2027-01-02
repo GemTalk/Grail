@@ -44,7 +44,7 @@ PyProcessSignals class >> ___arrived___ [
 	flags uint8At: 65 put: 1.
 	(flags uint8At: 0) == 0 ifTrue: [^ self].
 	(state at: 4) do: [:each |
-		(flags uint8At: each) == 0 ifFalse: [
+		((flags uint8At: each) == 0 or: [(flags uint8At: 68 + each) ~~ 0]) ifFalse: [
 			self ___interruptible___.
 			^ self endProgramBy: each]].
 	inScheduler := self ___inScheduler___.
@@ -93,7 +93,7 @@ PyProcessSignals class >> ___call___: aName with: arguments [
 	"Call a function of the library.  It answers -1, and changes nothing, for a
 	signal that sigaction(2) refuses or that the VM needs for itself."
 
-	((self ___state___ at: 3) at: aName) callWith: arguments
+	^ ((self ___state___ at: 3) at: aName) callWith: arguments
 
 ]
 
@@ -430,10 +430,17 @@ PyProcessSignals class >> ___socket___: aSocket writableWithin: ms [
 
 { #category : 'Grail-Starting' }
 PyProcessSignals class >> ___start___: ignored [
+
+	^ self ___start___: ignored blocked: 0
+
+]
+
+{ #category : 'Grail-Starting' }
+PyProcessSignals class >> ___start___: ignored blocked: mask [
 	"This process is a Python program's.  SIGINT raises KeyboardInterrupt, and
 	SIGHUP and SIGTERM end it, as they do python3.  ignored has the numbers that
 	the caller left ignored (nohup's SIGHUP, the SIGINT of a shell's background
-	job), which stay so.
+	job), which stay so.  mask is what it left blocked, signal 1 the lowest bit.
 
 	Answers whether signals are delivered: without the library, or where the
 	session is not linked into the process, they stay the gem's."
@@ -459,10 +466,24 @@ PyProcessSignals class >> ___start___: ignored [
 		result: #int32 args: #()).
 	calls at: #leaveToChild put: (CCallout library: lib
 		name: 'grail_signal_leave_to_child' result: #int32 args: #(#int32)).
+	calls at: #mask put: (CCallout library: lib name: 'grail_signal_mask'
+		result: #uint64 args: #(#uint64)).
+	calls at: #pending put: (CCallout library: lib name: 'grail_signal_pending'
+		result: #uint64 args: #()).
+	calls at: #takeOneOf put: (CCallout library: lib name: 'grail_signal_take_one_of'
+		result: #int32 args: #(#uint64)).
+	calls at: #info put: (CCallout library: lib name: 'grail_signal_info'
+		result: #int64 args: #(#int32 #int32)).
+	calls at: #raise put: (CCallout library: lib name: 'grail_signal_raise'
+		result: #int32 args: #(#int32)).
+	calls at: #alarm put: (CCallout library: lib name: 'grail_signal_alarm'
+		result: #int64 args: #(#uint32)).
+	calls at: #itimer put: (CCallout library: lib name: 'grail_signal_itimer'
+		result: #int32 args: #(#int32 #int32 #ptr)).
 	pointer := (CCallout library: lib name: 'grail_signal_flags' result: #ptr args: #())
 		callWith: #().
 	SessionTemps current at: #'GrailProcessSignals' put: {
-		CByteArray fromCPointer: pointer numBytes: 68 .
+		CByteArray fromCPointer: pointer numBytes: 133 .
 		CCallout library: lib name: 'grail_signal_take' result: #int32 args: #() .
 		calls .
 		IdentitySet new .
@@ -475,6 +496,13 @@ PyProcessSignals class >> ___start___: ignored [
 		(ignored includes: n)
 			ifTrue: [self ignore: n]
 			ifFalse: [n == 2 ifTrue: [self catch: n] ifFalse: [self endAt: n]]].
+	mask == 0 ifFalse: [
+		"SIGCHLD, SIGCONT, SIGURG and SIGWINCH do not end a program.  SIGKILL cannot
+		be blocked, nor what stops one be held here."
+		1 to: 64 do: [:n |
+			((mask bitAt: n) == 0 or: [#(1 2 9 15 19 20 21 22) includes: n]) ifFalse: [
+				(#(17 18 23 28) includes: n) ifTrue: [self catch: n] ifFalse: [self endAt: n]]].
+		self ___call___: #mask with: { mask }].
 	^ true
 
 ]
@@ -482,10 +510,12 @@ PyProcessSignals class >> ___start___: ignored [
 { #category : 'Grail-Private' }
 PyProcessSignals class >> ___state___ [
 	"nil unless ___start___ was sent in this session; else
-		1  the library's flags: the first byte says whether a signal has arrived.
-		   Byte 65 tells the library that a break got through (1), or that it came
-		   at a bad moment (2).  Byte 66 counts the changes of process that look for
-		   a signal, and byte 67 says that the main thread is in a wait that does
+		1  the library's flags: the first byte says whether a signal has arrived
+		   and is not blocked, and byte 65 tells the library that a break got
+		   through (1), or that it came at a bad moment (2).  Byte 66 counts
+		   the changes of process that look for a signal, and byte 67 says that
+		   the main thread is in a wait that does.  Byte 68 + n says
+		   whether the main thread has signal n blocked
 		2  the call that takes one
 		3  the other calls, by name
 		4  the numbers of the signals that end the program
@@ -596,6 +626,37 @@ PyProcessSignals class >> ___waitOn___: aSemaphore ms: ms [
 PyProcessSignals class >> ___waitsInSlices___ [
 
 	^ self isActive and: [_thread ___onMainThread___]
+
+]
+
+{ #category : 'Grail-Handlers' }
+PyProcessSignals class >> blocked [
+	"The numbers of the signals that the main thread has blocked."
+
+	| flags |
+	self isActive ifFalse: [^ #()].
+	flags := self ___state___ at: 1.
+	^ (1 to: 64) select: [:n | (flags uint8At: 68 + n) ~~ 0]
+
+]
+
+{ #category : 'Grail-Handlers' }
+PyProcessSignals class >> call: aName with: arguments [
+	"What _signal asks of the library by name.  For #blocked, those numbers.
+	For #timer, { which. times } or
+	{ which }: a CPython itimer's seconds, microseconds, and those of its interval,
+	as they were, or an errno."
+
+	| times errno |
+	aName == #blocked ifTrue: [^ self blocked].
+	aName == #timer ifFalse: [^ self ___call___: aName with: arguments].
+	times := CByteArray gcMalloc: 32.
+	arguments size > 1 ifTrue: [
+		1 to: 4 do: [:i | times int64At: i - 1 * 8 put: (arguments at: i + 1)]].
+	errno := self ___call___: #itimer
+		with: { arguments at: 1 . arguments size > 1 ifTrue: [1] ifFalse: [0] . times }.
+	errno == 0 ifFalse: [^ errno].
+	^ (0 to: 24 by: 8) collect: [:at | times int64At: at]
 
 ]
 

@@ -44,6 +44,10 @@ out := GsFile stdout.
 SessionTemps current at: #'GrailConsole' put: (Array with: out with: #'utf8' with: 1).
 SessionTemps current at: #'GrailConsoleErr' put: (Array with: out with: #'utf8' with: 2).
 
+"The process runs this module alone, so its signals are the program's, as under
+ ./grail: a test's alarm() and os.kill(os.getpid(), ...) reach its handlers."
+PyProcessSignals ___start___: #().
+
 "Strip the delimiter and control characters from a detail string so it
  cannot break the single-line GRAIL_RESULT format.  Also collapse any
  non-ASCII codepoint to a \u{HEX} escape and rebuild into a byte-format

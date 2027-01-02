@@ -175,6 +175,15 @@ case "$TRAPS" in *"':' SIGTERM"*) ;; *) IGNORED="$IGNORED 15" ;; esac
 unset GRAIL_IGNORED_SIGNALS
 [ -n "$IGNORED" ] && export GRAIL_IGNORED_SIGNALS="$IGNORED"
 
+# The signals it has blocked, as a child of a program that has: 64 bits in hex.
+# Only Linux tells.
+unset GRAIL_BLOCKED_SIGNALS
+if [ -r "/proc/$$/status" ]; then
+    while read -r NAME VALUE; do
+        case "$NAME:$VALUE" in SigBlk::*[!0]*) export GRAIL_BLOCKED_SIGNALS="$VALUE" ;; esac
+    done <"/proc/$$/status"
+fi
+
 # exec: the caller's process is then the program itself, so that its pid is
 # os.getpid(), and a signal sent to it reaches the program (#3990).
 #
