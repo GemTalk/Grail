@@ -1356,6 +1356,17 @@ else
     bad "a child writes to the program's file" "file: $(cat "$TMP/shared")" "stderr: $(cat "$ERR_FILE")"
 fi
 
+# --- signals sent to the program (#4117) ------------------------------------
+#
+# Ctrl-C left the program at a topaz prompt, and no handler ever ran.  The
+# program starts the others and signals them; python3 3.14 passes it too.
+if ./grail tests/scripts/program_signals.py >"$OUT_FILE" 2>"$ERR_FILE" \
+        && grep -q '^33 cases, 0 failed$' "$OUT_FILE"; then
+    ok
+else
+    bad "signals sent to a program" "$(cat "$OUT_FILE")" "stderr: $(cat "$ERR_FILE")"
+fi
+
 # --- report ----------------------------------------------------------------
 
 echo "grail launcher: $pass passed, $fail failed"

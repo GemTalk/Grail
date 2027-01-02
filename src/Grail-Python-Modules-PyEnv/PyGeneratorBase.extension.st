@@ -1533,6 +1533,7 @@ PyGeneratorBase >> ___send___: aValue end: anEndClass [
 	for the return value (PythonGenerator >> ___nextOrDrained___)."
 
 	| ___savedState___ first |
+	PyProcessSignals @env0:___switches___.
 	self ___checkNotRunning___.
 	___savedState___ := self ___captureConsumerState___.
 	"Recorded on EVERY resume, because the resumer can differ from one to the

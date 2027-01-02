@@ -160,13 +160,12 @@ PyThreadHandle >> _waitSeconds: seconds [
 			ifTrue: [nil]
 			ifFalse: [System timeNs + (seconds * 1000000000) ceiling].
 		[self _isDone or: [deadline ~~ nil and: [System timeNs >= deadline]]]
-			whileFalse: [(Delay forMilliseconds: 10) wait].
+			whileFalse: [PyProcessSignals ___sleep___: 10].
 		^ self].
 	ended == nil ifTrue: [ended := Semaphore new].
-	seconds == nil
-		ifTrue: [ended wait]
-		ifFalse: [
-			(ended waitForMilliseconds: (seconds * 1000) ceiling) ifFalse: [^ self]].
+	(PyProcessSignals ___waitOn___: ended
+		ms: (seconds == nil ifTrue: [nil] ifFalse: [(seconds * 1000) ceiling]))
+			ifFalse: [^ self].
 	ended signal
 
 ]

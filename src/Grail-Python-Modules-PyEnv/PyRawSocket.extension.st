@@ -95,9 +95,8 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 		Processor @env0:yield.
 		^ PyRawSocket ___indexResult___: rReady _: wReady].
 	[
-		waitForever
-			ifTrue: [sem @env0:wait]
-			ifFalse: [sem @env0:waitForMilliseconds: ms]
+		PyProcessSignals @env0:___waitOn___: sem
+			ms: (waitForever ifTrue: [nil] ifFalse: [ms])
 	] @env0:ensure: [
 		PyRawSocket @env0:___cancelAll___: armedR forWrite: false on: sem.
 		PyRawSocket @env0:___cancelAll___: armedW forWrite: true on: sem
@@ -924,8 +923,9 @@ PyRawSocket >> ___recvBytes___: bufsize [
 	"Both the readiness probe (GsSecureSocket>>_peek) and the read itself
 	SIGNAL a SocketError on a TLS failure; see ___tlsReadError:."
 	n := [ms @env0:notNil ifTrue: [
-			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+			(PyProcessSignals @env0:___socket___: sock readableWithin: ms) == true ifFalse: [
 				^ self ___notReadyNow___]].
+		ms @env0:isNil ifTrue: [PyProcessSignals @env0:___awaitReadable___: sock].
 		sock @env0:read: bufsize into: ba startingAt: 1]
 			@env0:on: SocketError
 			do: [:e | ^ self @env0:___tlsReadError: e].
@@ -1014,10 +1014,12 @@ PyRawSocket >> ___recvWith___: bufsize flags: someFlags [
 	"Ready, then read; ready again if the read finds nothing after all."
 	[ms @env0:isNil
 		ifTrue: [
-			[(sock @env0:readWillNotBlockWithin: 0) == true]
-				@env0:whileFalse: [sock @env0:_waitForReadReady]]
+			[(sock @env0:readWillNotBlockWithin: 0) == true] @env0:whileFalse: [
+				PyProcessSignals @env0:isActive
+					ifTrue: [PyProcessSignals @env0:___socket___: sock readableWithin: 1000]
+					ifFalse: [sock @env0:_waitForReadReady]]]
 		ifFalse: [
-			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+			(PyProcessSignals @env0:___socket___: sock readableWithin: ms) == true ifFalse: [
 				^ self ___notReadyNow___]].
 	 n := datagram
 		ifTrue: [
@@ -1104,7 +1106,7 @@ PyRawSocket >> ___sendEmptyDatagram___: flags to: address [
 			ifFalse: [(deadline @env0:- Time @env0:millisecondClockValue) @env0:max: 0].
 		(ms @env0:notNil and: [left @env0:= 0]) ifTrue: [
 			^ TimeoutError ___signal___: 'timed out'].
-		sock @env0:writeWillNotBlockWithin: left].
+		PyProcessSignals @env0:___socket___: sock writableWithin: left].
 	^ n
 
 ]
@@ -1309,16 +1311,14 @@ PyRawSocket >> ___socketSend___: data _: flags [
 		ba @env0:isEmpty ifTrue: [^ 0].
 		deadline := Time @env0:millisecondClockValue @env0:+ ms.
 		[left := (deadline @env0:- Time @env0:millisecondClockValue) @env0:max: 0.
-		 ready := sock @env0:writeWillNotBlockWithin: left.
+		 ready := PyProcessSignals @env0:___socket___: sock writableWithin: left.
 		 ready @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
 		 ready == true ifFalse: [^ TimeoutError ___signal___: 'timed out'].
 		 (n := self ___writeOnce___: ba on: sock) @env0:isNil]
 			@env0:whileTrue: [
 				left @env0:= 0 ifTrue: [^ TimeoutError ___signal___: 'timed out']].
 		^ n].
-	n := sock @env0:write: ba @env0:size from: ba.
-	n @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
-	^ n
+	^ self ___writeAll___: ba on: sock
 
 ]
 
@@ -1348,7 +1348,7 @@ PyRawSocket >> ___socketSendall___: data _: flags [
 		deadline := Time @env0:millisecondClockValue @env0:+ ms.
 		[total @env0:< size] @env0:whileTrue: [
 			left := (deadline @env0:- Time @env0:millisecondClockValue) @env0:max: 0.
-			ready := sock @env0:writeWillNotBlockWithin: left.
+			ready := PyProcessSignals @env0:___socket___: sock writableWithin: left.
 			ready @env0:isNil ifTrue: [^ self @env0:___fail: 'sendall failed'].
 			ready == true ifFalse: [^ TimeoutError ___signal___: 'timed out'].
 			n := self ___writeOnce___: ba from: total @env0:+ 1 on: sock.
@@ -1356,10 +1356,7 @@ PyRawSocket >> ___socketSendall___: data _: flags [
 				ifTrue: [left @env0:= 0 ifTrue: [^ TimeoutError ___signal___: 'timed out']]
 				ifFalse: [total := total @env0:+ n]].
 		^ None].
-	[total @env0:< size] @env0:whileTrue: [
-		n := sock @env0:write: (size @env0:- total) from: ba startingAt: total @env0:+ 1.
-		n @env0:isNil ifTrue: [^ self @env0:___fail: 'sendall failed'].
-		total := total @env0:+ n].
+	self ___writeAll___: ba on: sock.
 	^ None
 
 ]
@@ -1435,6 +1432,33 @@ PyRawSocket >> ___store___: someBytes in: aWindow [
 		to: offset @env0:+ someBytes @env0:size
 		with: someBytes
 		startingAt: 1
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___writeAll___: ba on: sock [
+	"Write every byte of ba, waiting for room as long as it takes, and answer how
+	many that is.  The main thread of a program writes what fits and waits for
+	room itself: GsSocket >> write:from:startingAt: does not end, or let a
+	handler of Python's run, before the last byte is out, and a peer that has
+	stopped reading may be waiting for just that handler.
+
+	It writes first and then waits, as CPython does: for a socket with no peer
+	the write fails, and on Darwin the wait would not end."
+
+	| size total n |
+	size := ba @env0:size.
+	PyProcessSignals @env0:___waitsInSlices___ ifFalse: [
+		n := sock @env0:write: size from: ba.
+		n @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
+		^ n].
+	total := 0.
+	[total @env0:< size] @env0:whileTrue: [
+		n := self ___writeOnce___: ba from: total @env0:+ 1 on: sock.
+		n == nil
+			ifTrue: [PyProcessSignals @env0:___socket___: sock writableWithin: -1]
+			ifFalse: [total := total @env0:+ n]].
+	^ total
 
 ]
 
@@ -1554,8 +1578,9 @@ PyRawSocket >> _accept [
 	sock := self @env0:___ensureOpen.
 	ms := self @env0:___timeoutMs.
 	ms @env0:notNil ifTrue: [
-		(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+		(PyProcessSignals @env0:___socket___: sock readableWithin: ms) == true ifFalse: [
 			^ self ___notReadyNow___]].
+	ms @env0:isNil ifTrue: [PyProcessSignals @env0:___awaitReadable___: sock].
 	conn := sock @env0:accept.
 	conn @env0:isNil ifTrue: [^ self @env0:___fail: 'accept failed'].
 	"Keep the fd alive past this GsSocket's own GC: socket.py will adopt it."
@@ -1585,7 +1610,7 @@ PyRawSocket >> _readableWithin: ms [
 	socket to become readable; answer whether it did.  Suspends the GsProcess
 	while waiting, so other green threads run."
 
-	^ (self @env0:___ensureOpen) @env0:readWillNotBlockWithin: ms
+	^ PyProcessSignals @env0:___socket___: self @env0:___ensureOpen readableWithin: ms
 
 ]
 

@@ -95,7 +95,7 @@ PyThreadRLock >> _acquire_restore: state [
 	_release_save answered, (count, owner).  The owner is the caller, which
 	in Condition is the thread that saved it."
 
-	self @env0:_sem @env0:wait.
+	PyProcessSignals @env0:___waitOn___: self @env0:_sem.
 	owner := self @env0:_caller.
 	count := state @env0:at: 1.
 	PyThreadLock @env0:___hold___: self.

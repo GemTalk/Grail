@@ -290,6 +290,21 @@ else
 fi
 echo "GRAIL_SSL_LIB_PATH = $GRAIL_SSL_LIB_PATH"
 
+# Build the library that brings a signal to a Python program (src/c/signal), a
+# plain C library too.  Optional: without it ./grail works, and a signal does
+# what it does to any gem.
+export GRAIL_SIGNAL_LIB_PATH=""
+echo "Building the signal library..."
+if make -C "$GRAIL_DIR/src/c/signal" clean all; then
+    case "$(uname -s)" in
+      Linux)   export GRAIL_SIGNAL_LIB_PATH="$GRAIL_DIR/src/c/signal/libgrail_signal.so" ;;
+      *)       export GRAIL_SIGNAL_LIB_PATH="$GRAIL_DIR/src/c/signal/libgrail_signal.dylib" ;;
+    esac
+else
+    echo "Warning: the signal library did not build; a Python program does not see signals."
+fi
+echo "GRAIL_SIGNAL_LIB_PATH = $GRAIL_SIGNAL_LIB_PATH"
+
 # Detect CPython shared library for embedded FFI integration
 PYTHON_LIB_PATH=""
 PYTHON_PREFIX=""

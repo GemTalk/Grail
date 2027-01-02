@@ -1,7 +1,7 @@
 iferr 1 stk
 login
 run
-| args dashDashOfs options haveDashD status systemExitStatus describeException reportUncaught writeStderr printable |
+| args dashDashOfs options haveDashD status interrupted systemExitStatus describeException reportUncaught writeStderr printable |
 " Search for  --  in command line, expect args before that to be topaz config, etc
 
   If -D is on command line after -- and script is interactive, pass errors to topaz for debugging.
@@ -16,6 +16,7 @@ args := System commandLineArguments.
 1 to: args size do:[:j | dashDashOfs ifNil:[ (args at: j) = '--' ifTrue:[ dashDashOfs := j ]]].
 dashDashOfs ifNil:[ ExitClientError signal: ' "--"   not found on topaz command line ' ].
 status := 0.
+interrupted := false.
 " Text CPython writes to sys.stderr on the way out -- an uncaught exception's
   report, sys.exit('msg') -- written there, so a program that rebinds
   sys.stderr gets it, as CPython's PyErr_Display and PyFile_WriteObject give
@@ -188,6 +189,10 @@ GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
     closed do:[:each |
         sys @env1:___sessionStreams___
             at: (#( #'__stdin__' #'__stdout__' #'__stderr__' ) at: each + 1) put: None ] ].
+" The signals sent to this process are the program's from here on (#4117). "
+PyProcessSignals ___start___:
+    ((((System gemEnvironmentVariable: 'GRAIL_IGNORED_SIGNALS') ifNil:[ '' ])
+        subStrings: ' ') asArray collect:[:each | each asNumber ]).
 [
     options := sys @env1:___interpreterOptions___: args .
     haveDashD := false .
@@ -340,8 +345,13 @@ GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
             ex return: nil .
             ].
         ].
+        PyProcessSignals ___taken___ .
         uncaught == nil ifFalse:[
-            status := (reportUncaught value: uncaught) ifNil:[ 1 ] ].
+            status := (reportUncaught value: uncaught) ifNil:[ 1 ].
+            " Ctrl-C, which nobody handled: the process is to end by SIGINT, as
+              CPython's does, so that the shell stops what it was running. "
+            ((uncaught isKindOf: KeyboardInterrupt) and:[ status = 1 and:[ PyProcessSignals isActive ]])
+                ifTrue:[ interrupted := true ] ].
         ].
         ].
     ] ifFalse: [
@@ -359,15 +369,23 @@ GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
         running := true.
         lfCodepoint := Character lf codePoint .
         [running] whileTrue: [
-            | prompt line uncaught |
+            | prompt line uncaught interrupted |
             prompt := inContinuation ifTrue: ['... '] ifFalse: ['>>> '].
-            PyConsoleInput current == nil ifTrue:[
+            interrupted := false.
+            [ PyConsoleInput current == nil ifTrue:[
                 line := GsFile stdin nextLineTo: lfCodepoint prompt: prompt.
             ] ifFalse:[
                 GsFile stdout nextPutAll: prompt ; flush .
                 line := PyConsoleInput current nextLine .
                 line isEmpty ifTrue:[ line := nil ].
-            ].
+            ] ] on: KeyboardInterrupt do:[:ex | interrupted := true . ex return: nil ].
+            PyProcessSignals ___taken___ .
+            " Ctrl-C at the prompt: what was typed is dropped, as in CPython. "
+            interrupted ifTrue:[
+                writeStderr value: (String with: Character lf) , 'KeyboardInterrupt' , (String with: Character lf) .
+                bufferStream := WriteStream on: Unicode16 new.
+                inContinuation := false.
+            ] ifFalse:[
             " EOF (Ctrl-D) ends the session with status 0, as CPython's REPL
               does.  It used to  Error signal: 'EOF from stdin!' , which nothing
               caught, so a clean Ctrl-D printed a topaz stack and exited 1. "
@@ -435,6 +453,7 @@ GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
                     bufferStream := WriteStream on: Unicode16 new.
                     ex return: nil.
                 ].
+                PyProcessSignals ___taken___ .
                 uncaught == nil ifFalse:[
                     | exitStatus |
                     exitStatus := reportUncaught value: uncaught .
@@ -443,19 +462,25 @@ GsFile stdin isTerminal ifFalse:[ PyConsoleInput installOn: 0 ].
                         running := false ] ].
             ].
             ].
+            ].
         ].
     ].
     " The program has ended: wait for its threads (#3851), then run its atexit
       callbacks, as CPython does after the report of an uncaught exception.
       Neither can change the status, and each reports what fails in it.  Here
       and not after the ensure:, because what they print needs the console.
-      os._exit() never gets here. "
-    [ importlib ___waitForThreadsAtExit___; ___runExitFunctions___ ] on: Error, BaseException do:[:ex |
+      os._exit() never gets here.
+      A signal that arrives before they start waits for them: nobody would take
+      what its handler raises. "
+    PyProcessSignals ___holdBack___: true .
+    [ PyProcessSignals ___holdBack___: false .
+      importlib ___waitForThreadsAtExit___; ___runExitFunctions___ ] on: Error, BaseException do:[:ex |
         (ex isKindOf: ExitClientError) ifTrue:[ ex pass ].
         GsFile stdout flush .
         writeStderr value: (describeException value: ex) , (String with: Character lf) .
         ex return: nil ].
 ] ensure: [
+    PyProcessSignals ___finish___ .
     SessionTemps current removeKey: #'GrailConsole' ifAbsent: [] .
     SessionTemps current removeKey: #'GrailConsoleErr' ifAbsent: [] .
     SessionTemps current removeKey: #'GrailConsoleIn' ifAbsent: [] ].
@@ -474,5 +499,6 @@ haveDashD ifFalse:[
   topaz -l propagates the status verbatim (0 -> 0, 3 -> 3, 255 -> 255, measured),
   so unlike GemDB's driver -- which runs topaz -L and has to route the code
   through a temp file -- we need no status file. "
+interrupted ifTrue: [ PyProcessSignals endProgramBy: 2 ].
 status = 0 ifFalse: [ ExitClientError signal: 'grail: exit' status: status ].
 %
