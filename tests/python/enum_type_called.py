@@ -90,6 +90,20 @@ r['two arguments'] = t(lambda: EnumType('Made', (enum.Enum,)))
 r['one argument'] = t(lambda: EnumType('Made'))
 r['prepare, one argument'] = t(lambda: EnumType.__prepare__('Made'))
 
+NAMESPACE = {}
+
+
+class Plain(type):
+    def __prepare__(*args):
+        return NAMESPACE
+
+
+r["a metaclass of one's own, __prepare__ a plain function"] = (
+    Plain.__prepare__('Made', ()) is NAMESPACE,
+    types.prepare_class('Made', (), {'metaclass': Plain})[1] is NAMESPACE,
+)
+r['type.__prepare__'] = type.__prepare__(), type.__prepare__('Made', (), x=1)
+
 
 class Body(enum.Enum):
     RED = 1
@@ -240,6 +254,8 @@ EXPECTED = {
         'TypeError',
         "EnumType.__prepare__() missing 1 required positional argument: 'bases'",
     ),
+    "a metaclass of one's own, __prepare__ a plain function": (True, True),
+    'type.__prepare__': ({}, {}),
     'class body': (['RED', '_one'], ('_one', 2), True, 3, '_one'),
     'class body, a method value': 'abc',
     'class body, a flag': (['A', '_B'], 'A|_B', True),

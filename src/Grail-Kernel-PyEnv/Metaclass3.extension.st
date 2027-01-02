@@ -185,11 +185,30 @@ Metaclass3 >> ___grailClassGetitemDispatch___: index [
 ]
 
 { #category : 'Grail-Python protocol' }
+Metaclass3 >> ___grailEnumPrepare___: positional kw: kwargs [
+	"``EnumType.__prepare__(name, bases)'', the EnumDict an enum is built from.
+	types.new_class and a class statement in Cython ask the metaclass for it
+	(grpc's StatusCode); Grail's own class statement does not come here.
+	Named apart from __prepare__: every class inherits this side."
+
+	| args |
+	args := positional @env0:ifNil: [#()].
+	args @env0:size @env0:>= 2 ifFalse: [
+		^ TypeError ___signal___: 'EnumType.__prepare__() missing '
+			@env0:, (args @env0:isEmpty
+				ifTrue: ['2 required positional arguments: ''cls'' and ''bases''']
+				ifFalse: ['1 required positional argument: ''bases'''])].
+	^ Enum ___grailNamespaceNamed: (args @env0:at: 1) bases: (args @env0:at: 2)
+
+]
+
+{ #category : 'Grail-Python protocol' }
 Metaclass3 >> ___grailIsEnumType___ [
 	"Am I enum.EnumType to Python?  type(Color) answers ``Enum class'', and the
-	metaclass of a data-rooted enum is another object of the same name."
+	metaclass of a data-rooted enum is another object of the same name.  Every
+	class inherits this side too, and the first test sends those away."
 
-	^ (self ___respondsTo___: #'___grailPythonMetaclassName___')
+	^ self @env0:isMeta
 		and: [self ___grailPythonMetaclassName___ @env0:= 'EnumType']
 
 ]
@@ -294,24 +313,6 @@ Metaclass3 >> ___grailMroClassGetitem___: index [
 				ifTrue: [^ { (b @env0:class @env0:compiledMethodAt: #'__class_getitem__:'
 						environmentId: 1) ifNotNil: [:m | self @env0:with: index performMethod: m] }]]].
 	^ nil
-
-]
-
-{ #category : 'Grail-Python protocol' }
-Metaclass3 >> ___prepare__: positional kw: kwargs [
-	"``EnumType.__prepare__(name, bases)'', the EnumDict an enum is built from.
-	types.new_class and a class statement in Cython ask the metaclass for it
-	(grpc's StatusCode); Grail's own class statement does not come here."
-
-	| args |
-	self ___grailIsEnumType___ ifFalse: [^ dict ___new___].
-	args := positional @env0:ifNil: [#()].
-	args @env0:size @env0:>= 2 ifFalse: [
-		^ TypeError ___signal___: 'EnumType.__prepare__() missing '
-			@env0:, (args @env0:isEmpty
-				ifTrue: ['2 required positional arguments: ''cls'' and ''bases''']
-				ifFalse: ['1 required positional argument: ''bases'''])].
-	^ Enum ___grailNamespaceNamed: (args @env0:at: 1) bases: (args @env0:at: 2)
 
 ]
 
