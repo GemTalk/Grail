@@ -1559,6 +1559,11 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		boundBy: moduleAst
 		functions: functionNames.
 	self ___renewDispatchersOf___: moduleClass.
+	"The class is the previous build's, which may have been of another file:
+	BaseException class >> ___pythonFileForClassOf___: remembers a class's file,
+	and a frame of this build would report the old one (#1674)."
+	(SessionTemps current at: #'GrailClassFileCache' otherwise: nil) ifNotNil: [:files |
+		files removeKey: moduleClass ifAbsent: [nil]].
 	^ moduleClass
 
 ]
