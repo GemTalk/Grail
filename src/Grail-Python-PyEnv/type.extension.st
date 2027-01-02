@@ -465,13 +465,16 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 					((k @env0:asString @env0:= '__classcell__') @env0:not
 						and: [(pending ___grailNamespaceChanged___: k value: v)
 							or: [(own @env0:notNil
-									and: [(own @env1:__contains__: k) ___isTruthy___ @env0:not])
-							or: [([pending ___pyAttrLoad___: k @env0:asSymbol. false]
-								@env0:on: AbstractException do: [:ex | ex @env0:return: true])
+								ifTrue: [(own @env1:__contains__: k) ___isTruthy___ @env0:not]
+								ifFalse: [
+									"Without them, a read, which also runs a metaclass
+									property of the name (#2708)."
+									[pending ___pyAttrLoad___: k @env0:asSymbol. false]
+										@env0:on: AbstractException do: [:ex | ex @env0:return: true]])
 							or: [(k @env0:asString @env0:= '__annotations__')
 								and: [[((pending ___pyAttrLoad___: #'__annotations__')
 										@env1:__eq__: v) ___isTruthy___ @env0:not]
-									@env0:on: AbstractException do: [:ex | ex @env0:return: false]]]]]])
+									@env0:on: AbstractException do: [:ex | ex @env0:return: false]]]]])
 							@env0:ifTrue: [
 							[pending ___pyAttrStore___: k @env0:asSymbol put: v]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]]].
