@@ -10,3 +10,13 @@ Class {
 	#superclass : 'NativeModule',
 	#category : 'Grail-Modules'
 }
+
+{ #category : 'Grail-Python Attribute Hook' }
+functools class >> ___pythonValueAttrs___ [
+	"Read as a value: a class, not a function that answers one."
+
+	^ IdentitySet new
+		add: #singledispatchmethod;
+		yourself
+
+]

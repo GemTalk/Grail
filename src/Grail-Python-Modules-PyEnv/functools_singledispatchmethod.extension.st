@@ -12,6 +12,15 @@ functools_singledispatchmethod class >> ___on: aFunc [
 
 ]
 
+{ #category : 'Grail-Instance Creation' }
+functools_singledispatchmethod class >> ___pyCallValue___: positional kw: kwargs [
+	"How a class-body decorator calls the class."
+
+	^ self value: (positional == nil ifTrue: [#()] ifFalse: [positional])
+		value: kwargs
+
+]
+
 { #category : 'Grail-Reflection' }
 functools_singledispatchmethod class >> __doc__ [
 	^ 'Single-dispatch generic method descriptor.
@@ -39,6 +48,16 @@ functools_singledispatchmethod class >> __name__ [
 { #category : 'Grail-Reflection' }
 functools_singledispatchmethod class >> __qualname__ [
 	^ 'singledispatchmethod'
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+functools_singledispatchmethod class >> value: positional value: keywords [
+	"singledispatchmethod(func)."
+
+	^ (self ___allocateInstance___: positional kw: keywords)
+		___init__: positional kw: keywords;
+		yourself
 
 ]
 
@@ -93,6 +112,26 @@ functools_singledispatchmethod >> ___functionQualname___ [
 		^ (owner @env0:, '.' @env0:, fn @env0:selector @env0:asString)
 			@env0:asUnicodeString].
 	^ fn __qualname__
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+functools_singledispatchmethod >> ___init__: positional kw: keywords [
+	"CPython's __init__(self, func)."
+
+	| arguments func |
+	arguments := TypeError @env0:___argumentsOf___: positional keywords: keywords
+		named: #('func') positionalOnly: 0 required: 1 for: 'singledispatchmethod.__init__'.
+	func := arguments @env0:at: 1.
+	(((builtins @env0:___instance___) callable: func)
+		or: [(func ___respondsTo___: #'__get__:_:')
+			or: [func ___respondsTo___: #'___get__:kw:']]) ifFalse: [
+		TypeError ___signal___: (func __repr__) @env0:asString
+			@env0:, ' is not callable or a descriptor'].
+	self @env0:dynamicInstVarAt: #func put: func.
+	self @env0:dynamicInstVarAt: #dispatcher
+		put: (functools_singledispatch ___on: func).
+	^ None
 
 ]
 
@@ -169,6 +208,14 @@ functools_singledispatchmethod >> ___isFunction___: anImpl [
 		receiver := anImpl @env0:receiver.
 		^ receiver == nil or: [receiver isKindOf: module]].
 	^ self ___isDescriptorCallable___: anImpl
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+functools_singledispatchmethod >> ___new__: positional kw: keywords [
+	"object's: __init__ is what reads the arguments.  self is the class."
+
+	^ self @env0:new
 
 ]
 

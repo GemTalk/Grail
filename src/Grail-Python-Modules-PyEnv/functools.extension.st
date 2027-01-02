@@ -1106,6 +1106,16 @@ functools >> singledispatch: aFunc [
 ]
 
 { #category : 'Grail-Single Dispatch' }
+functools >> singledispatchmethod [
+	"The class (#2614), read as a value (___pythonValueAttrs___).  The method
+	with an argument below hid the module's entry for it, and an incremental
+	install cannot remove that one (rowan/needs-newer-rowan.txt)."
+
+	^ functools_singledispatchmethod
+
+]
+
+{ #category : 'Grail-Single Dispatch' }
 functools >> singledispatchmethod: aFunc [
 	"functools.singledispatchmethod(func) -- singledispatch for a METHOD.
 
