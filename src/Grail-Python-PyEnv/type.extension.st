@@ -382,6 +382,7 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 			^ TypeError @env1:___signal___:
 				('__classcell__ must be a nonlocal cell, not <class ''' @env0:,
 					(___cellVal ___pyTypeNameForError___) @env0:, '''>')]].
+	type ___grailRefuseBadClassDictCell___: ns.
 	(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: bases.
 	(Python @env0:at: #importlib) @env0:___refuseDuplicateBases___: bases.
 	type ___grailCalculateMetaclass___: bases from: mcls.
@@ -462,7 +463,7 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 					BaseModel then has no annotations.  Grail's kept them, every
 					model inherited ``__pydantic_extra__: Dict[str, Any] | None'',
 					and extra='allow' refused it as not a dict annotation."
-					((k @env0:asString @env0:= '__classcell__') @env0:not
+					((#('__classcell__' '__classdictcell__') @env0:includes: k @env0:asString) @env0:not
 						and: [(pending ___grailNamespaceChanged___: k value: v)
 							or: [(own @env0:notNil
 									and: [(own @env1:__contains__: k) ___isTruthy___ @env0:not])
@@ -506,6 +507,7 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 		moment CPython populates ``__class__'', and the moment it raises if the
 		metaclass dropped the cell or replaced it with something else."
 		pending ___grailFillClassCell___: ns.
+		pending ___grailTakeClassDictCell___: ns.
 		"PEP 487, where CPython runs it: the end of type.__new__, with the
 		keywords that reached it.  Only for a class whose hook was DEFERRED --
 		a metaclass __new__ ending in **kwargs; every other class ran its hook

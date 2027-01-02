@@ -6497,6 +6497,38 @@ ClassDefAst >> ___moduleNameValueAst___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___needsClassDictCell___ [
+	"Does CPython's compiler give this class a ``__classdictcell__'' (#2746)?  It
+	does when something in the body may have to read the class's namespace later:
+
+	  * a def or an annotation among the class's own statements, for the
+	    function that evaluates annotations -- not under ``from __future__ import
+	    annotations'', where there is none;
+	  * type parameters, or a ``type'' statement, which are evaluated later too;
+	  * a lambda or a generator expression in the body that names
+	    ``__classdict__'' (CallAst class >> classNeedsClassDict, so ask once the
+	    body has been emitted)."
+
+	| future pending stmt |
+	CallAst classNeedsClassDict ifTrue: [^ true].
+	future := CallAst futureAnnotations.
+	pending := OrderedCollection withAll: body body.
+	[pending isEmpty] whileFalse: [
+		stmt := pending removeFirst.
+		(stmt isKindOf: TypeAliasAst) ifTrue: [^ true].
+		((stmt isKindOf: AnnAssignAst) and: [future not]) ifTrue: [^ true].
+		(stmt isKindOf: FunctionDefAst) ifTrue: [
+			"The function that type parameters are bound in is a def here."
+			(future not
+				or: [stmt name asString beginsWith: '___generic_parameters_of_'])
+					ifTrue: [^ true]].
+		((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
+			ifFalse: [stmt ___addOwnSuitesTo___: pending]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___nestedClassNames___ [
 	"The names this class body's own ``class'' statements bind, as Symbols --
 	mangled for a private one, which is how a NameAst of the body asks."
@@ -11125,11 +11157,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 									with: {[e symbol: '__annotate_func__']}]]}]]].
 		"The body has run, and CPython's ends with one more store of its own:
 		``__static_attributes__'', which a namespace from __prepare__ sees as its
-		last write (object class >> ___grailNsStoreImplicit___:, test_metaclass).
+		last write (object class >> ___grailNsStoreImplicit___:, test_metaclass),
+		or the last but one (___needsClassDictCell___).
 		A no-op for the class with no namespace, which is nearly every class."
-		e statement: [
-			e send: #'___grailNsStoreImplicit___:' env: 1 to: clsVar
-				with: {[e symbol: '__static_attributes__']}].
+		self ___needsClassDictCell___
+			ifTrue: [e statement: [
+				e send: #'___grailNsStoreLastBindings___' env: 1 to: clsVar]]
+			ifFalse: [e statement: [
+				e send: #'___grailNsStoreImplicit___:' env: 1 to: clsVar
+					with: {[e symbol: '__static_attributes__']}]].
 		"The body has run.  One that can leave ``__module__'' unbound gets it
 		back from the globals' ``__name__'' when it did, as type.__new__ does
 		(#2354) -- before the metaclass, __init_subclass__ and the decorators

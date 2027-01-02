@@ -152,13 +152,11 @@ ClassBodyNamespaceTestCase >> testEveryBindingIsOfferedInSourceOrder [
 	same sequence.
 
 	__module__, __qualname__ and __firstlineno__ come first, as a CPython body
-	binds them before its first statement, and __static_attributes__ last.
-	CPython 3.14 then offers __classdictcell__ too, for a class with a def or an
-	annotation; Grail does not, which is the one place this list and CPython's
-	differ."
+	binds them before its first statement, and __static_attributes__ and the cell
+	that holds the namespace last (tests/python/class_dict_cell.py)."
 
 	self assert: (self resultAt: 'seen') asString
-		equals: '[''__module__'', ''__qualname__'', ''__firstlineno__'', ''__doc__'', ''plain'', ''handle'', ''in_with'', ''in_if'', ''method'', ''Nested'', ''__static_attributes__'']'.
+		equals: '[''__module__'', ''__qualname__'', ''__firstlineno__'', ''__doc__'', ''plain'', ''handle'', ''in_with'', ''in_if'', ''method'', ''Nested'', ''__static_attributes__'', ''__classdictcell__'']'.
 
 ]
 

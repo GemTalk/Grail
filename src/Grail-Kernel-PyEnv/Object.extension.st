@@ -4591,7 +4591,10 @@ Object class >> ___grailNsStore___: aName value: aValue [
 
 	| ns v |
 	ns := self ___grailPendingNamespace___.
-	ns isNil
+	"The function a generic def's type parameters live in, which Grail's parser
+	writes before the def, is no name of the body (PythonParser >>
+	___rewriteGenericFunctionAt___:typeParams:decorators:)."
+	(ns isNil or: [aName @env0:asString @env0:beginsWith: '___generic_parameters_of_'])
 		ifTrue: [v := aValue]
 		ifFalse: [
 			ns @env1:__setitem__: aName @env0:asString _: aValue.
@@ -4626,6 +4629,27 @@ Object class >> ___grailNsStoreImplicit___: aName [
 			ex @env0:return: nil].
 	v isNil ifTrue: [^ self].
 	ns @env1:__setitem__: aName @env0:asString _: v.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailNsStoreLastBindings___ [
+	"The body's last two writes, for a class CPython gives a
+	``__classdictcell__'' (ClassDefAst >> ___needsClassDictCell___):
+	``__static_attributes__'', and then a cell that holds the namespace itself
+	(#2746).  Like ___grailNsStoreImplicit___:, nothing for a class that no
+	namespace is watching."
+
+	| tbl ns |
+	tbl := SessionTemps @env0:current
+		@env0:at: #'GrailPendingNsImplicit' otherwise: nil.
+	(tbl ~~ nil and: [(tbl @env0:at: self otherwise: false) == true]) ifFalse: [^ self].
+	self ___grailNsStoreImplicit___: #'__static_attributes__'.
+	ns := self ___grailPendingNamespace___.
+	ns isNil ifTrue: [^ self].
+	ns @env1:__setitem__: '__classdictcell__'
+		_: (PyCell @env0:___standaloneHolding___: ns).
 	^ self
 
 ]
@@ -5462,6 +5486,23 @@ Object class >> ___grailRecordTransientClassAttrs___: ownNames [
 		reg := IdentitySet @env0:new.
 		ns @env0:at: #'GrailTransientClassAttrClasses' put: reg].
 	(reg @env0:includes: self) ifFalse: [reg @env0:add: self].
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailRefuseBadClassDictCell___: aNamespace [
+	"CPython's type.__new__ refuses a ``__classdictcell__'' that is no cell."
+
+	| cell |
+	(aNamespace isNil or: [
+		(aNamespace @env1:__contains__: '__classdictcell__') ___isTruthy___ @env0:not])
+			ifTrue: [^ self].
+	cell := aNamespace @env1:__getitem__: '__classdictcell__'.
+	(cell @env0:isKindOf: PyCell) ifFalse: [
+		^ TypeError @env1:___signal___:
+			('__classdictcell__ must be a nonlocal cell, not <class ''' @env0:,
+				(cell ___pyTypeNameForError___) @env0:, '''>')].
 	^ self
 
 ]
@@ -6311,6 +6352,21 @@ Object class >> ___grailStoreClassCell___: aSym [
 
 	(self ___dynamicClassAttr___: aSym) == self ifTrue: [^ self].
 	self ___grailStoreClassCell___: aSym put: self.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailTakeClassDictCell___: aNamespace [
+	"type.__new__ has made the receiver from aNamespace: the cell the namespace
+	passes along, if it does, holds the class's own dict from now on."
+
+	| cell |
+	(aNamespace isNil or: [
+		(aNamespace @env1:__contains__: '__classdictcell__') ___isTruthy___ @env0:not])
+			ifTrue: [^ self].
+	cell := aNamespace @env1:__getitem__: '__classdictcell__'.
+	(cell @env0:isKindOf: PyCell) ifTrue: [cell @env0:___holdDictOf___: self].
 	^ self
 
 ]

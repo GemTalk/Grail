@@ -8980,7 +8980,7 @@ builtins >> ___validateSlots___: namespace bases: bases [
 		before they could be class variables, so a slot of either name has the
 		name to itself (test_descr test_slots_special2)."
 		((namespace @env1:__contains__: each @env0:asString)
-			and: [(#('__qualname__' '__classcell__') @env0:includes: each @env0:asString) @env0:not])
+			and: [(#('__qualname__' '__classcell__' '__classdictcell__') @env0:includes: each @env0:asString) @env0:not])
 				ifTrue: [
 					^ ValueError ___signal___: '''' @env0:, each @env0:asString @env0:,
 						''' in __slots__ conflicts with class variable']].
@@ -12204,6 +12204,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	class statement refuse it (importlib class >> ___refuseDuplicateBases___:):
 	``type('X', (A, A), {})'' built a class over A once (test_descr
 	test_mro_disagreement)."
+	type @env1:___grailRefuseBadClassDictCell___: namespace.
 	il @env0:___refuseUnacceptableBases___: baseArray.
 	il @env0:___refuseDuplicateBases___: baseArray.
 	baseArray @env0:isEmpty ifTrue: [ baseArray := { PythonInstance } ].
@@ -12283,6 +12284,9 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 				@env0:on: AbstractException do: [:e | e @env0:return: nil].
 			orderedKeys @env0:isNil
 				ifFalse: [
+					"Protocol, not a class attribute: type.__new__ takes it out."
+					orderedKeys := (Array @env0:withAll: orderedKeys)
+						@env0:reject: [:k | k @env0:= '__classdictcell__'].
 					orderedKeys @env0:do: [:k |
 						ownAttrNames @env0:add: k @env0:asSymbol.
 						self ___typeNamespaceStore___:
@@ -12388,6 +12392,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	the first, and re-pointing it would leave the first class's methods reading
 	the second."
 	newClass @env1:___grailApplyClassCell___: namespace.
+	newClass @env1:___grailTakeClassDictCell___: namespace.
 	"A FUNCTION from the namespace must be reachable by a self-send, which a
 	class attribute is not -- see ___grailInstallAttrFunctionForwarder___:value:."
 	ownAttrNames @env0:do: [:k |

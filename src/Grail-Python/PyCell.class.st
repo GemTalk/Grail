@@ -209,6 +209,19 @@ PyCell >> ___emptier___ [
 ]
 
 { #category : 'Grail-private' }
+PyCell >> ___holdDictOf___: aClass [
+	"Hold aClass's own dict, as type.__new__ leaves a ``__classdictcell__''.
+	Grail keeps no dict for a class, so each read makes one of what the class
+	has then."
+
+	reader := [dict @env1:__new__: (aClass @env1:___pyAttrLoad___: #'__dict__')].
+	setter := [:v | reader := [v]].
+	emptier := [reader := [PyCell ___emptyMarker___]].
+	holder := nil
+
+]
+
+{ #category : 'Grail-private' }
 PyCell >> ___holder___ [
 	^ holder
 

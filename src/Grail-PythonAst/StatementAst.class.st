@@ -18,6 +18,28 @@ Class {
 }
 
 { #category : 'Grail-Class Body' }
+StatementAst >> ___addOwnSuitesTo___: aCollection [
+	"Add to aCollection the statements directly inside this one, in source order:
+	its body, except clauses, match cases, else and finally."
+
+	| add names |
+	names := self class allInstVarNames.
+	add := [:suite |
+		suite ifNotNil: [
+			((suite isKindOf: Array) or: [suite isKindOf: OrderedCollection])
+				ifTrue: [aCollection addAll: suite]
+				ifFalse: [(suite respondsTo: #body)
+					ifTrue: [suite body ifNotNil: [:b | aCollection addAll: b]]]]].
+	#(#body #handlers #cases #orelse #finalbody) do: [:sel | | idx part |
+		idx := names indexOf: sel.
+		part := idx > 0 ifTrue: [self instVarAt: idx] ifFalse: [nil].
+		(sel == #handlers or: [sel == #cases])
+			ifTrue: [part ifNotNil: [part do: [:clause | add value: clause body]]]
+			ifFalse: [add value: part]]
+
+]
+
+{ #category : 'Grail-Class Body' }
 StatementAst >> ___boundTargetNames___ [
 	"Every name this statement binds in the enclosing namespace, as Symbols.
 
