@@ -23264,14 +23264,20 @@ Object >> ___pyContains___: item [
 	(which sees the inherited compiled __contains__:), so probe
 	___classAttrDunder___ for the sentinel.  Gated on PythonInstance --
 	kernel-backed containers never carry it and keep the direct __contains__:
-	path (one extra send)."
+	path (one extra send).
 
+	The answer is a bool whatever __contains__ answered, as
+	PySequence_Contains has it."
+
+	| answer |
 	(self @env0:isKindOf: PythonInstance) ifTrue: [
 		(self ___classAttrDunder___: #'__contains__') == None ifTrue: [
 			^ TypeError ___signal___: ('argument of type ''' @env0:,
 				(self ___pyTypeNameForError___) @env0:,
 				''' is not a container or iterable')]].
-	^ self __contains__: item
+	answer := self __contains__: item.
+	(answer == true or: [answer == false]) ifTrue: [^ answer].
+	^ answer ___isTruthy___
 
 ]
 
