@@ -139,7 +139,7 @@ Object class >> ___classBodySiblingDescriptor___: aSym wrapper: aDescriptorClass
 	v := self ___grailNsHolderValueFor___: aSym.
 	v isNil ifFalse: [^ v].
 	v := aDescriptorClass == PyStaticMethod
-		ifTrue: [PyStaticMethod __new__: (self ___pyAttrLoad___: aSym)]
+		ifTrue: [PyStaticMethod __new__: (self ___grailStaticDef___: aSym)]
 		ifFalse: [PyClassMethod __new__: (UnboundMethod
 			definingClass: self @env0:class selector: aSym)].
 	^ self ___classHolderAttrStore___: aSym put: v
@@ -1700,9 +1700,12 @@ Object class >> ___grailDecoratedPropertyStep___: aName kind: aKind accessor: an
 	``property(fget, fset, fdel)'', so their decorators ran after every
 	other decorator of the body and after any nested class was built
 	(#2330).  Built this way the final object is the same one: the property
-	over the three decorated accessors, None for an absent one."
+	over the three decorated accessors, None for an absent one.
 
-	| current g s d |
+	A metaclass finds that property in the namespace too, in place of the
+	function the def put there."
+
+	| current g s d prop |
 	current := self ___grailNsHolderValueFor___: aName.
 	(current @env0:isKindOf: AbstractPropertyDescriptor)
 		ifTrue: [
@@ -1713,10 +1716,12 @@ Object class >> ___grailDecoratedPropertyStep___: aName kind: aKind accessor: an
 	aKind == #getter ifTrue: [g := anAccessor].
 	aKind == #setter ifTrue: [s := anAccessor].
 	aKind == #deleter ifTrue: [d := anAccessor].
-	^ self ___classHolderAttrStore___: aName put: (PropertyDescriptor
+	prop := self ___classHolderAttrStore___: aName put: (PropertyDescriptor
 		__new__: (g == nil ifTrue: [None] ifFalse: [g])
 		_: (s == nil ifTrue: [None] ifFalse: [s])
-		_: (d == nil ifTrue: [None] ifFalse: [d]))
+		_: (d == nil ifTrue: [None] ifFalse: [d])).
+	self ___grailNsRebind___: aName.
+	^ prop
 
 ]
 
@@ -4415,8 +4420,10 @@ Object class >> ___grailNsBind___: aName [
 	v := self ___grailNsHolderValueFor___: aName @env0:asSymbol.
 	v isNil ifTrue: [v := self ___grailNsOwnPropertyFor___: aName @env0:asSymbol].
 	v isNil ifTrue: [
-		v := [self ___pyAttrLoad___: aName @env0:asSymbol]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		v := self ___grailNsOwnFunctionFor___: aName @env0:asSymbol.
+		v isNil ifTrue: [
+			v := [self ___pyAttrLoad___: aName @env0:asSymbol]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 		v isNil ifTrue: [^ self].
 		v := self ___grailNsDescriptorFor___: aName @env0:asSymbol loaded: v].
 	ns @env1:__setitem__: aName @env0:asString _: v.
@@ -4487,6 +4494,38 @@ Object class >> ___grailNsHolderValueFor___: aSym [
 		ifTrue: [self @env0:perform: #___dynInstVars___ env: 1]
 		ifFalse: [nil].
 	holder == nil ifTrue: [nil] ifFalse: [holder @env0:dynamicInstVarAt: aSym]]
+		@env0:on: AbstractException do: [:e | e @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailNsOwnFunctionFor___: aSym [
+	"What a read of the class answers for aSym, a def of its body; nil for any
+	other name.
+
+	A class read asks the metaclass first, and here it must not.  A property
+	whose getter is also decorated -- ``@property @deprecated(...) def
+	__fields__'' -- is no property yet when its def is bound, so reading it ran
+	the property of that name on pydantic's ModelMetaclass, which warns (#2708).
+	The namespace then held what such a property answered.  That getter is
+	compiled as ___propGetter_<name>, and stands in until the decorators' result
+	is bound (___grailNsRebind___:)."
+
+	| family getter |
+	^ [(aSym @env0:asString @env0:beginsWith: '___')
+		ifTrue: [nil]
+		ifFalse: [
+			family := importlib @env0:___pythonNameFamilyOf___: aSym.
+			getter := Symbol @env0:_existingWithAll: '___propGetter_' @env0:, aSym.
+			(getter ~~ nil and: [self @env0:includesSelector: getter environmentId: 1])
+				ifTrue: [UnboundMethod definingClass: self selector: getter]
+				ifFalse: [
+					(self ___grailOwnsPythonDef___: aSym family: family forwarders: false)
+						ifTrue: [UnboundMethod definingClass: self selector: aSym]
+						ifFalse: [
+							(self @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false)
+								ifTrue: [self ___grailStaticDef___: aSym]
+								ifFalse: [nil]]]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil]
 
 ]
@@ -6267,6 +6306,16 @@ Object class >> ___grailSnapshotNamespace___: ns [
 		@env0:at: #'GrailPendingNamespaceSnapshot'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: snap
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailStaticDef___: aSym [
+	"The function of this class's own @staticmethod def aSym, or the bound method
+	of its @classmethod, as a read of the class answers it when its metaclass
+	has nothing of the name, which such a read would ask first (#2708)."
+
+	^ BoundMethod ___forAttrRead___: self selector: aSym
 
 ]
 
@@ -11410,7 +11459,7 @@ Object >> ___classDict___ [
 						wraps what ``C.f'' answers; a classmethod's takes cls, which
 						is what the metaclass UnboundMethod expects."
 						ifTrue: [self ___classDictEntry___: nm kind: PyStaticMethod
-							wrapping: (self ___pyAttrLoad___: sel)]
+							wrapping: (self ___grailStaticDef___: sel)]
 						ifFalse: [self ___classDictEntry___: nm kind: PyClassMethod wrapping: v])]].
 			"THE IMPLICIT ONES.  type.__new__ wraps a class body's plain
 			``__new__'' in staticmethod and its ``__init_subclass__'' and
