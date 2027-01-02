@@ -231,6 +231,16 @@ AbstractLocationNode >> ___remapLines___: aMap [
 
 ]
 
+{ #category : 'Grail-accessors' }
+AbstractLocationNode >> ___startAt___: aToken [
+	"The node starts at aToken, before the first token it was parsed from: the
+	``async'' of an ``async def'', ``async for'' or ``async with''."
+
+	beginPosition := aToken position.
+	beginLine := aToken line
+
+]
+
 { #category : 'Grail-traceback' }
 AbstractLocationNode >> ___tracebackBeginLine___ [
 	"The line a traceback position for this node starts on: beginLine, except

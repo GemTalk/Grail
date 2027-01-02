@@ -10946,12 +10946,14 @@ PythonParser >> parseAsync [
 	(self atKeyword: 'def') ifTrue: [
 		| funcNode |
 		funcNode := self parseFunctionDef.
+		funcNode ___startAt___: tok.
 		self ___markAsyncFunctionDef: funcNode.
 		^funcNode
 	].
 	(self atKeyword: 'for') ifTrue: [
 		| forNode |
 		forNode := self parseFor.
+		forNode ___startAt___: tok.
 		self ___requireVersion___: 5 for: 'Async for loops are'.
 		forNode changeClassTo: AsyncForAst.
 		^forNode
@@ -10959,6 +10961,7 @@ PythonParser >> parseAsync [
 	(self atKeyword: 'with') ifTrue: [
 		| withNode |
 		withNode := self parseWith.
+		withNode ___startAt___: tok.
 		self ___requireVersion___: 5 for: 'Async with statements are'.
 		withNode changeClassTo: AsyncWithAst.
 		^withNode
@@ -11861,9 +11864,10 @@ PythonParser >> parseDecorated [
 		^self parseClassDefWithDecorators: decorators
 	].
 	(self atKeyword: 'async') ifTrue: [
-		| funcNode |
-		self advance. "consume 'async'"
+		| funcNode asyncTok |
+		asyncTok := self advance. "consume 'async'"
 		funcNode := self parseFunctionDefWithDecorators: decorators.
+		funcNode ___startAt___: asyncTok.
 		self ___markAsyncFunctionDef: funcNode.
 		^funcNode
 	].
