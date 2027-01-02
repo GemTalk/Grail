@@ -2899,6 +2899,11 @@ Object >> ___pyattrRecover___: aSelector args: anArray [
 		memo at: aSelector put: name].
 	((aSelector at: sz) == $:) ifTrue: [
 		anArray size = 1 ifFalse: [^ #'___noRecover___'].
+		"A __setattr__ written in Python is asked, as the setter would ask it."
+		(self class whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1)
+			@env1:___grailIsPythonClass___ ifTrue: [
+				self @env1:__setattr__: name asString _: (anArray at: 1).
+				^ anArray at: 1].
 		^ self @env1:___pyAttrStore___: name put: (anArray at: 1)].
 	"The flag-off loader's order: the receiver's dynamic-instVar storage first
 	(a stored value, a module global), the full loader on absent.  Only while
