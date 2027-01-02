@@ -13467,11 +13467,22 @@ importlib class >> ___methodTable___: aTableSelector entryFor: aName from: aClas
 	namespace through ``self''.
 
 	BoundMethod, UnboundMethod, PyFrame and BaseException each had their own
-	copy of this walk."
+	copy of this walk.
 
-	| key |
+	THE CLASS ITSELF IS ASKED BEFORE THE CHAIN IS BUILT.  Building it computes
+	an MRO, a walk of the frames on the stack asks once per frame, and nearly
+	always the class that defines the method is the one asked about (#3276).
+	Not under a metaclass's mro(), which may leave the class out or put
+	another one first."
+
+	| key own |
 	aClass isNil ifTrue: [^ nil].
 	key := aName asString.
+	(self ___mroOverrideRegistry___ at: aClass otherwise: nil) isNil ifTrue: [
+		own := self ___ownMethodTable___: aTableSelector of: aClass.
+		(own notNil and: [own includesKey: key]) ifTrue: [^ { aClass. own at: key }].
+		own := self ___ownMethodTable___: #'___methodCodeTable___' of: aClass.
+		(own notNil and: [own includesKey: key]) ifTrue: [^ nil]].
 	(self ___methodLookupChainFor___: aClass) do: [:each |
 		| table |
 		table := self ___ownMethodTable___: aTableSelector of: each.

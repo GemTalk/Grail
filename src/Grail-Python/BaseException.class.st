@@ -1567,7 +1567,7 @@ BaseException class >> ___forgetMethodCaches___ [
 	st := SessionTemps current.
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
-	  #'GrailFrameNameCache' #'GrailFrameMethodKinds')
+	  #'GrailFrameNameCache' #'GrailFrameMethodKinds' #'GrailFrameFactsCache')
 		do: [:k | st removeKey: k otherwise: nil]
 
 ]
@@ -1624,6 +1624,41 @@ BaseException class >> ___frameChainOfSuspendedProcess___: aProcess [
 		___canonicalFrameChain___: (self ___liveFrameChainFromTriples___: (both at: 1)
 			levels: (both at: 2) offset: 0 running: false)
 		of: aProcess
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___frameFactsOfMethod___: aMethod [
+	"{ name. key. class } for a frame running aMethod: the name its selector
+	gives the frame (___pythonFrameNameFor___:of:), nil when it gives none; the
+	key its def has in the per-method tables (___methodTableKeyFor___:); and
+	the class those tables belong to, nil when it cannot be read.
+
+	Kept for the session: a walk asks them of every frame on the stack, and
+	they never change for a method (#3276).  On the terms of
+	___pythonLineForMethod___:ip:."
+
+	| cache known cls frameName key |
+	cache := SessionTemps current at: #'GrailFrameFactsCache' otherwise: nil.
+	cache isNil ifTrue: [
+		cache := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailFrameFactsCache' put: cache].
+	known := cache at: aMethod otherwise: nil.
+	known isNil ifFalse: [^ known].
+	cls := [aMethod inClass] on: Error do: [:ex |
+		(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+		ex return: nil].
+	"A @classmethod/@staticmethod is a class-side method: its table is reached
+	 from the class, not the metaclass (see ___liveFrameFilenameFor___)."
+	(cls notNil and: [cls isMeta]) ifTrue: [cls := cls thisClass].
+	frameName := [self ___pythonFrameNameFor___: aMethod selector of: aMethod]
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil].
+	key := frameName isNil ifTrue: [nil] ifFalse: [self ___methodTableKeyFor___: aMethod selector].
+	known := { frameName. key. cls }.
+	cache at: aMethod put: known.
+	^ known
 
 ]
 
@@ -3291,7 +3326,7 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 	pairs @env0:isEmpty ifTrue: [^ nil].
 	prev := None.
 	pairs @env0:size @env0:to: 1 by: -1 do: [:k |
-		| pair meth ip name line code locals ns |
+		| pair meth ip name line code ns |
 		pair := pairs @env0:at: k.
 		meth := pair @env0:at: 1.
 		ip := pair @env0:at: 2.
@@ -3339,21 +3374,12 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			temporaries were not readable at all.  Storing an empty dict instead would have
 			the frame assert, positively, that it has no variables.
 
-			EVERY frame gets one, and THE COST IS REAL: this roughly DOUBLES sys._getframe.
-			Measured on a ~10-frame stack, 3000 calls, repeatable to the digit -- 3.33
-			us/call before, 6.33 us/call after.  An earlier draft of this comment claimed
-			410 us/call before, which made the addition look like rounding error; that
-			figure was wrong, and it is mentioned only because the argument it supported --
-			``too cheap to bother bounding'' -- is not the argument that survives.
-
-			What survives is that the ORDER is unchanged.  This walk was already O(depth) in
-			allocations: a PyFrame and a PyCode per frame, before this change.  One locals
-			dictionary per frame keeps both the order and the lifetime, and CPython's frames
-			carry their locals too.  Bounding attachment to the innermost N was tried and
-			rejected -- at any stack shallow enough to measure it saves nothing (6.33 us/call
-			at N=8 and unbounded alike, because the bound never binds), and on a deep stack
-			it buys that saving by silently dropping the outer frames' locals."
-			locals := PyFrame @env0:___pyLocalsFromFrameContentsList___: (pair @env0:atOrNil: 5).
+			EVERY frame gets one, and the dict is made when somebody reads it
+			(PyPendingLocals).  Logging, warnings and most other callers read only
+			f_back, f_code and f_lineno, and naming the variables of every frame on
+			the stack was 41% of sys._getframe (#3276).  The VALUES are in the frame
+			contents, which were read with the rest of the stack, so a dict made
+			later holds what one made here would."
 			"NOT INTO ``f_locals''.  ___pyAttrLoad___ probes dynamic instVars BEFORE the
 			method chain, so a stored one would shadow PyFrame >> f_locals -- and that
 			method is what makes a LIVE frame's locals live.
@@ -3371,8 +3397,9 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			is from the OUTER end of the chain.  Outer and not inner because that is the
 			end that does not move -- a later read is deeper, never shallower, so the
 			frames beneath are the same frames at the same distance from the bottom."
-			locals isNil ifFalse: [
-				frame @env0:dynamicInstVarAt: #'___liveLocals___' put: locals].
+			(pair @env0:atOrNil: 5) ifNotNil: [:contents |
+				frame @env0:dynamicInstVarAt: #'___liveLocals___'
+					put: (PyPendingLocals @env0:contents: contents)].
 			frame @env0:dynamicInstVarAt: #'___liveOuterIndex___'
 				put: pairs @env0:size @env0:- k.
 			frame @env0:dynamicInstVarAt: #'___liveMethod___' put: meth.
@@ -4119,10 +4146,10 @@ BaseException class >> ___liveFramePairsFrom___: st generator: aGenerator levels
 												forHome: home
 												pendingHome: pendingHome). outerLvl. meth. spanMeth. spanIp }]]
 								ifFalse: [
-							(((self ___pythonFrameNameFor___: meth @env0:selector) notNil)
+							(((self ___frameFactsOfMethod___: meth) @env0:at: 1) notNil
 								and: [self ___isGeneratedPythonMethod___: meth]) ifTrue: [
 									pairs @env0:add: { meth. ip.
-										(self ___pythonFrameNameFor___: meth @env0:selector of: meth).
+										((self ___frameFactsOfMethod___: meth) @env0:at: 1).
 										frameLine.
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
@@ -5768,20 +5795,12 @@ BaseException class >> ___realCodeForMethod___: aMethod name: aName [
 	___liveFrameFilenameFor___, which walks the same route for the filename:
 	this runs while a stack is being reported."
 
-	| cls pyName code |
-	cls := [aMethod @env0:inClass] @env0:on: Error do: [:ex | ex @env0:return: nil].
-	cls isNil ifTrue: [^ nil].
-	"A @classmethod/@staticmethod is a class-side method: its table is reached
-	 from the class, not the metaclass (see ___liveFrameFilenameFor___)."
-	(([cls @env0:isMeta] @env0:on: AbstractException do: [:ex | ex @env0:return: false])
-		== true) ifTrue: [
-			cls := [cls @env0:thisClass]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: cls]].
-	pyName := [self ___pythonFrameNameFor___: aMethod @env0:selector of: aMethod]
-		@env0:on: Error do: [:ex | ex @env0:return: nil].
+	| facts pyName code |
+	facts := self ___frameFactsOfMethod___: aMethod.
+	pyName := facts @env0:at: 1.
 	(pyName notNil and: [pyName @env0:= aName]) ifFalse: [^ nil].
-	code := self ___liveFrameCodeFor___: cls
-		name: (self ___methodTableKeyFor___: aMethod @env0:selector).
+	"The CODE is looked up each time: a def that runs again stores a new one."
+	code := self ___liveFrameCodeFor___: (facts @env0:at: 3) name: (facts @env0:at: 2).
 	code isNil ifTrue: [^ nil].
 	(([code @env0:dynamicInstVarAt: #'co_name'] @env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]) @env0:= aName) ifFalse: [^ nil].

@@ -62,6 +62,27 @@ h()')
 ]
 
 { #category : 'Grail-Tests' }
+StackFrameIdentityTestCase >> testAWalkMakesNoLocalsDictUntilOneIsRead [
+	"sys._getframe() answers a chain of frames, and most callers read no
+	f_locals, so a frame holds what its dict is made of until the first read
+	makes it (#3276).  Frames nobody asks keep it that way."
+
+	| mod frame caller |
+	mod := importlib
+		loadModuleFromPath: (importlib grailDir , '/tests/python/frame_locals_read_late.py')
+		name: 'frame_locals_read_late'.
+	frame := mod @env1:second_read_frame.
+	caller := frame dynamicInstVarAt: #'f_back'.
+	self assert: ((frame dynamicInstVarAt: #'___liveLocals___') isKindOf: PyPendingLocals).
+	self assert: ((caller dynamicInstVarAt: #'___liveLocals___') isKindOf: PyPendingLocals).
+	self assert: ((frame @env1:f_locals) @env1:__getitem__: 'total') equals: 3.
+	self assert: ((frame dynamicInstVarAt: #'___liveLocals___') isKindOf: PyDict).
+	self assert: ((caller dynamicInstVarAt: #'___liveLocals___') isKindOf: PyPendingLocals).
+	importlib @env1:modules removeKey: #'frame_locals_read_late' ifAbsent: []
+
+]
+
+{ #category : 'Grail-Tests' }
 StackFrameIdentityTestCase >> testTheFixturesAgreeWithCPython [
 	"tests/python/frame_identity.py: _getframe asked twice, f_back, another
 	thread's frame through _current_frames, a returned call, a traceback
