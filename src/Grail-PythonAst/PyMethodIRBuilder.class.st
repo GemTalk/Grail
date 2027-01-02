@@ -667,6 +667,18 @@ PyMethodIRBuilder >> add: aNode [
 ]
 
 { #category : 'control' }
+PyMethodIRBuilder >> addBlockTemp: tempSymbol [
+	"One more temp for the block being built; its leaf, for var: and
+	assign:from:.  Not registered as a method local."
+
+	| leaf |
+	leaf := GsComVarLeaf new blockTemp: tempSymbol sourceLexLevel: lexLevel.
+	blockStack last appendTemp: leaf.
+	^ leaf
+
+]
+
+{ #category : 'control' }
 PyMethodIRBuilder >> andValue: condNode then: aThenBlock [
 	"``(cond) and: [ ... ]'' as an un-added VALUE node, inlined (controlOp
 	COMPAR_AND_SELECTOR) exactly as source compilation inlines ``and:'' with a
@@ -2073,9 +2085,9 @@ PyMethodIRBuilder >> positionMapComment [
 
 { #category : 'control' }
 PyMethodIRBuilder >> pushHandlerEx: anExLeaf [
-	"Enter an except handler whose block arg is anExLeaf: a bare ``raise''
-	emitted inside the handler body names it (``___reRaise___: ___ex''), the
-	way the text path names the textually enclosing handler's ___ex.  Paired
+	"Enter an except handler whose exception anExLeaf holds: a bare ``raise''
+	emitted inside the handler body names it (``___reRaise___: ___heldExc''), the
+	way the text path names the textually enclosing handler's ___heldExc.  Paired
 	with popHandlerEx; TryAst brackets the handler-body emit with the two."
 
 	handlerExStack addLast: anExLeaf.

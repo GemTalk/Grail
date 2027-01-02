@@ -574,8 +574,11 @@ PyFrame class >> ___isInternalTempName___: aString [
 	sz == 0 ifTrue: [^ true].
 	(aString at: 1) == $. ifTrue: [^ true].
 	aString = 'self' ifTrue: [^ true].
-	"An except clause's own block: its argument and the exception it saved."
-	((sz == 5 and: [aString = '___ex']) or: [sz == 11 and: [aString = '___savedExc']])
+	"An except clause's own block: its argument, the exception it saved, and its
+	own while it runs."
+	((sz == 5 and: [aString = '___ex'])
+		or: [(sz == 11 and: [aString = '___savedExc'])
+		or: [sz == 10 and: [aString = '___heldExc']]])
 		ifTrue: [^ true].
 	^ (sz >= 7)
 		and: [((aString copyFrom: 1 to: 3) = '___')

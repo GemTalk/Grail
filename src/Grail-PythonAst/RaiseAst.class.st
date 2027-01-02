@@ -34,7 +34,7 @@ Class {
 { #category : 'Grail-IR Codegen' }
 RaiseAst >> ___emitIRStatementOn___: aBuilder [
 	"printSmalltalkOn:'s three shapes:
-	  raise            -> BaseException @env0:___reRaise___: ___ex.   [in a handler]
+	  raise            -> BaseException @env0:___reRaise___: ___heldExc.   [in a handler]
 	                      BaseException @env0:___reRaise___: nil.     [outside one]
 	  raise Cls(args)  -> BaseException @env1:___pyRaiseNew___: (Cls)
 	                        args: { args } kw: nil.   [bare-name callee]
@@ -43,7 +43,7 @@ RaiseAst >> ___emitIRStatementOn___: aBuilder [
 	selector is what distinguishes ``raise X from None'' (suppress the implicit
 	context, record no cause) from no cause at all.
 
-	The ___ex is the leaf TryAst registered on the builder for the innermost
+	The ___heldExc is the leaf TryAst registered on the builder for the innermost
 	handler body being emitted; the text names the TEXTUALLY enclosing handler,
 	and the two agree because a RaiseAst inside a handler body is emitted while
 	that handler is open.  A bare raise inside a finally or a try body has no
@@ -95,8 +95,8 @@ RaiseAst >> ___enclosingExceptHandler___ [
 	"Walk up the AST parent chain looking for an ExceptHandlerAst —
 	the body of an ``except'' clause.  Returns the handler node if
 	found, else nil.  Used by ``printSmalltalkOn:'' to decide whether
-	bare ``raise'' can safely emit ``___ex pass'' (which requires the
-	block parameter from the enclosing ``do: [:___ex | ...]'')."
+	bare ``raise'' can name ``___heldExc'', a temp of the enclosing
+	``do: [:___ex | ...]''."
 
 	| node |
 	node := parent.
@@ -205,10 +205,11 @@ RaiseAst >> printSmalltalkOn: aStream [
 		is a property of the thread rather than of the text.  See there for the
 		two cases where the text disagrees with the thread, in both directions.
 
-		All this emit still decides is what to pass as the FALLBACK: the ___ex of
+		All this emit still decides is what to pass as the FALLBACK: the
+		___heldExc of
 		the textually enclosing except handler when there is one, and nil when
 		there is not.  The distinction is a compile-time necessity, not a
-		semantic one -- outside a handler ``___ex'' is not in scope at all and
+		semantic one -- outside a handler ``___heldExc'' is not in scope at all and
 		naming it would be a CompileError during module load.
 
 		The carrier is inside ___reRaise___: too.  This used to emit ``___ex
@@ -219,7 +220,7 @@ RaiseAst >> printSmalltalkOn: aStream [
 		delivers the same payload from an ordinary #signal, which is CPython's
 		fresh search from the raise point."
 		(self ___enclosingExceptHandler___ notNil)
-			ifTrue: [aStream nextPutAll: 'BaseException @env0:___reRaise___: ___ex.']
+			ifTrue: [aStream nextPutAll: 'BaseException @env0:___reRaise___: ___heldExc.']
 			ifFalse: [aStream nextPutAll: 'BaseException @env0:___reRaise___: nil.'].
 		^ self
 	].

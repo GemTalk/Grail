@@ -119,12 +119,14 @@ ClassRecordEphemeron class >> _detachInto: records buckets: buckets [
 ClassRecordEphemeron class >> _fullCollection [
 	"A mark-sweep that compacts code and permanent space too, which is where a
 	class and its methods live (System class >> _vmMarkSweepCode), with the
-	VM's own two references to recent classes cleared first, and the table of
-	known method calls, a cache (PyKnownCall)."
+	VM's own two references to recent classes cleared first, and two kinds of
+	cache that hold methods: the table of known method calls (PyKnownCall), and
+	what tracebacks and frame walks learned of a method."
 
 	WeakReference _flushProcessStackAreas.
 	System __sessionStateAt: 19 put: nil.
 	PyKnownCall forgetAll.
+	BaseException ___forgetMethodCaches___.
 	Object _clearLookupCaches: 0.
 	Object _clearLookupCaches: 1.
 	System _vmMarkSweepCode.
