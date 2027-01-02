@@ -40,7 +40,8 @@ BoundMethod that each read of it answers.
 
 So is WHERE ANOTHER NAME'S READ ENDS.  #classAttribute says that the class body's
 ``x = v'' has it, which a read asks for the value each time: for an instance's
-read under its class, for ``C.x'' under the metaclass.  #absent says that an
+read under its class, for ``C.x'' under the metaclass.  #property says that an
+instance's read runs a @property's getter.  #absent says that an
 instance has no such attribute, nor its class a __getattr__.  These are in #marks
 too, name -> the classes marked, and not in #names: a store under the name takes
 them away and leaves the rest.
@@ -55,8 +56,9 @@ no program has assigned an __init__ to.
 
 So is WHERE ``o.x = v'' PUTS ITS VALUE, under #stores: name -> class -> true for
 an instance that takes it itself, #noMethod when the class has no method of the
-name either, and false where a property, a descriptor or a refusal may have a
-say, which the store asks each time.
+name either, the selector of a property's ``@x.setter'' def, and false where
+another property, a descriptor or a refusal may have a say, which the store asks
+each time.
 
 So is WHAT isinstance(o, C) ANSWERS, under #instances: C -> o's class -> true,
 false, or #ask where it is not the same for every instance, or for good.
@@ -442,6 +444,36 @@ PyKnownCall class >> notePlain: aClass [
 ]
 
 { #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteProperty: aSym of: anObject [
+	"The full read of anObject's attribute aSym is about to run the getter of a
+	@property, which is what the name is for every instance of its class."
+
+	(self takesMarks: anObject class name: aSym)
+		ifTrue: [self mark: aSym of: anObject class as: #property]
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> notePropertyStore: aSym of: anObject [
+	"object.__setattr__ is about to store anObject's attribute aSym through the
+	setter of a @property.  Remember the selector of the ``@x.setter'' def, when
+	the class whose ``x:'' the store runs has that def too; otherwise that the
+	store has to be looked at."
+
+	| cls def home |
+	cls := anObject class.
+	(anObject isKindOf: Behavior) ifTrue: [^ self].
+	def := ('___propSetter_' , aSym asString , ':') asSymbol.
+	home := cls whichClassIncludesSelector: def environmentId: 1.
+	self noteStoreOf: aSym in: cls as: ((home ~~ nil
+		and: [home == (cls whichClassIncludesSelector: (aSym asString , ':') asSymbol environmentId: 1)
+		and: [(self takesMarks: cls name: aSym)
+		and: [(anObject @env1:___grailPairEntry___: aSym setter: (aSym asString , ':') asSymbol) == #property]]])
+			ifTrue: [def] ifFalse: [false])
+
+]
+
+{ #category : 'Grail-Known Calls' }
 PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 	"The full read of aClass's attribute aSym, which began with aTable in place,
 	has answered the UnboundMethod aHandle.  Remember it when it is what the
@@ -478,7 +510,7 @@ PyKnownCall class >> noteStore: aSym of: anObject [
 	class whether the value went into the object and nothing else had a say: no
 	property, no data descriptor, no name of Python's own."
 
-	| cls stores classes plain |
+	| cls plain |
 	cls := anObject class.
 	plain := (self takesMarks: cls name: aSym)
 		and: [aSym size > 0
@@ -488,6 +520,20 @@ PyKnownCall class >> noteStore: aSym of: anObject [
 		and: [(anObject @env1:___instanceDataDescriptorFor___: aSym) == nil
 		and: [(anObject @env1:___pySlotIndexFor___: aSym) ~= 0
 			or: [(anObject dynamicInstVarAt: aSym) ~~ nil]]]]]].
+	"#noMethod: the value cannot stand over a method either, for there is none."
+	self noteStoreOf: aSym in: cls as: (plain and: [
+		((cls ___grailAttributeHidesMethod___: aSym)
+			or: [((Array with: aSym) , (cls @env1:___selectorFamilyFor___: aSym string: aSym asString))
+				anySatisfy: [:sel | (cls class whichClassIncludesSelector: sel environmentId: 1) ~~ nil]])
+				ifTrue: [true] ifFalse: [#noMethod]])
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteStoreOf: aSym in: aClass as: aMark [
+	"Keep aMark for ___pyStoreAsBefore___:value: to find."
+
+	| stores classes |
 	stores := (self tableToFill at: 1) at: #stores otherwise: nil.
 	(stores == nil or: [stores size > 1000]) ifTrue: [
 		stores := IdentityKeyValueDictionary new.
@@ -496,12 +542,7 @@ PyKnownCall class >> noteStore: aSym of: anObject [
 	(classes == nil or: [classes size > 500]) ifTrue: [
 		classes := IdentityKeyValueDictionary new.
 		stores at: aSym put: classes].
-	"#noMethod: the value cannot stand over a method either, for there is none."
-	classes at: cls put: (plain and: [
-		((cls ___grailAttributeHidesMethod___: aSym)
-			or: [((Array with: aSym) , (cls @env1:___selectorFamilyFor___: aSym string: aSym asString))
-				anySatisfy: [:sel | (cls class whichClassIncludesSelector: sel environmentId: 1) ~~ nil]])
-				ifTrue: [true] ifFalse: [#noMethod]])
+	classes at: aClass put: aMark
 
 ]
 

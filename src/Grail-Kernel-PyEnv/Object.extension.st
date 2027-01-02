@@ -13141,8 +13141,9 @@ Object >> ___grailBuiltinTypeRead___: aSym [
 	"The receiver is not a class: see Behavior's for one.  What a read
 	of my attribute aSym comes to, when PyKnownCall's table has the name, which
 	the first full read put there; otherwise nil, and the ordinary read finds
-	out.  The name is a method read as a value, ``f = o.m'' (#1439), a class
-	body's ``x = v'', or nothing at all, and then this raises AttributeError.
+	out.  The name is a method read as a value, ``f = o.m'' (#1439), a property,
+	a class body's ``x = v'', or nothing at all, and then this raises
+	AttributeError.
 
 	The caller has looked for a value of my own, so this does not."
 
@@ -13154,6 +13155,8 @@ Object >> ___grailBuiltinTypeRead___: aSym [
 	plan := byName @env0:at: aSym otherwise: nil.
 	plan == nil ifTrue: [^ nil].
 	plan @env0:class == Array ifTrue: [^ (plan @env0:at: 14) @env0:boundTo: self].
+	"A @property: its getter."
+	plan == #property ifTrue: [^ self @env0:perform: aSym env: 1].
 	"The class body's ``x = v'', read where that load reads it."
 	plan == #classAttribute ifTrue: [
 		^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
@@ -22322,7 +22325,9 @@ Object >> ___pyAttrLoad___: aSym [
 			runs __get__ on it.  Binding it turned a property that hands back
 			a function into a method bound to the property's OWN instance
 			(#1456; pytest's FunctionDefinition.obj)."
-			entry == #property ifTrue: [^ self @env0:perform: aSym env: 1].
+			entry == #property ifTrue: [
+				PyKnownCall @env0:noteProperty: aSym of: self.
+				^ self @env0:perform: aSym env: 1].
 			"What replaced it, read as any class attribute is.  An instance's own
 			value of the name, which wins over all but a data descriptor, was
 			answered by the probes above."
@@ -24111,7 +24116,8 @@ Object >> ___pySlotIndexFor___: aSym [
 { #category : 'Grail-Attribute Access' }
 Object >> ___pyStoreAsBefore___: aName value: aValue [
 	"Store aValue as my attribute aName if PyKnownCall's table says that no
-	property, descriptor or refusal of my class has a say in it, and answer true.
+	property, descriptor or refusal of my class has a say in it, or that only a
+	property's setter does, and answer true.
 	False says that one may have, and nil that nobody has looked
 	(PyKnownCall class >> noteStore:of:)."
 
@@ -24126,6 +24132,11 @@ Object >> ___pyStoreAsBefore___: aName value: aValue [
 	classes == nil ifTrue: [^ nil].
 	known := classes @env0:at: self @env0:class otherwise: nil.
 	(known == nil or: [known == false]) ifTrue: [^ known].
+	"A property's ``@x.setter'' def, run by the selector no call of the property's
+	value has (ClassDefAst >> ___propertySetterStubSourceFor___:)."
+	(known == true or: [known == #noMethod]) ifFalse: [
+		self @env0:perform: known env: 1 withArguments: { aValue }.
+		^ true].
 	idx := self ___pySlotIndexFor___: sym.
 	idx == 0
 		ifTrue: [self ___pyStoreDynamic___: sym put: aValue]
@@ -27035,6 +27046,7 @@ Object >> __setattr__: name _: value [
 			in ___pyAttrStore___:put:."
 			(sym == #'__module__' and: [self isKindOf: Behavior])
 				ifTrue: [self ___grailModuleStoreDropsFirstLineno___].
+			known == nil ifTrue: [PyKnownCall @env0:notePropertyStore: sym of: self].
 			object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: value.
 			^ None].
 	"``__class__'' is object's class setter, not an attribute: CPython changes
