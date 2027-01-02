@@ -908,8 +908,8 @@ UnboundMethod >> ___callPacked___: aMethod onSpecial: obj positional: positional
 			^ self ___callKeywordsBound___: obj
 				rest: (positional @env0:copyFrom: 2 to: positional @env0:size)
 				kw: kwargs
-				ifUnbindable: [self ___signalDescriptorMismatch___: obj]].
-		^ self ___signalDescriptorMismatch___: obj].
+				ifUnbindable: [self ___refuseCompanionCall___: aMethod onSpecial: obj positional: positional kw: kwargs]].
+		^ self ___refuseCompanionCall___: aMethod onSpecial: obj positional: positional kw: nil].
 	special := self ___methodForSpecialReceiver___: aMethod class: obj @env0:class.
 	special == nil ifTrue: [^ self ___signalDescriptorMismatch___: obj].
 	"Its defaults are found through the method's own class, not the receiver's
@@ -920,6 +920,44 @@ UnboundMethod >> ___callPacked___: aMethod onSpecial: obj positional: positional
 			with: kwargs
 			performMethod: special]
 		withDefaultOwner: aMethod @env0:inClass
+
+]
+
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___callReceiverByKeyword___: kwargs [
+	"``Cls.m(self=o, a=1)'', a call with keywords alone of a def in a Python
+	class: the plain function, whose first parameter is one like any other
+	(#2608).  Its argument is the receiver Grail's compiled method needs, so
+	take it out of the keywords and make the call ``Cls.m(o, a=1)'' is.
+
+	Without that keyword, or when the parameter is positional-only, the call
+	is an error, reported as CPython does: a keyword no parameter takes first
+	(Python/ceval.c, initialize_locals), then the parameters still missing."
+
+	| name spec named positionalOnly rest |
+	name := self ___receiverNameForClass___: self ___metadataClass___.
+	spec := self __signature_spec__.
+	(name == nil or: [(spec @env0:isKindOf: Array) @env0:not])
+		ifTrue: [^ self @env0:___signalMissingReceiver___].
+	name := name @env0:asString.
+	named := [:kinds | (spec @env0:select: [:each | kinds @env0:includes: (each @env0:at: 2)])
+		@env0:collect: [:each | (each @env0:at: 1) @env0:asString]].
+	positionalOnly := named value: #(0).
+	(positionalOnly @env0:isEmpty and: [kwargs @env0:includesKey: name]) ifTrue: [
+		rest := kwargs @env1:copy.
+		^ self
+			value: { rest @env1:pop: name }
+			value: (rest @env0:isEmpty ifTrue: [nil] ifFalse: [rest])].
+	TypeError @env0:___grailCheckKeywords___: kwargs
+		pos: #()
+		names: (named value: #(1))
+		skip: positionalOnly @env0:size
+		accepted: ((spec @env0:anySatisfy: [:each | (each @env0:at: 2) @env0:= 4])
+			ifTrue: [nil]
+			ifFalse: [named value: #(1 3)])
+		posonly: positionalOnly
+		name: self __qualname__ @env0:asString.
+	^ self @env0:___signalMissingParametersGiven___: kwargs
 
 ]
 
@@ -985,6 +1023,9 @@ UnboundMethod >> ___callReceiverless___: positional kw: kwargs orSignal: obj [
 						@env0:, '() got an unexpected keyword argument '''
 						@env0:, k @env0:asString @env0:, '''')]]].
 	obj == nil ifFalse: [^ self ___signalDescriptorMismatch___: obj].
+	((kwargs == nil or: [kwargs @env0:isEmpty]) not
+		and: [self ___isPythonClass___: self ___pyOwnerClass___])
+			ifTrue: [^ self ___callReceiverByKeyword___: kwargs].
 	^ self @env0:___signalMissingReceiver___
 
 ]
@@ -2184,6 +2225,27 @@ UnboundMethod >> ___recordHome___: aClass ofRecompile: aMethod [
 		@env0:at: #'GrailSpecialReceiverHomes'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: aMethod put: aClass
+
+]
+
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___refuseCompanionCall___: aMethod onSpecial: obj positional: positional kw: kwargs [
+	"Raise the error of a call that reached aMethod, a keyword companion, with
+	arguments that do not fit the def, for a SPECIAL first argument.
+
+	The companion's own prologue checks them and raises CPython's TypeError --
+	``C.n() takes 1 positional argument but 2 were given'' for ``C.n(1, 2)''
+	(#2650), or the keyword no parameter takes -- before it sends anything to
+	the receiver, so it can run with this one.  The fixed form takes every
+	call that fits, and never comes here."
+
+	| special |
+	special := self ___methodForSpecialReceiver___: aMethod class: obj @env0:class.
+	special == nil ifFalse: [
+		obj @env0:with: (positional @env0:copyFrom: 2 to: positional @env0:size)
+			with: kwargs
+			performMethod: special].
+	^ self ___signalDescriptorMismatch___: obj
 
 ]
 
