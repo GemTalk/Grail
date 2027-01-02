@@ -2248,7 +2248,10 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	after a generator expression end at a second one's ``for'', which nothing
 	reads past (``f(a for a in b, c for c in d'', #3501)."
 
-	| other own at |
+	| other own stopped at |
+	"Where the parse stopped, before the rules below are followed: what they
+	look at in turn is not read by the parse (``print a, (b = pass'', #3528)."
+	stopped := anIndex max: furthestRead.
 	"Raised as soon as the operand parses, so what follows is not read."
 	aString = 'cannot use a starred expression in a dictionary value' ifTrue: [^ false].
 	aString = 'invalid syntax. Perhaps you forgot a comma?' ifTrue: [
@@ -2268,7 +2271,7 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	own := (#('invalid syntax' 'expected '':''' 'expected ''(''') includes: aString) not.
 	(own and: [self ___ruleReadsToTheEndFrom___: anIndex message: aString])
 		ifTrue: [^ true].
-	at := own ifTrue: [anIndex max: furthestRead] ifFalse: [anIndex].
+	at := own ifTrue: [stopped] ifFalse: [anIndex].
 	((own or: [aString = 'invalid syntax'])
 		and: [(primaryEnd = at and: [self ___readsPastBraceAt___: at])
 			or: [(self ___starredOperandReadsToTheEndBefore___: at)
@@ -2514,7 +2517,15 @@ PythonParser >> ___expressionIsDueAt___: anIndex [
 	anIndex < 2 ifTrue: [^ false].
 	prev := tokens at: anIndex - 1.
 	(self ___inCasePattern___: anIndex) ifTrue: [^ false].
-	(#(':' '=' ':=') anySatisfy: [:k | prev isOp: k]) ifTrue: [^ true].
+	(#(':' ':=') anySatisfy: [:k | prev isOp: k]) ifTrue: [^ true].
+	"After an ``='' a keyword argument's value, a parameter's default or an
+	assignment's value is an expression.  In any other bracket it is the slip
+	invalid_named_expression looks for, whose operand is a bitwise_or:
+	``print a, (b = pass'' reads nothing after the pass (#3528)."
+	(prev isOp: '=') ifTrue: [
+		opener := self ___innermostOpenerAt___: anIndex - 1.
+		^ opener isNil or: [(self ___bracketOpensNameList___: opener)
+			or: [self ___isDirectlyInArgumentsAt___: anIndex - 1]]].
 	((#('(' '[' '{' ',') anySatisfy: [:k | prev isOp: k])
 		or: [#('for' 'else' 'yield' 'as') anySatisfy: [:k | prev isKeyword: k]])
 			ifFalse: [^ false].
