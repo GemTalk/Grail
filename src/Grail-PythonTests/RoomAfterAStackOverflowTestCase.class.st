@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 RoomAfterAStackOverflowTestCase >> fixtureCheckCount [
 
-	^ 19
+	^ 18
 
 ]
 

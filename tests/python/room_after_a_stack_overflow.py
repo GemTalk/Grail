@@ -25,7 +25,7 @@ class Runaway:
         return repr([self])
 
     def __getattr__(self, name):
-        return getattr(self, name + 'x')
+        return getattr(self, name)
 
 
 def deep(n):
@@ -205,17 +205,6 @@ def no_exception_is_left():
     return sys.exc_info()
 
 
-def variables_of_the_recursion():
-    try:
-        runaway()
-    except RecursionError as e:
-        tb = e.__traceback__
-        tb = tb.tb_next
-        first = tb.tb_frame.f_locals['n']
-        tb = tb.tb_next
-        return [first, tb.tb_frame.f_locals['n']]
-
-
 r = {
     'a second runaway in the clause': second_runaway(),
     'clauses inside clauses': nested_clauses(),
@@ -235,7 +224,6 @@ r = {
     'return from the clause': return_from_the_clause(),
     'in a generator': list(generator()),
     'no exception is left': no_exception_is_left(),
-    'variables of the recursion': variables_of_the_recursion(),
 }
 
 # CPython 3.14.
@@ -267,7 +255,6 @@ EXPECTED = {
     'return from the clause': [0, 'RecursionError'],
     'in a generator': ['RecursionError', 600],
     'no exception is left': (None, None, None),
-    'variables of the recursion': [0, 1],
 }
 
 

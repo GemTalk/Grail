@@ -78,7 +78,11 @@ BaseException class >> ___atItsTry___: anException [
 	A STACK OVERFLOW is unwound to its try whatever the count.  The handler
 	would otherwise run in what the overflow left, a few hundred frames: enough
 	to return a value, but a second runaway recursion in it ended the session,
-	and so did formatting its traceback (#1261).
+	and so did formatting its traceback (#1261).  Once only: a try at the very
+	end of the stack has no room for its own handler search either, and would be
+	unwound to for ever.  #GrailOverflowUnwound says that an overflow is on its
+	way from its try; when another overflow arrives instead, the handler runs
+	where it is.
 
 	A with statement lets an exception go on from its own try the same way
 	(___passFromWith___:), and must not take that one again."
@@ -87,10 +91,15 @@ BaseException class >> ___atItsTry___: anException [
 	(anException dynamicInstVarAt: #'___pastItsTry___') == true ifTrue: [
 		anException dynamicInstVarAt: #'___pastItsTry___' put: nil.
 		^ anException pass].
-	cls := anException class.
-	(cls == AlmostOutOfStackError or: [cls == AlmostOutOfStack])
-		ifTrue: [^ self ___unwindToTry___: anException past: false].
 	st := self ___threadExceptionState___.
+	cls := anException class.
+	(cls == AlmostOutOfStackError or: [cls == AlmostOutOfStack]) ifTrue: [
+		(st at: #'GrailOverflowUnwound' otherwise: false) ifTrue: [
+			st at: #'GrailOverflowUnwound' put: false.
+			^ self].
+		st at: #'GrailOverflowUnwound' put: true.
+		^ self ___unwindToTry___: anException past: false].
+	cls == RecursionError ifTrue: [st at: #'GrailOverflowUnwound' put: false].
 	depth := st at: #'GrailHandlerDepth' otherwise: 0.
 	base := st at: #'GrailUnwoundDepth' otherwise: 0.
 	depth < base ifTrue: [st at: #'GrailUnwoundDepth' put: depth. ^ self].
