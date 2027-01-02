@@ -111,7 +111,7 @@ NoneType >> __contains__: item [
 	<grailProtocolRefusal>
 	"``x in None`` raises catchable TypeError (CPython)."
 
-	TypeError ___signal___: 'argument of type ''NoneType'' is not iterable'
+	TypeError ___signal___: 'argument of type ''NoneType'' is not a container or iterable'
 
 ]
 
