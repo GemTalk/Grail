@@ -1,5 +1,24 @@
 Extension { #name : '_thread' }
 
+{ #category : 'Grail-Built-in Functions' }
+_thread >> ___endProgramBy___: signum [
+	"_signal's way to signum's default action: see PyProcessSignals class >>
+	endProgramBy:.  None where the process is not the program's."
+
+	PyProcessSignals @env0:isActive ifTrue: [
+		PyProcessSignals @env0:endProgramBy: signum].
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> ___isIgnoredAtStart___: signum [
+	"Whether the program was started with signum ignored (PyProcessSignals)."
+
+	^ PyProcessSignals @env0:isIgnoredAtStart: signum
+
+]
+
 { #category : 'Grail-Threading' }
 _thread >> ___localDictIsReadOnly___: aLocal [
 	"CPython's refusal of a store to, or a delete of, a local's __dict__."
@@ -27,6 +46,22 @@ _thread >> ___postSignal___: signum [
 	"_signal's way to the main thread: see the class method."
 
 	_thread @env0:___postSignal___: signum.
+	^ None
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> ___setSignal___: signum _: what [
+	"_signal's way to the process's signals: 'catch', 'ignore', 'end' or
+	'restore' signum, or 'note' that there is a wakeup descriptor
+	(PyProcessSignals).  Nothing where they are not the program's."
+
+	PyProcessSignals @env0:isActive ifFalse: [^ None].
+	PyProcessSignals @env0:___used___.
+	(what @env0:= 'catch') ifTrue: [PyProcessSignals @env0:catch: signum].
+	(what @env0:= 'ignore') ifTrue: [PyProcessSignals @env0:ignore: signum].
+	(what @env0:= 'end') ifTrue: [PyProcessSignals @env0:endAt: signum].
+	(what @env0:= 'restore') ifTrue: [PyProcessSignals @env0:restore: signum].
 	^ None
 
 ]

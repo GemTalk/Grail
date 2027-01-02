@@ -1815,7 +1815,7 @@ time >> sleep: seconds [
 	ms := (secs @env0:* 1000) @env0:truncated.
 	ms @env0:<= 0
 		ifTrue: [Processor @env0:yield]
-		ifFalse: [(Delay @env0:forMilliseconds: ms) @env0:wait].
+		ifFalse: [PyProcessSignals @env0:___sleep___: ms].
 	_thread @env0:___runPendingSignals___.
 	^ None
 

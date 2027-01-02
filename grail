@@ -162,6 +162,19 @@ for FD in 0 1 2; do
 done
 [ -n "$CLOSED" ] && export GRAIL_CLOSED_FDS="$CLOSED"
 
+# The signals it ignores, as under nohup or in a shell's background job, which it
+# goes on ignoring.  bash does not take a trap for one: bash 5 then lists it with
+# no command, bash 3.2 not at all.
+trap : HUP INT TERM
+TRAPS="$(trap -p)"
+trap - HUP INT TERM
+IGNORED=""
+case "$TRAPS" in *"':' SIGHUP"*) ;; *) IGNORED="$IGNORED 1" ;; esac
+case "$TRAPS" in *"':' SIGINT"*) ;; *) IGNORED="$IGNORED 2" ;; esac
+case "$TRAPS" in *"':' SIGTERM"*) ;; *) IGNORED="$IGNORED 15" ;; esac
+unset GRAIL_IGNORED_SIGNALS
+[ -n "$IGNORED" ] && export GRAIL_IGNORED_SIGNALS="$IGNORED"
+
 # exec: the caller's process is then the program itself, so that its pid is
 # os.getpid(), and a signal sent to it reaches the program (#3990).
 #

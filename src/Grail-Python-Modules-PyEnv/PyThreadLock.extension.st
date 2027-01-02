@@ -146,7 +146,7 @@ PyThreadLock >> ___acquireFor___: seconds [
 	taken := self @env0:_sem @env0:tryLock.
 	(taken or: [seconds @env0:= 0]) ifFalse: [
 		_thread @env0:___runPendingSignals___.
-		taken := self @env0:_sem @env0:waitForMilliseconds: (seconds @env0:* 1000) @env0:ceiling].
+		taken := PyProcessSignals @env0:___waitOn___: self @env0:_sem ms: (seconds @env0:* 1000) @env0:ceiling].
 	taken ifTrue: [PyThreadLock @env0:___hold___: self].
 	_thread @env0:___runPendingSignals___.
 	^ taken
@@ -157,7 +157,7 @@ PyThreadLock >> ___acquireFor___: seconds [
 PyThreadLock >> __enter__ [
 	"True, as acquire() answers."
 
-	self @env0:_sem @env0:wait.
+	PyProcessSignals @env0:___waitOn___: self @env0:_sem ms: nil.
 	PyThreadLock @env0:___hold___: self.
 	^ true
 
@@ -202,7 +202,7 @@ PyThreadLock >> acquire [
 
 	self @env0:_sem @env0:tryLock ifFalse: [
 		_thread @env0:___runPendingSignals___.
-		self @env0:_sem @env0:wait].
+		PyProcessSignals @env0:___waitOn___: self @env0:_sem ms: nil].
 	PyThreadLock @env0:___hold___: self.
 	_thread @env0:___runPendingSignals___.
 	^ true

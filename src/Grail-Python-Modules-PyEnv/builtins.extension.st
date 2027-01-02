@@ -4319,6 +4319,7 @@ builtins >> ___consoleReadLine___ [
 		answer @env0:== #'interrupt' ifTrue: [
 			^ KeyboardInterrupt ___signal___: ''].
 		^ answer].
+	PyProcessSignals @env0:___awaitTerminal___.
 	^ self ___decodeTerminalLine___: (GsFile @env0:stdin @env0:nextLine)
 
 ]
@@ -8189,10 +8190,11 @@ builtins >> ___respondsToPythonName___: anObject named: aSymbol [
 	thing for an attribute READ and the wrong thing for a predicate: the
 	caller here is deciding which TypeError to raise, and letting the probe's
 	own AttributeError escape reports ``'A' object has no attribute 'keys'''
-	where CPython says ``locals must be a mapping''."
+	where CPython says ``locals must be a mapping''.  Only that one: what the
+	handler of a signal raises in here is not an answer."
 
 	^ [(anObject @env1:___pyAttrLoad___: aSymbol) @env0:notNil]
-		@env0:on: Exception do: [:ex | ex @env0:return: false]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: false]
 
 ]
 
@@ -10121,6 +10123,7 @@ builtins >> _input: positional kw: kwargs [
 		line := PyConsoleInput @env0:current @env0:nextLine.
 		^ self ___inputLine___:
 			(line @env0:isEmpty ifTrue: [nil] ifFalse: [line ___bytesDecode___: 'utf-8'])].
+	PyProcessSignals @env0:___awaitTerminal___.
 	^ self ___inputLine___:
 		(self ___decodeTerminalLine___: (GsFile @env0:stdin @env0:nextLine))
 

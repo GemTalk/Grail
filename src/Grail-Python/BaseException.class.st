@@ -6206,11 +6206,20 @@ BaseException class >> ___runFinally___: finallyBlock during: anException [
 	cleanup raises during a thrown-in exception, since the throw is made from
 	inside the ``with'' statement's own handler (test_contextlib_async
 	test_exit_exception_with_correct_context).  The except-clause entry and the
-	``with'' statement already unwrap; this was the one install that did not."
+	``with'' statement already unwrap; this was the one install that did not.
 
-	| saved |
-	saved := self ___beginHandler___: (self ___payloadOf___: anException) token: nil.
-	^ [finallyBlock value] ensure: [self ___endHandler___: saved]
+	A finally that raises or returns has done away with anException, and does not
+	come back here: ___isGone___ says so then.  Only ./grail asks."
+
+	| saved payload result |
+	payload := self ___payloadOf___: anException.
+	saved := self ___beginHandler___: payload token: nil.
+	PyProcessSignals isActive ifFalse: [
+		^ [finallyBlock value] ensure: [self ___endHandler___: saved]].
+	payload dynamicInstVarAt: #'___inFinally___' put: true.
+	result := [finallyBlock value] ensure: [self ___endHandler___: saved].
+	payload dynamicInstVarAt: #'___inFinally___' put: false.
+	^ result
 
 ]
 
@@ -8878,6 +8887,26 @@ BaseException >> ___headFrameName___ [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException >> ___isCaught___ [
+	"Whether Python code has caught the receiver, in an except clause or a with:
+	___pushCatchingFrame___:pos:, which nearly always gives it a traceback."
+
+	^ tracebackObj ~~ nil
+		or: [(self dynamicInstVarAt: #'___caughtBare___') == true]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___isGone___ [
+	"Whether the receiver, which no frame of the stack has any more, ended where
+	Python ends one: it was caught, or a finally put something else in its place."
+
+	^ self ___isCaught___
+		or: [(self dynamicInstVarAt: #'___inFinally___') == true]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException >> ___linkTracebackFramesDownTo___: aNode [
 	"Give each frame this walk built its caller as f_back: the frame of the
 	traceback node outside it, which is the function that called it.  CPython's
@@ -9084,6 +9113,15 @@ BaseException >> ___noteWalkEnd___: anIndex caughtAt: catchIdx in: walkable [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException >> ___nowCaught___ [
+	"See ___isCaught___.  Nearly always the traceback says so."
+
+	tracebackObj == nil ifTrue: [
+		self dynamicInstVarAt: #'___caughtBare___' put: true]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException >> ___pushCatchingFrame___: aCode pos: posArray [
 	"___pushCatchingFrameWork___:pos:, which does the work, with StopIteration let
 	through for the length of it.
@@ -9105,8 +9143,10 @@ BaseException >> ___pushCatchingFrame___: aCode pos: posArray [
 	the meantime, and the object is left exactly as it was."
 
 	| temps saved |
-	(self isKindOf: StopIteration)
-		ifFalse: [^ self ___pushCatchingFrameWork___: aCode pos: posArray].
+	(self isKindOf: StopIteration) ifFalse: [
+		self ___pushCatchingFrameWork___: aCode pos: posArray.
+		"The walk may find no frame.  ___isCaught___ is to know all the same."
+		^ self ___nowCaught___].
 	temps := SessionTemps current.
 	saved := temps at: #'GrailTracebackCatching' otherwise: nil.
 	temps at: #'GrailTracebackCatching' put: self.

@@ -682,18 +682,35 @@ action." It already is. See the third reproducer above.
 | Mechanism | Present? |
 | --- | --- |
 | External poll-and-kill watchdog (per module, 600s) | Yes — the only working option (`scripts/run_cpython_suite.sh:48-65`, `:232-233`) |
-| Topaz REPL soft `Break` | Yes, REPL only (`scripts/grail.tpz:107`) |
 | Terminate a GsProcess mid-primitive | No |
 | Timeout on a primitive or doit | No |
-| `KeyboardInterrupt` delivery path | None |
+| `KeyboardInterrupt` delivery path | A program that `./grail` runs, and its REPL: SIGINT raises it between two bytecodes (`src/c/signal`, #4117). None in any other session |
 
 Hangs this leaves unkillable from inside: `d.extend(d)` unbounded growth
 (`scripts/cpython_suite_skips.txt:275-278`), megabyte `bytes.find`
 (`:115-124`), real-thread contention deadlocking cooperative green threads
 (`:11`, `:125-130`).
 
-**Ask.** A deliverable soft break that unwinds as a catchable Smalltalk
-exception, and wall-clock timeouts on a doit.
+**A soft break can be lost for good at a process switch (native code).** Measured
+on Linux x86_64 in CI's 4.0 container, on 2027-01-02. A C handler asked for a break with
+`GciSoftBreak()` while the gem ran a loop over a Python generator, which goes from
+one `GsProcess` to another and back for every item. Each request waited until the
+one before had been delivered. In 79 of 84 runs of 8 seconds a request was lost,
+about one in 1,100 to 4,600, and after it **no later break in that session was
+delivered**: not the next requests, and not after `_enableEvents`, a `Delay`, a
+`yield`, a C callout, or 2 seconds of waiting. The same program without a process
+switch lost none in over 4 million requests, and the Mac, which has no native code,
+lost none. Grail keeps away from it: its library does not ask while the program is
+switching, and a generator looks for a signal itself when it is resumed
+(`PyProcessSignals class >> ___switches___`).
+
+**An exception that leaves a kernel wait leaves the process on the wait's lists.**
+After a `Delay` of 4 seconds that a break's handler ended by raising, the next
+one, of 8 seconds, lasted 3: the first one's entry woke it. Grail's main thread
+therefore waits 20 ms at a time and raises between two waits.
+
+**Ask.** A soft break that is never lost, kernel waits that take the process off
+their lists when an exception unwinds them, and wall-clock timeouts on a doit.
 
 ### 1.7 Runtime name resolution for dynamically compiled code — Small
 
@@ -996,7 +1013,7 @@ registry.
 | `gemEnvironmentVariable:put:` enforces ~1KB where it documents 8000 bytes | Small | A value past ~1KB is refused with an UNCATCHABLE `OutOfRange`, ~8x below the documented contract, and the cap differs by platform — see the note below the table | `GsFile class >> _setEnvVariable:value:isClient:` and `>> _utfPath:forClient:` — `KERNEL: Filein1A/GsFile.extension.st`; user action `#GsfSetEnvVar` (prim 396) in `VM: src/gsfile.c` |
 | `GsHostProcess`: `env:`, `cwd:`, PATH search | Small | Grail no longer uses `GsHostProcess`: it starts children with a `posix_spawn(3)` callout (`PyProcessSpawner`), because a child also needs its own descriptors, session, process group and signal mask.  What a callout cannot do is run code between fork and exec: `preexec_fn`, and the user and group options, are refused, and the working directory and the umask are changed in the gem for the length of the call | `fork:args:` takes argv only, documents *"Lookup in the PATH environment variable is not performed"* — `KERNEL: Filein2A/GsHostProcess.class.st >> fork:args:`, `>> childStatus`, `>> killChild:`, `>> forkAndDetach` |
 | Raw-fd surface + `GsFile class>>fromFileDescriptor:` | Medium | No `os.open/read/write/lseek/dup2/pipe`; integer fd to `open()` raises — `src/smalltalk/Python/io_module.gs:902` | `_fstat:isLstat:` already accepts a bare fd (`KERNEL: Filein1A/GsFile.extension.st`) and `GsSocket class>>fromFileHandle:` exists (`KERNEL: Filein2A/GsSocket.extension.st`), but `GsFile` has no counterpart |
-| Narrow signals: SIGINT → catchable exception, SIGCHLD notification, `kill(pid, sig)` | Medium | `signal.py` is constants-only; nothing can ever deliver — `src/python/stdlib/signal.py:1-6`, `:49`, `:57` | GemStone's `sendSignal:` family is inter-**session** notification, not POSIX signals — `KERNEL: Filein1A/System.extension.st >> sendSignal:to:withMessage:` and siblings |
+| A process signal that Smalltalk can see | Medium | A program that `./grail` runs gets its signals from a C library of Grail's (`src/c/signal`, `PyProcessSignals`): its handler notes the number, a thread of the library asks for a break with `GciSoftBreak()`, and `Break >> _signal` runs the Python handler. A break that arrives while C runs is dropped, so the library asks again, and one that arrives at a process switch can end all later ones (§1.6); and a signal the VM uses (SIGUSR2 on Darwin) cannot be had. In a session of anybody else's nothing is delivered | GemStone's `sendSignal:` family is inter-**session** notification, not POSIX signals — `KERNEL: Filein1A/System.extension.st >> sendSignal:to:withMessage:` and siblings |
 | Streaming `opendir`/`readdir` | Small | `os.scandir` is eager, so no `ResourceWarning` — `src/smalltalk/Python/os.gs:119-127` | Directory read is all-or-nothing — `KERNEL: Filein1A/GsFile.extension.st >> _contentsOfServerDirectory:expandPath:utf8Results:` |
 
 

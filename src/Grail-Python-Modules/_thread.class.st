@@ -127,8 +127,11 @@ _thread class >> ___runPendingSignals___ [
 	CPython 3.14 lets happen.  The release at the end of the ``with'' looks.
 
 	Nor by Condition.wait()'s release of its lock, for the same reason; the wait
-	it then begins looks first (_thread >> _release_to_wait:)."
+	it then begins looks first (_thread >> _release_to_wait:).
 
+	A signal that arrived while C ran is seen here too (PyProcessSignals)."
+
+	PyProcessSignals isActive ifTrue: [PyProcessSignals ___arrived___].
 	(SessionTemps current at: #GrailPendingSignals otherwise: nil) == nil ifTrue: [^ self].
 	self ___onMainThread___ ifFalse: [^ self].
 	((importlib @env0:___instance___) @env1:import_module: '_signal') @env1:_run_pending

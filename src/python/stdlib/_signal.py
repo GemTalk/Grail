@@ -1,15 +1,19 @@
 # GRAIL _signal -- the stand-in for CPython's C module of that name.
 #
-# Gems don't expose POSIX signal handling to Python code.  Django's
-# autoreload / dev-server shutdown paths and anyio import this and register
-# handlers; registration is accepted and remembered for the session (so
-# getsignal round-trips).  The OS delivers nothing: the gem owns the process's
-# signals (hostsignal_unix.c: SIGUSR1 prints its stack, SIGTERM shuts it
-# down, SIGALRM is ignored, and one more -- SIGUSR2 on Darwin -- interrupts
-# its threads' system calls).  The one signal that IS delivered
-# is the one Python raises itself -- raise_signal() runs the handler before it
-# returns, as CPython's raise(3) followed by PyErr_CheckSignals does.  Raised
-# on another thread, it is the main thread that runs the handler, when it is
+# A program that ./grail runs has the process to itself, and the signals sent to
+# it are the program's: signal() has the system tell Grail of the ones it sets a
+# handler for, and the handler runs between two bytecodes of what the program is
+# doing (src/c/signal, PyProcessSignals).  ./grail itself sees to SIGINT, which
+# raises KeyboardInterrupt, and to SIGHUP and SIGTERM, which end the program.
+#
+# In any other session the process is the gem's, and so are its signals: SIGUSR1
+# prints its stack, SIGTERM shuts it down, SIGALRM is ignored.  Registration is
+# accepted there and remembered for the session, so getsignal round-trips, and
+# the one signal that is delivered is the one Python raises itself.
+#
+# raise_signal() runs the handler before it returns in either, as CPython's
+# raise(3) followed by PyErr_CheckSignals does.  A signal that arrives or is
+# raised on another thread has its handler run by the main thread, when it is
 # next back from a wait or releases a lock (_thread's ___runPendingSignals___).
 #
 # signal.py is CPython's own, vendored verbatim: it star-imports this module
@@ -90,9 +94,13 @@ else:
     _DISCARDED_BY_DEFAULT = frozenset(
         (SIGCHLD, SIGCONT, SIGURG, SIGIO, SIGWINCH, SIGINFO))
 
+# The ones whose default action stops the process.
+_STOP_BY_DEFAULT = frozenset((SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU))
+
 SIG_DFL = 0
 SIG_IGN = 1
 
+import _thread
 from operator import index as _index
 from _grail_session import SessionDict as _SessionDict
 
@@ -108,9 +116,13 @@ _handlers = _SessionDict("_signal._handlers")
 def _handler(signalnum):
     """The handler for signalnum: the one this session set, else the one
     CPython installs at startup -- default_int_handler for SIGINT, SIG_DFL
-    for every other signal."""
-    return _handlers.get(
-        signalnum, default_int_handler if signalnum == SIGINT else SIG_DFL)
+    for every other signal, and SIG_IGN for one the caller left ignored."""
+    handler = _handlers.get(signalnum)
+    if handler is not None:
+        return handler
+    if _thread.___isIgnoredAtStart___(signalnum):
+        return SIG_IGN
+    return default_int_handler if signalnum == SIGINT else SIG_DFL
 
 
 def _signal_number(signalnum):
@@ -132,6 +144,16 @@ def signal(signalnum, handler):
         raise OSError(22, 'Invalid argument')
     old = _handler(signalnum)
     _handlers[signalnum] = handler
+    # Nothing happens there for a signal the VM needs for itself: SIGSEGV and
+    # the other faults, and SIGUSR2 on Darwin.
+    if callable(handler):
+        _thread.___setSignal___(signalnum, 'catch')
+    elif handler == SIG_IGN:
+        _thread.___setSignal___(signalnum, 'ignore')
+    elif signalnum in _DISCARDED_BY_DEFAULT or signalnum in _STOP_BY_DEFAULT:
+        _thread.___setSignal___(signalnum, 'restore')
+    else:
+        _thread.___setSignal___(signalnum, 'end')
     return old
 
 
@@ -149,9 +171,10 @@ def raise_signal(signalnum, /):
     it raises comes out of raise_signal.  SIG_IGN runs nothing, nor does
     SIG_DFL for a signal whose default action discards it.
 
-    Refused, with NotImplementedError, where CPython would leave Python:
-    SIG_DFL for a signal whose default action ends or stops the process (the
-    process is the gem).
+    SIG_DFL for a signal whose default action ends the process ends it, where
+    the process is the program's.  Refused, with NotImplementedError, where it
+    is a gem that runs more than this program, and for a signal whose default
+    action stops the process.
 
     From a thread other than the main one it returns at once, and the main
     thread runs the handler (_run_pending)."""
@@ -166,15 +189,33 @@ def raise_signal(signalnum, /):
     if not callable(handler):
         if handler == SIG_IGN or signalnum in _DISCARDED_BY_DEFAULT:
             return None
+        if signalnum not in _STOP_BY_DEFAULT:
+            _thread.___endProgramBy___(signalnum)
         raise NotImplementedError(
             "signal %d's default action would end or stop the process, "
             "which in Grail is the gem; raise_signal does not deliver it"
             % signalnum)
     _write_wakeup_fd(signalnum)
     if not _on_main_thread():
-        import _thread
         _thread.___postSignal___(signalnum)
         return
+    import sys
+    try:
+        frame = sys._getframe(1)
+    except ValueError:
+        frame = None
+    handler(signalnum, frame)
+
+
+def ___arrived___(signalnum):
+    """Grail calls this on the main thread for a signal the system has sent.
+    True asks it to do what default_int_handler does."""
+    handler = _handler(signalnum)
+    if not callable(handler):
+        return
+    _write_wakeup_fd(signalnum)
+    if handler is default_int_handler:
+        return True
     import sys
     try:
         frame = sys._getframe(1)
@@ -187,7 +228,6 @@ def _run_pending():
     """Run, on the main thread, the handlers of the signals other threads have
     raised, lowest number first.  One raised twice before this runs its handler
     once.  An exception from a handler leaves the rest for the next time."""
-    import _thread
     import sys
     while (signalnum := _thread.___takePendingSignal___()) is not None:
         handler = _handler(signalnum)
@@ -296,6 +336,7 @@ def set_wakeup_fd(fd, /, *, warn_on_full_buffer=True):
         if os.get_blocking(fd):
             raise ValueError("the fd %d must be in non-blocking mode" % fd)
     old, _wakeup_fd = _wakeup_fd, fd
+    _thread.___setSignal___(0, 'note')
     _warn_on_full_buffer = bool(warn_on_full_buffer)
     return old
 
