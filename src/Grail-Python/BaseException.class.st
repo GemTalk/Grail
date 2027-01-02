@@ -98,14 +98,14 @@ BaseException class >> ___atItsTry___: anException [
 			st at: #'GrailOverflowUnwound' put: false.
 			^ self].
 		st at: #'GrailOverflowUnwound' put: true.
-		^ self ___unwindToTry___: anException past: false taken: true].
+		^ self ___unwindToTry___: anException past: false].
 	cls == RecursionError ifTrue: [st at: #'GrailOverflowUnwound' put: false].
 	depth := st at: #'GrailHandlerDepth' otherwise: 0.
 	base := st at: #'GrailUnwoundDepth' otherwise: 0.
 	depth < base ifTrue: [st at: #'GrailUnwoundDepth' put: depth. ^ self].
 	depth - base < 4 ifTrue: [^ self].
 	(self ___isPythonPropagation___: anException) ifFalse: [^ self].
-	^ self ___unwindToTry___: anException past: false taken: true
+	^ self ___unwindToTry___: anException past: false
 
 ]
 
@@ -1390,9 +1390,8 @@ BaseException class >> ___enteringTry___: aToken [
 	traceback has been built, and the stack can overflow before that: the later
 	clauses of the same try must not take that one (___isEnteringTry___:).
 
-	Cleared only when the clause is to take the same exception again, from its try
-	(___unwindToTry___:past:taken:).  A token stands for one entry of one try, and
-	once a clause of it has started, its other clauses are done for."
+	Never cleared.  A token stands for one entry of one try, and once a clause
+	of it has started, its other clauses are done for."
 
 	self ___threadExceptionState___ at: #'GrailEnteringToken' put: aToken
 
@@ -3108,10 +3107,10 @@ BaseException class >> ___isPythonPropagation___: anException [
 
 { #category : 'Grail-Handler Depth' }
 BaseException class >> ___isRetryBlock___: anObject [
-	"Is this the block ___unwindToTry___:past:taken: left in place of the try's own?"
+	"Is this the block ___unwindToTry___:past: left in place of the try's own?"
 
 	^ (anObject isKindOf: ExecBlock) and: [
-		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:taken:')]
+		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:')]
 
 ]
 
@@ -7206,24 +7205,12 @@ BaseException class >> ___unreadableFrame___: anIndex of: aDepth in: aProcess wh
 
 { #category : 'Grail-Handler Depth' }
 BaseException class >> ___unwindToTry___: anException past: aBoolean [
-	"See ___unwindToTry___:past:taken:.  No clause of that try has taken it."
-
-	^ self ___unwindToTry___: anException past: aBoolean taken: false
-
-]
-
-{ #category : 'Grail-Handler Depth' }
-BaseException class >> ___unwindToTry___: anException past: aBoolean taken: takenBoolean [
 	"Unwind the stack to the try whose handler is taking anException, and signal
 	the same exception from there.  The handler stays in force, so it takes it
 	again, unless aBoolean says that it is done with it.
 
 	The frames unwound are no longer there for the traceback to read variables
-	from, so those are kept.
-
-	takenBoolean says that a clause has taken the exception and is marked as
-	entered (___enteringTry___:).  It is to take it again after the unwinding, so
-	the mark goes then, and not before: this can overflow the stack."
+	from, so those are kept."
 
 	| payload |
 	self ___saveFramesUnwoundTo___: nil in: nil by: anException.
@@ -7232,8 +7219,6 @@ BaseException class >> ___unwindToTry___: anException past: aBoolean taken: take
 	^ anException retryUsing: [
 		self ___threadExceptionState___
 			at: #'GrailUnwoundDepth' put: self ___handlerDepth___.
-		takenBoolean ifTrue: [
-			self ___threadExceptionState___ at: #'GrailEnteringToken' put: nil].
 		aBoolean
 			ifFalse: [self ___signalOnward___: payload]
 			ifTrue: [ | carrier |
