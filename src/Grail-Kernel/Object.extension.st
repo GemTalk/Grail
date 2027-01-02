@@ -440,7 +440,9 @@ Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 	"The category aClass's own env-1 method aSelector is filed under -- or, for
 	a copy merged in from a secondary base ('Grail-MI-Inherited'), the category
 	of the method it was copied from, on the first class after aClass in its MRO
-	that has one; nil when none has any longer."
+	that has one; nil when none has any longer.  Not a session method, which has
+	no category: it is the dispatcher over the one a class there inherits, put
+	there by the store that is asking about this copy."
 
 	| category mro |
 	category := aClass @env0:categoryOfSelector: aSelector environmentId: 1.
@@ -454,7 +456,7 @@ Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 			and: [(each @env0:isKindOf: Behavior)
 			and: [each @env0:includesSelector: aSelector environmentId: 1]]) ifTrue: [
 				category := each @env0:categoryOfSelector: aSelector environmentId: 1.
-				category == #'Grail-MI-Inherited' ifFalse: [^ category]]].
+				(category == #'Grail-MI-Inherited' or: [category == nil]) ifFalse: [^ category]]].
 	^ nil
 
 ]
