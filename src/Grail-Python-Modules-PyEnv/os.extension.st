@@ -909,10 +909,11 @@ os class >> ___waitNumbersDarwin___: isDarwin [
 
 { #category : 'Grail-File Descriptors' }
 os >> ___adoptPipe___: n [
-	"A descriptor of this session's own for the parent's end of a child's pipe,
-	which GsHostProcess holds as the non-blocking GsSocket over descriptor n.  It
-	is in blocking mode, as CPython's is; the two share the mode, so the caller
-	closes the socket."
+	"A descriptor of this session's own, in blocking mode, for the GsSocket over
+	descriptor n.  The two share the mode, so the caller closes the socket.
+
+	Nothing sends this since subprocess starts its children with posix_spawn(3); an
+	env-1 method cannot be removed yet (rowan/needs-newer-rowan.txt)."
 
 	| fd |
 	fd := self ___dupNonInheritable___: n.
@@ -1133,7 +1134,7 @@ os >> ___childrenFor___: pid [
 	be the one every child starts in, this process's own."
 
 	| children group |
-	children := PyHostProcess ___children___ @env0:asArray.
+	children := PyProcessSpawner ___children___ @env0:asArray.
 	pid @env0:= -1 ifTrue: [^ children].
 	pid @env0:> 0 ifTrue: [
 		^ children @env0:select: [:each | each ___pid___ @env0:= pid]].
@@ -4942,6 +4943,15 @@ os >> _symlink: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _system: positional kw: kwargs [
+	"os.system(command)."
+
+	^ self system: ((self ___arguments___: #('command') defaults: { #() }
+		positional: positional kw: kwargs for: 'system') @env0:at: 1)
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _truncate: positional kw: kwargs [
 	"os.truncate(path, length).  path may be a descriptor."
@@ -6768,9 +6778,19 @@ os >> sysconf: name [
 
 { #category : 'Grail-Process Management' }
 os >> system: command [
-	"os.system(command) — execute command in a subshell."
+	"os.system(command) -- run command in /bin/sh, with this program's standard
+	streams, and answer its wait status, as system(3) does."
 
-	^ System @env0:performOnServer: command
+	| result |
+	result := PyProcessSpawner
+		___start___: { PyProcessSpawner ___cString___: '/bin/sh' }
+		argv: { PyProcessSpawner ___cString___: 'sh'.
+			PyProcessSpawner ___cString___: '-c'.
+			PyProcessSpawner ___cString___: command }
+		env: nil cwd: nil umask: -1 streams: #(-1 -1 -1) keep: #() closing: false
+		options: { None. false. false. #(). #(). None }.
+	(result @env0:at: 1) == nil ifTrue: [^ self ___signalErrno: (result @env0:at: 2)].
+	^ (self waitpid: (result @env0:at: 1) _: 0) @env0:at: 2
 
 ]
 
@@ -6983,7 +7003,7 @@ os >> waitid: idtype _: id _: options [
 				(opts @env0:bitAnd: (self ___waitOption___: #WNOWAIT)) @env0:= 0 ifTrue: [
 					"CLD_EXITED, CLD_KILLED and CLD_DUMPED are 1, 2 and 3."
 					(info @env0:at: 5) @env0:<= 3
-						ifTrue: [each @env0:___rawPoll___]
+						ifTrue: [each ___waitStatus___: 0]
 						ifFalse: [
 							self ___waitid___: 1 id: each ___pid___ options: ((events
 								@env0:bitAnd: (self ___waitOption___: #WEXITED) @env0:bitInvert)
@@ -7000,12 +7020,9 @@ os >> waitpid: pid _: options [
 	"os.waitpid(pid, options) -- (pid, status) of a child that has ended, which
 	is then forgotten.
 
-	The children are GsHostProcess's, and it has to be the one to reap them: it
-	kills the child of a process it has not seen end when that object is
-	collected, and by then the number may be another process's.  So the status
-	is read without reaping (___exitStatusOf___:) and PyHostProcess reaps.  For
-	the same reason waitpid(-1) looks at the children this session made rather
-	than asking for whichever child ended.
+	waitpid(-1) looks at the children Python made in this session, rather than
+	asking for whichever child ended: a linked gem has children of its own, and
+	whoever started one waits for it.
 
 	Waiting is a poll with a pause, so that the other Python threads run
 	(___awaitPipe___:for: says why)."
