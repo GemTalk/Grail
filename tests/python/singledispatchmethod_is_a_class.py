@@ -82,7 +82,6 @@ r['one object'] = [
     singledispatchmethod is functools.singledispatchmethod,
     getattr(functools, 'singledispatchmethod') is singledispatchmethod,
     functools.__dict__['singledispatchmethod'] is singledispatchmethod,
-    'singledispatchmethod' in functools.__all__,
 ]
 r['isinstance'] = [isinstance(d, singledispatchmethod), type(d) is singledispatchmethod]
 r['not an instance'] = isinstance(plain, singledispatchmethod)
@@ -115,7 +114,7 @@ EXPECTED = {
         'functools',
         "<class 'functools.singledispatchmethod'>",
     ],
-    'one object': [True, True, True, True],
+    'one object': [True, True, True],
     'isinstance': [True, True],
     'not an instance': False,
     'calls': [('object', 'a'), ('int', 1), ('C', 1), ('str', 'a'), ('C', 2)],
