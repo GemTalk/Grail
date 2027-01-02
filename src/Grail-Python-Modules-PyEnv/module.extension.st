@@ -1,5 +1,14 @@
 Extension { #name : 'module' }
 
+{ #category : 'Grail-Python Metadata' }
+module class >> ___bindingOrder___ [
+	"The names the module's source binds, in order, where the class of a compiled
+	module has a table of them (ModuleAst >> ___bindingOrder___)."
+
+	^ nil
+
+]
+
 { #category : 'Grail-Singleton' }
 module class >> ___importlibOrNil___ [
 	"importlib, or nil when this user's Python dictionary has none.  Resolved
@@ -745,8 +754,9 @@ module >> ___globalNames___ [
 	     ``'myfunc' in globals()'' is true before the first bare read.
 	Internal ``___...___'' selectors are excluded."
 
-	| names seen add |
+	| names seen add defs |
 	names := OrderedCollection @env0:new.
+	defs := Set @env0:new.
 	seen := Set @env0:new.
 	add := [:nm |
 		(seen @env0:includes: nm) ifFalse: [
@@ -763,7 +773,7 @@ module >> ___globalNames___ [
 	neither case are they namespace entries (CPython: vars(ModuleType('m')) is
 	__name__, __doc__, __package__, __loader__, __spec__), and listing them
 	put ``update'', ``__repr__'' and the rest into runpy's run_path globals."
-	self ___grailHasNoOwnDefs___ ifTrue: [^ names].
+	self ___grailHasNoOwnDefs___ ifTrue: [^ self ___withCreationNamesFirst___: names].
 	self ___unstoredNamesDo___: [:nm | add @env0:value: nm].
 	(self @env0:class @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 		| s skip |
@@ -811,8 +821,9 @@ module >> ___globalNames___ [
 			"A varargs def / forwarder compiles to ``_<name>:kw:'', whose leading
 			underscore is not part of the Python name (test_operator's
 			test___all__) -- ___pythonNameOfSelector___: has the rule."
+			defs @env0:add: (self ___pythonNameOfSelector___: sel).
 			add @env0:value: (self ___pythonNameOfSelector___: sel)]].
-	^ names
+	^ self ___withCreationNamesFirst___: (self ___inBindingOrder___: names defs: defs)
 
 ]
 
@@ -896,6 +907,40 @@ module >> ___hasMethodBackedGlobal___: aSym [
 		environmentId: 1) @env0:notNil) ifTrue: [^ true].
 	^ (cls @env0:whichClassIncludesSelector: (s @env0:, ':') @env0:asSymbol
 		environmentId: 1) @env0:notNil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___inBindingOrder___: names defs: defNames [
+	"names, the module's global names as Strings, with each of defNames where its
+	def statement stands among the others (#2379).  The module stores every other
+	name, in the order the body bound them, and that order is kept: a def comes
+	before the first of them that the source binds after it
+	(ModuleAst >> ___bindingOrder___)."
+
+	| order place defs out next |
+	order := self @env0:class ___bindingOrder___.
+	(order isNil or: [defNames @env0:isEmpty]) ifTrue: [^ names].
+	place := IdentityKeyValueDictionary @env0:new.
+	order @env0:doWithIndex: [:sym :i | place @env0:at: sym put: i].
+	defs := (defNames @env0:select: [:nm |
+		(place @env0:at: nm @env0:asSymbol otherwise: nil) ~~ nil])
+			@env0:asSortedCollection: [:a :b |
+				(place @env0:at: a @env0:asSymbol) @env0:<= (place @env0:at: b @env0:asSymbol)].
+	defs := Array @env0:withAll: defs.
+	out := OrderedCollection @env0:new.
+	next := 1.
+	names @env0:do: [:nm | | i |
+		(defs @env0:includes: nm) ifFalse: [
+			i := place @env0:at: nm @env0:asSymbol otherwise: nil.
+			i == nil ifFalse: [
+				[next @env0:<= defs @env0:size
+					and: [(place @env0:at: (defs @env0:at: next) @env0:asSymbol) @env0:< i]] @env0:whileTrue: [
+						out @env0:add: (defs @env0:at: next).
+						next := next @env0:+ 1]].
+			out @env0:add: nm]].
+	next @env0:to: defs @env0:size do: [:k | out @env0:add: (defs @env0:at: k)].
+	^ out
 
 ]
 
@@ -1802,14 +1847,35 @@ module >> ___unstoredNamesDo___: aBlock [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+module >> ___withCreationNamesFirst___: names [
+	"names with those a module has before its body runs ahead of the others, in the
+	order the import system stores them (_init_module_attrs)."
+
+	| first |
+	first := #('__name__' '__doc__' '__package__' '__loader__' '__spec__'
+		'__path__' '__file__' '__cached__')
+			@env0:select: [:nm | names @env0:includes: nm].
+	^ (OrderedCollection @env0:withAll: first)
+		@env0:addAll: (names @env0:reject: [:nm | first @env0:includes: nm]);
+		@env0:yourself
+
+]
+
 { #category : 'Grail-Accessors' }
 module >> __annotate__ [
 	"PEP 649: the module's annotate function, or None.  ModuleAst stores the
 	function in the module's own namespace as a dynamic instVar, which attribute
 	loads probe first, so this answers only for a module with no annotations
 	(measured: a module with none answers None) or one under ``from __future__
-	import annotations'', where CPython also answers None."
+	import annotations'', where CPython also answers None.
 
+	The read stores that None in the namespace, as the module type's getter does
+	(#3188).  Never in a module the database holds: there the store is this
+	session's, or is not made."
+
+	(self @env0:isCommitted @env0:not or: [self @env0:___globalStoreIsSessionLocal___])
+		ifTrue: [self @env0:dynamicInstVarAt: #'__annotate__' put: None].
 	^ None
 
 ]

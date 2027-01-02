@@ -1353,6 +1353,30 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 			] on: CompileWarning do: [:ex | ex resume].
 		].
 
+		"Where each name stands in the module's namespace (module >>
+		___inBindingOrder___:defs:)."
+		moduleAst ___bindingOrder___ ifNotNil: [:order |
+			| orderSrc |
+			orderSrc := WriteStream on: String new.
+			orderSrc nextPutAll: '___bindingOrder___'; nextPutAll: lf;
+				nextPutAll: '	^ #('.
+			order do: [:each |
+				orderSrc nextPutAll: '#'''; nextPutAll: each asString; nextPutAll: ''' '].
+			orderSrc nextPut: $).
+			self ___irCensusOn___ ifTrue: [
+				self ___irCensusText: orderSrc contents kind: 'support:moduleTables'].
+			traceDir ifNotNil: [
+				debugStream
+					nextPutAll: 'category: ''Grail-Python Metadata'''; lf;
+					nextPutAll: 'classmethod: '; nextPutAll: debugClassName; lf.
+				self ___writeMethodSource: orderSrc contents on: debugStream.
+				debugStream nextPutAll: '%'; lf; lf].
+			[moduleClass class compileMethod: orderSrc contents
+				dictionaries: sl
+				category: 'Grail-Python Metadata'
+				environmentId: 1.
+			] on: CompileWarning do: [:ex | ex resume]].
+
 		"The DEFS' docstrings, as a class's are (ClassDefAst >>
 		emitMethodDocTableOn:className:): a module-level def compiles to a
 		METHOD of the module class, so it cannot carry the def-time stamp a

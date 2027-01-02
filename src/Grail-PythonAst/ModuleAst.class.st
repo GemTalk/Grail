@@ -2106,6 +2106,59 @@ ModuleAst >> ___bindDocStringAsDoc___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ModuleAst >> ___bindingOrder___ [
+	"The names the module's statements bind, as Symbols, in the order the source
+	first binds them; nil when no name follows a def, and the order would say
+	nothing.  A top-level def is a method of the module class, which keeps no
+	place for it among the names the module stores, so the order is compiled
+	into the class for module >> ___globalNames___ (#2379)."
+
+	| order seen gone sawDef needed note walk |
+	order := OrderedCollection new.
+	seen := IdentitySet new.
+	gone := IdentitySet new.
+	sawDef := needed := false.
+	note := [:name :isDef | | key |
+		key := (NameAst ___bindingKeyFor___: name) asSymbol.
+		"Bound again after a del, it starts anew at the end."
+		(gone includes: key) ifTrue: [
+			gone remove: key.
+			seen remove: key.
+			order remove: key].
+		((seen includes: key) or: [key asString beginsWith: '___']) ifFalse: [
+			seen add: key.
+			order add: key.
+			isDef ifTrue: [sawDef := true] ifFalse: [sawDef ifTrue: [needed := true]]]].
+	walk := nil.
+	walk := [:stmt | | isDef inner targets |
+		isDef := stmt isKindOf: FunctionDefAst.
+		stmt ___boundTargetNames___ do: [:each | note value: each value: isDef].
+		(stmt isKindOf: DeleteAst) ifTrue: [
+			stmt targets do: [:each | | key |
+				(each isKindOf: NameAst) ifTrue: [
+					key := (NameAst ___bindingKeyFor___: each id) asSymbol.
+					(seen includes: key) ifTrue: [gone add: key]]]].
+		(isDef or: [stmt isKindOf: ClassDefAst]) ifFalse: [
+			targets := OrderedCollection new.
+			(stmt isKindOf: ForAst) ifTrue: [targets add: stmt target].
+			(stmt isKindOf: WithAst) ifTrue: [
+				stmt items do: [:item |
+					item optional_vars ifNotNil: [:each | targets add: each]]].
+			[targets isEmpty] whileFalse: [ | target |
+				target := targets removeFirst.
+				(target isKindOf: NameAst) ifTrue: [note value: target id value: false].
+				((target isKindOf: TupleAst) or: [target isKindOf: ListAst])
+					ifTrue: [targets addAllFirst: target elts].
+				(target isKindOf: StarredAst) ifTrue: [targets addFirst: target value]].
+			inner := OrderedCollection new.
+			stmt ___addOwnSuitesTo___: inner.
+			inner do: [:each | walk value: each]]].
+	(body body ifNil: [#()]) do: [:stmt | walk value: stmt].
+	^ needed ifTrue: [order asArray] ifFalse: [nil]
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst >> ___displayExpressionsIn___: node [
 	"Same walk as ModuleAst class >> collectGlobalNamesFrom:into:, stopping at
