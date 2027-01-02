@@ -430,8 +430,9 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 			aBuilder if: guard then: [
 				aBuilder add: (aBuilder
 					send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)].
-			"A clause with a type asks in PyLazyExceptSelector >> handles:."
-			h type isNil ifTrue: [aBuilder add: (aBuilder
+			"A clause with a type, or after another, asks in
+			PyLazyExceptSelector >> handles:."
+			(h type isNil and: [tokLeaf isNil]) ifTrue: [aBuilder add: (aBuilder
 				send: #'___atItsTry___:' to: base
 				with: { aBuilder var: exLeaf } env: 0)].
 			h ___cannotSeeItsException___
@@ -511,7 +512,7 @@ TryAst >> ___emitIRProtectedPartOn___: aBuilder [
 	must leave the whole statement.  So every clause after the first gets a
 	``shieldedFor: tok'' selector and every handler calls ``___beginHandler___:
 	payload token: tok'' (nil when there is a single clause), where tok is a fresh
-	object made as the try is entered and held in a temp of the enclosing
+	Array made as the try is entered and held in a temp of the enclosing
 	method or closure (___tryTokenTempName___ says why per activation, and why
 	a temp).  A bare ``except:'' after the first clause wraps BaseException in
 	the lazy selector so the shield has somewhere to live.
@@ -540,7 +541,8 @@ TryAst >> ___emitIRProtectedPartOn___: aBuilder [
 		tokLeaf := (aBuilder leafFor: tokSym) ifNil: [aBuilder tempNamed: tokSym].
 		aBuilder at: self ___irTryStampPosition___.
 		aBuilder add: (aBuilder assign: tokLeaf from: (aBuilder
-			send: #new to: (aBuilder globalNamed: #Object) with: { } env: 0))].
+			send: #with: to: (aBuilder globalNamed: #Array)
+			with: { aBuilder nilLit } env: 0))].
 	nest := aBuilder inBlockDo: [
 		body ___emitIRStatementsOn___: aBuilder.
 		hasElse ifTrue: [aBuilder add: aBuilder trueLit]].
@@ -1455,7 +1457,7 @@ TryAst >> printSmalltalkOn: aStream [
 	useTryToken ifTrue: [
 		aStream nextPutAll: 'true ifTrue: [| '; nextPutAll: self ___tryTokenTempName___;
 			nextPutAll: ' | '; nextPutAll: self ___tryTokenTempName___;
-			nextPutAll: ' := Object @env0:new.'; lf].
+			nextPutAll: ' := Array @env0:with: nil.'; lf].
 
 	"Open ensure wrapper for finally"
 	finalbody size > 0 ifTrue: [
@@ -1571,8 +1573,9 @@ TryAst >> printSmalltalkOn: aStream [
 		aStream
 			nextPutAll: '((___ex isKindOf: PythonReturn) or: [(___ex isKindOf: PythonBreak) or: [___ex isKindOf: PythonContinue]]) ifTrue: [___ex @env0:pass].';
 			lf.
-		"A clause with a type asks in PyLazyExceptSelector >> handles:."
-		handler type ifNil: [
+		"A clause with a type, or after another, asks in PyLazyExceptSelector >>
+		handles:."
+		(handler type isNil and: [useTryToken not]) ifTrue: [
 			aStream nextPutAll: 'BaseException @env0:___atItsTry___: ___ex.'; lf].
 		"Traceback: give the exception a frame for the function catching it, at
 		___curPos___ (the try-body statement it propagated from) -- but only as a
