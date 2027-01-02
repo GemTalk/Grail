@@ -103,6 +103,76 @@ TypeError class >> ___checkTernaryWrapperArguments___: positional keywords: keyw
 
 ]
 
+{ #category : 'Grail-Error Messages' }
+TypeError class >> ___closestNameTo___: aName among: names [
+	"The one of names a mistyped aName was probably meant to be, or nil:
+	CPython's _Py_CalculateSuggestions (Python/suggestions.c).  The nearest
+	by edit distance, the first of equals, and only when about a third of the
+	letters or fewer differ.  Lengths are those of the UTF-8 encodings."
+
+	| best nearest text |
+	names size >= 750 ifTrue: [^ nil].
+	text := aName encodeAsUTF8 asByteArray.
+	names do: [:each | | other limit cost |
+		each = aName ifFalse: [
+			other := each encodeAsUTF8 asByteArray.
+			limit := (text size + other size + 3) * 2 // 6.
+			best isNil ifFalse: [limit := limit min: best - 1].
+			cost := self ___editCostFrom___: text to: other atMost: limit.
+			cost <= limit ifTrue: [
+				best := cost.
+				nearest := each]]].
+	^ nearest
+
+]
+
+{ #category : 'Grail-Error Messages' }
+TypeError class >> ___editCostFrom___: first to: second atMost: limit [
+	"The Levenshtein distance between two byte strings as CPython measures it
+	(Python/suggestions.c, levenshtein_distance): 2 for each letter added,
+	dropped or changed, 1 for a change of case.  More than limit when the
+	strings are further apart than that, or, without what they begin and end
+	with in common, longer than 40 bytes."
+
+	| start endA endB a b row |
+	start := 1.
+	endA := first size.
+	endB := second size.
+	[start <= endA and: [start <= endB and: [(first at: start) = (second at: start)]]]
+		whileTrue: [start := start + 1].
+	[endA >= start and: [endB >= start and: [(first at: endA) = (second at: endB)]]]
+		whileTrue: [endA := endA - 1. endB := endB - 1].
+	a := first copyFrom: start to: endA.
+	b := second copyFrom: start to: endB.
+	(a isEmpty or: [b isEmpty]) ifTrue: [^ (a size + b size) * 2].
+	(a size > 40 or: [b size > 40]) ifTrue: [^ limit + 1].
+	(a size - b size) abs * 2 > limit ifTrue: [^ limit + 1].
+	row := Array new: a size.
+	1 to: a size do: [:i | row at: i put: i * 2].
+	1 to: b size do: [:j | | diagonal left |
+		diagonal := j - 1 * 2.
+		left := j * 2.
+		1 to: a size do: [:i | | above |
+			above := row at: i.
+			left := ((left min: above) + 2)
+				min: diagonal + (self ___editCostOf___: (b at: j) as: (a at: i)).
+			diagonal := above.
+			row at: i put: left]].
+	^ row last
+
+]
+
+{ #category : 'Grail-Error Messages' }
+TypeError class >> ___editCostOf___: byte as: other [
+	"0 for the same byte, 1 for an ASCII letter in the other case, else 2."
+
+	| lower |
+	byte = other ifTrue: [^ 0].
+	lower := [:each | (each between: 65 and: 90) ifTrue: [each + 32] ifFalse: [each]].
+	^ (lower value: byte) = (lower value: other) ifTrue: [1] ifFalse: [2]
+
+]
+
 { #category : 'Grail-Arity Checks' }
 TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: names skip: skip accepted: accepted posonly: posonly name: qualname [
 	"CPython's keyword pass over one call (initialize_locals, Python/ceval.c).
@@ -116,7 +186,8 @@ TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: nam
 	    positional index skip + 1;
 	  * one no parameter takes by keyword, when the def has no **kwargs to
 	    collect it (accepted is nil when it has): ``got an unexpected keyword
-	    argument 'k''' -- unless some positional-only parameter was passed
+	    argument 'k''', with ``Did you mean 'key'?'' when a parameter is spelled
+	    nearly so (#3149) -- unless some positional-only parameter was passed
 	    by keyword too, which CPython reports instead, every such name in
 	    parameter order inside ONE pair of quotes (``'a, b''').
 
@@ -163,7 +234,10 @@ TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: nam
 					(accepted notNil and: [(accepted includes: s) not]) ifTrue: [ | po |
 						po := posonly select: [:p | keywords includesKey: p].
 						po isEmpty
-							ifTrue: [text := '() got an unexpected keyword argument ''' , s , '''']
+							ifTrue: [
+								text := '() got an unexpected keyword argument ''' , s , ''''.
+								(self ___closestNameTo___: s among: accepted) ifNotNil: [:near |
+									text := text , '. Did you mean ''' , near , '''?']]
 							ifFalse: [ | ws |
 								ws := WriteStream on: String new.
 								po do: [:p | ws nextPutAll: p] separatedBy: [ws nextPutAll: ', '].
