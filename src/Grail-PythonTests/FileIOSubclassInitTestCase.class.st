@@ -29,3 +29,10 @@ FileIOSubclassInitTestCase >> fixturePath [
 	^ 'tests/python/fileio_subclass_init.py'
 
 ]
+
+{ #category : 'Grail-Fixture' }
+FileIOSubclassInitTestCase >> fixtureResultsName [
+
+	^ #'r'
+
+]

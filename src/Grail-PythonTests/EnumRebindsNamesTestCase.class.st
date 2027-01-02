@@ -30,3 +30,10 @@ EnumRebindsNamesTestCase >> fixturePath [
 	^ 'tests/python/enum_rebinds_names.py'
 
 ]
+
+{ #category : 'Grail-Fixture' }
+EnumRebindsNamesTestCase >> fixtureResultsName [
+
+	^ #'r'
+
+]
