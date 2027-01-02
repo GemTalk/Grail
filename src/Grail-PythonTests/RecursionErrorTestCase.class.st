@@ -164,6 +164,25 @@ RecursionErrorTestCase >> testReprStillCallsReprWhenItsSlotProbeRaises [
 ]
 
 { #category : 'Grail-Tests-RecursionError' }
+RecursionErrorTestCase >> testTheGuardTurnsTheStackCaptureOn [
+	"A stack overflow can be a session's first exception.  A raise turns the
+	VM's stack capture on, and the overflow is no raise of Grail's, so its
+	traceback had one frame (#1261)."
+
+	| st was |
+	st := SessionTemps current.
+	was := st at: #'GrailStackCaptureOn' otherwise: nil.
+	st removeKey: #'GrailStackCaptureOn' ifAbsent: [].
+	System gemConfigurationAt: #'GemExceptionSignalCapturesStack' put: false.
+	[BaseException @env1:___recursionGuard___: [
+		self assert: (System gemConfigurationAt: #'GemExceptionSignalCapturesStack')]]
+			ensure: [
+				System gemConfigurationAt: #'GemExceptionSignalCapturesStack' put: true.
+				st at: #'GrailStackCaptureOn' put: was]
+
+]
+
+{ #category : 'Grail-Tests-RecursionError' }
 RecursionErrorTestCase >> testTheWeakrefSlotProbePassesAStackOverflow [
 	"___grailBasesProvideInstanceSlot___: answered ``no bases'' for whatever
 	reading __bases__ raised, a stack overflow included, so a recursion that made
@@ -182,24 +201,5 @@ RecursionErrorTestCase >> testTheWeakrefSlotProbePassesAStackOverflow [
 		assert: (probe value: [AlmostOutOfStackError new signal]) equals: #passed;
 		assert: (probe value: [RecursionError @env1:___signal___: 'converted']) equals: #passed;
 		assert: (probe value: [AttributeError @env1:___signal___: 'no __bases__']) equals: false
-
-]
-
-{ #category : 'Grail-Tests-RecursionError' }
-RecursionErrorTestCase >> testTheGuardTurnsTheStackCaptureOn [
-	"A stack overflow can be a session's first exception.  A raise turns the
-	VM's stack capture on, and the overflow is no raise of Grail's, so its
-	traceback had one frame (#1261)."
-
-	| st was |
-	st := SessionTemps current.
-	was := st at: #'GrailStackCaptureOn' otherwise: nil.
-	st removeKey: #'GrailStackCaptureOn' ifAbsent: [].
-	System gemConfigurationAt: #'GemExceptionSignalCapturesStack' put: false.
-	[BaseException @env1:___recursionGuard___: [
-		self assert: (System gemConfigurationAt: #'GemExceptionSignalCapturesStack')]]
-			ensure: [
-				System gemConfigurationAt: #'GemExceptionSignalCapturesStack' put: true.
-				st at: #'GrailStackCaptureOn' put: was]
 
 ]
