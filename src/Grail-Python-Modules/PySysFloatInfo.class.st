@@ -9,6 +9,25 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PySysFloatInfo class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'max' 'DBL_MAX -- maximum representable finite float')
+		#(#'max_exp' 'DBL_MAX_EXP -- maximum int e such that radix**(e-1) is representable')
+		#(#'max_10_exp' 'DBL_MAX_10_EXP -- maximum int e such that 10**e is representable')
+		#(#'min' 'DBL_MIN -- Minimum positive normalized float')
+		#(#'min_exp' 'DBL_MIN_EXP -- minimum int e such that radix**(e-1) is a normalized float')
+		#(#'min_10_exp' 'DBL_MIN_10_EXP -- minimum int e such that 10**e is a normalized float')
+		#(#'dig' 'DBL_DIG -- maximum number of decimal digits that can be faithfully represented in a float')
+		#(#'mant_dig' 'DBL_MANT_DIG -- mantissa digits')
+		#(#'epsilon' 'DBL_EPSILON -- Difference between 1 and the next representable float')
+		#(#'radix' 'FLT_RADIX -- radix of exponent')
+		#(#'rounds' 'FLT_ROUNDS -- rounding mode used for arithmetic operations'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PySysFloatInfo class >> ___sequenceNames___ [
 	^ #(#'max' #'max_exp' #'max_10_exp' #'min' #'min_exp' #'min_10_exp' #'dig' #'mant_dig' #'epsilon' #'radix' #'rounds')
 

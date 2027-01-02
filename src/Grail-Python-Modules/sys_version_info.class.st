@@ -4,6 +4,19 @@ Class {
 	#category : 'Grail-Modules'
 }
 
+{ #category : 'Grail-Fields' }
+sys_version_info class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'major' 'Major release number')
+		#(#'minor' 'Minor release number')
+		#(#'micro' 'Patch release number')
+		#(#'releaselevel' '''alpha'', ''beta'', ''candidate'', or ''final''')
+		#(#'serial' 'Serial release number'))
+
+]
+
 { #category : 'Grail-Introspection' }
 sys_version_info class >> ___pythonValueAttrs___ [
 	"The fields and the struct-sequence counts are DATA attributes, read

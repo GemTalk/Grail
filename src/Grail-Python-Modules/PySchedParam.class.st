@@ -10,6 +10,15 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PySchedParam class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'sched_priority' 'the scheduling priority'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PySchedParam class >> ___sequenceNames___ [
 	^ #(#'sched_priority')
 

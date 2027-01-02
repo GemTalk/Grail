@@ -13,6 +13,22 @@ UnboundMethod class >> ___boolInheritsFromInt___: aSym family: family [
 ]
 
 { #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___builtinDataDescriptorNamesOn___: aClass [
+	"The names of the getset and member descriptors CPython's __dict__ holds
+	for the built-in type aClass: its own, for dir()."
+
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ #()].
+	(aClass @env0:isMeta @env0:not
+		and: [aClass @env0:inheritsFrom: (Python @env0:at: #PyStructSequence)])
+			ifTrue: [^ aClass @env0:___fieldNames___].
+	aClass ___grailIsPythonClass___ ifTrue: [^ #()].
+	^ (self ___builtinDataDescriptorSpecs___
+		@env0:select: [:each | (each @env0:at: 1) == aClass @env0:name])
+			@env0:collect: [:each | each @env0:at: 2]
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 UnboundMethod class >> ___builtinDataDescriptorOn___: aClass selector: aSym [
 	"The getset or member descriptor CPython's __dict__ holds under aSym for
 	the built-in type aClass -- ``float.real'', ``complex.imag'',
@@ -77,9 +93,11 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 	methods: each entry is (Smalltalk class name, attribute, kind, doc), where
 	kind is #getset (a PyGetSetDef) or #member (a PyMemberDef, a struct
 	field), and doc is CPython 3.14's (nil where CPython's is None).  Grail
-	implements each as a unary method, which an instance read performs
+	implements most as a unary method, which an instance read performs
 	(___pythonValueAttrs___); a read off the CLASS answers the descriptor
-	(___builtinDataDescriptorOn___:selector:).
+	(___builtinDataDescriptorOn___:selector:).  SyntaxError's, ImportError's
+	msg and OSError's characters_written have no method: they are stored on
+	the instance, and the read off the class finds them at its miss (#3082).
 
 	By class NAME, and ___builtinDataDescriptorOn___:selector: refuses a
 	Python class, so a class statement that reuses one of these names does
@@ -154,6 +172,16 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#BaseExceptionGroup #exceptions #member 'nested exceptions')
 		#(#StopIteration #value #member 'generator return value')
 		#(#SystemExit #code #member 'exception code')
+		#(#SyntaxError #msg #member 'exception msg')
+		#(#SyntaxError #filename #member 'exception filename')
+		#(#SyntaxError #lineno #member 'exception lineno')
+		#(#SyntaxError #offset #member 'exception offset')
+		#(#SyntaxError #text #member 'exception text')
+		#(#SyntaxError #'end_lineno' #member 'exception end lineno')
+		#(#SyntaxError #'end_offset' #member 'exception end offset')
+		#(#SyntaxError #'print_file_and_line' #member 'exception print_file_and_line')
+		#(#SyntaxError #'_metadata' #member 'exception private metadata')
+		#(#ImportError #msg #member 'exception message')
 		#(#ImportError #name #member 'module name')
 		#(#ImportError #path #member 'module path')
 		#(#ImportError #'name_from' #member 'name imported from module')
@@ -161,6 +189,7 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#OSError #strerror #member 'exception strerror')
 		#(#OSError #filename #member 'exception filename')
 		#(#OSError #filename2 #member 'second exception filename')
+		#(#OSError #'characters_written' #getset nil)
 		#(#NameError #name #member 'name')
 		#(#AttributeError #name #member 'attribute name')
 		#(#AttributeError #obj #member 'object')

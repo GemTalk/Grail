@@ -9,6 +9,19 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PyTimesResult class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'user' 'user time')
+		#(#'system' 'system time')
+		#(#'children_user' 'user time of children')
+		#(#'children_system' 'system time of children')
+		#(#'elapsed' 'elapsed time since an arbitrary point in the past'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PyTimesResult class >> ___sequenceNames___ [
 	^ #(#'user' #'system' #'children_user' #'children_system' #'elapsed')
 

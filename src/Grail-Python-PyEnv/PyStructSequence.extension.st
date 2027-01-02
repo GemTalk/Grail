@@ -57,8 +57,17 @@ PyStructSequence class >> ___pyAttrLoad___: aName [
 	(Object >> ___classDict___)."
 
 	(self @env0:___fieldNames___ @env0:includes: aName @env0:asSymbol)
-		ifTrue: [^ self ___grailMemberDescriptor___: aName @env0:asString doc: nil].
+		ifTrue: [^ self ___grailMemberDescriptor___: aName @env0:asString
+			doc: (self @env0:___fieldDoc___: aName @env0:asSymbol)].
 	^ super ___pyAttrLoad___: aName
+
+]
+
+{ #category : 'Grail-Error Messages' }
+PyStructSequence class >> ___pyTpName___ [
+	"Object class >> ___pyTpName___: the dotted name each of them says."
+
+	^ self @env0:___typeName___
 
 ]
 

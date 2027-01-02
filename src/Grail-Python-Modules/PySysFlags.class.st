@@ -10,6 +10,35 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PySysFlags class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'debug' '-d')
+		#(#'inspect' '-i')
+		#(#'interactive' '-i')
+		#(#'optimize' '-O or -OO')
+		#(#'dont_write_bytecode' '-B')
+		#(#'no_user_site' '-s')
+		#(#'no_site' '-S')
+		#(#'ignore_environment' '-E')
+		#(#'verbose' '-v')
+		#(#'bytes_warning' '-b')
+		#(#'quiet' '-q')
+		#(#'hash_randomization' '-R')
+		#(#'isolated' '-I')
+		#(#'dev_mode' '-X dev')
+		#(#'utf8_mode' '-X utf8')
+		#(#'warn_default_encoding' '-X warn_default_encoding')
+		#(#'safe_path' '-P')
+		#(#'int_max_str_digits' '-X int_max_str_digits')
+		#(#'gil' '-X gil')
+		#(#'thread_inherit_context' '-X thread_inherit_context')
+		#(#'context_aware_warnings' '-X context_aware_warnings'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PySysFlags class >> ___namedOnlyFields___ [
 	^ #(#'gil' #'thread_inherit_context' #'context_aware_warnings')
 

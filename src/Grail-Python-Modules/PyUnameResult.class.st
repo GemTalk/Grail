@@ -10,6 +10,19 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PyUnameResult class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'sysname' 'operating system name')
+		#(#'nodename' 'name of machine on network (implementation-defined)')
+		#(#'release' 'operating system release')
+		#(#'version' 'operating system version')
+		#(#'machine' 'hardware identifier'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PyUnameResult class >> ___sequenceNames___ [
 	^ #(#'sysname' #'nodename' #'release' #'version' #'machine')
 

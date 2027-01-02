@@ -45,6 +45,33 @@ PyStatResult class >> ___deviceMajor___: major minor: minor [
 
 ]
 
+{ #category : 'Grail-Fields' }
+PyStatResult class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'st_mode' 'protection bits')
+		#(#'st_ino' 'inode')
+		#(#'st_dev' 'device')
+		#(#'st_nlink' 'number of hard links')
+		#(#'st_uid' 'user ID of owner')
+		#(#'st_gid' 'group ID of owner')
+		#(#'st_size' 'total size, in bytes')
+		#(#'st_atime' 'time of last access')
+		#(#'st_mtime' 'time of last modification')
+		#(#'st_ctime' 'time of last change')
+		#(#'st_atime_ns' 'time of last access in nanoseconds')
+		#(#'st_mtime_ns' 'time of last modification in nanoseconds')
+		#(#'st_ctime_ns' 'time of last change in nanoseconds')
+		#(#'st_blksize' 'blocksize for filesystem I/O')
+		#(#'st_blocks' 'number of blocks allocated')
+		#(#'st_rdev' 'device type (if inode device)')
+		#(#'st_flags' 'user defined flags for file')
+		#(#'st_gen' 'generation number')
+		#(#'st_birthtime' 'time of creation'))
+
+]
+
 { #category : 'Instance Creation' }
 PyStatResult class >> ___mode___: mode ino: ino dev: dev nlink: nlink uid: uid gid: gid size: size atime: atime atimeNs: atimeNs mtime: mtime mtimeNs: mtimeNs ctime: ctime ctimeNs: ctimeNs blksize: blksize blocks: blocks rdev: rdev [
 	"A result from a system call's fields, each time as seconds and nanoseconds.

@@ -9,6 +9,16 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PyTerminalSize class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'columns' 'width of the terminal window in characters')
+		#(#'lines' 'height of the terminal window in characters'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PyTerminalSize class >> ___sequenceNames___ [
 	^ #(#'columns' #'lines')
 
