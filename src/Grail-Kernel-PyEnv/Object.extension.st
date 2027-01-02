@@ -23531,6 +23531,9 @@ Object >> ___pyKnownAbsent___: aName [
 	byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 	byName == nil ifTrue: [^ false].
 	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	"A name of more than 1,024 characters cannot be a Symbol: asSymbol ended the
+	session."
+	aName @env0:size @env0:> 1000 ifTrue: [^ false].
 	sym := aName @env0:asSymbol.
 	(byName @env0:at: sym otherwise: nil) == #absent ifFalse: [^ false].
 	idx := self ___pySlotIndexFor___: sym.
@@ -23869,6 +23872,8 @@ Object >> ___pyStoreAsBefore___: aName value: aValue [
 	stores := (table @env0:at: 1) @env0:at: #stores otherwise: nil.
 	stores == nil ifTrue: [^ nil].
 	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	"See ___pyKnownAbsent___:."
+	aName @env0:size @env0:> 1000 ifTrue: [^ nil].
 	sym := aName @env0:asSymbol.
 	classes := stores @env0:at: sym otherwise: nil.
 	classes == nil ifTrue: [^ nil].
@@ -25669,6 +25674,8 @@ Object >> __delattr__: name [
 	(Objects/object.c:1945-1952)."
 
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
+	name @env0:size @env0:> 1000 ifTrue: [
+		^ AttributeError @env0:___signalMissing___: name @env0:asString on: self].
 	self ___pyAttrDelete___: name.
 	^ None
 
@@ -26237,6 +26244,8 @@ Object >> __getattribute__: name [
 	the builtins give (builtins >> ___requireAttrName___:); it was read as
 	the name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
+	name @env0:size @env0:> 1000 ifTrue: [
+		^ AttributeError @env0:___signalMissing___: name @env0:asString on: self].
 	sym := name @env0:asString @env0:asSymbol.
 	"An instance of an int or float SUBCLASS wraps its number, whose methods
 	only the wrapper's own lookup finds: ``int.__getattribute__(d,
@@ -26697,6 +26706,8 @@ Object >> __setattr__: name _: value [
 	1945-1952, typeobject.c:6247-6254); it stored an attribute under the
 	name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
+	name @env0:size @env0:> 1000 ifTrue: [
+		^ AttributeError @env0:___signalNameTooLong___: name on: self].
 	sym := name @env0:asSymbol.
 	"Enum members are read-only: ``Color.RED = x'' raises AttributeError
 	(CPython EnumType.__setattr__).  Guard for a class receiver whose enum
