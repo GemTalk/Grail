@@ -320,10 +320,10 @@ under a clean transaction, or restore the base
 ```
 
 ```
-module billing no longer defines billing.Invoice, and instances of it stay
-in the repository: run gemdb.schema.drop_class for each (it refuses while
-any instance exists), or gemdb.schema.rename_class when the class was
-renamed rather than removed
+module billing no longer defines billing.Invoice, and the repository may
+hold instances: run gemdb.schema.drop_class for each (it succeeds when there
+are none, and refuses while any exists), or gemdb.schema.rename_class when the
+class was renamed rather than removed
 ```
 
 Edit the source first — the refusal is about the source you have already

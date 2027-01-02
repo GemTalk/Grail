@@ -986,6 +986,163 @@ System commit
 logout
 
 ! ===========================================================================
+! Session 2d -- a dropped class whose source comes back (#1230).
+! ===========================================================================
+! Remove a class, run drop_class, then check out the revision that still has it,
+! as a bisect or a revert does.  The module's committed source hash was that
+! revision's, so the import bound the committed instance without running the
+! body: the class was there, but nothing registered it, and removing it again was
+! not refused though an instance was stored.  Two logins: only a fresh session
+! binds a committed instance.
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython path modName f r reg load rev1 rev2 cls |
+out := GsFile stdout.
+failures := 0.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+modName := 'grail_clsrevert_' , System myUserProfile userId asString.
+path := '/tmp/' , modName , '.py'.
+load := [:source |
+  f := GsFile openWriteOnServer: path.
+  f nextPutAll: source.
+  f close.
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  [importlib loadModuleFromPath: path name: modName. 'ran']
+    on: ImportError do: [:ex | ex return: 'refused: ' , (ex messageText ifNil: [''])]].
+rev2 := 'class Keep:
+    pass
+'.
+rev1 := rev2 , '
+
+class Photo:
+    pass
+'.
+load value: rev1.
+System commitTransaction ifFalse: [^ self error: 'revert setup: the fixture commit failed'].
+r := load value: rev2.
+check value: 'the refusal says what drop_class will do: got ' , r
+  value: (r includesString: 'may hold instances').
+System abortTransaction.
+r := [evalPython value: '
+import gemdb, gemdb.schema
+gemdb.commit()
+str(gemdb.schema.drop_class("' , modName , '.Photo"))
+'] on: ValueError do: [:ex | ex return: 'ValueError'].
+check value: 'drop_class() drops a class with no instances: got ' , r asString
+  value: (r asString includesString: '1').
+check value: 'the class has left the schema'
+  value: (importlib ___canonicalClassRegistry___ at: modName , '.Photo' otherwise: nil) isNil.
+UserGlobals at: #'Grail_clsschema_failures'
+  put: (UserGlobals at: #'Grail_clsschema_failures' otherwise: 1) + failures.
+System commit
+%
+logout
+
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython path modName f r reg load rev1 rev2 cls |
+out := GsFile stdout.
+failures := 0.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+modName := 'grail_clsrevert_' , System myUserProfile userId asString.
+path := '/tmp/' , modName , '.py'.
+load := [:source |
+  f := GsFile openWriteOnServer: path.
+  f nextPutAll: source.
+  f close.
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  [importlib loadModuleFromPath: path name: modName. 'ran']
+    on: ImportError do: [:ex | ex return: 'refused: ' , (ex messageText ifNil: [''])]].
+rev2 := 'class Keep:
+    pass
+'.
+rev1 := rev2 , '
+
+class Photo:
+    pass
+'.
+[
+r := load value: rev1.
+cls := importlib ___canonicalClassRegistry___ at: modName , '.Photo' otherwise: nil.
+check value: 'the source that defines it again imports: got ' , r value: r = 'ran'.
+check value: 'and its class is in the schema again' value: cls notNil.
+r := evalPython value: '
+import gemdb, sys
+Photo = sys.modules["' , modName , '"].Photo
+gemdb.root["grail_clsrevert"] = Photo()
+gemdb.commit()
+type(gemdb.root["grail_clsrevert"]) is Photo
+'.
+check value: 'an instance of it can be stored' value: r == true.
+r := load value: rev2.
+check value: 'and removing the class again is refused: got ' , r
+  value: (r includesString: modName , '.Photo').
+System abortTransaction.
+r := [evalPython value: '
+import gemdb, gemdb.schema
+gemdb.commit()
+str(gemdb.schema.drop_class("' , modName , '.Photo"))
+'] on: ValueError do: [:ex | ex return: 'ValueError'].
+check value: 'as is dropping it: got ' , r asString value: r asString = 'ValueError'.
+] ensure: [
+  System abortTransaction.
+  evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsrevert", None)
+gemdb.commit()
+'.
+  importlib ___forgetCanonicalModule___: modName.
+  [GsFile removeServerFile: path] on: Error do: [:e | ].
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  System commit
+].
+UserGlobals at: #'Grail_clsschema_failures'
+  put: (UserGlobals at: #'Grail_clsschema_failures' otherwise: 1) + failures.
+System commit
+%
+logout
+
+! ===========================================================================
 ! Session 3 -- a fresh login: the repository is left clean.
 ! ===========================================================================
 login

@@ -5552,7 +5552,7 @@ Object class >> ___grailRenameSlot___: old to: new tree: tree instances: byClass
 	declared and inferred names instead, which is the same question put to the
 	right source."
 
-	| lf effLayoutOf classesDone moved hookInChainOf setattrHookInChainOf |
+	| lf effLayoutOf valueOf classesDone moved hookInChainOf setattrHookInChainOf |
 	lf := Character @env0:lf @env0:asString.
 	effLayoutOf := [:c |
 		(c @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) == nil
@@ -5576,6 +5576,13 @@ Object class >> ___grailRenameSlot___: old to: new tree: tree instances: byClass
 			^ self ___grailSchemaRefuse___:
 				'slot ' @env0:, old @env0:asString @env0:, ' is still assigned by ' @env0:, c @env0:name @env0:asString
 					@env0:, ': edit the source to assign ' @env0:, new @env0:asString @env0:, ' and re-import first']].
+	"The value inst holds under a name, or nil: the one at the position, else
+	one assigned while the class had no position for the name, which is a
+	dynamic instVar of its own and is still what a read finds (#1878)."
+	valueOf := [:inst :pos :name | | v |
+		v := pos @env0:<= inst @env0:_basicSize ifTrue: [inst @env0:at: pos] ifFalse: [nil].
+		v == nil ifTrue: [v := inst @env0:dynamicInstVarAt: name].
+		v == _remoteNil ifTrue: [nil] ifFalse: [v]].
 	"MOVE: refuse when any instance holds a value under both names."
 	byClassOrNil == nil ifFalse: [ | conflicts |
 		conflicts := 0.
@@ -5584,8 +5591,8 @@ Object class >> ___grailRenameSlot___: old to: new tree: tree instances: byClass
 			po := lay @env0:indexOf: old. pn := lay @env0:indexOf: new.
 			(po @env0:> 0 @env0:and: [pn @env0:> 0]) ifTrue: [
 				(byClassOrNil @env0:at: c otherwise: #()) @env0:do: [:inst |
-					((po @env0:<= inst @env0:_basicSize @env0:and: [(inst @env0:at: po) ~~ nil])
-						@env0:and: [pn @env0:<= inst @env0:_basicSize @env0:and: [(inst @env0:at: pn) ~~ nil]]) ifTrue: [
+					((valueOf @env0:value: inst value: po value: old) ~~ nil
+						@env0:and: [(valueOf @env0:value: inst value: pn value: new) ~~ nil]) ifTrue: [
 							conflicts := conflicts @env0:+ 1]]]].
 		conflicts @env0:> 0 ifTrue: [
 			^ self ___grailSchemaRefuse___:
@@ -5599,7 +5606,7 @@ Object class >> ___grailRenameSlot___: old to: new tree: tree instances: byClass
 		o @env0:notNil @env0:and: [o @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]].
 	classesDone := 0.
 	moved := 0.
-	tree @env0:do: [:c | | lay po pn ownsPair |
+	tree @env0:do: [:c | | lay po pn ownsPair v |
 		lay := effLayoutOf @env0:value: c.
 		po := lay @env0:indexOf: old.
 		po @env0:> 0 ifTrue: [
@@ -5609,10 +5616,13 @@ Object class >> ___grailRenameSlot___: old to: new tree: tree instances: byClass
 					target position is beyond its size."
 					pn := lay @env0:indexOf: new.
 					(byClassOrNil @env0:at: c otherwise: #()) @env0:do: [:inst |
-						(po @env0:<= inst @env0:_basicSize @env0:and: [(inst @env0:at: po) ~~ nil]) ifTrue: [
+						v := valueOf @env0:value: inst value: po value: old.
+						v ~~ nil ifTrue: [
 							pn @env0:> inst @env0:_basicSize ifTrue: [inst @env0:size: pn].
-							inst @env0:at: pn put: (inst @env0:at: po).
-							inst @env0:at: po put: nil.
+							inst @env0:at: pn put: v.
+							po @env0:<= inst @env0:_basicSize ifTrue: [inst @env0:at: po put: nil].
+							(inst @env0:dynamicInstVarAt: old) ~~ nil ifTrue: [
+								inst @env0:removeDynamicInstVar: old].
 							moved := moved @env0:+ 1]]].
 			"Does c own an INDEXED pair for the old name?  Exactly the test
 			___grailRemoveOwnIndexedPair___ applies, so the pair that is about

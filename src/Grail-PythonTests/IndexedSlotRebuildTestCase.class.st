@@ -779,6 +779,47 @@ IndexedSlotRebuildTestCase >> testRenamedDeclarationMustBeStringLiterals [
 ]
 
 { #category : 'Grail-Tests' }
+IndexedSlotRebuildTestCase >> testRenameSeesAValueAssignedBeforeTheNameHadAPosition [
+	"A name assigned while the class has no position for it is an attribute of
+	that one object.  The next revision gives the class the position and the
+	value stays where it was, so a rename onto the name must count it: it moved
+	the old name's value over it and reported success, and the newer value
+	could no longer be read (#1878).  A value of the OLD name kept that way
+	moves with the rest."
+
+	| mod c ann bo cy report |
+	mod := self loadRevision: 'class C:
+    def __init__(self, phone):
+        self.phone = phone
+'.
+	c := mod @env1:C.
+	ann := c @env1:___pyCallValue___: { 'a' } kw: nil.
+	bo := c @env1:___pyCallValue___: { 'b' } kw: nil.
+	ann @env1:___pyAttrStore___: #mobile put: 'newer'.
+	self assert: (ann dynamicInstVarAt: #mobile) equals: 'newer'.
+	mod := self loadRevision: 'class C:
+    def __init__(self, mobile):
+        self.mobile = mobile
+'.
+	self assert: (self layoutOf: c) equals: #(#phone #mobile).
+	self should: [c @env1:___grailRenameSlotSessionOnly___: #phone _: #mobile] raise: ValueError.
+	self assert: (ann @env1:___pyAttrLoad___: #mobile) equals: 'newer'.
+	self assert: (ann @env1:___pyAttrLoad___: #phone) equals: 'a'.
+	self assert: (bo @env1:___pyAttrLoad___: #phone) equals: 'b' description: 'nothing changed'.
+	ann @env1:___pyAttrDelete___: #mobile.
+	"One whose old name has no position of its own to hold it."
+	cy := c @env1:___pyCallValue___: { 'x' } kw: nil.
+	cy @env1:___pyAttrDelete___: #mobile.
+	cy dynamicInstVarAt: #phone put: 'c'.
+	report := c @env1:___grailRenameSlotSessionOnly___: #phone _: #mobile.
+	self assert: (report at: 2) equals: 3.
+	{ ann -> 'a'. bo -> 'b'. cy -> 'c' } do: [:each |
+		self assert: (each key @env1:___pyAttrLoad___: #mobile) equals: each value.
+		self should: [each key @env1:___pyAttrLoad___: #phone] raise: AttributeError]
+
+]
+
+{ #category : 'Grail-Tests' }
 IndexedSlotRebuildTestCase >> testSubclassAssigningNothingOwnsItsPairs [
 	"A subclass whose body assigns nothing of its own still takes a copy of the
 	parent's layout and compiles its own pair for every name in it, so its

@@ -28,7 +28,11 @@
 ! it is reported and left.
 ! A build failure is reported once, after the last pass, and only for a module no
 ! pass rebuilt: one that fails before a dependency and rebuilds after it is
-! reported as rebuilt after a retry.  A failure that is a D10 refusal (a
+! reported as rebuilt after a retry.  Each module's first failure is also printed
+! as it happens, as provisional: a session that runs out of memory prints no
+! summary, and then nothing named the cause (#3799).  The run stops before that,
+! with its summary, when temporary object memory is 80% full of live objects
+! (GRAIL_REDEPLOY_MEMORY_LIMIT sets another percentage).  A failure that is a D10 refusal (a
 ! different file with different source under a deployed name, for the module or
 ! one it imports) is not retried: no pass can clear it.  It is reported with the
 ! refused module and the command for it.
@@ -47,7 +51,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out t0 apps rebuilt skipped failed removed peak |
+| out t0 apps rebuilt skipped failed removed peak full limit |
 out := GsFile stdout.
 "WHICH CLASS AN INSTANCE CHECK IS SCANNING FOR, as it starts: a refusal whose
 class still counts instances lists them and scans the repository for which
@@ -57,6 +61,9 @@ SessionTemps current at: #'GrailInstanceScanReport' put: [:msg |
 	out nextPutAll: 'redeployModules: instance check: ' , msg; cr].
 t0 := System _timeMs.
 rebuilt := 0. skipped := 0. failed := 0. removed := 0. peak := 0.
+"What the session's live objects may fill before the run stops; see above."
+full := false.
+limit := ((System gemEnvironmentVariable: 'GRAIL_REDEPLOY_MEMORY_LIMIT') ifNil: ['80']) asInteger.
 apps := OrderedCollection with: nil.
 importlib ___grailApps___ ifNotNil: [:reg | reg keysDo: [:k | apps add: k]].
 apps do: [:app | | ns mods pass before failures foreign relocating relocate removing recorded |
@@ -154,7 +161,7 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 		"Current: nothing to do -- an earlier module's rebuild may have rebuilt
 		this one as a dependency.  Stale but already loaded this session: a later
 		pass, after a dependency moved; evicted so the load rebuilds it."
-		((importlib ___isCurrentModule___: nm) or: [foreign includesKey: nm])
+		(full or: [(importlib ___isCurrentModule___: nm) or: [foreign includesKey: nm]])
 			ifFalse: [ | plan path |
 				(importlib @env1:lookupModule: nm) notNil ifTrue: [importlib removeModule: nm].
 				"Where to rebuild it from (importlib ___redeployPlanFor___:grailDir:):
@@ -253,6 +260,10 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 											ifFalse: [#()].
 										dropped isEmpty
 											ifTrue: [
+												(failures includesKey: nm) ifFalse: [
+													out nextPutAll: 'redeployModules: not rebuilt in pass ' , pass printString
+														, ' (tried again in the next) ' , (app ifNil: ['']) , ' ' , nm
+														, ': ' , err asString; cr].
 												failures at: nm put: err asString.
 												attempt := 5]
 											ifFalse: [
@@ -263,8 +274,12 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 							value: Set new.
 						"The fullest this session's temporary object memory got, after
 						any module: a run that dies of it leaves no summary at all."
+						System _tempObjSpacePercentUsed > limit ifTrue: [
+							"Garbage counts until a mark sweep collects it."
+							System _vmMarkSweep.
+							full := System _tempObjSpacePercentUsed > limit].
 						peak := peak max: System _tempObjSpacePercentUsed]]].
-	 rebuilt > before and: [pass < 5]] whileTrue.
+	 full not and: [rebuilt > before and: [pass < 5]]] whileTrue.
 	"A module that failed in its own turn may since have been rebuilt as a
 	dependency: it is current, no later pass visits it, and it did not fail.
 	Measured: asyncio.events cannot be the first of its package to run (its
@@ -279,6 +294,15 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 		failed := failed + 1.
 		out nextPutAll: 'redeployModules: FAILED ' , (app ifNil: ['']) , ' ' , nm , ': '
 			, (failures at: nm); cr].
+	full ifTrue: [ | left |
+		left := (mods ifNil: [#()] ifNotNil: [mods keys]) reject: [:nm |
+			(importlib ___isCurrentModule___: nm)
+				or: [(failures includesKey: nm) or: [foreign includesKey: nm]]].
+		left isEmpty ifFalse: [
+			failed := failed + left size.
+			out nextPutAll: 'redeployModules: FAILED ' , (app ifNil: ['']) , ' ' , left size printString
+				, ' more module(s), not tried: temporary object memory is over ' , limit printString
+				, '% full.  Run ./install.sh again to go on from here'; cr]].
 	"Refusals: each module once, then each refused module once, with its fix."
 	(foreign keys asSortedCollection: [:a :b | a <= b]) do: [:nm | | r |
 		failed := failed + 1.
