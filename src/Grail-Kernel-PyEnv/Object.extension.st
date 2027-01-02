@@ -11852,6 +11852,12 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 		holder := GrailClassAttrHolder @env0:new.
 		self @env0:perform: #___dynInstVars___: env: 1 withArguments: { holder }
 	].
+	"The class statement's first __module__ is its functions' too, and stays so
+	when the class is given another (UnboundMethod >> ___pyFunctionModuleOf___:)."
+	((aName @env0:size == 10 and: [aName @env0:asString @env0:= '__module__'])
+		and: [(holder @env0:dynamicInstVarAt: #'___grailFunctionModule___') == nil]) ifTrue: [
+			(holder @env0:dynamicInstVarAt: #'__module__') @env0:ifNotNil: [:mod |
+				holder ___pyStoreDynamic___: #'___grailFunctionModule___' put: mod]].
 	holder ___pyStoreDynamic___: aName @env0:asString @env0:asSymbol put: aValue.
 	self ___grailNoteMetaclassStore___: aValue.
 	"A class built again, in a class statement that ran before, has reads kept."
@@ -25152,10 +25158,17 @@ Object >> ___typeReprString___ [
 			e @env0:return: nil].
 	stream := AppendStream @env0:on: (Unicode7 ___new___).
 	stream @env0:nextPutAll: '<class '''.
-	(mod @env0:notNil and: [mod @env0:~= 'builtins']) ifTrue: [
-		stream @env0:nextPutAll: mod.
-		stream @env0:nextPut: $.].
-	stream @env0:nextPutAll: qual.
+	"With no module to name, or builtins, CPython writes the type's tp_name: a
+	class statement's own name, without the functions around it."
+	(mod @env0:notNil and: [mod @env0:~= 'builtins'])
+		ifTrue: [
+			stream @env0:nextPutAll: mod.
+			stream @env0:nextPut: $..
+			stream @env0:nextPutAll: qual]
+		ifFalse: [
+			stream @env0:nextPutAll: ((self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
+				ifTrue: [(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+				ifFalse: [qual])].
 	stream @env0:nextPutAll: '''>'.
 	^ stream @env0:contents
 

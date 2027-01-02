@@ -2133,8 +2133,9 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 	(always a String) and a load by a Smalltalk-literal name (Unicode7) then
 	generated methods differing by literal slots; one copy each makes them
 	identical, whatever the caller's name class."
-	self ___definingModuleName___ ifNotNil: [:modName |
-		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString copy }. 0 }].
+	self ___definingModuleStamp___ ifNotNil: [:modName |
+		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: (modName == None
+			ifTrue: [None] ifFalse: [modName asString copy]) }. 0 }].
 	self ___emitIRDoitGlobalsStampOn___: aBuilder into: specs.
 	qual := self ___qualifiedNameFor___: name.
 	qual = name asString ifFalse: [

@@ -1231,6 +1231,17 @@ AbstractNode >> ___definingModuleName___ [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___definingModuleStamp___ [
+	"What a def or a lambda compiled now is stamped with as its ``__module__'': a
+	String, or None in a doit whose globals have no ``__name__'', as in CPython
+	(#3883).  Nil for no stamp, where no module's name is known."
+
+	^ self ___definingModuleName___ ifNil: [
+		self ___compilingDoitGlobals___ ifNotNil: [None]]
+
+]
+
 { #category : 'Grail-compile warnings' }
 AbstractNode >> ___descendantsDo___: aBlock [
 	"Evaluate aBlock with this node and every node of its subtree, depth first.
@@ -2234,10 +2245,12 @@ AbstractNode >> ___emitModuleStampOn___: aStream [
 	globals through its class (UnboundMethod >> __globals__, ExecBlockAttrs
 	class >> ___globalsFor___:)."
 
-	self ___definingModuleName___ ifNotNil: [:modName |
+	self ___definingModuleStamp___ ifNotNil: [:modName |
 		aStream
 			nextPutAll: '; @env0:___pyModuleNamed___: ';
-			nextPutAll: modName asString printString].
+			nextPutAll: (modName == None
+				ifTrue: ['None']
+				ifFalse: [modName asString printString])].
 	(self ___compilingDoitGlobals___ notNil and: [self ___isInAClassMethod___ not])
 		ifTrue: [aStream nextPutAll: '; @env0:___pyDoitGlobals___: ___pyGlobals___']
 

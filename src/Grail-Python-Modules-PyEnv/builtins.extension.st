@@ -4531,6 +4531,15 @@ builtins >> ___dirOfNamespace___: aMapping [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___doitFunctionModule___: aScope [
+	"The ``__module__'' of a function a DOIT defines: its globals' ``__name__'',
+	None when they have none."
+
+	^ (self ___doitGlobalsModuleName___: aScope) ifNil: [None]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___doitGlobalsCurrent___: aMapping [
 	"aMapping, the globals exec() or eval() was given, up to date.  It always is
 	(PyExecNamespace, PyDoitNames), so nothing sends this any more; a -PyEnv method

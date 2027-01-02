@@ -1946,6 +1946,33 @@ UnboundMethod >> ___pyCallValue___: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___pyClassStore___: aName of: aClass [
+	"What the class statement that made aClass stored in it under aName, or nil.
+	The class's own store: neither what it inherits nor what this session
+	assigned over a deployed class."
+
+	| cls holder |
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	cls := aClass @env0:isMeta ifTrue: [aClass @env0:thisClass] ifFalse: [aClass].
+	(cls @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) ifFalse: [^ nil].
+	holder := cls @env0:perform: #'___dynInstVars___' env: 1.
+	^ holder == nil ifTrue: [nil] ifFalse: [holder @env0:dynamicInstVarAt: aName]
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___pyFunctionModuleOf___: aClass [
+	"The module the defs in aClass's class statement were written in, which is
+	their __module__ whatever the class's own says: a class that names another
+	module, in its body or later, does not move its functions.  Nil for a class
+	no class statement made."
+
+	^ (self ___pyClassStore___: #'___grailFunctionModule___' of: aClass)
+		ifNil: [self ___pyClassStore___: #'__module__' of: aClass]
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___pyImplementingClass___ [
 	"The class in definingClass's chain that defines the selector, or
 	definingClass when none does.
@@ -2849,12 +2876,11 @@ UnboundMethod >> __globals__ [
 	the BoundMethod twin for why."
 
 	| view |
-	"A class made by exec() carries the namespace it was made in."
-	((definingClass @env0:isKindOf: Behavior)
-		and: [definingClass @env0:isMeta @env0:not]) ifTrue: [
-			([definingClass @env1:___dynamicClassAttr___: #'___grailDoitGlobals___']
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil])
-				@env0:ifNotNil: [:g | ^ ((Python @env0:at: #builtins) @env0:___instance___) ___doitGlobalsCurrent___: g]].
+	"A class made by exec() carries the namespace it was made in: the class that
+	defines the method, not one that inherits it."
+	(definingClass @env0:isKindOf: Behavior) ifTrue: [
+		(self ___pyClassStore___: #'___grailDoitGlobals___' of: self ___pyOwnerClass___)
+			@env0:ifNotNil: [:g | ^ ((Python @env0:at: #builtins) @env0:___instance___) ___doitGlobalsCurrent___: g]].
 	view := (Python @env0:at: #'PyModuleDict')
 		@env0:___forModuleNamed___: ([self __module__]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]).
@@ -2923,6 +2949,8 @@ UnboundMethod >> __module__ [
 		selector == #'__new__' ifTrue: [^ None].
 		^ AttributeError @env0:___signalMissing___: '__module__' on: self].
 	owner := self ___pyOwnerClass___.
+	v := self ___pyFunctionModuleOf___: owner.
+	v @env0:isNil ifFalse: [^ v].
 	v := self ___pyModuleStringOf___: owner.
 	v @env0:isNil ifFalse: [^ v].
 	^ owner @env0:name @env0:asString

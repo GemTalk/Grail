@@ -11314,6 +11314,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				with: {[e symbol: '___grailDoitGlobals___']. [e paren: [
 					e send: #'___doitGlobalsMapping___:' env: nil
 						to: [self ___emitBuiltinsInstanceOn___: e]
+						with: {[e var: '___pyGlobals___']}]]}].
+		"Its functions' __module__, which is None without a ``__name__'' there,
+		where the class's is builtins (#3883)."
+		e statement: [
+			e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
+				with: {[e symbol: '___grailFunctionModule___']. [e paren: [
+					e send: #'___doitFunctionModule___:' env: nil
+						to: [self ___emitBuiltinsInstanceOn___: e]
 						with: {[e var: '___pyGlobals___']}]]}]].
 
 	"For each @property method, compile a 1-arg

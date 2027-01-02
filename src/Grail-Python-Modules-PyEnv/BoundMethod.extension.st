@@ -1447,6 +1447,19 @@ BoundMethod >> ___moduleOfClass___: aClass [
 ]
 
 { #category : 'Grail-Private' }
+BoundMethod >> ___moduleOfFunctionOver___: aClass [
+	"The bound function's own __module__, when aClass is one a class statement made
+	and the method is a Python def's; nil otherwise, for a built-in's."
+
+	| func |
+	(aClass @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) ifFalse: [^ nil].
+	func := [self __func__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(func @env0:isKindOf: UnboundMethod) ifFalse: [^ nil].
+	^ func ___pyFunctionModuleOf___: func ___pyOwnerClass___
+
+]
+
+{ #category : 'Grail-Private' }
 BoundMethod >> ___noParameterKeywordMessageFor___: kwargs [
 	"CPython's TypeError text for calling this Python def with the keywords
 	kwargs when it declares no parameter at all, or nil when it declares one
@@ -2558,6 +2571,9 @@ BoundMethod >> __globals__ [
 	cls := (receiver @env0:isKindOf: Behavior)
 		ifTrue: [receiver]
 		ifFalse: [(receiver @env0:isKindOf: module) ifTrue: [nil] ifFalse: [receiver @env0:class]].
+	(cls @env0:notNil
+		and: [(self ___moduleOfFunctionOver___: cls) @env0:notNil])
+			ifTrue: [^ self __func__ __globals__].
 	cls @env0:notNil ifTrue: [
 		([cls @env1:___dynamicClassAttr___: #'___grailDoitGlobals___']
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil])
@@ -2614,6 +2630,11 @@ BoundMethod >> __module__ [
 		kind @env0:= 'builtin_function_or_method' ifTrue: [^ None].
 		kind @env0:= 'method-wrapper' ifTrue: [
 			^ AttributeError @env0:___signalMissing___: '__module__' on: self]].
+	"A Python def's is its function's: the module of the class that defines it,
+	not of the one it is read through."
+	(self ___moduleOfFunctionOver___: ((receiver @env0:isKindOf: Behavior)
+		ifTrue: [receiver @env0:isMeta ifTrue: [receiver @env0:thisClass] ifFalse: [receiver]]
+		ifFalse: [receiver @env0:class])) @env0:ifNotNil: [:mod | ^ mod].
 	"A CLASS receiver is a class-side method (@staticmethod / @classmethod).
 	``receiver class name'' answered the METACLASS -- ``Host class'' -- which is
 	not a module at all, so pickle looked for a module by that name, failed, and
