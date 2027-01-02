@@ -184,3 +184,22 @@ RecursionErrorTestCase >> testTheWeakrefSlotProbePassesAStackOverflow [
 		assert: (probe value: [AttributeError @env1:___signal___: 'no __bases__']) equals: false
 
 ]
+
+{ #category : 'Grail-Tests-RecursionError' }
+RecursionErrorTestCase >> testTheGuardTurnsTheStackCaptureOn [
+	"A stack overflow can be a session's first exception.  A raise turns the
+	VM's stack capture on, and the overflow is no raise of Grail's, so its
+	traceback had one frame (#1261)."
+
+	| st was |
+	st := SessionTemps current.
+	was := st at: #'GrailStackCaptureOn' otherwise: nil.
+	st removeKey: #'GrailStackCaptureOn' ifAbsent: [].
+	System gemConfigurationAt: #'GemExceptionSignalCapturesStack' put: false.
+	[BaseException @env1:___recursionGuard___: [
+		self assert: (System gemConfigurationAt: #'GemExceptionSignalCapturesStack')]]
+			ensure: [
+				System gemConfigurationAt: #'GemExceptionSignalCapturesStack' put: true.
+				st at: #'GrailStackCaptureOn' put: was]
+
+]

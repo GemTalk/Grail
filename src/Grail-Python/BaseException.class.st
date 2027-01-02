@@ -75,13 +75,21 @@ BaseException class >> ___atItsTry___: anException [
 	unwound to, or a lower one seen since: the handlers below it are running for
 	good reason.
 
+	A STACK OVERFLOW is unwound to its try whatever the count.  The handler
+	would otherwise run in what the overflow left, a few hundred frames: enough
+	to return a value, but a second runaway recursion in it ended the session,
+	and so did formatting its traceback (#1261).
+
 	A with statement lets an exception go on from its own try the same way
 	(___passFromWith___:), and must not take that one again."
 
-	| st depth base |
+	| st depth base cls |
 	(anException dynamicInstVarAt: #'___pastItsTry___') == true ifTrue: [
 		anException dynamicInstVarAt: #'___pastItsTry___' put: nil.
 		^ anException pass].
+	cls := anException class.
+	(cls == AlmostOutOfStackError or: [cls == AlmostOutOfStack])
+		ifTrue: [^ self ___unwindToTry___: anException past: false].
 	st := self ___threadExceptionState___.
 	depth := st at: #'GrailHandlerDepth' otherwise: 0.
 	base := st at: #'GrailUnwoundDepth' otherwise: 0.
