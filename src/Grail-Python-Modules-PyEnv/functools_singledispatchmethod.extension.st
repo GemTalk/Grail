@@ -41,7 +41,11 @@ functools_singledispatchmethod class >> __module__ [
 
 { #category : 'Grail-Reflection' }
 functools_singledispatchmethod class >> __name__ [
-	^ 'singledispatchmethod'
+	"Only this class's own: a Python subclass has its own name."
+
+	^ self == functools_singledispatchmethod
+		ifTrue: ['singledispatchmethod']
+		ifFalse: [super __name__]
 
 ]
 
