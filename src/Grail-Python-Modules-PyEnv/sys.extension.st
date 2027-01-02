@@ -1023,6 +1023,15 @@ sys >> _audit: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Accessors' }
+sys >> _base_executable [
+	"The program that a virtual environment is made from.  Grail's environments
+	all run the checkout's ./grail, so it is sys.executable."
+
+	^ self ___dataGlobalAt___: #_base_executable
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 sys >> _breakpointhook: positional kw: kwargs [
 	"sys.__breakpointhook__(*args, **kws) -- PEP 553's default, which is what
@@ -2091,6 +2100,7 @@ sys >> initialize_path_info [
 	self @env0:at: #base_prefix put: gemNativeCodePath.
 	self @env0:at: #base_exec_prefix put: gemNativeCodePath.
 	self @env0:at: #executable put: self ___grailExecutable___.
+	self @env0:at: #_base_executable put: (self @env0:at: #executable).
 	sitePackages := (sys ___hasInterpreterOption___: 'S')
 		ifTrue: [#()]
 		ifFalse: [self ___grailVenvSiteDirs___].

@@ -422,7 +422,10 @@ SysTestCase >> testExecutable [
 	| path |
 	path := (sys @env1:instance) @env1:___pyAttrLoad___: #executable.
 	self assert: path equals: importlib grailDir , '/grail'.
-	self assert: (GsFile existsOnServer: path)
+	self assert: (GsFile existsOnServer: path).
+	self
+		assert: ((sys @env1:instance) @env1:___pyAttrLoad___: #'_base_executable')
+		equals: path
 
 ]
 
