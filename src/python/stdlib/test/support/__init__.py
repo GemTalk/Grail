@@ -1483,6 +1483,7 @@ has_subprocess_support = False
 # The modules whose tests under requires_subprocess() run all the same.  Those of
 # test_posix and test_shutil start no program, or a short one.
 _MAY_START_PROGRAMS = {
+    'test.test_os',
     'test.test_posix',
     'test.test_shutil',
 }
