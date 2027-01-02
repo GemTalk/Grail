@@ -10508,6 +10508,16 @@ FunctionDefAst >> printMethodDecoratorChainOn: e decorators: decoList index: i c
 	directly makes re-execution replace the wrapper instead of stacking on it."
 
 	i > decoList size ifTrue: [
+		CallAst classBodyDefaultStores ifNotNil: [:stores |
+			"Every decorator expression is evaluated by here and none has been
+			called: the def's defaults go in now, as in CPython."
+			CallAst classBodyDefaultStores: nil.
+			^ e paren: [
+				e send: #value env: 0 to: [
+					e block: [
+						stores value.
+						self printMethodDecoratorChainOn: e decorators: decoList index: i
+							className: aClassName baseName: baseName]]]].
 		self ___innermostDeclarativeWrapper___ ifNotNil: [:wrapper |
 			"The outer decorators receive the descriptor itself; see
 			___innermostDeclarativeWrapper___.  It wraps the same handle the

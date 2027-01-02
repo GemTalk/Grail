@@ -187,7 +187,7 @@ IRMergeRegenerateTestCase >> tearDown [
 	importlib ___irCensusReset___.
 	importlib ___irCodegenEnabledInvalidate___.
 	importlib ___irBuilderCacheLimit: nil.
-	#(#'ir_mi_merge_regenerates' #'ir_mi_merge_base' #'ir_mi_merge_astral') do: [:n |
+	#(#'ir_mi_merge_regenerates' #'ir_mi_merge_base' #'ir_mi_merge_astral' #'ir_merge_nested_bases') do: [:n |
 		(importlib @env1:modules) removeKey: n ifAbsent: [].
 		self ___forgetCanonicalModule___: n asString].
 	irRegistrySnapshot ifNotNil: [:snap |
@@ -327,6 +327,27 @@ IRMergeRegenerateTestCase >> testAMergeWithNoCacheAtAllStillRegenerates [
 	self assert: (counts at: 'cp:mi-class:refused' ifAbsent: [0]) equals: 0.
 	self assert: (counts at: 'cp:mi:regen' ifAbsent: [0]) > 0.
 	self ___assertChecksPass___: mod
+
+]
+
+{ #category : 'Grail-Tests' }
+IRMergeRegenerateTestCase >> testANestedOrLocalBaseIsRebuiltFromSource [
+	"With no builder cached, a method of a class nested in a class body, or of
+	a class made in a def, is rebuilt with the statement around it: SQLAlchemy's
+	nested Comparator classes fell out of the cache, and the class statement
+	that merges from them raised a TypeError."
+
+	| mod n |
+	importlib ___irBuilderCacheReset___.
+	importlib ___irBuilderCacheLimit: 0.
+	mod := self ___load___: 'ir_merge_nested_bases.py' as: 'ir_merge_nested_bases'.
+	n := 0.
+	((mod @env1:___pyAttrLoad___: #'run_checks') @env1:__call__) do: [:t |
+		n := n + 1.
+		self assert: (t @env1:__getitem__: 1) == true
+			description: (t @env1:__getitem__: 0) asString , ' answered '
+				, (t @env1:__getitem__: 2) @env1:__repr__ asString].
+	self assert: n equals: 9
 
 ]
 

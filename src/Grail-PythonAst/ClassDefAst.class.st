@@ -10698,7 +10698,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(``empty_values = list(validators.EMPTY_VALUES)'' before
 		``def validators'' — django's Field)."
 		| firstBinding storePositions storesSeen pendingStmts flushPendingBefore defaultsEmitted
-		  pendingDefaults flushDefaultsBefore methodAttributeAssigns decoratedPropNames valueBindings |
+		  pendingDefaults flushDefaultsBefore withDefaultsOf methodAttributeAssigns decoratedPropNames valueBindings |
 		firstBinding := IdentityKeyValueDictionary new.
 		valueBindings := self ___classBodyValueBindings___.
 		defaultsEmitted := IdentitySet new.
@@ -10801,6 +10801,25 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					CallAst classBodyBoundNames: bound.
 					self ___emitDefaultStoresFor___: entry value value on: e className: name.
 					defaultsEmitted add: entry value value]].
+		"THE DEFAULTS OF A DECORATED DEF go inside its decorator chain: after the
+		decorator expressions and before a decorator is called, which reads them
+		from the function it is given (CallAst class >> classBodyDefaultStores).
+		emitChain emits the chain; a chain that did not take them leaves them for
+		the flush after the def."
+		withDefaultsOf := [:pos :bound :emitChain |
+			(pendingDefaults notEmpty and: [pendingDefaults first key < (pos + 1)]) ifTrue: [
+				CallAst classBodyDefaultStores: [
+					| savedScope savedDecoEmit |
+					"The chain's own naming scope is not the defaults'."
+					savedScope := CallAst classBodyDecoratorScope.
+					savedDecoEmit := CallAst inDecoratorEmit.
+					CallAst classBodyDecoratorScope: nil.
+					CallAst inDecoratorEmit: false.
+					[flushDefaultsBefore value: pos + 1] ensure: [
+						CallAst classBodyBoundNames: bound.
+						CallAst classBodyDecoratorScope: savedScope.
+						CallAst inDecoratorEmit: savedDecoEmit]]].
+			emitChain ensure: [CallAst classBodyDefaultStores: nil]].
 		flushPendingBefore := [:limit |
 			[pendingStmts notEmpty and: [pendingStmts first key < limit]]
 					whileTrue: [
@@ -10891,18 +10910,20 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 										here, as CPython applies them at the def (#1580)."
 										(earlyDecorated includes: stmt) ifTrue: [
 											e newline.
-											stmt
-												printMethodDecoratorsOn: e
-												decorators: stmt applicableMethodDecorators
-												className: self ___stVarName___
-												siblingNames: (self ___decoratorScopeFor___: stmt
-													base: (self ___classBodyDecoratorScopeWith___: classAttrs))].
+											withDefaultsOf value: entry key value: bound value: [
+												stmt
+													printMethodDecoratorsOn: e
+													decorators: stmt applicableMethodDecorators
+													className: self ___stVarName___
+													siblingNames: (self ___decoratorScopeFor___: stmt
+														base: (self ___classBodyDecoratorScopeWith___: classAttrs))]].
 										((stmt isKindOf: FunctionDefAst)
 											and: [decoratedPropNames includes: stmt ___mangledName___ asSymbol]) ifTrue: [
 												e newline.
-												self ___printDecoratedPropertyStep___: stmt on: e
-													siblingNames: (self ___decoratorScopeFor___: stmt
-														base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
+												withDefaultsOf value: entry key value: bound value: [
+													self ___printDecoratedPropertyStep___: stmt on: e
+														siblingNames: (self ___decoratorScopeFor___: stmt
+															base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]]
 									ifFalse: [((stmt isKindOf: IfAst)
 											and: [(self ___isClassBodyDeclaredNameStatement___: stmt) not])
 										ifTrue: [self emitClassBodyIf: stmt on: e]

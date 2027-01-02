@@ -8463,15 +8463,9 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil module: aModule
 		registers.  Rebuild that statement: it makes the memo again, for this
 		id and every other one below it -- unless an earlier rebuild of it
 		already did, and the memo holds this def."
-		pair isNil ifTrue: [ | memo |
-			memo := self ___irSharedMethodTable___ at: anId asSymbol otherwise: nil.
-			(memo notNil and: [(self ___irMemo___: memo fits: aCheckOrNil module: { modClass }) not])
-				ifTrue: [memo := nil].
-			memo isNil ifTrue: [
-				(self ___irRebuildMemoIdsFor___: anId parts: parts module: modName path: path
-					moduleClass: modClass)
-						ifTrue: [memo := self ___irSharedMethodTable___ at: anId asSymbol otherwise: nil]].
-			memo notNil ifTrue: [pair := { memo at: 2. memo size >= 3 ifTrue: [memo at: 3] ifFalse: [nil] }]].
+		pair isNil ifTrue: [
+			pair := self ___irMemoPairFor___: anId check: aCheckOrNil parts: parts path: path
+				moduleClass: modClass].
 		why := pair isNil
 			ifTrue: [built isEmpty ifTrue: ['memo-id'] ifFalse: ['not-found']]
 			ifFalse: [
@@ -9880,6 +9874,29 @@ importlib class >> ___irMemo___: aMemoEntry fits: aCheckOrNil module: aModuleOrN
 ]
 
 { #category : 'Grail-IR Regeneration' }
+importlib class >> ___irMemoPairFor___: anId check: aCheckOrNil parts: parts path: path moduleClass: modClass [
+	"{ builder. the def's ___irDefCheck___ or nil } for a memo id -- a def of a
+	method-local class, a class nested in a class body or a PEP 695 class,
+	which the build of its ENCLOSING statement registers
+	(___irSharedMethodTable___) -- or nil.  When the memo has no entry that
+	fits aCheckOrNil, the enclosing statement is rebuilt from the module's
+	source at path, which makes the memo again for this id and every other one
+	below it."
+
+	| memo |
+	memo := self ___irSharedMethodTable___ at: anId asSymbol otherwise: nil.
+	(memo notNil and: [(self ___irMemo___: memo fits: aCheckOrNil module: { modClass }) not])
+		ifTrue: [memo := nil].
+	memo isNil ifTrue: [
+		(self ___irRebuildMemoIdsFor___: anId parts: parts module: (parts at: 1) path: path
+			moduleClass: modClass)
+				ifTrue: [memo := self ___irSharedMethodTable___ at: anId asSymbol otherwise: nil]].
+	memo isNil ifTrue: [^ nil].
+	^ { memo at: 2. memo size >= 3 ifTrue: [memo at: 3] ifFalse: [nil] }
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
 importlib class >> ___irMethodFor___: aMethod on: aClass [
 	"aMethod -- an IR-built Python method -- generated for aClass and NOT
 	installed anywhere, or nil.  For the consumers that install the method
@@ -10547,6 +10564,16 @@ importlib class >> ___irRebuildBuilderFor___: aMethod [
 					((self ___irDefIdOf___: sib) = k
 						and: [self ___irRebuiltSourceOf___: builder matches: sib])
 						ifTrue: [self ___irCacheBuilder___: builder forMethod: sib]]].
+		"A def of a class nested in a class body, of a method-local class or of a
+		PEP 695 class is not among them: the build of the ENCLOSING statement
+		registers it, as ___irBuilderForId___:check:module:ifRefused: says."
+		(result isNil and: [(built includesKey: id) not]) ifTrue: [ | pair |
+			pair := self ___irMemoPairFor___: id check: nil parts: parts path: path
+				moduleClass: modClass.
+			(pair notNil and: [self ___irRebuiltSourceOf___: (pair at: 1) matches: aMethod])
+				ifTrue: [
+					result := pair at: 1.
+					self ___irCacheBuilder___: result forMethod: aMethod]].
 		result isNil ifTrue: [self ___irRebuildRefusals___ add: memoKey].
 		result]
 		on: Error do: [:ex |

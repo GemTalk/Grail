@@ -2636,6 +2636,11 @@ Object class >> ___grailInitSubclassMroSupplierAfter___: aClassOrNil [
 	cooperative ``super().__init_subclass__(**kwargs)'' hop, which is how the
 	chain stays in MRO order all the way down rather than only at its head.
 
+	A copy that importlib ___mergeSecondaryBases___ made from a secondary base
+	is no definition: the class it came from has its own, later, place in the
+	MRO.  Below ``class A(Box[T], HasHook)'' the copy of Generic's hook ran in
+	place of HasHook's.
+
 	Answering nil rather than raising: every caller has the base walk to fall
 	back on, and a class whose __mro__ does not read back as a sequence must
 	get the old answer rather than no answer.  ___grailInitSubclassRoots___
@@ -2660,8 +2665,9 @@ Object class >> ___grailInitSubclassMroSupplierAfter___: aClassOrNil [
 					ifTrue: [
 						v := self ___grailOwnAssignedInitSubclass___: each.
 						v == nil ifFalse: [^ { each. v }].
-						(self ___grailDefinesInitSubclass___: each selector: sel)
-							ifTrue: [^ { each. nil }]]]
+						((self ___grailDefinesInitSubclass___: each selector: sel)
+							and: [(each ___mergedMethodsHold___: #'__init_subclass__') not])
+								ifTrue: [^ { each. nil }]]]
 			ifFalse: [each @env0:== aClassOrNil ifTrue: [started := true]]].
 	^ nil
 
@@ -23282,6 +23288,22 @@ Object >> ___pyDeclaresSlots___ [
 	object class >> ___grailLayOutSlots___:bases:)."
 
 	^ false
+
+]
+
+{ #category : 'Grail-Hashability' }
+Object >> ___pyElementHash___ [
+	"The receiver's Python hash, for a container that hashes what it holds (a
+	tuple, a frozenset, a slice, a generic alias).
+
+	A CLASS is hashed as hash() hashes it -- by type.__hash__, which its
+	metaclass may replace -- never by sending it __hash__, which reads the
+	class's own attribute: the one describing its INSTANCES.  A class with
+	``__hash__ = None'' raised ``unhashable type'' there, and one that defines
+	__hash__ answered the function, which then failed in the arithmetic."
+
+	(self @env0:isKindOf: Behavior) ifTrue: [^ (builtins instance) hash: self].
+	^ self __hash__
 
 ]
 

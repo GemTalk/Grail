@@ -13,7 +13,7 @@
 #
 #  For gem configuration, create a gem.conf in current directory
 #  or edit this script to add a -T or -C  argument before the -S .
-#  GRAIL_TEMPOBJ_KB sets the temporary object memory (default 400000 KB).
+#  GRAIL_TEMPOBJ_KB sets the temporary object memory (default 1000000 KB).
 
 # The checkout this launcher belongs to, so that it runs from any directory: its
 # settings, its login and its Grail are this checkout's, whatever directory it
@@ -170,14 +170,16 @@ done
 # with "'.../dir' not found!".  Now that sys.argv carries the script's own
 # arguments through to Python, an argument containing a space has to survive
 # the wrapper for the shape to be worth anything.
-# Temporary object memory, in KB.  400 MB suits most programs; a large one
-# needs more -- FastAPI with its TestClient uses ~300 MB warm, and the first
-# run after install.sh, which compiles every module it imports, runs out at
-# 400 MB (docs/Support_FastAPI.md, Phase 5).  GRAIL_TEMPOBJ_KB overrides it.
+# Temporary object memory, in KB: a limit, which a program that needs less does
+# not pay for.  At 1 GB instead of 400 MB a small one takes as long and has
+# about 40 MB more resident.  The first run after install.sh compiles every
+# module it imports, and with a large package that took more than 400 MB
+# (SQLAlchemy more than 500, shapely with numpy, FastAPI with its TestClient).
+# GRAIL_TEMPOBJ_KB overrides it.
 #
 # The stack, in the VM's units (GRAIL_STACK_DEPTH overrides it).  CPython lets
 # a program recurse 1,000 calls deep.  At the VM's default of 1000 a recursive
 # constructor got 564, and a function that recurses through a ``try'' and an
 # imported name 291; at 16000 they get 4,340 and 2,239 (#3933).  It costs 2 MB.
 # More is not better: a runaway recursion fills it before it raises.
-exec topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-400000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;GEM_MAX_SMALLTALK_STACK_DEPTH=${GRAIL_STACK_DEPTH:-16000};" -- "${PRE[@]}" "${OPTS[@]}" "$@"
+exec topaz -lq -I "$INI" -S "$ROOT/scripts/grail.tpz" -T "${GRAIL_TEMPOBJ_KB:-1000000}" -C "GEM_TEMPOBJ_CODE_SIZE=300000;GEM_MAX_SMALLTALK_STACK_DEPTH=${GRAIL_STACK_DEPTH:-16000};" -- "${PRE[@]}" "${OPTS[@]}" "$@"
