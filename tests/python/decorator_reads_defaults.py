@@ -191,7 +191,7 @@ class Order:
 
     @prop.setter
     @told('set')
-    def prop(self, value, x=noted('setter x')):
+    def prop(self, value, y=noted('setter y')):
         pass
 
     since('setter')
@@ -242,7 +242,7 @@ EXPECTED = {
         'classmethod': ['eval c', 'class x', "apply c ('class x',)"],
         'over a classmethod': ['eval o', 'outside x', "apply o '-'"],
         'property': ['eval g', 'prop x', "apply g ('prop x',)"],
-        'setter': ['eval set', 'setter x', "apply set ('setter x',)"],
+        'setter': ['eval set', 'setter y', "apply set ('setter y',)"],
         'reads a class name': ['eval 1', 1, 'apply 1 (1,)'],
     },
     'in an if': [(11,), None, '(self, a=11)'],
