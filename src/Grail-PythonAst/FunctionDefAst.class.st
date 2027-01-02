@@ -5436,7 +5436,10 @@ FunctionDefAst >> ___keywordCheckSpec___: nPos [
 
 	  * names, skip: ___multipleValuesParams___:'s parameters, the ones a
 	    keyword may find already bound, and the positional index before the
-	    first of them;
+	    first of them.  A method's receiver is one unless it is
+	    positional-only: ``o.m(1, self=2)'' has two values for self, and the
+	    call used to drop the keyword (#1370).  It is bound outside the
+	    positional Array, so skip is then -1;
 	  * accepted: every name a keyword may bind (positional-or-keyword, then
 	    keyword-only), or nil when the def's **kwargs collects the rest;
 	  * posonly: the positional-only names, for the message CPython prefers
@@ -5445,19 +5448,27 @@ FunctionDefAst >> ___keywordCheckSpec___: nPos [
 
 	Python spellings throughout, as the messages print them."
 
-	| pairs accepted posonly |
+	| pairs accepted posonly names skip |
 	pairs := self ___multipleValuesParams___: nPos.
+	names := pairs collect: [:pair | pair at: 2].
+	skip := pairs isEmpty ifTrue: [0] ifFalse: [(pairs first at: 1) - 1].
+	((self ___arityReceiverOffset___: nPos) = 1
+		and: [(args posonlyargs ifNil: [#()]) isEmpty]) ifTrue: [
+			names := (OrderedCollection
+				with: (NameAst ___writtenSpellingOf___: self allParameterNames first))
+					addAll: names; yourself.
+			skip := -1].
 	accepted := args kwarg isNil ifTrue: [ | out |
 		out := OrderedCollection new.
 		args args do: [:a | out add: a pythonName].
 		(args kwonlyargs ifNil: [#()]) do: [:a | out add: a pythonName].
 		out asArray].
-	(pairs isEmpty and: [accepted isNil]) ifTrue: [^ nil].
+	(names isEmpty and: [accepted isNil]) ifTrue: [^ nil].
 	posonly := accepted isNil
 		ifTrue: [#()]
 		ifFalse: [((args posonlyargs ifNil: [#()]) collect: [:a | a pythonName]) asArray].
-	^ { (pairs collect: [:pair | pair at: 2]) asArray.
-		pairs isEmpty ifTrue: [0] ifFalse: [(pairs first at: 1) - 1].
+	^ { names asArray.
+		skip.
 		accepted.
 		posonly }
 
