@@ -3700,10 +3700,14 @@ importlib class >> ___copyMethod___: sel from: aProvider to: aClass category: aC
 	cached or rebuilt from the def's Python source: there is no text to
 	recompile (P2.3b, ___copyIRMethod___:as:from:to:category:site:).
 
-	A text copy that cannot be made leaves the subclass to inheritance."
+	A text copy that cannot be made leaves the subclass to inheritance.
+
+	Of a method with a self-send dispatcher over it, the method:
+	___copyShadowsOf___:in:from:to: gives aClass a dispatcher of its own."
 
 	| meth src site |
-	meth := [aProvider compiledMethodAt: sel environmentId: 1] on: Error do: [:e | e return: nil].
+	meth := (self ___defUnderDispatcher___: sel of: aProvider)
+		ifNil: [[aProvider compiledMethodAt: sel environmentId: 1] on: Error do: [:e | e return: nil]].
 	meth isNil ifTrue: [^ self].
 	site := aCategory asString = 'Grail-MI-Inherited'
 		ifTrue: [aClass isMeta ifTrue: ['mi-class'] ifFalse: ['mi']]
@@ -3883,23 +3887,34 @@ importlib class >> ___copySessionMethod___: sel from: aProvider to: aClass prefi
 
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___copyShadowsOf___: selectors in: methodDict from: aProvider to: aClass [
-	"Give aClass the ``___grailOrig_'' shadows of those of selectors that
-	aProvider, whose env-1 methods are methodDict, holds as self-send
-	dispatchers.
+	"selectors were copied from aProvider, whose env-1 methods are methodDict, to
+	aClass.  Those aProvider has a self-send dispatcher over, because a value was
+	stored under their name on a class in its MRO, need one on aClass too, and
+	its shadow (object class >> ___grailInstallOneDispatcher___:definedIn:name:).
 
-	A dispatcher falls through to the shadow of its own class's method (object
-	class >> ___grailInstallOneDispatcher___:definedIn:name:), so the merge
-	copies the two together or not at all.  Copied alone, beside a method of
-	aClass's own or one merged from another base, the shadow passed for that
-	method's saved original: with ``S.m'' patched before ``class D(P, S)''
-	defines its own m, the first override put on D made every other D run S's
-	m."
+	Where the def itself was copied (___defUnderDispatcher___:of:), as the store
+	would have installed them had aClass been there.  Copies of aProvider's were
+	wrong a class further down: theirs were copies of copies, which ran the
+	replaced def or could not be made (#4149).
 
+	Otherwise the dispatcher was copied, and its shadow goes with it or not at
+	all: alone, beside a method of aClass's own or one merged from another base,
+	the shadow passed for that method's saved original."
+
+	| names target |
+	names := IdentitySet new.
 	selectors do: [:sel | | shadow |
 		shadow := ('___grailOrig_' , sel asString) asSymbol.
 		(methodDict includesKey: shadow) ifTrue: [
-			self ___copyMethod___: shadow from: aProvider to: aClass
-				category: 'Grail-MI-Inherited']]
+			(self ___defUnderDispatcher___: sel of: aProvider) == nil
+				ifTrue: [
+					self ___copyMethod___: shadow from: aProvider to: aClass
+						category: 'Grail-MI-Inherited']
+				ifFalse: [names add: (self ___pythonNameFamilyOf___: sel) first]]].
+	target := aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass].
+	names do: [:name |
+		target ___grailForgetSelfSendNameConsidered___: name.
+		target ___grailInstallSelfSendDispatchers___: name]
 
 ]
 
@@ -4042,6 +4057,21 @@ importlib class >> ___definitionTextOf___: aValue [
 		line: (code dynamicInstVarAt: #'co_firstlineno') ]
 		on: AbstractException
 		do: [ :ex | ex return: nil ]
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+importlib class >> ___defUnderDispatcher___: aSelector of: aClass [
+	"The method aClass has of its own, under the session's self-send dispatcher
+	for aSelector, or nil when there is no dispatcher or no such method."
+
+	| methods |
+	(aClass includesSelector: ('___grailOrig_' , aSelector asString) asSymbol environmentId: 1)
+		ifFalse: [^ nil].
+	methods := aClass transientMethodDictForEnv: 1.
+	(methods == nil or: [(methods at: aSelector otherwise: nil) == nil]) ifTrue: [^ nil].
+	methods := aClass persistentMethodDictForEnv: 1.
+	^ methods == nil ifTrue: [nil] ifFalse: [methods at: aSelector otherwise: nil]
+
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -4386,18 +4416,24 @@ importlib class >> ___dropMergedMethods___: aClass [
 
 	And the forwarders to a value a secondary base holds (___forwardCallsToValues___:
 	in:).  One left on a class whose bases no longer have the value kept the new
-	base's def out."
+	base's def out.  And the fixed-arity ones of a copy
+	(___installMergedArityForwarders___:on:from:), which sent what is gone: those
+	of a name that no def of aClass's own has."
 
 	| holder |
 	{ aClass. aClass class } do: [:side |
 		(side methodDictForEnv: 1) ifNotNil: [:md |
 			(md keys select: [:sel | | category |
 				category := side categoryOfSelector: sel environmentId: 1.
-				category = #'Grail-MI-Inherited'
+				(category = #'Grail-MI-Inherited'
 					or: [category = #'Grail-Attr Method Shadows' and: [ | name |
 						name := (self ___pythonNameFamilyOf___: sel) first.
 						(self @env1:___ownHolderValue___: name of: aClass) == nil
-							and: [(self @env1:___ownBodyAttr___: name of: aClass) == nil]]]])
+							and: [(self @env1:___ownBodyAttr___: name of: aClass) == nil]]])
+					or: [category = #'Grail-Fixed Arity Forwarders' and: [
+						((self ___pythonNameFamilyOf___: sel) anySatisfy: [:each |
+							(side includesSelector: each environmentId: 1)
+								and: [(side categoryOfSelector: each environmentId: 1) = #'Grail-Class Methods']]) not]]])
 					do: [:sel | side @env1:___removeSelector: sel environmentId: 1]]].
 	holder := [aClass perform: #'___dynInstVars___' env: 1] on: Error do: [:e | nil].
 	(holder isKindOf: GrailClassAttrHolder) ifTrue: [holder ___removeInheritedCopies___]
@@ -16770,13 +16806,15 @@ importlib class >> ___reparent___: aClass to: aRoot [
 	The kernel has no message that changes a superclass (``instVarAt:put:'' on a
 	class's own slots is refused), so the slot is written directly.  That is
 	sound only between classes of the same shape, which ___rootForBases___:of:
-	has established; the method lookup caches, which remember the old answers,
-	are cleared once the whole assignment is done (___assignBases___:to:)."
+	has established.  The method lookup caches remember the old answers: the
+	merge that comes next asks whether the superclass chain has a method, and
+	left out an old superclass's @classmethod that it no longer has."
 
 	| slot |
 	slot := Behavior allInstVarNames indexOf: #superClass.
 	aClass _unsafeAt: slot put: aRoot.
-	aClass class _unsafeAt: slot put: aRoot class
+	aClass class _unsafeAt: slot put: aRoot class.
+	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0
 ]
 
 { #category : 'Grail-Canonical Classes' }

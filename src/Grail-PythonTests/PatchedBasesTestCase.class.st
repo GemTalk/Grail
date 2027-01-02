@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 PatchedBasesTestCase >> fixtureCheckCount [
 
-	^ 6
+	^ 8
 
 ]
 

@@ -502,14 +502,21 @@ UnboundMethod class >> ___writerOf___: aSelector family: family heldBy: aClass [
 
 	A copy is filed 'Grail-MI-Inherited'.  Under a dispatcher, which is a session
 	method filed as its own kind, it is a name that aClass's own body does not
-	define."
+	define.  The copy of a ``___m:kw:'' has forwarders of fixed arity beside it,
+	filed as such, which are no def either (#4151)."
 
-	| meta cls mro |
+	| meta cls mro copied |
 	meta := aClass @env0:isMeta.
 	cls := meta ifTrue: [aClass @env0:thisClass] ifFalse: [aClass].
 	mro := importlib @env0:___storedMroOf___: cls.
 	mro == nil ifTrue: [^ aClass].
-	(aClass @env0:categoryOfSelector: aSelector environmentId: 1) == #'Grail-MI-Inherited'
+	copied := (aClass @env0:categoryOfSelector: aSelector environmentId: 1) == #'Grail-MI-Inherited'
+		or: [(aClass @env0:categoryOfSelector: aSelector environmentId: 1) == #'Grail-Fixed Arity Forwarders'
+		and: [family @env0:notNil
+		and: [family @env0:anySatisfy: [:sel | sel @env0:notNil
+			and: [(aClass @env0:includesSelector: sel environmentId: 1)
+			and: [(aClass @env0:categoryOfSelector: sel environmentId: 1) == #'Grail-MI-Inherited']]]]]].
+	copied
 		ifFalse: [
 			((aClass @env0:includesSelector:
 					('___grailOrig_' @env0:, aSelector @env0:asString) @env0:asSymbol
@@ -523,7 +530,8 @@ UnboundMethod class >> ___writerOf___: aSelector family: family heldBy: aClass [
 			(({ aSelector } @env0:, (family == nil ifTrue: [#()] ifFalse: [family]))
 				@env0:anySatisfy: [:sel | sel @env0:notNil
 					and: [(held @env0:includesSelector: sel environmentId: 1)
-					and: [((held @env0:categoryOfSelector: sel environmentId: 1) == #'Grail-MI-Inherited') not
+					and: [(#(#'Grail-MI-Inherited' #'Grail-Fixed Arity Forwarders') @env0:includesIdentical:
+						(held @env0:categoryOfSelector: sel environmentId: 1)) not
 					and: [self ___definesNotDispatches___: sel in: held]]]])
 						ifTrue: [^ held]]].
 	^ aClass

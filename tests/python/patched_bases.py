@@ -203,6 +203,9 @@ def reads_after_new_bases():
         def m(self):
             return 'H'
 
+        def __init__(self, x=1):
+            pass
+
         def __repr__(self):
             return 'H'
 
@@ -217,13 +220,169 @@ def reads_after_new_bases():
 
     class G(F):
         pass
-    names = 'm', '__repr__', '__eq__', '__setattr__', '__getattribute__'
+    names = 'm', '__init__', '__repr__', '__eq__', '__setattr__', '__getattribute__'
     out = []
     for bases in (Base,), (H,), (Base,), (Base, H), (H, Base):
         F.__bases__ = bases
         out.append([[getattr(cls, n) is getattr(of, n, None) for n in names]
                     for cls in (F, G) for of in (object, Base, H)])
     return out
+
+
+def default_arguments_after_new_bases():
+    """A default argument, __init__ and a @classmethod, which were read before the
+    bases changed."""
+    class Base:
+        pass
+
+    class H:
+        def __init__(self, x=1):
+            self.i = x
+
+        def m(self, x=1):
+            return 'H', x
+
+        @classmethod
+        def c(cls, x=1):
+            return 'Hc', x
+
+    class J:
+        def __init__(self, a, b=3):
+            self.i = a, b
+
+        def m(self):
+            return 'J'
+
+        @classmethod
+        def c(cls):
+            return 'Jc'
+
+    def attempt(f):
+        try:
+            return f()
+        except (TypeError, AttributeError) as e:
+            return type(e).__name__
+    out = []
+    for changes in (((H, Base), (Base, H)), ((H, Base), (Base,)), ((Base, H), (J, Base)), ((J,), (Base, H)),
+                    ((Base, J), (Base, H)), ((Base, H), (Base, J))):
+        class F(Base):
+            pass
+
+        class G(F):
+            pass
+
+        class K(Base):
+            pass
+
+        class M(K, F):
+            pass
+        for bases in changes:
+            F.__bases__ = bases
+            f, g, m = [(attempt(lambda: c(4).m()), attempt(lambda: c(4).m(5)), attempt(lambda: c(4).i),
+                        attempt(lambda: c(4, 5).i), attempt(lambda: c.c()), attempt(lambda: c.c(3)),
+                        [c.__init__ is of.__init__ for of in (object, H, J)]) for c in (F, G, M)]
+            out.append(f if f == g == m else (f, g, m))
+    return out
+
+
+def made_after_the_store():
+    """The stores come before, between and after the class statements, which make F
+    with H as its second base and then M and N with F or M as theirs (#4149)."""
+    def plain():
+        class H:
+            def m(self, a=4):
+                return 'H', a
+
+            def __repr__(self):
+                return 'H'
+
+            def call(self):
+                return self.m(), self.m(a=1)
+        return H, lambda tag: lambda self, a=5: (tag, a)
+
+    def varargs():
+        class H:
+            def m(self, a=4, *b, k=3):
+                return 'H', a, b, k
+
+            def __repr__(self):
+                return 'H'
+
+            def call(self):
+                return self.m(1), self.m(1, 5, 6, k=7)
+        return H, lambda tag: lambda self, *a, **k: (tag, a, k)
+
+    def on_the_class():
+        class H:
+            @classmethod
+            def m(cls, a=1):
+                return 'H', cls.__name__, a
+
+            def __repr__(self):
+                return 'H'
+
+            def call(self):
+                return self.m(2)
+        return H, lambda tag: classmethod(lambda cls, a=1: (tag, cls.__name__, a))
+
+    def through_super():
+        class P:
+            def m(self):
+                return 'P'
+
+        class H(P):
+            def m(self):
+                return 'H' + super().m()
+
+            def __repr__(self):
+                return 'H'
+
+            def call(self):
+                return self.m()
+        return H, lambda tag: lambda self: tag
+
+    def run(kind, steps):
+        H, patch = kind()
+
+        class B:
+            pass
+
+        class K(B):
+            pass
+
+        class J(B):
+            pass
+        classes = {'H': H, 'K': K}
+        out = []
+        for count, step in enumerate(steps.split()):
+            if step == 'F':
+                class F(B, H):
+                    pass
+                classes['F'] = F
+            elif step == 'M':
+                class M(K, F):
+                    pass
+                classes['M'] = M
+            elif step == 'O':
+                class M(K, F):
+                    def call(self):
+                        return 'own', self.m()
+                classes['M'] = M
+            elif step == 'N':
+                class N(J, M):
+                    pass
+                classes['N'] = N
+            elif step[0] == '=':
+                classes[step[1]].m = patch(step[1] + str(count))
+                classes[step[1]].__repr__ = lambda self, tag=step: tag
+            else:
+                del classes[step[1]].m, classes[step[1]].__repr__
+            out.append([(c, classes[c]().m(), classes[c]().call(), repr(classes[c]())[:1])
+                        for c in 'FMN' if c in classes and hasattr(classes[c], 'm')])
+        return out
+    return [run(kind, steps) for kind in (plain, varargs, on_the_class, through_super) for steps in (
+        '=H F M N', '=H F O', 'F =H M N', 'F =F M N', '=H F =F M N', '=H F M N =H', '=H F M -H N',
+        'F =F -F M N', '=H =H F M =M N', '=K =H F M N')]
 
 
 RESULTS = {
@@ -307,28 +466,261 @@ RESULTS = {
                             [('L', False, 'L'), ('L', False, 'L')],
                             [(False, False, 'default'), (False, False, 'default')],
                             [('L', 'L', 'L'), ('L', 'L', 'L')], [('H', 'H', 'H'), ('H', 'H', 'H')]],
-    'reads_after_new_bases': [[[False, True, True, True, True], [True, True, True, True, True],
-                              [False, False, False, False, True], [False, True, True, True, True],
-                              [True, True, True, True, True], [False, False, False, False, True]],
-                             [[False, False, False, False, True], [False, False, False, False, True],
-                              [True, True, True, True, True], [False, False, False, False, True],
-                              [False, False, False, False, True], [True, True, True, True, True]],
-                             [[False, True, True, True, True], [True, True, True, True, True],
-                              [False, False, False, False, True], [False, True, True, True, True],
-                              [True, True, True, True, True], [False, False, False, False, True]],
-                             [[False, False, False, False, True], [True, False, False, False, True],
-                              [False, True, True, True, True], [False, False, False, False, True],
-                              [True, False, False, False, True], [False, True, True, True, True]],
-                             [[False, False, False, False, True], [False, False, False, False, True],
-                              [True, True, True, True, True], [False, False, False, False, True],
-                              [False, False, False, False, True], [True, True, True, True, True]]],
+    'reads_after_new_bases': [[[False, True, True, True, True, True], [True, True, True, True, True, True],
+                              [False, False, False, False, False, True], [False, True, True, True, True, True],
+                              [True, True, True, True, True, True], [False, False, False, False, False, True]],
+                             [[False, False, False, False, False, True], [False, False, False, False, False, True],
+                              [True, True, True, True, True, True], [False, False, False, False, False, True],
+                              [False, False, False, False, False, True], [True, True, True, True, True, True]],
+                             [[False, True, True, True, True, True], [True, True, True, True, True, True],
+                              [False, False, False, False, False, True], [False, True, True, True, True, True],
+                              [True, True, True, True, True, True], [False, False, False, False, False, True]],
+                             [[False, False, False, False, False, True], [True, False, False, False, False, True],
+                              [False, True, True, True, True, True], [False, False, False, False, False, True],
+                              [True, False, False, False, False, True], [False, True, True, True, True, True]],
+                             [[False, False, False, False, False, True], [False, False, False, False, False, True],
+                              [True, True, True, True, True, True], [False, False, False, False, False, True],
+                              [False, False, False, False, False, True], [True, True, True, True, True, True]]],
+    'default_arguments_after_new_bases': [(('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         (('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         (('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         ('TypeError', 'TypeError', 'TypeError', 'TypeError', 'AttributeError',
+                                          'AttributeError', [True, False, False]),
+                                         (('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         ('J', 'TypeError', (4, 3), (4, 5), 'Jc', 'TypeError', [False, False, True]),
+                                         ('J', 'TypeError', (4, 3), (4, 5), 'Jc', 'TypeError', [False, False, True]),
+                                         (('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         ('J', 'TypeError', (4, 3), (4, 5), 'Jc', 'TypeError', [False, False, True]),
+                                         (('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         (('H', 1), ('H', 5), 4, 'TypeError', ('Hc', 1), ('Hc', 3), [False, True, False]),
+                                         ('J', 'TypeError', (4, 3), (4, 5), 'Jc', 'TypeError', [False, False, True])],
+    'made_after_the_store': [[[], [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('M', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('M', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('N', ('H0', 5), (('H0', 5), ('H0', 1)), '=')]],
+                            [[], [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('M', ('H0', 5), ('own', ('H0', 5)), '=')]],
+                            [[('F', ('H', 4), (('H', 4), ('H', 1)), 'H')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('H1', 5), (('H1', 5), ('H1', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('N', ('H1', 5), (('H1', 5), ('H1', 1)), '=')]],
+                            [[('F', ('H', 4), (('H', 4), ('H', 1)), 'H')],
+                             [('F', ('F1', 5), (('F1', 5), ('F1', 1)), '=')],
+                             [('F', ('F1', 5), (('F1', 5), ('F1', 1)), '='),
+                              ('M', ('F1', 5), (('F1', 5), ('F1', 1)), '=')],
+                             [('F', ('F1', 5), (('F1', 5), ('F1', 1)), '='),
+                              ('M', ('F1', 5), (('F1', 5), ('F1', 1)), '='),
+                              ('N', ('F1', 5), (('F1', 5), ('F1', 1)), '=')]],
+                            [[], [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('F2', 5), (('F2', 5), ('F2', 1)), '=')],
+                             [('F', ('F2', 5), (('F2', 5), ('F2', 1)), '='),
+                              ('M', ('F2', 5), (('F2', 5), ('F2', 1)), '=')],
+                             [('F', ('F2', 5), (('F2', 5), ('F2', 1)), '='),
+                              ('M', ('F2', 5), (('F2', 5), ('F2', 1)), '='),
+                              ('N', ('F2', 5), (('F2', 5), ('F2', 1)), '=')]],
+                            [[], [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('M', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('M', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('N', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H4', 5), (('H4', 5), ('H4', 1)), '='),
+                              ('M', ('H4', 5), (('H4', 5), ('H4', 1)), '='),
+                              ('N', ('H4', 5), (('H4', 5), ('H4', 1)), '=')]],
+                            [[], [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [('F', ('H0', 5), (('H0', 5), ('H0', 1)), '='),
+                              ('M', ('H0', 5), (('H0', 5), ('H0', 1)), '=')],
+                             [], []],
+                            [[('F', ('H', 4), (('H', 4), ('H', 1)), 'H')],
+                             [('F', ('F1', 5), (('F1', 5), ('F1', 1)), '=')],
+                             [('F', ('H', 4), (('H', 4), ('H', 1)), 'H')],
+                             [('F', ('H', 4), (('H', 4), ('H', 1)), 'H'),
+                              ('M', ('H', 4), (('H', 4), ('H', 1)), 'H')],
+                             [('F', ('H', 4), (('H', 4), ('H', 1)), 'H'),
+                              ('M', ('H', 4), (('H', 4), ('H', 1)), 'H'),
+                              ('N', ('H', 4), (('H', 4), ('H', 1)), 'H')]],
+                            [[], [], [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('H1', 5), (('H1', 5), ('H1', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('M4', 5), (('M4', 5), ('M4', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('M4', 5), (('M4', 5), ('M4', 1)), '='),
+                              ('N', ('M4', 5), (('M4', 5), ('M4', 1)), '=')]],
+                            [[], [], [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('K0', 5), (('K0', 5), ('K0', 1)), '=')],
+                             [('F', ('H1', 5), (('H1', 5), ('H1', 1)), '='),
+                              ('M', ('K0', 5), (('K0', 5), ('K0', 1)), '='),
+                              ('N', ('K0', 5), (('K0', 5), ('K0', 1)), '=')]],
+                            [[], [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')]],
+                            [[], [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H0', (), {}), ('own', ('H0', (), {})), '=')]],
+                            [[('F', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '=')]],
+                            [[('F', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H')],
+                             [('F', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '=')]],
+                            [[], [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('F2', (), {}), (('F2', (1,), {}), ('F2', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('F2', (), {}), (('F2', (1,), {}), ('F2', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('F2', (), {}), (('F2', (1,), {}), ('F2', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('F2', (), {}), (('F2', (1,), {}), ('F2', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('F2', (), {}), (('F2', (1,), {}), ('F2', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('F2', (), {}), (('F2', (1,), {}), ('F2', (1, 5, 6), {'k': 7})), '=')]],
+                            [[], [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H4', (), {}), (('H4', (1,), {}), ('H4', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H4', (), {}), (('H4', (1,), {}), ('H4', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('H4', (), {}), (('H4', (1,), {}), ('H4', (1, 5, 6), {'k': 7})), '=')]],
+                            [[], [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H0', (), {}), (('H0', (1,), {}), ('H0', (1, 5, 6), {'k': 7})), '=')],
+                             [], []],
+                            [[('F', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H')],
+                             [('F', ('F1', (), {}), (('F1', (1,), {}), ('F1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H')],
+                             [('F', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H'),
+                              ('M', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H')],
+                             [('F', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H'),
+                              ('M', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H'),
+                              ('N', ('H', 4, (), 3), (('H', 1, (), 3), ('H', 1, (5, 6), 7)), 'H')]],
+                            [[], [], [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('M4', (), {}), (('M4', (1,), {}), ('M4', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('M4', (), {}), (('M4', (1,), {}), ('M4', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('M4', (), {}), (('M4', (1,), {}), ('M4', (1, 5, 6), {'k': 7})), '=')]],
+                            [[], [], [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('K0', (), {}), (('K0', (1,), {}), ('K0', (1, 5, 6), {'k': 7})), '=')],
+                             [('F', ('H1', (), {}), (('H1', (1,), {}), ('H1', (1, 5, 6), {'k': 7})), '='),
+                              ('M', ('K0', (), {}), (('K0', (1,), {}), ('K0', (1, 5, 6), {'k': 7})), '='),
+                              ('N', ('K0', (), {}), (('K0', (1,), {}), ('K0', (1, 5, 6), {'k': 7})), '=')]],
+                            [[], [('F', ('H0', 'F', 1), ('H0', 'F', 2), '=')],
+                             [('F', ('H0', 'F', 1), ('H0', 'F', 2), '='),
+                              ('M', ('H0', 'M', 1), ('H0', 'M', 2), '=')],
+                             [('F', ('H0', 'F', 1), ('H0', 'F', 2), '='),
+                              ('M', ('H0', 'M', 1), ('H0', 'M', 2), '='),
+                              ('N', ('H0', 'N', 1), ('H0', 'N', 2), '=')]],
+                            [[], [('F', ('H0', 'F', 1), ('H0', 'F', 2), '=')],
+                             [('F', ('H0', 'F', 1), ('H0', 'F', 2), '='),
+                              ('M', ('H0', 'M', 1), ('own', ('H0', 'M', 1)), '=')]],
+                            [[('F', ('H', 'F', 1), ('H', 'F', 2), 'H')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('H1', 'M', 1), ('H1', 'M', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('H1', 'M', 1), ('H1', 'M', 2), '='),
+                              ('N', ('H1', 'N', 1), ('H1', 'N', 2), '=')]],
+                            [[('F', ('H', 'F', 1), ('H', 'F', 2), 'H')],
+                             [('F', ('F1', 'F', 1), ('F1', 'F', 2), '=')],
+                             [('F', ('F1', 'F', 1), ('F1', 'F', 2), '='),
+                              ('M', ('F1', 'M', 1), ('F1', 'M', 2), '=')],
+                             [('F', ('F1', 'F', 1), ('F1', 'F', 2), '='),
+                              ('M', ('F1', 'M', 1), ('F1', 'M', 2), '='),
+                              ('N', ('F1', 'N', 1), ('F1', 'N', 2), '=')]],
+                            [[], [('F', ('H0', 'F', 1), ('H0', 'F', 2), '=')],
+                             [('F', ('F2', 'F', 1), ('F2', 'F', 2), '=')],
+                             [('F', ('F2', 'F', 1), ('F2', 'F', 2), '='),
+                              ('M', ('F2', 'M', 1), ('F2', 'M', 2), '=')],
+                             [('F', ('F2', 'F', 1), ('F2', 'F', 2), '='),
+                              ('M', ('F2', 'M', 1), ('F2', 'M', 2), '='),
+                              ('N', ('F2', 'N', 1), ('F2', 'N', 2), '=')]],
+                            [[], [('F', ('H0', 'F', 1), ('H0', 'F', 2), '=')],
+                             [('F', ('H0', 'F', 1), ('H0', 'F', 2), '='),
+                              ('M', ('H0', 'M', 1), ('H0', 'M', 2), '=')],
+                             [('F', ('H0', 'F', 1), ('H0', 'F', 2), '='),
+                              ('M', ('H0', 'M', 1), ('H0', 'M', 2), '='),
+                              ('N', ('H0', 'N', 1), ('H0', 'N', 2), '=')],
+                             [('F', ('H4', 'F', 1), ('H4', 'F', 2), '='),
+                              ('M', ('H4', 'M', 1), ('H4', 'M', 2), '='),
+                              ('N', ('H4', 'N', 1), ('H4', 'N', 2), '=')]],
+                            [[], [('F', ('H0', 'F', 1), ('H0', 'F', 2), '=')],
+                             [('F', ('H0', 'F', 1), ('H0', 'F', 2), '='),
+                              ('M', ('H0', 'M', 1), ('H0', 'M', 2), '=')],
+                             [], []],
+                            [[('F', ('H', 'F', 1), ('H', 'F', 2), 'H')],
+                             [('F', ('F1', 'F', 1), ('F1', 'F', 2), '=')],
+                             [('F', ('H', 'F', 1), ('H', 'F', 2), 'H')],
+                             [('F', ('H', 'F', 1), ('H', 'F', 2), 'H'), ('M', ('H', 'M', 1), ('H', 'M', 2), 'H')],
+                             [('F', ('H', 'F', 1), ('H', 'F', 2), 'H'), ('M', ('H', 'M', 1), ('H', 'M', 2), 'H'),
+                              ('N', ('H', 'N', 1), ('H', 'N', 2), 'H')]],
+                            [[], [], [('F', ('H1', 'F', 1), ('H1', 'F', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('H1', 'M', 1), ('H1', 'M', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('M4', 'M', 1), ('M4', 'M', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('M4', 'M', 1), ('M4', 'M', 2), '='),
+                              ('N', ('M4', 'N', 1), ('M4', 'N', 2), '=')]],
+                            [[], [], [('F', ('H1', 'F', 1), ('H1', 'F', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('K0', 'M', 1), ('K0', 'M', 2), '=')],
+                             [('F', ('H1', 'F', 1), ('H1', 'F', 2), '='),
+                              ('M', ('K0', 'M', 1), ('K0', 'M', 2), '='),
+                              ('N', ('K0', 'N', 1), ('K0', 'N', 2), '=')]],
+                            [[], [('F', 'H0', 'H0', '=')], [('F', 'H0', 'H0', '='), ('M', 'H0', 'H0', '=')],
+                             [('F', 'H0', 'H0', '='), ('M', 'H0', 'H0', '='), ('N', 'H0', 'H0', '=')]],
+                            [[], [('F', 'H0', 'H0', '=')],
+                             [('F', 'H0', 'H0', '='), ('M', 'H0', ('own', 'H0'), '=')]],
+                            [[('F', 'HP', 'HP', 'H')], [('F', 'H1', 'H1', '=')],
+                             [('F', 'H1', 'H1', '='), ('M', 'H1', 'H1', '=')],
+                             [('F', 'H1', 'H1', '='), ('M', 'H1', 'H1', '='), ('N', 'H1', 'H1', '=')]],
+                            [[('F', 'HP', 'HP', 'H')], [('F', 'F1', 'F1', '=')],
+                             [('F', 'F1', 'F1', '='), ('M', 'F1', 'F1', '=')],
+                             [('F', 'F1', 'F1', '='), ('M', 'F1', 'F1', '='), ('N', 'F1', 'F1', '=')]],
+                            [[], [('F', 'H0', 'H0', '=')], [('F', 'F2', 'F2', '=')],
+                             [('F', 'F2', 'F2', '='), ('M', 'F2', 'F2', '=')],
+                             [('F', 'F2', 'F2', '='), ('M', 'F2', 'F2', '='), ('N', 'F2', 'F2', '=')]],
+                            [[], [('F', 'H0', 'H0', '=')], [('F', 'H0', 'H0', '='), ('M', 'H0', 'H0', '=')],
+                             [('F', 'H0', 'H0', '='), ('M', 'H0', 'H0', '='), ('N', 'H0', 'H0', '=')],
+                             [('F', 'H4', 'H4', '='), ('M', 'H4', 'H4', '='), ('N', 'H4', 'H4', '=')]],
+                            [[], [('F', 'H0', 'H0', '=')], [('F', 'H0', 'H0', '='), ('M', 'H0', 'H0', '=')],
+                             [('F', 'P', 'P', '<'), ('M', 'P', 'P', '<')],
+                             [('F', 'P', 'P', '<'), ('M', 'P', 'P', '<'), ('N', 'P', 'P', '<')]],
+                            [[('F', 'HP', 'HP', 'H')], [('F', 'F1', 'F1', '=')], [('F', 'HP', 'HP', 'H')],
+                             [('F', 'HP', 'HP', 'H'), ('M', 'HP', 'HP', 'H')],
+                             [('F', 'HP', 'HP', 'H'), ('M', 'HP', 'HP', 'H'), ('N', 'HP', 'HP', 'H')]],
+                            [[], [], [('F', 'H1', 'H1', '=')], [('F', 'H1', 'H1', '='), ('M', 'H1', 'H1', '=')],
+                             [('F', 'H1', 'H1', '='), ('M', 'M4', 'M4', '=')],
+                             [('F', 'H1', 'H1', '='), ('M', 'M4', 'M4', '='), ('N', 'M4', 'M4', '=')]],
+                            [[], [], [('F', 'H1', 'H1', '=')], [('F', 'H1', 'H1', '='), ('M', 'K0', 'K0', '=')],
+                             [('F', 'H1', 'H1', '='), ('M', 'K0', 'K0', '='), ('N', 'K0', 'K0', '=')]]],
 }
 
 
 def actual():
     return {f.__name__: f() for f in (
         patch_over_an_inherited_def, methods, special_methods, store_hooks, defs_after_new_bases,
-        reads_after_new_bases)}
+        reads_after_new_bases, default_arguments_after_new_bases, made_after_the_store)}
 
 
 def mismatches():
