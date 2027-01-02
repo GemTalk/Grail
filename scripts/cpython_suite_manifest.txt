@@ -2006,3 +2006,15 @@ test.test_threading_local
 test.test_memoryview
 test.test_weakref
 test.test_weakset
+
+# --- test_os, test_resource (added 2027-01-01) ---
+#
+# CPython 3.14.8's, vendored verbatim.  test_os starts short programs, and
+# ./grail a few times, so test.support lets its requires_subprocess() tests run
+# (_MAY_START_PROGRAMS).  Two of its tests are skip-listed.
+# Measured in CI (Linux x86_64):
+#
+#   test_os        382t 0F 0E @@S@@ skip, @@T@@ s
+#   test_resource   13t 0F 0E   0 skip,  @@R@@ s
+test.test_os
+test.test_resource

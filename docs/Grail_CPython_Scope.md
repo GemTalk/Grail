@@ -23,6 +23,7 @@ The other 15 are `test_concurrent_futures`, `test_file`, `test_glob`, `test_memo
 `test_os`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`,
 `test_thread`, `test_threading`, `test_threading_local`, `test_weakref` and `test_weakset`.
 Their Status stays blank until each is wired.
+`test_resource` joined them on 2027-01-01, when Grail got a `resource` module.
 
 Every module is tagged **in-scope** (priority tier P1–P4) or **out-of-scope** (with a
 bucket + reason). The leading **Status** column on each in-scope table says where
@@ -42,9 +43,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 92 | 1 | 0 | 93 |
 | P2 | 34 | 2 | 0 | 36 |
-| P3 | 75 | 5 | 1 | 81 |
+| P3 | 75 | 7 | 0 | 82 |
 | P4 | 76 | 6 | 0 | 82 |
-| **In-scope** | **277** | **14** | **1** | **292** |
+| **In-scope** | **277** | **16** | **0** | **293** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -92,13 +93,13 @@ committed and nothing gates CI.
 
 | Bucket | Modules |
 |--------|--------:|
-| **In-scope — total** | **292** |
+| **In-scope — total** | **293** |
 | &nbsp;&nbsp;P1 — Core language & built-in types | 93 |
 | &nbsp;&nbsp;P2 — Core stdlib (data structures · numbers · algorithms · text) | 36 |
-| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 81 |
+| &nbsp;&nbsp;P3 — Broader stdlib (serialization · io · dates · typing · introspection) | 82 |
 | &nbsp;&nbsp;P4 — Web · async · net · security · advanced protocols | 82 |
-| **Out-of-scope — total** | **142** |
-| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 37 |
+| **Out-of-scope — total** | **141** |
+| &nbsp;&nbsp;OS — process control, syscalls, real filesystem | 36 |
 | &nbsp;&nbsp;GUI / terminal-UI / interactive REPL | 13 |
 | &nbsp;&nbsp;C runtime · interpreter internals · bytecode · CPython tooling | 70 |
 | &nbsp;&nbsp;Refcount/GC timing · free-threading | 4 |
@@ -106,7 +107,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 292 in-scope modules, **291 are wired into the harness** (P1 93 · P2 36 · P3 80 · P4 82) and **277 of those score OK**.
+Of the 293 in-scope modules, **293 are wired into the harness** (P1 93 · P2 36 · P3 82 · P4 82) and **277 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **65** modules are genuinely
@@ -340,7 +341,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ❗ | `test_weakref` | weakref — references, proxies, finalizers and the weak dictionaries. Tests that need an object freed at a given statement do not apply. |
 | ❗ | `test_weakset` | WeakSet — as `test_weakref`. |
 
-### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  81 modules
+### P3 — Broader stdlib (serialization · io · dates · typing · introspection)  ·  82 modules
 
 Larger pure-Python stdlib. Mostly implementable; a few need modest runtime support (in-memory io, UCD/tz data tables, light introspection).
 
@@ -389,7 +390,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 | ✅ | `test_optparse` | optparse — pure (legacy CLI). |
-|  | `test_os` | os module — files, environment and processes. What needs `fork` or replaces the running program does not apply. |
+| ❗ | `test_os` | os module — files, environment and processes. What needs `fork` or replaces the running program does not apply. |
 | ✅ | `test_pathlib` | pathlib — pure path algebra is in-scope; stat/IO methods are OS. *(edge — see below)* |
 | ✅ | `test_pickle` | pickle (partial support today) — pure-Python protocol. |
 | ✅ | `test_picklebuffer` | PickleBuffer — out-of-band pickle data. |
@@ -399,6 +400,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_pprint` | pprint — pure Python. |
 | ✅ | `test_queue` | queue — pure structures (thread-safety atop them). |
 | ✅ | `test_reprlib` | reprlib — pure Python. |
+| ❗ | `test_resource` | resource — the limits and the use of a process. |
 | ✅ | `test_rlcompleter` | rlcompleter — name completion; no terminal needed. |
 | ✅ | `test_sched` | sched — pure event scheduler. |
 | ✅ | `test_shelve` | shelve — dbm and pickle persistence. |
@@ -521,7 +523,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 
 ## Out-of-scope
 
-### OS — process control, syscalls, real filesystem  ·  37 modules
+### OS — process control, syscalls, real filesystem  ·  36 modules
 
 Grail runs inside the GemStone object server; these need what it does not offer: replacing or forking the session's own process, or a platform facility Python programs rarely use.
 
@@ -549,9 +551,8 @@ Grail runs inside the GemStone object server; these need what it does not offer:
 | `test_popen` | os.popen (subprocess). |
 | `test_pty` | pseudo-terminals. |
 | `test_pwd` | Unix password database. |
-| `test_resource` | Unix resource limits. |
 | `test_site` | site — startup/site-packages setup. |
-| `test_subprocess` | subprocess — child processes.  *(Was excluded because Grail had no child processes; it now does: CPython's `subprocess` over posix_spawn(3).  The module is a re-scoping candidate; what is left is `preexec_fn`, the user and group options, and the time its many children take.)* |
+| `test_subprocess` | subprocess — child processes.  *(They work: `subprocess` is CPython's, over posix_spawn(3).  The module is out because it starts hundreds of Python programs, each a database session of its own, and takes 28 minutes in CI ([run 53187823058](https://github.com/GemTalk/Grail/actions/runs/53187823058)).  Measure it again when `./grail` starts faster.)* |
 | `test_syslog` | syslog. |
 | `test_termios` | termios — terminal I/O control. |
 | `test_threadedtempfile` | Threads + temp files. |
@@ -862,7 +863,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 <!-- not-ok-rows -->
 **0 of the 318 rows on the committed board are not OK.**
 
-Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_memoryview`, `test_posix`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`, `test_threading`, `test_threading_local`, `test_weakref`, `test_weakset`.
+Wired, but not on the board until the next nightly measures them: `test_concurrent_futures`, `test_file`, `test_glob`, `test_memoryview`, `test_os`, `test_posix`, `test_resource`, `test_select`, `test_selectors`, `test_shutil`, `test_tarfile`, `test_thread`, `test_threading`, `test_threading_local`, `test_weakref`, `test_weakset`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
