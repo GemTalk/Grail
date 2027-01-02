@@ -9,6 +9,7 @@ import dataclasses
 import enum
 import gc
 import sys
+import traceback
 import weakref
 
 
@@ -218,6 +219,41 @@ def method_with_a_function_in_it():
     return C
 
 
+def method_in_a_traceback():
+    class C:
+        def m(self):
+            try:
+                raise ValueError
+            except ValueError as e:
+                return e.__traceback__.tb_frame.f_code.co_name
+    C().m()
+    return C
+
+
+def method_in_a_frame_walk():
+    class C:
+        def m(self):
+            return sys._getframe().f_lineno
+    C().m()
+    return C
+
+
+def method_called_in_a_walk_and_a_traceback():
+    class C:
+        def walked(self):
+            f = sys._getframe()
+            return f.f_code.co_name, f.f_back.f_code.co_qualname, f.f_locals
+
+        def m(self):
+            try:
+                self.walked()
+                raise ValueError
+            except ValueError as e:
+                return [f.f_code.co_name for f, line in traceback.walk_tb(e.__traceback__)]
+    C().m()
+    return C
+
+
 def descriptors_cleared():
     class C:
         pass
@@ -239,6 +275,8 @@ MAKERS = [plain, by_type, method_ran, with_super, multiple_inheritance,
           with_metaclass, self_reference, method_attributes_read,
           method_attribute_missing, type_parameters_read, generic_method,
           method_with_a_function_in_it,
+          method_in_a_traceback, method_in_a_frame_walk,
+          method_called_in_a_walk_and_a_traceback,
           descriptors_cleared,
           replaced_by_a_slots_dataclass]
 
@@ -316,6 +354,26 @@ def survivor_keeps_its_methods_records():
     gc.collect()
     after = C.m.__code__, C.m.__annotations__, C.m.__qualname__
     return before[0] is after[0], before == after, C.m.__doc__, C().m()
+
+
+def walks_agree_before_and_after():
+    """What a walk finds out about a method again is what it found before."""
+    class C:
+        def m(self):
+            try:
+                raise ValueError
+            except ValueError as e:
+                t = e.__traceback__.tb_frame
+            f = sys._getframe()
+            return f.f_code, t.f_code, f.f_code.co_qualname, f.f_back.f_code
+
+    def call():
+        return C().m()
+    before = call()
+    gc.collect()
+    after = call()
+    return ([a is b for a, b in zip(before, after)], before[0] is C.m.__code__,
+            before[0] is before[1], before[3] is call.__code__, after[2])
 
 
 def survivor_is_whole():
@@ -499,6 +557,8 @@ CHECKS += [
       'doc', (1,), {'b': 2}, {'a': int}, True, 3, 11)),
     ('a survivor keeps its methods\' records', survivor_keeps_its_methods_records,
      (True, True, 'doc', 1)),
+    ('walks agree before and after', walks_agree_before_and_after,
+     ([True] * 4, True, True, True, 'walks_agree_before_and_after.<locals>.C.m')),
     ('survivor is whole', survivor_is_whole,
      (True, 'CA', 7, 8, ['C', 'A', 'B', 'object'], True, ['C'])),
     ('base reached only through a subclass', base_reached_only_through_a_subclass,
