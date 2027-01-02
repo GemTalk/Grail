@@ -3,8 +3,14 @@
 A walk of the stack no longer makes the dict of every frame's variables: the
 first read of f_locals makes it.  These read it after the function returned,
 after other walks, for outer frames, and more than once.
+
+f_globals finds the frame's module by its file and remembers it, so the last
+check replaces that module in sys.modules, takes it out, and imports it again.
 """
+import os
 import sys
+import tempfile
+import types
 
 
 def names(frame):
@@ -144,10 +150,36 @@ def handler_name():
     return bound, 'e' in f.f_locals
 
 
+def globals_of_a_replaced_module():
+    name, out = 'frame_locals_read_late_other', []
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, name + '.py'), 'w') as f:
+            f.write('import sys\nmark = 1\ndef f():\n    return sys._getframe()\n')
+        sys.path.insert(0, d)
+        try:
+            first = __import__(name)
+            out.append(first.f().f_globals['mark'])
+            first.mark = 2
+            out.append(first.f().f_globals['mark'])
+            sys.modules[name] = types.ModuleType(name)
+            out.append(first.f().f_globals['mark'])
+            del sys.modules[name]
+            out.append(first.f().f_globals['mark'])
+            second = __import__(name)
+            second.mark = 3
+            out.append(second.f().f_globals['mark'])
+            out.append(second.f().f_globals['__name__'] == name)
+        finally:
+            sys.path.remove(d)
+            sys.modules.pop(name, None)
+    return out
+
+
 r = {}
 for fn in (read_after_return, outer_frames_after_return, methods, second_read,
            after_other_calls, running_frame_stays_live, unbound_names_are_left_out,
-           empty, each_level, in_a_generator, handler_name):
+           empty, each_level, in_a_generator, handler_name,
+           globals_of_a_replaced_module):
     try:
         r[fn.__name__] = fn()
     except Exception as e:
@@ -169,6 +201,7 @@ EXPECTED = {
     'each_level': [(0, 0), (1, 10), (2, 20), (3, 30)],
     'in_a_generator': {'a': 3, 'b': 4},
     'handler_name': (True, False),
+    'globals_of_a_replaced_module': [1, 2, 2, 2, 3, True],
     'module_frame_is_its_globals': True,
     'in_a_module_comprehension': ['zed'],
 }

@@ -10,7 +10,7 @@ Class {
 { #category : 'Grail-Fixture' }
 FrameLocalsReadLateTestCase >> fixtureCheckCount [
 
-	^ 13
+	^ 14
 
 ]
 

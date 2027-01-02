@@ -493,6 +493,43 @@ PyFrame >> ___liveLocalsViewNow___ [
 ]
 
 { #category : 'Grail-Tracebacks' }
+PyFrame >> ___moduleRememberedForFile___: aFilename [
+	"The module ___rememberModule___:named:forFile: recorded for aFilename, when
+	a scan of sys.modules would still find it there: under the same key, and with
+	that file.  nil otherwise, and the caller scans."
+
+	| table entry mod |
+	table := SessionTemps @env0:current @env0:at: #'GrailModuleOfFile' otherwise: nil.
+	table isNil ifTrue: [^ nil].
+	entry := table @env0:at: aFilename otherwise: nil.
+	entry isNil ifTrue: [^ nil].
+	mod := (entry @env0:at: 2) @env0:value.
+	mod isNil ifTrue: [^ nil].
+	^ [(((importlib @env1:modules) @env0:at: (entry @env0:at: 1) otherwise: nil) == mod
+			and: [((importlib @env0:___moduleCodeFilename___: mod) @env0:= aFilename) == true])
+				ifTrue: [mod]
+				ifFalse: [nil]]
+		@env0:on: Error do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___rememberModule___: aModule named: aKey forFile: aFilename [
+	"Record the module a scan of sys.modules found for aFilename, under aKey.
+	Weakly: a module that leaves sys.modules is not kept by this."
+
+	| table |
+	table := SessionTemps @env0:current @env0:at: #'GrailModuleOfFile' otherwise: nil.
+	table isNil ifTrue: [
+		table := KeyValueDictionary @env0:new.
+		SessionTemps @env0:current @env0:at: #'GrailModuleOfFile' put: table].
+	table @env0:at: aFilename put: { aKey. WeakReference @env0:on: aModule }
+
+]
+
+{ #category : 'Grail-Tracebacks' }
 PyFrame >> ___storeLocal___: aName value: aValue [
 	"Write aValue into this frame's variable aName -- ``f_locals[name] =
 	value'', PEP 667 -- and answer whether the frame had one to write.
@@ -714,7 +751,7 @@ PyFrame >> f_globals [
 	test_DocFileSuite), and globals() called through a variable answered None
 	there."
 
-	| stored code fname found |
+	| stored code fname found key |
 	stored := [self @env0:dynamicInstVarAt: #'f_globals']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	(stored isNil or: [stored == None]) ifFalse: [^ stored].
@@ -724,15 +761,19 @@ PyFrame >> f_globals [
 	fname := [code @env0:dynamicInstVarAt: #'co_filename']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	(fname isNil or: [fname == None]) ifTrue: [^ None].
-	found := nil.
-	"sys.modules is a SymbolDictionary, so this is a Smalltalk iteration over its
-	VALUES -- not a Python mapping walk."
-	[(importlib @env1:modules) @env0:do: [:mod |
+	"The module the last scan found for the file, when it is still that: a scan
+	reads every loaded module's file, and each frame of a stack or a traceback
+	asks (#3276)."
+	found := self ___moduleRememberedForFile___: fname.
+	found isNil ifFalse: [^ (Python @env0:at: #'PyModuleDict') @env0:on: found].
+	"A Smalltalk iteration over sys.modules, not a Python mapping walk."
+	[(importlib @env1:modules) @env0:keysAndValuesDo: [:k :mod |
 		(found isNil and: [(mod isKindOf: module)
 			and: [((importlib @env0:___moduleCodeFilename___: mod)
 				@env0:= fname) == true]])
-				ifTrue: [found := mod]]]
+				ifTrue: [found := mod. key := k]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	found isNil ifFalse: [self ___rememberModule___: found named: key forFile: fname].
 	"THEN THE SESSION'S MODULE INSTANCES, which do not depend on sys.modules.
 	A module that has left sys.modules -- popped, replaced by a stand-in, or
 	cleared by ``mock.patch.dict(sys.modules, clear=True)'' -- is still the
