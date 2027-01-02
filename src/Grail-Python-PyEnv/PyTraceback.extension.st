@@ -61,6 +61,19 @@ PyTraceback class >> __new__: aNext _: aFrame _: aLasti _: aLineno [
 ]
 
 { #category : 'Grail-Attribute Access' }
+PyTraceback >> ___refuseFieldWrite___: aString [
+	"Raise CPython's refusal when aString is a field of a traceback that can only
+	be read; nil otherwise.  Grail's own code stores the fields directly."
+
+	(aString @env0:= 'tb_lineno') ifTrue: [
+		^ AttributeError ___signal___: 'attribute ''tb_lineno'' of ''traceback'' objects is not writable'].
+	((aString @env0:= 'tb_frame') or: [aString @env0:= 'tb_lasti']) ifTrue: [
+		^ AttributeError ___signal___: 'readonly attribute'].
+	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 PyTraceback >> ___wouldLoopThrough___: candidate [
 	"Would pointing this node's tb_next at ``candidate'' make a cycle?
 
@@ -89,6 +102,7 @@ PyTraceback >> __delattr__: name [
 
 	(name @env0:asString @env0:= 'tb_next') ifTrue: [
 		^ TypeError ___signal___: 'can''t delete tb_next attribute'].
+	(self ___refuseFieldWrite___: name @env0:asString) ifNotNil: [:refused | ^ refused].
 	^ super @env1:__delattr__: name
 
 ]
@@ -140,10 +154,10 @@ PyTraceback >> __setattr__: name _: value [
 	wrong kind of value, ValueError for a value that would make a cycle -- and
 	test_raise's test_attrs checks each.
 
-	Every other name takes the ordinary store; a traceback is not otherwise
-	read-only in Grail and nothing is gained by making it so here."
+	The other three fields refuse a store, as CPython's do."
 
 	(name @env0:asString @env0:= 'tb_next') ifFalse: [
+		(self ___refuseFieldWrite___: name @env0:asString) ifNotNil: [:refused | ^ refused].
 		^ super @env1:__setattr__: name _: value].
 	((value == None) @env0:or: [value @env0:isNil]) ifTrue: [
 		^ self @env0:dynamicInstVarAt: #'tb_next' put: None].
@@ -153,5 +167,41 @@ PyTraceback >> __setattr__: name _: value [
 	(self ___wouldLoopThrough___: value) ifTrue: [
 		^ ValueError ___signal___: 'traceback loop detected'].
 	^ self @env0:dynamicInstVarAt: #'tb_next' put: value
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyTraceback >> tb_frame [
+	"Every traceback stores this, and the stored value answers a read; the
+	method is what a read off the type finds (#3278)."
+
+	^ (self @env0:dynamicInstVarAt: #'tb_frame') ifNil: [None]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyTraceback >> tb_lasti [
+	"Every traceback stores this, and the stored value answers a read; the
+	method is what a read off the type finds (#3278)."
+
+	^ (self @env0:dynamicInstVarAt: #'tb_lasti') ifNil: [None]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyTraceback >> tb_lineno [
+	"Every traceback stores this, and the stored value answers a read; the
+	method is what a read off the type finds (#3278)."
+
+	^ (self @env0:dynamicInstVarAt: #'tb_lineno') ifNil: [None]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyTraceback >> tb_next [
+	"Every traceback stores this, and the stored value answers a read; the
+	method is what a read off the type finds (#3278)."
+
+	^ (self @env0:dynamicInstVarAt: #'tb_next') ifNil: [None]
 
 ]

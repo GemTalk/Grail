@@ -100,9 +100,10 @@ class getset_descriptor:
                     "attribute '__dict__' of 'type' objects is not writable")
             object.__setattr__(instance, '__dict__', value)
             return
-        elif self.__objclass__ is FunctionType:
+        elif self.__objclass__ in (FunctionType, FrameType, TracebackType):
             # __code__, __defaults__ and __kwdefaults__ all have setters, with
             # the checks and messages the function's own store makes.
+            # So do a frame's and a traceback's fields that can be set.
             setattr(instance, self.__name__, value)
             return
         elif self.__objclass__ is BaseException:
@@ -132,7 +133,7 @@ class getset_descriptor:
                     "attribute '__dict__' of 'type' objects is not writable")
             object.__delattr__(instance, '__dict__')
             return
-        elif self.__objclass__ is FunctionType:
+        elif self.__objclass__ in (FunctionType, FrameType, TracebackType):
             delattr(instance, self.__name__)
             return
         elif self.__objclass__ is BaseException:

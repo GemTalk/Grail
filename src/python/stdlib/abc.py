@@ -195,6 +195,9 @@ except ImportError:
             cls._abc_negative_cache = WeakSet()
             cls._abc_negative_cache_version = ABCMeta._abc_invalidation_counter
             cls._abc_cache_session = _grail_session_token()
+            # GRAIL: a rebuilt module's class is the SAME class, with a new
+            # registry, so the answers isinstance() keeps for it are out of date.
+            ___forgetAbcAnswers___(cls)
             return cls
 
         def register(cls, subclass):
@@ -204,6 +207,9 @@ except ImportError:
             """
             if not isinstance(subclass, type):
                 raise TypeError("Can only register classes")
+            # GRAIL: an abort takes back the registry but not the kept answers,
+            # so the check below must not be one of them.
+            ___forgetAbcAnswers___(cls)
             if issubclass(subclass, cls):
                 return subclass  # Already a subclass
             # Subtle: test for cycles *after* testing for "already a subclass";

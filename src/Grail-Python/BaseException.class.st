@@ -1768,7 +1768,7 @@ BaseException class >> ___frameWalkOwnedNames___ [
 
 	^ #( #'f_code' #'f_lineno' #'f_globals' #'___doitModuleLocals___' #'___liveLocals___' #'___liveOuterIndex___'
 		#'___liveMethod___' #'___liveOuterLevel___' #'___liveProcess___' #'___liveLevelMethod___'
-		#'___liveSpanAt___' )
+		#'___liveSpanAt___' #'___runningGenerator___' )
 
 ]
 
@@ -3376,6 +3376,10 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			frame @env0:dynamicInstVarAt: #'___liveOuterIndex___'
 				put: pairs @env0:size @env0:- k.
 			frame @env0:dynamicInstVarAt: #'___liveMethod___' put: meth.
+			"Element 11 is the generator whose body the frame is, for f_generator:
+			weakly, since a frame does not keep its generator alive."
+			(pair @env0:atOrNil: 11) ifNotNil: [:gen |
+				frame @env0:dynamicInstVarAt: #'___runningGenerator___' put: (WeakReference @env0:on: gen)].
 			"WHICH METHOD AND IP SUPPLIED THE LINE -- a block's, when a block in
 			the body did (___liveFramePairsFrom___:...) -- so PyFrame >>
 			___grailPositions___ can derive the columns of that position when
@@ -3919,11 +3923,20 @@ BaseException class >> ___liveFramePairsFrom___: st generator: aGenerator levels
 									(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 									ex @env0:return: false])
 								ifTrue: [
-									pairs @env0:add: { meth. ip. '<module>'. (blockLine ifNil: [0]).
+									| fromBlock |
+									"The line of a block of its own, where one is running, as
+									for a method below: an ``except'' body is such a block, and
+									this frame's ip is still at the statement that raised
+									(#3876)."
+									fromBlock := pendingHome @env0:== home and: [pendingLine notNil].
+									pairs @env0:add: { meth. ip. '<module>'.
+										(fromBlock ifTrue: [pendingLine] ifFalse: [blockLine ifNil: [0]]).
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
 											forHome: home
-											pendingHome: pendingHome). outerLvl. meth. meth. ip }.
+											pendingHome: pendingHome). outerLvl. meth.
+										(fromBlock ifTrue: [pendingSpanMeth] ifFalse: [meth]).
+										(fromBlock ifTrue: [pendingSpanIp] ifFalse: [ip]) }.
 									pendingHome := nil.
 									pendingLine := nil.
 									pendingContents := nil]
@@ -4186,7 +4199,7 @@ BaseException class >> ___liveFramePairsFrom___: st generator: aGenerator levels
 			test_frame_locals_outlive_generator)."
 			pairs @env0:add: { pendingHome. 0. fnName. (pendingLine ifNil: [0]).
 				pendingContents. pendingOuterLvl. pendingLevelMeth. pendingSpanMeth. pendingSpanIp.
-				gxCode }]].
+				gxCode. aGenerator }]].
 	^ pairs
 
 ]

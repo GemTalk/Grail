@@ -1302,15 +1302,20 @@ else
 fi
 
 # The program's other threads run while a read waits.
+# The writer waits for the program to say that it is about to read: on a busy
+# machine, starting ./grail takes longer than any pause worth having here.
 mkfifo "$TMP/late"
-( exec 3>"$TMP/late"; sleep 2; printf 'late' >&3 ) &
+( exec 3>"$TMP/late"
+  for _ in $(seq 120); do [ -e "$TMP/reading" ] && break; sleep 0.5; done
+  sleep 2; printf 'late' >&3 ) &
 writer=$!
 ./grail -c 'import sys, threading, time
 ticks = []
 def tick():
     while len(ticks) < 5: ticks.append(time.sleep(0.05))
 thread = threading.Thread(target=tick); thread.start()
-print(sys.stdin.read(), len(ticks))' <"$TMP/late" >"$OUT_FILE" 2>"$ERR_FILE"
+open(sys.argv[1], "w").close()
+print(sys.stdin.read(), len(ticks))' "$TMP/reading" <"$TMP/late" >"$OUT_FILE" 2>"$ERR_FILE"
 wait "$writer"
 if [ "$(cat "$OUT_FILE")" = "late 5" ]; then
     ok

@@ -1056,8 +1056,8 @@ PyFrame class >> ___pythonNameForTemp___: aName [
 PyFrame class >> ___pythonValueAttrs___ [
 	"``f_globals'' is a NAMESPACE -- a value, not a callable -- so a read must
 	invoke the accessor and hand back the mapping rather than BoundMethod-wrapping
-	the selector.  Every other frame field is a dynamic instVar, which
-	___pyAttrLoad___ already returns by value.
+	the selector.  A field that is a dynamic instVar answers
+	before its method is looked for.
 
 	Deliberately NO ``f_builtins''.  CPython's is the real builtins module dict;
 	Grail's builtins are METHODS on the builtins class, so there is no mapping to
@@ -1078,6 +1078,14 @@ PyFrame class >> ___pythonValueAttrs___ [
 		the stored value answers first."
 		add: #'f_back';
 		add: #'f_lineno';
+		"``f_code'' is stored on every frame; the method is what a read off the
+		type finds (#3278).  The others have a default until they are stored."
+		add: #'f_code';
+		add: #'f_generator';
+		add: #'f_lasti';
+		add: #'f_trace';
+		add: #'f_trace_lines';
+		add: #'f_trace_opcodes';
 		yourself
 
 ]
