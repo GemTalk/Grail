@@ -9,6 +9,18 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PySysIntInfo class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'bits_per_digit' 'size of a digit in bits')
+		#(#'sizeof_digit' 'size in bytes of the C type used to represent a digit')
+		#(#'default_max_str_digits' 'maximum string conversion digits limitation')
+		#(#'str_digits_check_threshold' 'minimum positive value for int_max_str_digits'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PySysIntInfo class >> ___sequenceNames___ [
 	^ #(#'bits_per_digit' #'sizeof_digit' #'default_max_str_digits' #'str_digits_check_threshold')
 

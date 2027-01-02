@@ -9,6 +9,18 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PyStructGroup class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'gr_name' 'group name')
+		#(#'gr_passwd' 'password')
+		#(#'gr_gid' 'group id')
+		#(#'gr_mem' 'group members'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PyStructGroup class >> ___sequenceNames___ [
 	^ #(#'gr_name' #'gr_passwd' #'gr_gid' #'gr_mem')
 

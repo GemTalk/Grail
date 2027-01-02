@@ -40,6 +40,22 @@ PyStructSequence class >> ___fieldCount___ [
 ]
 
 { #category : 'Grail-Fields' }
+PyStructSequence class >> ___fieldDoc___: aName [
+	"The docstring of the field aName, a Symbol, or nil when CPython's has none."
+
+	^ (self ___fieldDocs___ detect: [:each | (each at: 1) == aName] ifNone: [^ nil]) at: 2
+
+]
+
+{ #category : 'Grail-Fields' }
+PyStructSequence class >> ___fieldDocs___ [
+	"{ name. docstring } for each named field that has one."
+
+	^ #()
+
+]
+
+{ #category : 'Grail-Fields' }
 PyStructSequence class >> ___fieldNames___ [
 	"The names CPython's members have, in their order: the named sequence
 	fields, then the named-only ones.  An unnamed field has none."

@@ -391,12 +391,11 @@ EXPECTED = {
     'module.eval_module_deleted': ((5, ['t-comp']), 7),
     'module.class_defs_named_like_builtins': (1, 'mine', 'static', 'alias', 'nested-class'),
     'module.class_conditional_binds': (7, 'l-for', 11, 3, 12, 13),
+    'module.module_comprehension_unbound': [('dict', ['x'])],
 }
 
 # KNOWN GAPS, held apart from EXPECTED: CPython's answers, which Grail does not
 # give yet, for reasons other than #2374.
-#   module.module_comprehension_unbound  vars() in a module-level comprehension
-#                      lists the module's globals beside the targets (#2396).
 #   moddef.class_module_def_before  dir() in a class body, in a module whose
 #                      def named dir has not run yet: the call is the module's
 #                      (a method of the module), which hands it to the builtin's
@@ -404,7 +403,6 @@ EXPECTED = {
 #                      body's frame answers the class namespace (#2410), so it
 #                      agrees there; the text arm has no class-body frame (P6).
 KNOWN = {
-    'module.module_comprehension_unbound': [('dict', ['x'])],
     'moddef.class_module_def_before': ('list', ['b']),
 }
 KNOWN_ACTUAL = {k: r.pop(k, '<missing>') for k in KNOWN}

@@ -10,6 +10,17 @@ Class {
 }
 
 { #category : 'Grail-Fields' }
+PySysThreadInfo class >> ___fieldDocs___ [
+	"CPython's docstring of each named field."
+
+	^ #(
+		#(#'name' 'name of the thread implementation')
+		#(#'lock' 'name of the lock implementation')
+		#(#'version' 'name and version of the thread library'))
+
+]
+
+{ #category : 'Grail-Fields' }
 PySysThreadInfo class >> ___sequenceNames___ [
 	^ #(#'name' #'lock' #'version')
 

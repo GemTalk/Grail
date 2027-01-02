@@ -11678,7 +11678,8 @@ Object >> ___classDict___ [
 		and: [self @env0:inheritsFrom: (Python @env0:at: #PyStructSequence)]]) ifTrue: [
 			self @env0:___fieldNames___ @env0:do: [:sym | | nm |
 				nm := sym @env0:asString.
-				d @env0:at: nm put: (self ___grailMemberDescriptor___: nm doc: nil)]].
+				d @env0:at: nm put: (self ___grailMemberDescriptor___: nm
+					doc: (self @env0:___fieldDoc___: sym))]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -22553,7 +22554,11 @@ Object >> ___pyAttrLoad___: aSym [
 	metaclass __getattr__ is asked, as type.__getattribute__ finds it.  Here,
 	at the miss, so no successful read pays for it (#1694)."
 	(self @env0:isKindOf: Behavior) ifTrue: [
-		(self ___grailSlotMemberDescriptorFor___: aSym) @env0:ifNotNil: [:md | ^ md]].
+		(self ___grailSlotMemberDescriptorFor___: aSym) @env0:ifNotNil: [:md | ^ md].
+		"A built-in's struct member that no Grail method stands for, as
+		SyntaxError's fields are: ``SyntaxError.msg'' (#3082)."
+		(UnboundMethod ___builtinDataDescriptorRead___: self selector: aSym definedBy: Object)
+			@env0:ifNotNil: [:md | ^ md]].
 	"...then type's own methods, which type(cls).__mro__ supplies for a class
 	with no metaclass of its own -- before any metaclass __getattr__, as
 	type.__getattribute__ takes the metatype's methods first.  At the miss, so no
@@ -25907,11 +25912,14 @@ Object >> __dir__ [
 						ex @env0:return: nil]].
 			"...and what the session stored on a stdlib class Grail writes in
 			Smalltalk (#3441): its methods are listed above, the stores only in
-			the overlay."
-			(self ___grailSmalltalkClassStoredNames___: k) @env0:do: [:key |
-				(names @env0:includes: key @env0:asString) ifFalse: [
-					names @env0:add: key @env0:asString.
-					result := result @env0:copyWith: key @env0:asString]]]]
+			the overlay.  And a built-in's struct members, which are no methods
+			either (#3082)."
+			{ self ___grailSmalltalkClassStoredNames___: k.
+				UnboundMethod ___builtinDataDescriptorNamesOn___: k } @env0:do: [:keys |
+				keys @env0:do: [:key |
+					(names @env0:includes: key @env0:asString) ifFalse: [
+						names @env0:add: key @env0:asString.
+						result := result @env0:copyWith: key @env0:asString]]]]]
 			@env0:on: AbstractException do: [:ex |
 				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 				ex @env0:return: nil]].

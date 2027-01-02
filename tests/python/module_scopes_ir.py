@@ -158,19 +158,17 @@ EXPECTED = {
     'genexp_tb': [('<module>', ml('genexp_raise')), ('<genexpr>', ml('genexp_raise'))],
     'uncaught_genexp': raised_at('KeyError', "'genexp key'",
                                  ('<module>', 'raise_genexp'), ('<genexpr>', 'raise_genexp')),
+    'comp_locals': [['p']],
+    'comp_dir': [['p']],
 }
 
 # KNOWN GAPS, held apart from EXPECTED: CPython's answers, which Grail does not
-# give yet on EITHER arm (each was so before P4.3c, with the statement on text),
-# so they are printed as checks of their own and kept out of DISAGREEMENTS.
-#   comp_locals, comp_dir  locals() / dir() in a module-level comprehension list
-#                      the module's globals beside the comprehension's targets;
+# give yet on every arm, so they are printed as checks of their own and kept out
+# of DISAGREEMENTS.
 #   lambda_frame_multiline  f_lineno on a lambda's second line: the IR arm reads
 #                      it, the text arm reads the lambda's first line (as P4.2's
 #                      MULTILINE).
 KNOWN = {
-    'comp_locals': [['p']],
-    'comp_dir': [['p']],
     'lambda_frame_multiline': ('<lambda>', ml('lambda_frame_multiline')),
 }
 KNOWN_ACTUAL = {k: r.pop(k, '<missing>') for k in KNOWN}
