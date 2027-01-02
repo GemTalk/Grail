@@ -289,7 +289,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	dropped := OrderedCollection @env0:new.
 	allNames @env0:do: [:nameSym | | raw hasAcc ns |
 		ns := nameSym @env0:asString.
-		((((ns @env0:size @env0:> 0) and: [(ns @env0:at: 1) @env0:= $_]) not)
+		((Enum ___grailIsNoMemberName: ns inClassNamed: cls @env0:name @env0:asString) not
 			and: [(forcedMembers @env0:includes: nameSym) not]) ifTrue: [
 			hasAcc := (cls @env0:class @env0:whichClassIncludesSelector:
 				(ns @env0:, ':') @env0:asSymbol environmentId: 1) notNil.
@@ -717,7 +717,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	[
 	allNames @env0:do: [:nameSym | | nameStr hasAccessor |
 		nameStr := nameSym @env0:asString.
-		((nameStr @env0:size @env0:> 0) and: [(nameStr @env0:at: 1) @env0:= $_])
+		(Enum ___grailIsNoMemberName: nameStr inClassNamed: cls @env0:name @env0:asString)
 			ifTrue: [
 				"A callable bound to __str__/__repr__/__format__ in the class body
 				(``__str__ = object.__str__'') is a user output-method override,
@@ -2545,7 +2545,7 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 	kept := OrderedCollection @env0:new.
 	pairs @env0:do: [:p | | pName |
 		pName := (p @env0:at: 1) @env0:asString.
-		((((pName @env0:size @env0:> 0) and: [(pName @env0:at: 1) @env0:= $_]) not)
+		((Enum ___grailIsNoMemberName: pName inClassNamed: newCls @env0:name @env0:asString) not
 			and: [newCls ___isValueDescriptor___: (p @env0:at: 2)])
 			ifTrue: [Enum ___grailInstallClassDescriptor: newCls
 				name: pName descriptor: (p @env0:at: 2)]
@@ -2624,7 +2624,7 @@ Enum class >> ___grailFunctional: cls positional: positional keywords: keywords 
 		builder).  effVal == rawValue for every non-foreign case."
 		effVal := Enum ___grailCoerceMemberValue: rawValue
 			toMemberType: foreignMixin.
-		((nameStr @env0:size @env0:> 0) and: [(nameStr @env0:at: 1) @env0:= $_])
+		(Enum ___grailIsNoMemberName: nameStr inClassNamed: newCls @env0:name @env0:asString)
 			ifTrue: [
 				"A callable under a DUNDER name is a user method, not a member
 				-- store + compile a forwarder (test_overridden_str/format
@@ -3680,6 +3680,18 @@ Enum class >> ___grailIsIntFlagClass: cls [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailIsNoMemberName: aString inClassNamed: clsName [
+	"Does aString's spelling keep it out of the members: a sunder, a dunder, a
+	private name of the class, or a name of Grail's own (``___x___'')?  One that
+	only begins with an underscore is a member (_EnumDict.__setitem__; #2986)."
+
+	(aString @env0:size @env0:> 0 and: [(aString @env0:at: 1) == $_]) ifFalse: [^ false].
+	^ (aString @env0:size @env0:> 2 and: [(aString @env0:copyFrom: 1 to: 3) @env0:= '___'])
+		or: [self ___grailIsHookShapedName: aString inClassNamed: clsName]
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailIsReprEnumClass: cls [
 	"True when cls was declared with the ReprEnum base (``class E(date,
 	ReprEnum)''): chained under ReprEnum, or an MI class whose C3 __mro__
@@ -4296,6 +4308,21 @@ Enum class >> ___grailNamespaceForClass: cls [
 	cls.  CPython's EnumType.__prepare__ hands the same thing over as
 	``enum_dict._cls_name'' plus the generator taken off the first base."
 	ns @env0:dynamicInstVarAt: #'_cls' put: cls.
+	^ ns
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailNamespaceNamed: aName bases: bases [
+	"The EnumDict of a class that is not built yet: EnumType.__prepare__'s own
+	answer.  An ``auto()'' in it is resolved by the last base, the enum one
+	(EnumType._get_mixins_), where a class statement has the class itself."
+
+	| ns baseArray |
+	ns := EnumDict @env1:__new__: aName.
+	baseArray := Array @env0:withAll: bases.
+	baseArray @env0:isEmpty ifFalse: [
+		ns @env0:dynamicInstVarAt: #'_cls' put: baseArray @env0:last].
 	^ ns
 
 ]
@@ -5226,7 +5253,8 @@ Enum class >> ___grailValueHook: cls named: aString unlessCompiled: instanceSele
 	sym := aString @env0:asSymbol.
 	c := cls.
 	[c @env0:notNil
-		and: [c @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]]
+		and: [(c @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
+			or: [c @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1]]]
 		@env0:whileTrue: [ | v |
 			"The compiled method first: for a class that compiled the hook, a
 			value under its name is the wrapper Grail stored for it (a gnv's
