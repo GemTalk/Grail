@@ -9735,19 +9735,14 @@ Object >> ___callTypeAttrMaybe___: aValue with: args [
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___chainOwnsAnyOf___: family orUnary: aSym from: aClass [
 	"True when any class in aClass's chain defines the unary aSym or any
-	selector in family, in env 1.
+	selector in family, in env 1.  One C lookup a selector
+	(___metaChainOwnsAnyOf___:from: says which, and why)."
 
-	Same answer as asking whichClassIncludesSelector: for each in turn, but in
-	one pass: the per-selector form re-walks the whole chain each time, and
-	every step of every walk re-fetches that class's env-1 method dictionary
-	-- which on this build is a merge of the persistent and the transient
-	(session method) dicts, i.e. the expensive part, done eightfold."
-
-	| walker |
-	walker := aClass.
-	[walker == nil] whileFalse: [
-		(self ___class___: walker owns: aSym family: family) ifTrue: [^ true].
-		walker := walker @env0:superClass].
+	(aClass @env0:whichClassIncludesSelector: aSym environmentId: 1) == nil ifFalse: [^ true].
+	1 to: 7 do: [:i | | sel |
+		sel := family @env0:at: i.
+		(sel == nil or: [(aClass @env0:whichClassIncludesSelector: sel environmentId: 1) == nil])
+			ifFalse: [^ true]].
 	^ false
 
 ]
@@ -20916,11 +20911,18 @@ Object >> ___ownChainOwnsAnyOf___: family orUnary: aSym from: aClass [
 	where they live, and importlib's MI merge already draws the line the same
 	way (``walker ~~ PythonInstance and: [walker ~~ Object]'')."
 
-	| walker |
-	walker := aClass.
-	[(walker == nil) or: [(walker == PythonInstance) or: [walker == Object]]] whileFalse: [
-		(self ___class___: walker owns: aSym family: family) ifTrue: [^ true].
-		walker := walker @env0:superClass].
+	| own |
+	"The nearest owner of a selector is a root, or above one, just when no class
+	below the roots has it."
+	own := [:sel | | owner |
+		owner := aClass @env0:whichClassIncludesSelector: sel environmentId: 1.
+		owner ~~ nil and: [owner ~~ Object
+			and: [owner ~~ PythonInstance
+			and: [(PythonInstance @env0:inheritsFrom: owner) not]]]].
+	(own @env0:value: aSym) ifTrue: [^ true].
+	1 to: 7 do: [:i | | sel |
+		sel := family @env0:at: i.
+		(sel ~~ nil and: [own @env0:value: sel]) ifTrue: [^ true]].
 	^ false
 
 ]
@@ -22349,11 +22351,6 @@ Object >> ___pyAttrLoad___: aSym [
 		existing BoundMethod handling.  The UnboundMethod binds the receiver
 		from the first call argument and runs the named class's own method
 		non-virtually (via ``performMethod:'')."
-		"ONE walk of the chain probing all eight selectors at each class, not
-		eight walks of one selector each -- and each walk re-fetches every
-		class's env-1 method dictionary, which on this build is a MERGE of the
-		persistent and the transient (session method) dicts.  This was the
-		single hottest lookup site in the suite."
 		"A hit here is only decisive when a class BELOW the universal roots owns
 		the selector.  Reaching PythonInstance / Object means the only thing
 		found is a Grail protocol FALLBACK -- an error message wearing a
@@ -24427,45 +24424,17 @@ Object >> ___pythonSourceChainOwnsAnyOf___: family orUnary: aSym from: aClass [
 	the fixed-arity forwarders into a varargs body, and a sibling-method alias --
 	under their own.  Nothing else in a chain carries those.
 
-	Walks like its sibling, fetching each class's env-1 dictionary once, but has
-	to ask for a category per hit; only the metaclass path calls it, so the cost
-	does not land on classes that have no metaclass."
+	The nearest class that defines the name decides.  A class whose body defines
+	it CLASS-side -- a @classmethod or @staticmethod -- is nearer than any
+	instance-side def above it, and that def is no instance method of this
+	chain's concern: the class-side lookup answers it.  Taking a base's
+	instance-side def -- the shape a classmethod SUBCLASS such as abc's
+	abstractclassmethod compiles to -- answered an UnboundMethod for the
+	subclass's own classmethod, so ``D.foo()'' raised 'must be called with an
+	instance' (test_abc TestLegacyAPI, with a Python metaclass; importlib.
+	metadata's MetadataPathFinder.find_distributions, #1657)."
 
-	| walker dict |
-	walker := aClass.
-	[walker == nil] whileFalse: [
-		"A class whose body defines the name CLASS-side -- a @classmethod or
-		@staticmethod -- is nearer than any instance-side def above it, and
-		that def is no instance method of this chain's concern: stop and let
-		the class-side lookup answer it.  Walking past it found a base's
-		instance-side def -- the shape a classmethod SUBCLASS such as abc's
-		abstractclassmethod compiles to -- and answered an UnboundMethod for
-		the subclass's own classmethod, so ``D.foo()'' raised 'must be called
-		with an instance' (test_abc TestLegacyAPI, with a Python metaclass).
-
-		In ANY ARITY: a classmethod that takes an argument compiles to ``f:'',
-		not ``f'', so asking for the unary selector alone missed every one of
-		them.  ``class N(M): @classmethod def f(cls, c)'' over an instance
-		``M.f'' then read as M's function under any metaclass -- importlib.
-		metadata's MetadataPathFinder.find_distributions, a classmethod
-		overriding an abstract method of an ABCMeta class, is the case that
-		found it (#1657)."
-		(walker @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false)
-			ifTrue: [^ false].
-		dict := walker @env0:methodDictForEnv: 1.
-		dict == nil ifFalse: [
-			((dict @env0:includesKey: aSym)
-				and: [self ___isPythonSourceMethodCategory___:
-					(walker @env0:categoryOfSelector: aSym environmentId: 1)])
-						ifTrue: [^ true].
-			1 to: 7 do: [:i | | fsel |
-				fsel := family @env0:at: i.
-				((dict @env0:includesKey: fsel)
-					and: [self ___isPythonSourceMethodCategory___:
-						(walker @env0:categoryOfSelector: fsel environmentId: 1)])
-							ifTrue: [^ true]]].
-		walker := walker @env0:superClass].
-	^ false
+	^ (aClass ___grailNearestDefSide___: aSym family: family) == #instance
 
 ]
 

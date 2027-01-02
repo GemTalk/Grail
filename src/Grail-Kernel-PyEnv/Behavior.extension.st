@@ -1209,10 +1209,9 @@ Behavior >> ___grailOwnsPythonDef___: aSym family: family forwarders: includeFor
 	spelling of it in family, compiled from a class-body def?  The
 	class-side forwarders count only when includeForwarders is true."
 
-	| md hit |
-	md := self @env0:methodDictForEnv: 1.
-	md == nil ifTrue: [^ false].
-	hit := [:sel | (md @env0:includesKey: sel) and: [ | cat |
+	| hit |
+	"Not methodDictForEnv:, a copy on every call (___metaChainOwnsAnyOf___:from:)."
+	hit := [:sel | (self @env0:includesSelector: sel environmentId: 1) and: [ | cat |
 		cat := self @env0:categoryOfSelector: sel environmentId: 1.
 		(cat @env0:= #'Grail-Class Side Forwarders')
 			ifTrue: [includeForwarders]
