@@ -18718,7 +18718,7 @@ Object >> ___importFunction___: aSym [
 
 	((self @env0:dynamicInstVarAt: aSym) == nil
 		and: [NameAst @env0:isFastPathBuiltinName: aSym on: self @env0:class]) ifTrue: [
-			^ BoundMethod @env0:receiver: self selector: aSym].
+			^ BoundMethod receiver: self selector: aSym].
 	^ self ___importFrom___: aSym
 
 ]
