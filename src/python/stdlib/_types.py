@@ -740,37 +740,71 @@ class _MethodTypeMeta(type):
         return claimed is cls
 
 
+def _refuse_method_store(name):
+    """Every store on a method object, and every delete, fails in CPython: this
+    raises its error."""
+    if name == '__func__' or name == '__self__':
+        raise AttributeError('readonly attribute')
+    if name == '__doc__':
+        raise AttributeError(
+            "attribute '__doc__' of 'method' objects is not writable")
+    if name in MethodType.__dict__ and name != '__module__' or name in object.__dict__:
+        raise AttributeError(
+            "'method' object attribute '%s' is read-only" % name)
+    raise AttributeError(
+        "'method' object has no attribute '%s' and no __dict__ for setting "
+        "new attributes" % name)
+
+
 class MethodType(metaclass=_MethodTypeMeta):
     """Create a bound instance method object."""
 
-    # A bound method: ``MethodType(func, obj)`` calls ``func(obj, ...)``.
+    # method_new (Objects/classobject.c).  For a Python function the answer is
+    # the method the function itself binds, a Grail BoundMethod, which is what a
+    # read off an instance answers and already behaves as CPython's does (#4125).
+    # An instance of this class is made only for another callable: a builtin, a
+    # class, a functools.partial, an object with __call__.
     #
-    # NOT for isinstance alone: ``types.MethodType`` is CALLED, to bind a
-    # function to an object after the fact --
-    #
-    #     self.fi.id = types.MethodType(id, self.fi)
-    #     self.fi.id()                       # -> id(self.fi)
-    #
-    # -- and a stub answered the class itself, so the call site got an object
-    # that was not callable.  The failure surfaced as a raw Smalltalk
-    # MessageNotUnderstood escaping into the caller rather than as any Python
-    # error, which is the worst shape available: it is uncatchable by Python code
-    # and, in the conformance harness, voids the scoring of every test that
-    # follows it in the module.
-    #
-    # Grail's own bound methods are BoundMethod, not this; nothing here claims
-    # otherwise.  What this provides is the CONSTRUCTOR, which Grail had no
-    # spelling for at all.
-    #
-    # ``__slots__`` rather than a plain body, because CPython's method type has
-    # no attribute storage: setting or deleting any other name is an
-    # AttributeError, and test_funcattrs checks both directions.
+    # ``__slots__``, because CPython's method type has no attribute storage.
 
     __slots__ = ('__func__', '__self__')
 
-    def __init__(self, func, obj):
-        self.__func__ = func
-        self.__self__ = obj
+    def __new__(cls, *args, **kwargs):
+        if kwargs:
+            raise TypeError('method() takes no keyword arguments')
+        if len(args) != 2:
+            raise TypeError('method expected 2 arguments, got %d' % len(args))
+        func, obj = args
+        if not callable(func):
+            raise TypeError('first argument must be callable')
+        if obj is None:
+            raise TypeError('instance must not be None')
+        if isinstance(func, FunctionType):
+            return func.__get__(obj)
+        self = object.__new__(cls)
+        object.__setattr__(self, '__func__', func)
+        object.__setattr__(self, '__self__', obj)
+        return self
+
+    def __setattr__(self, name, value):
+        if name == '__class__':
+            object.__setattr__(self, name, value)
+        _refuse_method_store(name)
+
+    def __delattr__(self, name):
+        if name == '__class__':
+            raise TypeError("can't delete __class__ attribute")
+        _refuse_method_store(name)
+
+    # method_getattro: what the type does not have is the function's.
+    def __getattr__(self, name):
+        return getattr(self.__func__, name)
+
+    def __get__(self, obj, cls=None):
+        return self
+
+    def __reduce__(self):
+        return getattr, (self.__self__, self.__func__.__name__)
 
     def __call__(self, *args, **kwargs):
         return self.__func__(self.__self__, *args, **kwargs)

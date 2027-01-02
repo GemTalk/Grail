@@ -95,6 +95,18 @@ LambdaAst >> ___bodyHasAFullSpan___ [
 
 ]
 
+{ #category : 'Grail-super' }
+LambdaAst >> ___closesOverOwnClassCell___ [
+	"Is the ``__class__'' this lambda closes over the one of the class whose
+	body is being compiled around it?  Asked as a read of the name in the body
+	is (NameAst >> ___readsAsClassBodyOwnCell___), so the cell and the lambda's
+	own reads name one class."
+
+	^ (CallAst ___freeVariableReadNode___: #'__class__' parent: self)
+		___readsAsClassBodyOwnCell___
+
+]
+
 { #category : 'Grail-code generation' }
 LambdaAst >> ___coCellvars___ [
 	"``co_cellvars'' for this lambda, in the order a def's are reported
@@ -182,6 +194,9 @@ LambdaAst >> ___emitIRClosureCellsOn___: aBuilder names: freeNames [
 	| cells |
 	cells := freeNames collect: [:each |
 		| readSrc reader |
+		(each asSymbol == #'__class__' and: [self ___closesOverOwnClassCell___]) ifTrue: [
+			aBuilder classBuildEmitter valueOf: [
+				self ___emitOwnClassCellWith___: aBuilder classBuildEmitter]] ifFalse: [
 		readSrc := [CallAst ___freeVariableReadSource___: each asSymbol parent: parent]
 			on: Error do: [:ex | nil].
 		reader := aBuilder inBlockDo: [
@@ -197,7 +212,7 @@ LambdaAst >> ___emitIRClosureCellsOn___: aBuilder names: freeNames [
 					with: { reader. setter } env: 0]
 			ifFalse: [
 				aBuilder send: #reader: to: (aBuilder globalNamed: #PyCell)
-					with: { reader } env: 0]].
+					with: { reader } env: 0]]].
 	^ aBuilder arrayOf: cells asArray
 
 ]
@@ -514,6 +529,23 @@ LambdaAst >> ___emitIRValueOn___: aBuilder [
 		aBuilder atNode: self.
 		^ aBuilder send: #value: to: outer with: { values } env: 0
 	] value
+
+]
+
+{ #category : 'Grail-super' }
+LambdaAst >> ___emitOwnClassCellWith___: e [
+	"The ``__class__'' cell of a lambda written in a class body (#3682), through
+	a ClassBuildEmitter so that the text and the IR share it:
+
+	    (PyCell @env0:___ownClassCellWhere___: [<cls>])
+
+	The class is the variable the body builds it in, as
+	CallAst >> ___emitClassBodyLambdaSuperProxyWith___:lambda: reads it."
+
+	CallAst classNeedsClassCell: true.
+	^ e paren: [
+		e send: #'___ownClassCellWhere___:' env: 0 to: [e var: 'PyCell']
+			with: {[e block: [e var: CallAst ___classBeingCompiledVar___]]}]
 
 ]
 
@@ -1104,6 +1136,9 @@ LambdaAst >> emitClosureCellsOn: aStream [
 	aStream nextPutAll: '; @env0:___pyClosure___: { '.
 	freeNames do: [:each |
 		| readSrc |
+		(each asSymbol == #'__class__' and: [self ___closesOverOwnClassCell___]) ifTrue: [
+			self ___emitOwnClassCellWith___: (ClassBuildTextEmitter on: aStream).
+			aStream nextPutAll: '. '] ifFalse: [
 		readSrc := CallAst ___freeVariableReadSource___: each parent: parent.
 		aStream nextPutAll: '(PyCell @env0:reader: ['; nextPutAll: readSrc.
 		((readSrc = each asString) and: [self ___freeVariableIsAssignable___: each])
@@ -1112,7 +1147,7 @@ LambdaAst >> emitClosureCellsOn: aStream [
 					nextPutAll: '] setter: [:___cv___ | ';
 					nextPutAll: each asString;
 					nextPutAll: ' := ___cv___]). ']
-			ifFalse: [aStream nextPutAll: ']). ']].
+			ifFalse: [aStream nextPutAll: ']). ']]].
 	aStream nextPutAll: '}'
 
 ]

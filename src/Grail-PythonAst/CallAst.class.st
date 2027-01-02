@@ -33,6 +33,31 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-Annotations' }
+CallAst class >> ___annotateCodeFlagsOf___: aNode [
+	"The co_flags of the annotate function of aNode, a def, a class or the
+	module: OPTIMIZED and NEWLOCALS, and NESTED when a function holds it, a
+	PEP 695 scope included."
+
+	(self ___scopeStack___ ifNil: [#()]) do: [:frame |
+		(frame at: 1) == aNode ifTrue: [^ 3].
+		(frame at: 2) == #function ifTrue: [^ 19]].
+	^ 3
+
+]
+
+{ #category : 'Grail-Annotations' }
+CallAst class >> ___annotateCodeQualnameOf___: aNode [
+	"The co_qualname of the annotate function of aNode, a def: ``__annotate__''
+	in the scope the def stands in, as CPython has it -- not the function's own
+	__qualname__, which names the def (``C.m.__annotate__'', #2567)."
+
+	^ (self ___qualnamePrefixBefore___: aNode)
+		ifNil: ['__annotate__']
+		ifNotNil: [:prefix | prefix , '.__annotate__']
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> ___classBeingCompiledVar___ [
 	"The Smalltalk IDENTIFIER that currently holds the class being defined --
@@ -102,9 +127,10 @@ CallAst class >> ___classCellSetterOf___: aName [
 
 { #category : 'Grail-codegen helpers' }
 CallAst class >> ___closesOverClassCell___: aScope [
-	"Does aScope -- a def or lambda NESTED in a method, at any depth -- close over the enclosing class's implicit
-	``__class__'' cell, so that CPython lists ``__class__'' in its co_freevars
-	and holds the cell in its __closure__ (#3151)?
+	"Does aScope -- a def or lambda nested in a method at any depth, or a lambda
+	written in the class body (#3682) -- close over the enclosing class's
+	implicit ``__class__'' cell, so that CPython lists ``__class__'' in its
+	co_freevars and holds the cell in its __closure__ (#3151)?
 
 	CPython's symbol table makes ``__class__'' a free variable of any
 	function-like scope that loads ``super'' or ``__class__'' (PEP 3135), and
@@ -114,8 +140,8 @@ CallAst class >> ___closesOverClassCell___: aScope [
 	is stamped at run time instead (Behavior >>
 	___grailStampClassCellFreevars___:owner:), from the names the class
 	records as it emits the methods, so a def directly in a class body is not
-	asked here.  Nor, for now, a lambda of the class body: its cell would be
-	read in the class body, where Grail's build has no ``__class__'' to read.
+	asked here.  A lambda of the class body is: LambdaAst >>
+	___closesOverOwnClassCell___ says where its cell comes from.
 
 	A use inside a nested CLASS is that class's cell, not this one, and a
 	scope that binds ``__class__'' itself has an ordinary local."
@@ -127,7 +153,7 @@ CallAst class >> ___closesOverClassCell___: aScope [
 		(node isKindOf: ModuleAst) ifTrue: [^ false].
 		(node isKindOf: FunctionDefAst) ifTrue: [sawFunction := true].
 		node := node parent].
-	(node isNil or: [sawFunction not]) ifTrue: [^ false].
+	(node isNil or: [sawFunction not and: [(aScope isKindOf: LambdaAst) not]]) ifTrue: [^ false].
 	(aScope isKindOf: FunctionDefAst)
 		ifTrue: [
 			aScope body isNil ifTrue: [^ false].

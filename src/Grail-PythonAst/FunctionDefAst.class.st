@@ -1037,7 +1037,8 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 
 	Opened by the text's prologue and stamped as it is, ``(PyAnnotate
 	@env1:___annotateFormat___: ___annArgs___ kw: ___annKw___ name: '<q>')''
-	and ``@env0:___pyAnnotateNamed___: '<q>''' -- see emitAnnotateBlockOn:."
+	and ``@env0:___pyAnnotateNamed___: '<q>' code: ...'' -- see
+	emitAnnotateBlockOn:."
 
 	| savedOwner qualname blk |
 	qualname := (self ___qualifiedNameFor___: name) , '.__annotate__'.
@@ -1121,7 +1122,14 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 			specs: specs)]]
 		ensure: [CallAst annotationOwnerDefNode: savedOwner]].
 	aBuilder atNode: self.
-	^ aBuilder send: #'___pyAnnotateNamed___:' to: blk with: { aBuilder obj: qualname } env: 0
+	^ aBuilder send: #'___pyAnnotateNamed___:code:filename:firstlineno:flags:' to: blk
+		with: {
+			aBuilder obj: qualname.
+			aBuilder obj: (CallAst ___annotateCodeQualnameOf___: self).
+			aBuilder obj: AbstractNode ___sourceFilename___.
+			aBuilder obj: self beginLine.
+			aBuilder obj: (CallAst ___annotateCodeFlagsOf___: self) }
+		env: 0
 
 ]
 
@@ -7585,7 +7593,7 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 	Its first statement is CPython's prologue -- the ``(format, /)'' binding and
 	the refusal of a format above VALUE_WITH_FAKE_GLOBALS (PyAnnotate class >>
 	___annotateFormat___:kw:name:) -- and the block is stamped as CPython names
-	it, ``f.__annotate__'' (ExecBlock >> ___pyAnnotateNamed___:).  Both were
+	it, ``f.__annotate__'' (ExecBlock >> ___pyAnnotateNamed___:code:filename:firstlineno:flags:).  Both were
 	missing: the function read ``<closure>'' with signature ``()'' and answered
 	FORWARDREF and STRING itself, where test_type_annotations'
 	test_generated_annotate expects NotImplementedError."
@@ -7611,6 +7619,12 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 		ensure: [CallAst annotationOwnerDefNode: savedOwner]].
 	aStream nextPutAll: ' @env0:yourself)] @env0:___pyAnnotateNamed___: '.
 	self emitStringLiteral: qualname on: aStream.
+	aStream nextPutAll: ' code: '.
+	self emitStringLiteral: (CallAst ___annotateCodeQualnameOf___: self) on: aStream.
+	aStream nextPutAll: ' filename: '.
+	self emitStringLiteral: AbstractNode ___sourceFilename___ on: aStream.
+	aStream nextPutAll: ' firstlineno: '; print: self beginLine;
+		nextPutAll: ' flags: '; print: (CallAst ___annotateCodeFlagsOf___: self).
 	aStream nextPut: $)
 
 ]

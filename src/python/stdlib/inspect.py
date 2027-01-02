@@ -1493,9 +1493,35 @@ def _signature_get_user_defined_method(cls, method_name, *, follow_wrapper_chain
     return meth
 
 
-# EnumType.__new__, less the metaclass the call supplies (Lib/enum.py).
-_ENUM_TYPE_TEXT = ('(cls, bases, classdict, *, boundary=None, '
-                   '_simple=False, **kwds)')
+# What calling a class takes in CPython, for classes that Grail implements
+# otherwise -- natively, or with a constructor that reads *args -- so that
+# neither their methods nor a docstring tells it.  For enum these are Lib/enum.py's
+# own methods less the argument the call supplies; the others are the
+# __text_signature__ of CPython's type.
+_CLASS_TEXTS = (
+    (enum.EnumType, '(cls, bases, classdict, *, boundary=None, '
+                    '_simple=False, **kwds)'),
+    (enum.EnumDict, '(cls_name=None)'),
+    (enum.property, '(fget=None, fset=None, fdel=None, doc=None)'),
+    (_types.MethodType, '(function, instance, /)'),
+    (_types.FunctionType, '(code, globals, name=None, argdefs=None, '
+                         'closure=None, kwdefaults=None)'),
+    (_types.GenericAlias, '(origin, args, /)'),
+    (_types.SimpleNamespace, '(mapping_or_iterable=(), /, **kwargs)'),
+    (_types.ModuleType, '(name, doc=None)'),
+    (_types.MappingProxyType, '(mapping)'),
+    (_types.CodeType, '(argcount, posonlyargcount, kwonlyargcount, nlocals, '
+                     'stacksize, flags, codestring, constants, names, '
+                     'varnames, filename, name, qualname, firstlineno, '
+                     'linetable, exceptiontable, freevars=(), cellvars=(), /)'),
+)
+
+
+def _class_text(cls):
+    for known, text in _CLASS_TEXTS:
+        if cls is known:
+            return text
+    return None
 
 
 def _signature_from_class(cls, **kwargs):
@@ -1533,7 +1559,8 @@ def _signature_from_class(cls, **kwargs):
     follow = kwargs.get('follow_wrapped', True)
     call = _signature_get_user_defined_method(
         type(cls), '__call__', follow_wrapper_chains=follow)
-    if call is not None:
+    # FunctionType's metaclass has a __call__ in Grail alone.
+    if call is not None and _class_text(cls) is None:
         return _known(signature(call, **kwargs))
     new = _signature_get_user_defined_method(
         cls, '__new__', follow_wrapper_chains=follow)
@@ -1541,9 +1568,9 @@ def _signature_from_class(cls, **kwargs):
         cls, '__init__', follow_wrapper_chains=follow)
     mro = cls.__mro__
     for base in mro:
-        if base is enum.EnumType:
-            # Native in Grail, so its __new__ tells nothing of what it takes.
-            return _signature_fromstr(Signature, base, _ENUM_TYPE_TEXT)
+        text = _class_text(base)
+        if text is not None:
+            return _signature_fromstr(Signature, base, text)
         if new is not None and '__new__' in base.__dict__:
             return _known(_signature_bound_method(signature(new, **kwargs)))
         elif init is not None and '__init__' in base.__dict__:

@@ -244,7 +244,7 @@ ExecBlock >> __closure__ [
 	__closure__.  It is how a function types.FunctionType built says it has
 	none (ExecBlockAttrs class >> ___stampReusedFunction___:code:globals:spec:)."
 	cells @env0:isEmpty ifTrue: [^ ExecBlock @env0:___pyNone___].
-	^ (ExecBlock @env0:___pyTupleClass___) @env0:perform: #'withAll:' env: 0 withArguments: { cells }
+	^ cells
 
 ]
 
@@ -259,6 +259,7 @@ ExecBlock >> __code__ [
 	| attrs c |
 	attrs := ExecBlock @env0:___pyAttrsClass___.
 	c := attrs @env0:slotAt: self attr: '__code__'.
+	c ifNil: [c := attrs @env0:___annotateCodeForMethod___: self @env0:method].
 	c ifNotNil: [
 		"So that types.FunctionType(c, globals) can find this function's
 		compiled body -- see the receiver for when it records one."

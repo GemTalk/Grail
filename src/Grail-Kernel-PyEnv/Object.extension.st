@@ -5692,6 +5692,11 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 	(self ___grailPointClassCellsAt___: newClass) @env0:do: [:key |
 		(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
 			newClass ___classHolderAttrStore___: key put: newClass]].
+	"A lambda of the class body reads the cell itself (#3682), off the variable
+	the body built the class in, and in the text path a decorator's answer
+	goes into that variable."
+	(self ___grailOwnClassCell___: #'___grailClassCell___' of: newClass) == nil ifTrue: [
+		newClass ___classHolderAttrStore___: #'___grailClassCell___' put: aCell].
 	^ self
 
 ]

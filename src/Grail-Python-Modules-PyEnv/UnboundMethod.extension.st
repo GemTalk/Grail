@@ -2687,8 +2687,19 @@ UnboundMethod >> __dict__ [
 	different object every time, and ``m.__dict__ is m.__dict__'' is false --
 	which is not a nicety: identity is how CPython code checks that two handles
 	share a namespace, and the handle is interned per (class, selector), so
-	there is exactly one namespace to hold."
-	dictView @env0:isNil ifTrue: [dictView := PyInstanceDict @env0:on: self].
+	there is exactly one namespace to hold.
+
+	A COMMITTED handle keeps its view in the session instead: reading
+	``m.__dict__'' must not write to the database, and functools.update_wrapper
+	reads it of whatever it wraps.  The first request of an application on a
+	deployed Flask did, through importlib.metadata's method_cache."
+	dictView @env0:isNil ifFalse: [^ dictView].
+	self @env0:isCommitted ifTrue: [
+		^ (SessionTemps @env0:current
+				@env0:at: #'GrailMethodDictViews'
+				ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+			@env0:at: self ifAbsentPut: [PyInstanceDict @env0:on: self]].
+	dictView := PyInstanceDict @env0:on: self.
 	^ dictView
 
 ]

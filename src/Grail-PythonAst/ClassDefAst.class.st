@@ -180,6 +180,21 @@ ClassDefAst >> ___allFunctionDefs___ [
 ]
 
 { #category : 'Grail-Annotations' }
+ClassDefAst >> ___annotateFirstLine___ [
+	"The line the class statement starts on -- its first decorator's, when it
+	has one -- which is also the class's __firstlineno__."
+
+	| firstLine |
+	firstLine := self beginLine.
+	decorator_list isNil ifFalse: [
+		decorator_list do: [:deco |
+			((deco isKindOf: AbstractLocationNode) and: [deco beginLine notNil])
+				ifTrue: [firstLine := firstLine min: deco beginLine]]].
+	^ firstLine
+
+]
+
+{ #category : 'Grail-Annotations' }
 ClassDefAst >> ___annotateQualname___ [
 	"``<class qualname>.__annotate__'' -- ``C.__annotate__'',
 	``f.<locals>.C.__annotate__'' -- as CPython names a class's generated
@@ -10629,11 +10644,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	global or nonlocal gets no entry either: the line goes to that binding
 	(___emitFirstLinenoStoreElsewhere___:on:)."
 	[ | firstLine attrs |
-	firstLine := self beginLine.
-	decorator_list isNil ifFalse: [
-		decorator_list do: [:deco |
-			((deco isKindOf: AbstractLocationNode) and: [deco beginLine notNil])
-				ifTrue: [firstLine := firstLine min: deco beginLine]]].
+	firstLine := self ___annotateFirstLine___.
 	(self ___classBodyDeclaresElsewhere___: #'__firstlineno__')
 		ifTrue: [self ___emitFirstLinenoStoreElsewhere___: firstLine on: e]
 		ifFalse: [
@@ -11098,24 +11109,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 											0}])
 										, {{#yourself. #(). 0}}]]}]]
 				ifFalse: [
-					"With a __code__, as every function in a class __dict__ has in
-					 CPython: dataclasses' slots=True walks the dict reading
-					 ``f.__code__.co_freevars'' for each one, and this was the only
-					 entry without it (AttributeError from @dataclass(slots=True))."
 					e statement: [
 						e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
-							with: {[e symbol: '__annotate_func__']. [e paren: [
-								e send: #'___pyCode___:' env: 0
-									to: [e paren: [self ___emitAnnotateBlockWith___: e]]
-									with: {[e paren: [
-										e send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:' env: 0
-											to: [e var: 'PyCode']
-											with: {
-												[e string: '__annotate__'].
-												[e string: self ___annotateQualname___].
-												[e string: AbstractNode ___sourceFilename___].
-												[e integer: self beginLine].
-												[e integer: 1]. [e integer: 1]. [e integer: 0]}]]}]]}].
+							with: {[e symbol: '__annotate_func__'].
+								[self ___emitAnnotateBlockWith___: e]}].
 					"...and into the class-body NAMESPACE, when a metaclass prepared
 					 one: CPython's ``__annotate_func__'' is a class-body binding, so a
 					 metaclass __new__ reads it from ns --
