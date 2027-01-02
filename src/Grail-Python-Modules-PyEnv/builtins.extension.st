@@ -6642,6 +6642,21 @@ builtins >> ___isInstanceViaDunderClass___: anObject of: cls [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+builtins >> ___isNativeOverride___: aSelector of: anObject [
+	"Does a Grail class with a __setattr__ or __delattr__ of its own (a bound
+	method, a file, a module) answer aSelector for anObject?  Those keep names by
+	Symbol, which a name over 1,024 characters cannot become.  Object's own
+	checks the length itself, and a Python class's takes any name."
+
+	| home |
+	home := anObject @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	^ home ~~ nil
+		and: [home ~~ Object
+		and: [(home @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) == nil]]
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___isOneNamespace___: aGlobals with: aLocals [
 	"Are the globals and the locals exec() or eval() was given one mapping?
@@ -11001,6 +11016,8 @@ builtins >> delattr: anObject _: aName [
 	___requireAttrName___:."
 	self ___requireAttrName___: aName.
 
+	(aName @env0:size @env0:> 1024 and: [self ___isNativeOverride___: #'__delattr__:' of: anObject])
+		ifTrue: [^ AttributeError @env0:___signalAttr___: aName @env0:asString on: anObject].
 	anObject __delattr__: aName.
 	^ None
 
@@ -12044,6 +12061,8 @@ builtins >> setattr: anObject _: aName _: aValue [
 	___requireAttrName___:."
 	self ___requireAttrName___: aName.
 
+	(aName @env0:size @env0:> 1024 and: [self ___isNativeOverride___: #'__setattr__:_:' of: anObject])
+		ifTrue: [^ AttributeError @env0:___signalNameTooLong___: aName on: anObject].
 	anObject __setattr__: aName _: aValue.
 	^ None
 
