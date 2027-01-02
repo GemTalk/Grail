@@ -16863,11 +16863,10 @@ Object >> ___grailProtocolHookFor___: aSym [
 	(c ~~ nil and: [(v := self ___classAttrOverlayLookup___: c name: aSym) ~~ nil])
 		ifTrue: [^ v].
 	[c ~~ nil] @env0:whileTrue: [
-		holder := [c @env0:perform: #'___dynInstVars___' env: 1]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil].
-		(holder ~~ nil and: [(v := [holder @env0:dynamicInstVarAt: aSym]
-				@env0:on: AbstractException do: [:e | e @env0:return: nil]) ~~ nil])
-			ifTrue: [^ v].
+		(c ___respondsTo___: #'___dynInstVars___') ifTrue: [
+			holder := c @env0:perform: #'___dynInstVars___' env: 1.
+			(holder ~~ nil and: [(v := holder @env0:dynamicInstVarAt: aSym) ~~ nil])
+				ifTrue: [^ v]].
 		c := c @env0:superclass].
 	^ [:positional :kw | AttributeError ___signal___:
 		'''' @env0:, self @env0:class @env0:name @env0:asString @env0:,
@@ -16884,7 +16883,11 @@ Object >> ___grailProtocolHookOrNil___: aSym [
 	its holder emptied (___grailResetClassNamespace___) while its methods stay,
 	so in the window before the body re-binds the name -- or after a ``del'' --
 	the protocol must behave as if nothing was ever assigned, not raise.  A
-	reloaded dataclass compared and printed its instances in that window."
+	reloaded dataclass compared and printed its instances in that window.
+
+	No handler around the reads: builtins >> repr: asks here at each level of a
+	__repr__ that reprs itself, and a handler that answers nil uses up the one
+	report the VM makes of a stack overflow."
 
 	| c holder v |
 	c := self @env0:class.
@@ -16900,11 +16903,10 @@ Object >> ___grailProtocolHookOrNil___: aSym [
 	(c ~~ nil and: [(v := self ___classAttrOverlayLookup___: c name: aSym) ~~ nil])
 		ifTrue: [^ v].
 	[c ~~ nil] @env0:whileTrue: [
-		holder := [c @env0:perform: #'___dynInstVars___' env: 1]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil].
-		(holder ~~ nil and: [(v := [holder @env0:dynamicInstVarAt: aSym]
-				@env0:on: AbstractException do: [:e | e @env0:return: nil]) ~~ nil])
-			ifTrue: [^ v].
+		(c ___respondsTo___: #'___dynInstVars___') ifTrue: [
+			holder := c @env0:perform: #'___dynInstVars___' env: 1.
+			(holder ~~ nil and: [(v := holder @env0:dynamicInstVarAt: aSym) ~~ nil])
+				ifTrue: [^ v]].
 		c := c @env0:superclass].
 	^ nil
 

@@ -894,7 +894,7 @@ CharacterCollection >> ___formatConvert___: obj with: conv [
 	is CPython's ValueError, spelled as it spells it."
 
 	| cp |
-	conv == $r ifTrue: [^ obj __repr__ @env0:___reprResult___].
+	conv == $r ifTrue: [^ (builtins instance) repr: obj].
 	conv == $s ifTrue: [^ str __new__: obj].
 	conv == $a ifTrue: [^ (builtins instance) ascii: obj].
 	cp := conv @env0:codePoint.

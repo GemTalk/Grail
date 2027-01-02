@@ -108,40 +108,16 @@ RecursionErrorTestCase >> testReflexiveDictComparisonRaisesACatchableRecursionEr
 ]
 
 { #category : 'Grail-Tests-RecursionError' }
-RecursionErrorTestCase >> testReprConvertsAStackTripInItsSlotProbe [
-	"The VM's AlmostOutOfStack, tripping INSIDE builtins>>repr:'s probe for the
-	``__repr__'' slot, must come out as a RecursionError.
-
-	The probe sits in a broad handler that answers nil for whatever the read
-	raises, and it answered nil for this too -- which consumes the VM's only
-	warning without reducing depth.  A __repr__ that reprs itself recurses
-	through the probe once per level, so the recursion carried on into the Red
-	Zone, where the VM ends the session: test_xml_etree's test_recursive_repr
-	took the whole module to CRASH on Linux (nightly 36136723364) while passing
-	on Darwin, where the trip happened to land in a different frame.  Signalled
-	here directly, so the test does not depend on where a real overflow lands."
-
-	| raised |
-	raised := [builtins @env1:instance @env1:repr:
-			(GrailReprLookupSignaller signalling: [AlmostOutOfStack new signal])]
-		on: RecursionError do: [:e | e return: e].
-	self assert: (raised isKindOf: RecursionError)
-		description: 'repr: answered ' , raised printString , ' instead of raising RecursionError'.
-	self assert: (raised messageText includesString: 'while getting the repr of an object')
-
-]
-
-{ #category : 'Grail-Tests-RecursionError' }
 RecursionErrorTestCase >> testReprLetsARecursionErrorFromItsSlotProbeThrough [
-	"A RecursionError raised by the ``__repr__'' slot probe is not a missing
-	slot, and must not be answered as one.  That is also what the boundary
+	"A RecursionError raised by the look for a stored ``__repr__'' is not a
+	missing one, and must not be answered as one.  That is also what the boundary
 	guard's conversion looks like when it reaches the probe: #resignalAs:
 	restarts the handler search at the original signal point, so a trip the
 	probe passed on comes back to it as a RecursionError."
 
 	| raised |
 	raised := [builtins @env1:instance @env1:repr:
-			(GrailReprLookupSignaller signalling: [
+			(GrailHolderReadSignaller signalling: [
 				RecursionError @env1:___signal___: 'raised by the probe'])]
 		on: RecursionError do: [:e | e return: e].
 	self assert: (raised isKindOf: RecursionError)
@@ -151,15 +127,27 @@ RecursionErrorTestCase >> testReprLetsARecursionErrorFromItsSlotProbeThrough [
 ]
 
 { #category : 'Grail-Tests-RecursionError' }
-RecursionErrorTestCase >> testReprStillCallsReprWhenItsSlotProbeRaises [
-	"The control: any OTHER failure of the probe still falls through to the
-	receiver's __repr__, which is what the broad handler is there for."
+RecursionErrorTestCase >> testReprPassesAStackTripInItsSlotProbe [
+	"The VM's AlmostOutOfStack, tripping INSIDE builtins>>repr:'s look for a
+	``__repr__'' that was stored on the class, must come out.
 
+	The look once had broad handlers that answered nil for whatever it raised, and
+	nil for this consumes the VM's only warning without reducing depth.  A
+	__repr__ that reprs itself recurses through there once per level, so the
+	recursion carried on into the Red Zone, where the VM ends the session:
+	test_xml_etree's test_recursive_repr took the whole module to CRASH on Linux
+	(nightly 36136723364) while passing on Darwin, where the trip happened to
+	land in a different frame.  Signalled here directly, so the test does not
+	depend on where a real overflow lands."
+
+	| passed |
+	passed := [:aBlock |
+		[builtins @env1:instance @env1:repr: (GrailHolderReadSignaller signalling: aBlock)]
+			on: RecursionError , AlmostOutOfStack , AlmostOutOfStackError
+			do: [:e | e return: #passed]].
 	self
-		assert: (builtins @env1:instance @env1:repr:
-			(GrailReprLookupSignaller signalling: [
-				AttributeError @env1:___signal___: 'no __repr__ here']))
-		equals: 'reached __repr__'
+		assert: (passed value: [AlmostOutOfStack new signal]) equals: #passed;
+		assert: (passed value: [AlmostOutOfStackError new signal]) equals: #passed
 
 ]
 

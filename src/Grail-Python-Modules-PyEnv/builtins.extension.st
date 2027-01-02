@@ -11908,45 +11908,29 @@ builtins >> property: fg _: fs _: fd _: dc [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> repr: anObject [
-	"Python builtin repr(x) — fixed-arity fast path.
+	"Python builtin repr(x): __repr__ of x's type, whatever x itself has under the
+	name and whatever its __getattribute__ would answer.
 
-	``__repr__ = None'' in a class body BLOCKS repr, and CPython says so
-	with the ordinary not-callable complaint.  Grail read the attribute,
-	found None, and answered it -- so ``repr(x)'' returned the None
-	singleton rather than a string, which every caller then treated as
-	text."
+	A class that binds __repr__ in its body answers a send of it on the class
+	side with the value, or runs it as a staticmethod, and neither is a repr of
+	the class.  ``__repr__ = None'' blocks the repr of the instances, which
+	CPython reports as the call of None that it is."
 
-	| slot |
-	"Nothing but a class written in Python can hold that None, or an object
-	that takes its attribute reads over."
-	((anObject isKindOf: Behavior)
-		or: [anObject @env0:class ___grailIsPythonClass___
-		or: [(anObject @env0:class @env0:whichClassIncludesSelector: #'___pyAttrLoad___:'
-			environmentId: 1) ~~ object]])
-				ifFalse: [^ anObject __repr__ @env0:___reprResult___].
-	slot := [anObject ___pyAttrLoad___: #'__repr__']
-		@env0:on: AbstractException do: [:ex |
-			"CATCH BROADLY, BUT NEVER A STACK OVERFLOW.  A __repr__ that reprs
-			 itself -- test_xml_etree's test_recursive_repr, whose Element's tag
-			 is the Element -- recurses through here once per level, so the VM's
-			 one-shot AlmostOutOfStack can trip INSIDE this block.  Answering nil
-			 for it consumed that warning without reducing depth: the recursion
-			 carried on into the Red Zone as an uncatchable ERROR 2502 and took
-			 the whole scoring session down (nightly 36136723364, on Linux only,
-			 because which frame the trip lands in is set by frame widths).
-			 Convert it HERE rather than pass it, for dict>>__eq__:'s reason: a
-			 pass leaves conversion to ___recursionGuard___, whose resignalAs:
-			 restarts the search at the signal point and so finds this handler
-			 again -- which must then let the RecursionError through, as it
-			 must one raised by the attribute read itself."
-			((ex @env0:isKindOf: AlmostOutOfStack)
-				or: [ex @env0:isKindOf: AlmostOutOfStackError]) ifTrue: [
-				RecursionError ___signal___:
-					'maximum recursion depth exceeded while getting the repr of an object'].
-			(ex @env0:isKindOf: RecursionError) ifTrue: [ex @env0:pass].
-			ex @env0:return: nil].
-	slot == None ifTrue: [
-		^ TypeError ___signal___: '''NoneType'' object is not callable'].
+	| owner type |
+	(anObject isKindOf: Behavior) ifTrue: [
+		type := anObject ___grailMetaclass___.
+		(type ___grailIsPythonClass___
+			and: [(type ___pyAttrLoad___: #'__repr__') == None]) ifTrue: [
+				^ TypeError ___signal___: '''NoneType'' object is not callable'].
+		owner := anObject @env0:class @env0:whichClassIncludesSelector: #'__repr__' environmentId: 1.
+		((owner ~~ nil and: [owner @env0:isMeta])
+			and: [owner @env0:thisClass ___grailIsPythonClass___])
+				ifTrue: [^ anObject ___typeReprString___ @env0:___reprResult___].
+		^ anObject __repr__ @env0:___reprResult___].
+	((anObject @env0:class ___grailIsPythonClass___
+		and: [(anObject ___grailProtocolHookOrNil___: #'__repr__') == None])
+		and: [(anObject @env0:class ___pyAttrLoad___: #'__repr__') == None]) ifTrue: [
+			^ TypeError ___signal___: '''NoneType'' object is not callable'].
 	^ anObject __repr__ @env0:___reprResult___
 
 ]
