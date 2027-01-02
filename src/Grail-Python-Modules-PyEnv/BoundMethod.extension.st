@@ -917,6 +917,19 @@ BoundMethod >> ___compiledAnnotations___ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+BoundMethod >> ___compiledCode___ [
+	"The PyCode the def was compiled to, from its class's code table, or nil:
+	what __code__ answers until a program assigns another."
+
+	| cls |
+	cls := self ___metadataClass___.
+	^ cls == nil
+		ifTrue: [nil]
+		ifFalse: [self ___methodCodeForClass___: cls name: selector @env0:asString]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 BoundMethod >> ___functionQualnameOver___: aClass [
 	"The bound function's own __qualname__ -- which names the class that defines
 	it -- when aClass is one a class statement made and the function answers a
@@ -2106,11 +2119,8 @@ BoundMethod >> __code__ [
 	functools.wraps decide whether something is a function at all, so answering
 	a value would make every BoundMethod look like one."
 
-	| cls code |
-	cls := self ___metadataClass___.
-	code := cls == nil
-		ifTrue: [nil]
-		ifFalse: [self ___methodCodeForClass___: cls name: selector @env0:asString].
+	| code |
+	code := self ___compiledCode___.
 	code == nil ifTrue: [
 		^ AttributeError @env0:___signalAttr___: #'__code__' on: self
 			message: '''' @env0:, self ___pyTypeNameForError___
@@ -2898,6 +2908,8 @@ BoundMethod >> __setattr__: name _: value [
 	closure, which is where those rules live (ExecBlock)."
 	self ___isPythonBoundMethod___ ifFalse: [
 		BoundMethod @env0:___checkFunctionAttrWritable___: name writing: value.
+		name @env0:asSymbol == #'__code__' ifTrue: [
+			BoundMethod @env0:___noteAssignedCode___: value of: self ___compiledCode___].
 		(self ___writeDefaultsThrough___: name value: value)
 			ifTrue: [^ ExecBlock @env0:___pyNone___].
 		"The PEP 649 pair: the setters' side effects, not a plain store (see

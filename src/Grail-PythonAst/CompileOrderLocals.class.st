@@ -240,6 +240,8 @@ CompileOrderLocals >> visit: aNode [
 			ifTrue: [aNode do: [:each | self visit: each]].
 		^ self].
 	(aNode isKindOf: NameAst) ifTrue: [^ self noteName: aNode].
+	((aNode isKindOf: AssertAst) and: [aNode ___grailOptimizeLevel___ >= 1])
+		ifTrue: ["Not compiled at all." ^ self].
 	(aNode isKindOf: FunctionDefAst) ifTrue: [^ self visitDef: aNode].
 	(aNode isKindOf: ClassDefAst) ifTrue: [
 		self visitDecorators: aNode decorator_list; visit: aNode bases; visit: aNode keywords.

@@ -297,6 +297,40 @@ BoundMethod class >> ___nativeFunctionsWithADict___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+BoundMethod class >> ___noteAssignedCode___: aCode of: compiledCode [
+	"``f.__code__ = aCode'' on a function whose def is compiled to a method;
+	compiledCode is the code that def has in its class's table, or nil.
+
+	The function object keeps aCode, and a call still runs the method: Grail
+	has no bytecode to run instead.  What a call makes -- a generator, a frame
+	-- starts from the method and finds compiledCode there, so the assignment is
+	recorded against that as well, for the session, and both report aCode as
+	CPython's do (#3680).  By identity: two defs can have equal codes.
+
+	The def's name is kept in a set of its own.  Every generator made by a
+	method asks that set first, and asyncio's import assigns one __code__
+	(types.coroutine), so the question has to be cheap when the answer is no."
+
+	| temps table names |
+	compiledCode isNil ifTrue: [^ self].
+	temps := SessionTemps current.
+	table := temps at: #'GrailAssignedCodes' otherwise: nil.
+	table isNil ifTrue: [
+		aCode == compiledCode ifTrue: [^ self].
+		table := IdentityKeyValueDictionary new.
+		temps at: #'GrailAssignedCodes' put: table].
+	names := temps at: #'GrailAssignedCodeNames' otherwise: nil.
+	names isNil ifTrue: [
+		names := Set new.
+		temps at: #'GrailAssignedCodeNames' put: names].
+	names add: (compiledCode dynamicInstVarAt: #'co_name') asString.
+	"Assigning the compiled code back is recorded too, so that a generator
+	made before still tells its code apart from a later one."
+	table at: compiledCode put: aCode
+
+]
+
 { #category : 'Grail-Python Attribute Hook' }
 BoundMethod class >> ___pythonValueAttrs___ [
 	"``__name__'' / ``__qualname__'' / ``__module__'' are Python

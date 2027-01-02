@@ -165,9 +165,10 @@ CompileOrderNames >> isSuperAttribute: anAttributeAst [
 
 { #category : 'Grail-co_names' }
 CompileOrderNames >> name: anId spelled: aString load: isLoad [
-	"A name met in this code: taken by name when it is a global."
+	"A name met in this code: taken by name when it is a global.
+	``__debug__'' is a constant to the compiler, as the three literals are."
 
-	(#(#'True' #'False' #'None') includes: anId) ifTrue: [^ self].
+	(#(#'True' #'False' #'None' #'__debug__') includes: anId) ifTrue: [^ self].
 	"A name spelled ___x___ is one the parser made up (``___fformat___'' for
 	an f-string's format spec); no Python name is spelled so."
 	((aString beginsWith: '___') and: [aString endsWith: '___']) ifTrue: [^ self].

@@ -1192,6 +1192,17 @@ PythonTokenizer >> ___numberFollowedBy___: aString [
 
 ]
 
+{ #category : 'Grail-private' }
+PythonTokenizer >> ___parsesQuietly___ [
+	"Is this a second parse of a text that compiled before, for what a code
+	object can say about it (CompileOrderModuleNames class >>
+	namesOfSource:mode:optimize:)?  CPython has the answer in the code object
+	and parses nothing, so it cannot warn."
+
+	^ (SessionTemps current at: #'GrailParsingQuietly' otherwise: nil) == true
+
+]
+
 { #category : 'Grail-tokenizing' }
 PythonTokenizer >> ___refuseContinuationAt___: aBackslash [
 	"CPython's E_LINECONT for the backslash at aBackslash: at the character
@@ -1430,12 +1441,14 @@ PythonTokenizer >> ___warnInvalidEscape___: escText octal: isOctal at: bsPos [
 	untouched, so a real breakage in it cannot disguise itself as a bad escape.
 
 	SILENT when the warnings module is not importable.  A bootstrap parse runs
-	before it exists and must not fail over a diagnostic."
+	before it exists and must not fail over a diagnostic.  Silent too when the
+	text is one that compiled, and warned, before (___parsesQuietly___)."
 
 	| msg warningsMod cat kind loc raised |
 	kind := isOctal
 		ifTrue: [' is an invalid octal escape sequence. ']
 		ifFalse: [' is an invalid escape sequence. '].
+	self ___parsesQuietly___ ifTrue: [^ self].
 	warningsMod := [(importlib @env1:modules) at: #warnings ifAbsent: [nil]]
 		on: AbstractException do: [:ex | ex return: nil].
 	warningsMod isNil ifTrue: [^ self].
@@ -1473,9 +1486,11 @@ PythonTokenizer >> ___warnSyntax___: aMessage [
 	answer whether a filter made the warning an error -- the caller then raises
 	the SyntaxError at its own cursor.  Anything else the warnings machinery
 	raises is passed on.  Silent, answering false, while the warnings module
-	is not importable: a bootstrap parse runs before it exists."
+	is not importable: a bootstrap parse runs before it exists; and for a text
+	that warned before (___parsesQuietly___)."
 
 	| warningsModule category raised |
+	self ___parsesQuietly___ ifTrue: [^ false].
 	warningsModule := [(importlib @env1:modules) at: #warnings ifAbsent: [nil]]
 		on: AbstractException do: [:ex | ex return: nil].
 	warningsModule isNil ifTrue: [^ false].
