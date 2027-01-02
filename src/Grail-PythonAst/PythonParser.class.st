@@ -11329,7 +11329,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 					kwargs add: (KeywordAst new
 						arg: nil;
 						value: kwValue;
-						from: self lastToken to: self lastToken ; yourself).
+						from: argStartTok to: self lastToken ; yourself).
 					sawKwargsUnpack := true.
 				] ifFalse: [
 				"*args"
@@ -11371,7 +11371,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 					args add: (StarredAst new
 						value: starValue;
 						ctx: self loadCtx;
-						from: self lastToken to: self lastToken ; yourself).
+						from: argStartTok to: self lastToken ; yourself).
 				] ifFalse: [
 					| expr exprStartTok exprStart firstPositional exprFailedAt |
 					"Kept so an unparenthesized generator expression can report its
