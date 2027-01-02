@@ -12463,6 +12463,17 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 			@env0:dynamicInstVarAt: #'___basesObject___' put: bases]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	newClass @env0:___grailMarkDataDescriptors___.
+	"AN ENUM'S MEMBERS, from the EnumDict its metaclass prepared: EnumType called
+	with a name, bases and a namespace (Metaclass3 >> value:value:).  CPython's
+	EnumType.__new__ reads their names off it, and refuses a plain dict so."
+	(newClass @env0:class @env0:whichClassIncludesSelector: #'___grailMetaclassNamespace___'
+		environmentId: 1) == nil ifFalse: [
+			(namespace @env0:isKindOf: EnumDict) ifFalse: [
+				^ AttributeError ___signal___: '''' @env0:, namespace ___pyTypeNameForError___ @env0:asString
+					@env0:, ''' object has no attribute ''_member_names'''].
+			Enum ___grailBuildMembers: newClass
+				names: ((Array @env0:withAll: namespace ___memberNames___)
+					@env0:collect: [:each | each @env0:asSymbol])].
 	newClass @env1:___invokeSetNameHooks___: ownAttrNames @env0:asArray.
 	newClass @env1:___grailInitSubclass___: classKeywords.
 	^ newClass
