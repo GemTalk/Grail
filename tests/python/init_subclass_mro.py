@@ -19,6 +19,7 @@ or a classmethod, and what ``type(name, bases, ns)`` does with the protocol.
 """
 
 import types
+import typing
 
 r = {}
 
@@ -361,6 +362,66 @@ r['stray_keyword_still_refused'] = outcome(
     lambda: type('T5', (), {}, nosuch=1))
 
 
+# --- a generic base in front of the class with the hook ---------------------
+#
+# typing.Generic has a hook of its own.  A class that lists a generic base
+# first inherits both, and Generic's comes LATER in the MRO, so its
+# subclasses still run the other one.  SQLAlchemy's elements are built so.
+
+T = typing.TypeVar('T')
+told = []
+
+
+class _Told:
+    __slots__ = ()
+
+    def __init_subclass__(cls):
+        told.append(cls.__name__)
+        super().__init_subclass__()
+
+
+class _ToldElement(_Told):
+    __slots__ = ()
+
+
+class _Concrete(_ToldElement):
+    pass
+
+
+class _Box(typing.Generic[T]):
+    pass
+
+
+class _Slotted(typing.Generic[T]):
+    __slots__ = ()
+
+
+class _BoxFirst(_Box[T], _Concrete):
+    pass
+
+
+class _BelowBox(_BoxFirst[int]):
+    pass
+
+
+class _BelowBelow(_Slotted[T], _BelowBox):
+    pass
+
+
+class _SlottedFirst(_Slotted[T], _Concrete):
+    pass
+
+
+class _BelowSlotted(_SlottedFirst):
+    pass
+
+
+r['generic_base_first'] = told
+r['generic_base_parameters'] = [
+    len(c.__parameters__) for c in (_BoxFirst, _BelowBox, _BelowBelow, _SlottedFirst, _BelowSlotted)
+]
+
+
 EXPECTED = {
     'diamond_mro': ['A', 'Left', 'Middle', 'Right', 'Base', 'object'],
     'diamond_chain_order': ['Middle', 'Right', 'Base'],
@@ -390,6 +451,8 @@ EXPECTED = {
     'single_chain_order': ['SingleB', 'SingleA'],
     'single_chain_one_hook': ['SingleA'],
     'own_hook_not_run_for_itself': False,
+    'generic_base_first': ['_ToldElement', '_Concrete', '_BoxFirst', '_BelowBox', '_BelowBelow', '_SlottedFirst', '_BelowSlotted'],
+    'generic_base_parameters': [1, 0, 1, 1, 0],
     'stray_keyword_still_refused':
         "TypeError: T5.__init_subclass__() takes no keyword arguments",
 }

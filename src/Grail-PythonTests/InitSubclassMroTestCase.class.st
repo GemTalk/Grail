@@ -30,6 +30,17 @@ InitSubclassMroTestCase >> setUp [
 
 ]
 
+{ #category : 'Grail-Tests - the cooperative chain' }
+InitSubclassMroTestCase >> testAGenericBaseFirstDoesNotHideTheHook [
+	"Below ``class A(Box[T], HasHook)'' the copy of Generic's hook that the
+	merge put on A ran in place of HasHook's, so SQLAlchemy's columns never got
+	their compiler method."
+
+	self assertMatchesCPythonAt: 'generic_base_first'.
+	self assertMatchesCPythonAt: 'generic_base_parameters'.
+
+]
+
 { #category : 'Grail-Tests - storing from a hook' }
 InitSubclassMroTestCase >> testAnAugmentedStoreStillGoesThroughTheInstancePath [
 	"The control for the change above: an instance is unaffected, and a
@@ -59,7 +70,7 @@ InitSubclassMroTestCase >> testEveryCheckIsPresentAndAgreesWithCPython [
 
 	self
 		assert: ((testModule @env1:___pyAttrLoad___: #SUMMARY) asString)
-		equals: '27 checks, 0 disagreeing [], keys match: True'
+		equals: '29 checks, 0 disagreeing [], keys match: True'
 
 ]
 

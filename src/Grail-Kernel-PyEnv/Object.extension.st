@@ -2636,6 +2636,11 @@ Object class >> ___grailInitSubclassMroSupplierAfter___: aClassOrNil [
 	cooperative ``super().__init_subclass__(**kwargs)'' hop, which is how the
 	chain stays in MRO order all the way down rather than only at its head.
 
+	A copy that importlib ___mergeSecondaryBases___ made from a secondary base
+	is no definition: the class it came from has its own, later, place in the
+	MRO.  Below ``class A(Box[T], HasHook)'' the copy of Generic's hook ran in
+	place of HasHook's.
+
 	Answering nil rather than raising: every caller has the base walk to fall
 	back on, and a class whose __mro__ does not read back as a sequence must
 	get the old answer rather than no answer.  ___grailInitSubclassRoots___
@@ -2660,8 +2665,9 @@ Object class >> ___grailInitSubclassMroSupplierAfter___: aClassOrNil [
 					ifTrue: [
 						v := self ___grailOwnAssignedInitSubclass___: each.
 						v == nil ifFalse: [^ { each. v }].
-						(self ___grailDefinesInitSubclass___: each selector: sel)
-							ifTrue: [^ { each. nil }]]]
+						((self ___grailDefinesInitSubclass___: each selector: sel)
+							and: [(each ___mergedMethodsHold___: #'__init_subclass__') not])
+								ifTrue: [^ { each. nil }]]]
 			ifFalse: [each @env0:== aClassOrNil ifTrue: [started := true]]].
 	^ nil
 
