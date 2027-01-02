@@ -1306,7 +1306,7 @@ Object class >> ___grailCompactSlots___: tree instances: byClass [
 		(c @env0:class @env0:includesSelector: #'___pySlotLayout___' environmentId: 1) ifTrue: [
 			hookOwner := c @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1.
 			hookInChain := hookOwner @env0:notNil
-				@env0:and: [hookOwner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1].
+				@env0:and: [hookOwner ___grailIsPythonClass___].
 			c ___grailCompileSlotIndexTable___.
 			newEff @env0:doWithIndex: [:n :p | | getter setter owner |
 				getter := ('___pyattr_' @env0:, n @env0:asString @env0:, '___') @env0:asSymbol.
@@ -2830,7 +2830,9 @@ Object class >> ___grailInstallAssignedProtocolForwarders___: attrNames [
 			ifTrue: [holder @env0:dynamicInstVarAt: nm @env0:asString @env0:asSymbol]
 			ifFalse: [nil].
 		v == nil ifFalse: [
-			[self ___grailInstallProtocolForwarder___: nm value: v]
+			[(object ___grailIsStoreHookName___: nm)
+				ifTrue: [self ___grailTakeStoreHook___: nm]
+				ifFalse: [self ___grailInstallProtocolForwarder___: nm value: v]]
 				@env0:on: AbstractException do: [:ex |
 					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 					ex @env0:return: nil]]].
@@ -3010,11 +3012,10 @@ Object class >> ___grailInstallAttrReadAccessors___: names [
 	read: the accessor below probes the instance's storage before the loader
 	(which the class-build hook redirected to the user's method), so compile
 	none -- a ``___pyattr_x___'' send then misses into the hook and the loader.
-	object's own __getattribute__: does not count (___pyDefinedClass___ is the
-	instance-side marker every ClassDefAst class carries)."
+	object's own __getattribute__: does not count."
 	hookOwner := ownerOf @env0:value: #'__getattribute__:'.
 	(hookOwner @env0:notNil
-		@env0:and: [hookOwner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1])
+		@env0:and: [hookOwner ___grailIsPythonClass___])
 			ifTrue: [^ self].
 	names @env0:do: [:each | | n s getter |
 		n := each @env0:asString.
@@ -3167,7 +3168,7 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	The setter keeps the storage; the hook's class reads it by index."
 	hookOwner := ownerOf @env0:value: #'__getattribute__:'.
 	hookInChain := hookOwner @env0:notNil
-		@env0:and: [hookOwner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1].
+		@env0:and: [hookOwner ___grailIsPythonClass___].
 	"The SETTER mirror: a Python-defined __setattr__ anywhere in the chain
 	(this body's own -- possible for a DECLARED slot, since a body defining the
 	hook infers nothing -- or an ancestor's) must see every store, so the
@@ -3180,7 +3181,7 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	store let MyContext(prec=-1) SUCCEED where CPython raises ValueError."
 	setattrHookOwner := ownerOf @env0:value: #'__setattr__:_:'.
 	setattrHookInChain := setattrHookOwner @env0:notNil
-		@env0:and: [setattrHookOwner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1].
+		@env0:and: [setattrHookOwner ___grailIsPythonClass___].
 	"The indexed-slot LAYOUT (docs/Instance_Attribute_Indexed_Slots.md): a
 	position per DECLARED name and -- with wantIndexed -- per inferred name,
 	own-then-parent-then-appended, on a class whose instances can carry one --
@@ -3807,6 +3808,16 @@ Object class >> ___grailIsProtocolDunderName___: aName [
 		(#( '__' '__r' '__i' ) @env0:anySatisfy: [:pre |
 			aName @env0:asString @env0:= ((pre @env0:, op) @env0:, '__')]) ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object class >> ___grailIsStoreHookName___: aName [
+	"Is aName one of the two hooks ``o.x = v'' and ``del o.x'' ask of o's class?
+	Assigned to a class, either needs a method, here and on other classes:
+	___grailTakeStoreHook___:."
+
+	^ #('__setattr__' '__delattr__') @env0:includes: aName @env0:asString
 
 ]
 
@@ -5310,10 +5321,10 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 		(s @env0:first == $~) ifTrue: [(s @env0:copyFrom: 2 to: s @env0:size) @env0:asSymbol] ifFalse: [e @env0:asSymbol]].
 	hookInChainOf := [:c | | o |
 		o := c @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1.
-		o @env0:notNil @env0:and: [o @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]].
+		o @env0:notNil @env0:and: [o ___grailIsPythonClass___]].
 	setattrHookInChainOf := [:c | | o |
 		o := c @env0:whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1.
-		o @env0:notNil @env0:and: [o @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]].
+		o @env0:notNil @env0:and: [o ___grailIsPythonClass___]].
 	self ___grailSlotSubtree___ @env0:do: [:sub |
 		(sub ~~ self
 			@env0:and: [(sub @env0:class @env0:includesSelector: #'___pySlotLayout___' environmentId: 1)
@@ -5593,10 +5604,10 @@ Object class >> ___grailRenameSlot___: old to: new tree: tree instances: byClass
 					@env0:, ' and ' @env0:, new @env0:asString @env0:, '; resolve those first (rename refused, nothing changed)']].
 	hookInChainOf := [:c | | o |
 		o := c @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1.
-		o @env0:notNil @env0:and: [o @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]].
+		o @env0:notNil @env0:and: [o ___grailIsPythonClass___]].
 	setattrHookInChainOf := [:c | | o |
 		o := c @env0:whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1.
-		o @env0:notNil @env0:and: [o @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]].
+		o @env0:notNil @env0:and: [o ___grailIsPythonClass___]].
 	classesDone := 0.
 	moved := 0.
 	tree @env0:do: [:c | | lay po pn ownsPair |
@@ -7167,6 +7178,8 @@ Object class >> ___pyClassDefined___: attrNames [
 	self ___grailInstallAttrMethodShadows___: attrNames.
 	self ___grailInstallPropertyCallForwarders___.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
+	self ___grailTakeHooksOffChain___.
+	self ___grailForwardSettersToNewHook___.
 	self @env0:___grailMarkDataDescriptors___.
 	"``o.m(x)'' is a send, which reads no attribute, so a class that defines
 	__getattribute__ in Python, or inherits one, needs its calls sent there as
@@ -11129,7 +11142,8 @@ Object >> ___classDict___ [
 						___grailIsPythonClass___]
 					ifFalse: [#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
 						#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
-						#'Grail-Fixed Arity Forwarders') @env0:includes: category]]
+						#'Grail-Fixed Arity Forwarders' #'Grail-Protocol Forwarders')
+							@env0:includes: category]]
 			@env0:on: AbstractException do: [:e |
 				BaseException @env0:___passStackOverflow___: e.
 				e @env0:return: false]].
@@ -14137,6 +14151,25 @@ Object >> ___grailForwardsCall___: aSelector in: aBehavior [
 ]
 
 { #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailForwardSettersToNewHook___ [
+	"The end of a class statement.  ``self.x = v'' in a method of this class
+	compiled to a send of the slot's setter, which asks __setattr__ when the
+	class had one as the setters were made (___grailInstallInferredSlots___:...,
+	setattrHookInChain): its own def or its superclass's.  One that came after,
+	a second base's or a value the body assigned, was not asked about the stores
+	in this class's own methods."
+
+	| category |
+	(importlib @env0:___pythonNameFamilyOf___: #'__setattr__') @env0:do: [:sel |
+		(self @env0:includesSelector: sel environmentId: 1) ifTrue: [
+			category := self @env0:categoryOfSelector: sel environmentId: 1.
+			(category @env0:~= #'Grail-Class Methods') ifTrue: [
+				^ self ___grailForwardSlotSettersToSetattr___: false]]].
+	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
 Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 	"Route every ``self.x = v'' of this class's methods through the __setattr__
 	just assigned to it.  Such a store compiles to the inferred slot's setter,
@@ -14695,7 +14728,6 @@ Object >> ___grailInstallProtocolForwarder___: aName value: aValue asSessionMeth
 	(family @env0:anySatisfy: [:sel |
 		(self @env0:includesSelector: sel environmentId: 1)]) ifTrue: [^ self].
 	self ___grailCompileHookForwardersFor___: nm value: aValue asSessionMethods: isSession.
-	nm @env0:= '__setattr__' ifTrue: [self ___grailForwardSlotSettersToSetattr___: isSession].
 	^ self
 
 ]
@@ -18186,6 +18218,17 @@ Object >> ___grailStoredValueDunder___: aSym [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailStoreHook___: aSym [
+	"What the class has as a value for aSym, __setattr__ or __delattr__, bound to
+	this instance, or nil: see ___grailTakeStoreHook___:."
+
+	| hook |
+	hook := self ___grailProtocolHookOrNil___: aSym.
+	^ hook == nil ifTrue: [nil] ifFalse: [self ___typeAttrBound___: hook]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailSynthesizedDunderSelectors___: aString [
 	"The selectors Grail installs as a DEFAULT for a Python dunder that
@@ -18237,6 +18280,61 @@ Object >> ___grailSynthesizedDunderSelectors___: aString [
 			^ #( #'__delitem__:' #'___delitem__:kw:' )].
 		^ nil].
 	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailTakeHooksOffChain___ [
+	"The end of a class's construction.  The merge of a second base copies defs,
+	and a base type() built has none: its __setattr__, __delattr__ or
+	__getattribute__ is a value, as an assigned one is.  Give this class the
+	method that asks it, as the assignment to the base would have."
+
+	#( #'__setattr__' #'__delattr__' ) @env0:do: [:name |
+		(self ___isOffChainName___: name from: self)
+			ifTrue: [importlib @env0:___settleStoreHook___: name on: self]].
+	((self ___isOffChainName___: #'__getattribute__' from: self)
+		and: [(self @env0:whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == Object
+		and: [(self ___dynamicClassAttr___: #'__getattribute__') ~~ nil]]) ifTrue: [
+			self ___grailInstallAssignedGetattributeHookAsSessionMethods:
+				(self ___classAttrOverlayApplies___: self)].
+	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailTakeStoreHook___: aName [
+	"The first class in this class's MRO to have aName, __setattr__ or
+	__delattr__, has it as a VALUE, and no method the instances reach asks it:
+	``o.x = v'' is a send, which finds methods, never values.  Compile the
+	method, which finds the value when it is called and binds what it finds as
+	any special method, so a function of any signature, a staticmethod, a
+	partial and an object with a __call__ are all asked.
+
+	Not over a def or an earlier method of the name on this class, which the
+	self-send dispatchers serve.  The setters of its slots store without the
+	send, and are made to ask (___grailForwardSlotSettersToSetattr___:).
+
+	SESSION methods on a canonical class, where the value is session state too;
+	none on any other committed class, whose methods every session shares."
+
+	| nm family session |
+	nm := aName @env0:asString.
+	session := self ___classAttrOverlayApplies___: self.
+	(session not and: [self @env0:isCommitted and: [self ___grailClassIsRebuilding___ not]])
+		ifTrue: [^ self].
+	family := self ___grailShadowFamilyFor___: nm.
+	(family @env0:anySatisfy: [:pair |
+		self @env0:includesSelector: (pair @env0:at: 1) environmentId: 1]) ifFalse: [
+			family @env0:do: [:pair |
+				(self @env0:superclass @env0:whichClassIncludesSelector: (pair @env0:at: 1) environmentId: 1) == nil
+					ifFalse: [
+						self
+							___grailCompileForwarder___: (self ___grailForwarderSourceFor___: nm
+								nargs: (pair @env0:at: 2) through: '___grailStoreHook___:')
+							asSessionMethod: session]]].
+	nm @env0:= '__setattr__' ifTrue: [self ___grailForwardSlotSettersToSetattr___: session].
+	^ self
 
 ]
 
@@ -20912,8 +21010,14 @@ Object >> ___pyAttrDelete___: aName [
 			((self ___pySlotAt___: slotIdx) == nil
 				@env0:and: [(self @env0:dynamicInstVarAt: sym) == nil]) ifTrue: [
 				"The bare name, unquoted: CPython's member descriptor refuses
-				with nothing else (Python/structmember.c:168)."
-				^ AttributeError ___signal___: aName @env0:asString
+				with nothing else (Python/structmember.c:168).  That is a
+				declared slot; any other name with a position is an ordinary
+				attribute, and misses as one."
+				^ (self ___pyDeclaresSlots___
+						and: [self @env0:class ___pyDeclaredSlotInChain___: sym])
+					ifTrue: [AttributeError ___signal___: aName @env0:asString]
+					ifFalse: [AttributeError ___signal___: '''' @env0:, self @env0:___pyDnuTypeName___ @env0:asString
+						@env0:, ''' object has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
 			].
 			(self @env0:dynamicInstVarAt: sym) == nil ifFalse: [self @env0:removeDynamicInstVar: sym].
 			^ self ___pySlotAt___: slotIdx put: nil
@@ -22923,7 +23027,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		holder branch's forwarder install, so ``C.__setattr__ = hook'' was never
 		reached.  Its forwarder is a SESSION method, as the overlay is session
 		state, and is ahead of the store for the dispatchers' reason."
-		((object ___grailIsAttributeHookName___: aName)
+		(((object ___grailIsAttributeHookName___: aName)
+			and: [(object ___grailIsStoreHookName___: aName) not])
 			and: [self ___classAttrOverlayApplies___: self])
 				ifTrue: [self ___grailInstallProtocolForwarder___: aName value: aValue asSessionMethods: true].
 		"A metaclass given one takes over the reads of its classes, which ask for it
@@ -22942,7 +23047,10 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		through to the committed paths below."
 		(self ___classAttrOverlayStore___: self
 				name: aName @env0:asString @env0:asSymbol value: aValue)
-			ifTrue: [^ aValue].
+			ifTrue: [
+				(object ___grailIsStoreHookName___: aName)
+					ifTrue: [importlib @env0:___storeHookChanged___: aName on: self].
+				^ aValue].
 		setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
 		getterSym := aName @env0:asString @env0:asSymbol.
 		"Dispatch to a static setter ONLY when a PAIRED unary getter
@@ -22971,9 +23079,12 @@ Object >> ___pyAttrStore___: aName put: aValue [
 				without the forwarder ``frozen.a = 2'' simply stored.  Not on a
 				COMMITTED class, for ___grailShadowRuntimeDunder___:'s reason: a
 				compiled method there is code every session shares."
-				((self @env0:isCommitted @env0:not or: [self ___grailClassIsRebuilding___])
-					and: [object ___grailForwardsAssignedDunder___: aName]) ifTrue: [
-						self ___grailInstallProtocolForwarder___: aName value: aValue].
+				(object ___grailIsStoreHookName___: aName)
+					ifTrue: [importlib @env0:___storeHookChanged___: aName on: self]
+					ifFalse: [
+						((self @env0:isCommitted @env0:not or: [self ___grailClassIsRebuilding___])
+							and: [object ___grailForwardsAssignedDunder___: aName]) ifTrue: [
+								self ___grailInstallProtocolForwarder___: aName value: aValue]].
 				"An assigned __getattribute__ takes over reads as a class-body def
 				does, by a ___pyAttrLoad___: of the class's own: see
 				___grailInstallAssignedGetattributeHookAsSessionMethods:."

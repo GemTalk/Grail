@@ -290,7 +290,7 @@ importlib class >> ___assignBases___: newBases to: aClass [
 	later assignment the one that stands (MroTest
 	test_tp_subclasses_cycle_in_update_slots and its error-path twin)."
 
-	| reg newArray oldEntry records |
+	| reg newArray oldEntry records below dispatched |
 	reg := self ___miRegistry___.
 	newArray := Array withAll: newBases.
 	newArray do: [:b |
@@ -316,14 +316,26 @@ importlib class >> ___assignBases___: newBases to: aClass [
 	"The known method calls are of what the old bases had: now, for the steps
 	below may run Python code, and again after them."
 	PyKnownCall forgetAll.
+	below := aClass ___grailClassesBelow___.
+	records do: [:each | below add: (each at: 1)].
+	below := below asArray.
+	dispatched := below collect: [:each | self ___reopenToStores___: each].
 	self ___restructureForBases___: aClass.
 	records do: [:each |
 		(each at: 1) == aClass ifFalse: [self ___restructureForBases___: (each at: 1)]].
 	"A base may have brought a data descriptor for an attribute that aClass, or a
 	class below it, keeps in a slot."
 	aClass ___grailClassesBelow___ do: [:each | each ___grailForwardMergedDataDescriptors___].
+	below with: dispatched do: [:each :names |
+		names do: [:name | each ___grailInstallSelfSendDispatchers___: name].
+		#(#'__setattr__' #'__delattr__') do: [:name | self ___settleStoreHook___: name on: each]].
+	(aClass whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1) ifNotNil: [:owner |
+		owner @env1:___grailIsPythonClass___ ifTrue: [
+			aClass @env1:___grailForwardSlotSettersToSetattr___:
+				(aClass @env1:___classAttrOverlayApplies___: aClass)]].
 	self ___rehomeSubclass___: aClass.
 	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0.
+	self ___forgetHandlesInheritedBy___: aClass.
 	PyKnownCall forgetAll
 ]
 
@@ -4370,14 +4382,23 @@ importlib class >> ___dropMergedMethods___: aClass [
 	``Grail-MI-Inherited'', which nothing else uses -- and the attribute VALUES
 	the merge copied into the class's holder, which it marks as copies
 	(GrailClassAttrHolder >> ___noteInherited___:).  A value the class stored
-	for itself is not marked, and stays."
+	for itself is not marked, and stays.
+
+	And the forwarders to a value a secondary base holds (___forwardCallsToValues___:
+	in:).  One left on a class whose bases no longer have the value kept the new
+	base's def out."
 
 	| holder |
 	{ aClass. aClass class } do: [:side |
 		(side methodDictForEnv: 1) ifNotNil: [:md |
-			(md keys select: [:sel |
-				(side categoryOfSelector: sel environmentId: 1) = #'Grail-MI-Inherited'])
-					do: [:sel | side removeSelector: sel environmentId: 1]]].
+			(md keys select: [:sel | | category |
+				category := side categoryOfSelector: sel environmentId: 1.
+				category = #'Grail-MI-Inherited'
+					or: [category = #'Grail-Attr Method Shadows' and: [ | name |
+						name := (self ___pythonNameFamilyOf___: sel) first.
+						(self @env1:___ownHolderValue___: name of: aClass) == nil
+							and: [(self @env1:___ownBodyAttr___: name of: aClass) == nil]]]])
+					do: [:sel | side @env1:___removeSelector: sel environmentId: 1]]].
 	holder := [aClass perform: #'___dynInstVars___' env: 1] on: Error do: [:e | nil].
 	(holder isKindOf: GrailClassAttrHolder) ifTrue: [holder ___removeInheritedCopies___]
 ]
@@ -5033,6 +5054,20 @@ importlib class >> ___forgetFunctionSlotsOf___: aModuleName [
 	reg isNil ifTrue: [^ self].
 	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___forgetHandlesInheritedBy___: aClass [
+	"aClass has new bases.  ``C.__repr__'' of a method C has from a built-in type
+	is that type's handle, kept under C (UnboundMethod class >>
+	definingClass:selector:), and the type may not be where C, aClass or a class
+	below it, has the method from now.  A handle on C's own is C's still."
+
+	(SessionTemps current at: #'GrailUnboundMethodCache' otherwise: nil) ifNotNil: [:handles |
+		handles keysAndValuesDo: [:each :byName | | others |
+			others := byName keys select: [:name | (byName at: name) definingClass ~~ each].
+			(others isEmpty not and: [(self ___mroOf___: each) includesIdentical: aClass])
+				ifTrue: [others do: [:name | byName removeKey: name]]]]
 ]
 
 { #category : 'Grail-Module Registry' }
@@ -14292,6 +14327,12 @@ importlib class >> ___nameDeleted___: aName from: aClass wasDef: aBoolean [
 		do: [:each |
 			moved := (self ___remergeName___: aName into: each without: aClass
 				wasDef: aBoolean after: moved) or: [moved]].
+	(Object @env1:___grailIsStoreHookName___: aName) ifTrue: [
+		self ___storeHookChanged___: aName on: aClass.
+		"A class below with a value of its own may have asked it from a dispatcher
+		over the def that is gone."
+		aClass ___grailClassesBelow___ do: [:each |
+			self ___settleStoreHook___: aName on: each]].
 	PyKnownCall forget: aName
 
 ]
@@ -16686,6 +16727,40 @@ importlib class >> ___renewDispatchersOf___: aModuleClass [
 ]
 
 { #category : 'Grail-Bases Assignment' }
+importlib class >> ___reopenToStores___: aClass [
+	"A store of a name on a class, or on one in its MRO, put a dispatcher over the
+	method the class runs for it, its own def or one it inherits (Object class >>
+	___grailInstallSelfSendDispatchers___:).  aClass is to have other methods: take
+	away the dispatchers over those it does not define, and answer their names and
+	those it was asked about in vain, for the caller to ask again about what it has
+	then.  A dispatcher over a def of its own stays."
+
+	| considered names reopened |
+	considered := SessionTemps current at: aClass ___grailSelfSendDispatcherKey___ otherwise: nil.
+	names := considered == nil ifTrue: [nil] ifFalse: [considered at: aClass otherwise: nil].
+	names == nil ifTrue: [^ #()].
+	reopened := OrderedCollection new.
+	names asArray do: [:name | | keeps |
+		keeps := false.
+		{ aClass. aClass class } do: [:side |
+			(self ___pythonNameFamilyOf___: name) do: [:sel | | methods shadow |
+				methods := side transientMethodDictForEnv: 1.
+				shadow := ('___grailOrig_' , sel asString) asSymbol.
+				(methods ~~ nil
+					and: [(methods at: sel otherwise: nil) ~~ nil
+					and: [side includesSelector: shadow environmentId: 1]]) ifTrue: [
+						(#(nil #'Grail-MI-Inherited') includes: (side categoryOfSelector: sel environmentId: 1))
+							ifTrue: [
+								self ___setAside___: sel of: side.
+								side @env1:___removeSelector: sel environmentId: 1]
+							ifFalse: [keeps := true]]]].
+		keeps ifFalse: [
+			aClass ___grailForgetSelfSendNameConsidered___: name.
+			reopened add: name]].
+	^ reopened
+]
+
+{ #category : 'Grail-Bases Assignment' }
 importlib class >> ___reparent___: aClass to: aRoot [
 	"Make aRoot aClass's Smalltalk superclass, on the class and the metaclass, so
 	the VM's method lookup in every environment, and every walk of the
@@ -17272,6 +17347,11 @@ importlib class >> ___restructureForBases___: aClass [
 	root := self ___rootForBases___: bases of: aClass.
 	aClass superclass == root ifFalse: [self ___reparent___: aClass to: root].
 	self ___dropMergedMethods___: aClass.
+	"What it asks an old base's hook with would keep a new base's def out; the
+	caller settles the two when every class has its methods."
+	#(#'__setattr__' #'__delattr__') do: [:each |
+		(self @env1:___ownHolderValue___: each of: aClass) == nil
+			ifTrue: [aClass @env1:___grailRemoveProtocolForwarders___: each]].
 	bases size > 1 ifTrue: [self ___mergeSecondaryBases___: aClass bases: bases].
 	self ___applyMroOverrideDispatch___: aClass.
 	self ___noteOffChainClasses___: aClass mro: (self ___mroOf___: aClass).
@@ -17832,6 +17912,25 @@ importlib class >> ___setInitializing___: aSpec to: aBoolean [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___settleStoreHook___: aName on: aClass [
+	"aName is __setattr__ or __delattr__.  When the first class in aClass's MRO to
+	have it has it as a value, and is aClass or is off its superclass chain, give
+	aClass the method that asks it (Object >> ___grailTakeStoreHook___:), and
+	otherwise take away the one it was given.  On the chain, aClass inherits that
+	class's; and a def off the chain is copied."
+
+	| giver |
+	giver := (self ___mroOf___: aClass) detect: [:each |
+		(each isKindOf: Behavior)
+			and: [(self @env1:___ownHolderValue___: aName of: each) ~~ nil
+			or: [self @env1:___compilesPythonDef___: each name: aName]]] ifNone: [nil].
+	((giver == nil or: [(self @env1:___ownHolderValue___: aName of: giver) == nil])
+		or: [giver ~~ aClass and: [aClass inheritsFrom: giver]])
+			ifTrue: [aClass @env1:___grailRemoveProtocolForwarders___: aName]
+			ifFalse: [aClass @env1:___grailTakeStoreHook___: aName]
+]
+
 { #category : 'Grail-Import Errors' }
 importlib class >> ___shadowingHintFor___: aModuleName origin: aPath initializing: aBlock [
 	"CPython's `` (consider renaming ...)'' for the errors that a module lacks a
@@ -18334,6 +18433,18 @@ importlib class >> ___storedMroOf___: aClass [
 	(self ___mroOverrideRegistry___ at: aClass otherwise: nil) ifNotNil: [:mro | ^ mro].
 	entry := self ___miRegistry___ at: aClass otherwise: nil.
 	^ entry isNil ifTrue: [nil] ifFalse: [entry at: 2]
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___storeHookChanged___: aName on: aClass [
+	"aName, __setattr__ or __delattr__, was assigned to aClass or deleted from it.
+	What its instances ask, and those of each class with aClass in its MRO, may be
+	another class's now (#4135)."
+
+	self ___settleStoreHook___: aName on: aClass.
+	(SessionTemps current at: #'GrailMroReachers' otherwise: nil) ifNotNil: [:reached |
+		(reached at: aClass otherwise: nil) ifNotNil: [:entry |
+			(entry at: 1) asArray do: [:each | self ___settleStoreHook___: aName on: each]]]
 ]
 
 { #category : 'Grail-Module Loading' }

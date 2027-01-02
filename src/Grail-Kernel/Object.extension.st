@@ -440,7 +440,9 @@ Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 	"The category aClass's own env-1 method aSelector is filed under -- or, for
 	a copy merged in from a secondary base ('Grail-MI-Inherited'), the category
 	of the method it was copied from, on the first class after aClass in its MRO
-	that has one; nil when none has any longer."
+	that has one; nil when none has any longer.  Not a session method, which has
+	no category: it is the dispatcher over the one a class there inherits, put
+	there by the store that is asking about this copy."
 
 	| category mro |
 	category := aClass @env0:categoryOfSelector: aSelector environmentId: 1.
@@ -454,7 +456,7 @@ Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 			and: [(each @env0:isKindOf: Behavior)
 			and: [each @env0:includesSelector: aSelector environmentId: 1]]) ifTrue: [
 				category := each @env0:categoryOfSelector: aSelector environmentId: 1.
-				category == #'Grail-MI-Inherited' ifFalse: [^ category]]].
+				(category == #'Grail-MI-Inherited' or: [category == nil]) ifFalse: [^ category]]].
 	^ nil
 
 ]
@@ -2899,6 +2901,11 @@ Object >> ___pyattrRecover___: aSelector args: anArray [
 		memo at: aSelector put: name].
 	((aSelector at: sz) == $:) ifTrue: [
 		anArray size = 1 ifFalse: [^ #'___noRecover___'].
+		"A __setattr__ written in Python is asked, as the setter would ask it."
+		(self class whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1)
+			@env1:___grailIsPythonClass___ ifTrue: [
+				self @env1:__setattr__: name asString _: (anArray at: 1).
+				^ anArray at: 1].
 		^ self @env1:___pyAttrStore___: name put: (anArray at: 1)].
 	"The flag-off loader's order: the receiver's dynamic-instVar storage first
 	(a stored value, a module global), the full loader on absent.  Only while
