@@ -23121,11 +23121,12 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	the caller runs it next; the built-in's runs if that one calls it.  Both
 	ran, so ``class K(I): pass'' over ``class I(list)'' with an ``__init__(self,
 	x, y)'' was refused two arguments, and with ``__init__(self, x)'' it was
-	filled from x (#2832).  Only for list, set and FileIO (#3664): complex's
-	value is made by CPython's __new__ whatever __init__ says."
+	filled from x (#2832).  Only for list and set: complex's value
+	is made by CPython's __new__ whatever __init__ says, and FileIO opens its
+	file in an __init__ that the caller runs (#3664)."
 
 	(self @env0:isKindOf: PythonInstance) ifTrue: [^ self].
-	(((self @env0:isKindOf: OrderedCollection) or: [(self @env0:isKindOf: set) or: [self @env0:isKindOf: FileIO]])
+	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
 		and: [self @env0:class ___grailInheritsPythonInit___]) ifTrue: [^ self].
 	(self @env0:isKindOf: OrderedCollection) ifTrue: [
 		((keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not])
@@ -23194,27 +23195,6 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 		(ownNew or: [self @env0:class ___grailInheritsPythonNew___]) ifTrue: [^ self].
 		v := complex @env1:_new: positional kw: keywords.
 		self @env1:__init__: (v @env1:real) _: (v @env1:imag)].
-
-	"A FileIO subclass -- ``class UnseekableIO(io.FileIO)'' -- carries its GsFile
-	and the readable/writable/closed bookkeeping in dynamic instVars that only
-	FileIO's constructor writes.  The general allocation path never wrote them, so
-	the instance was returned UNINITIALISED and the failure surfaced later and
-	elsewhere: ``nil does not understand #close'', naming neither the class nor
-	the missing initialisation.  20 of test_wave's errors were this one thing.
-
-	Worth noting what made it hard to see: the BASE class raised properly
-	(``io.FileIO(p, 'rb')'' answered ``FileIO() takes wrong number of arguments'',
-	because FileIO had no Python-visible constructor at all) while the SUBCLASS
-	silently succeeded.  A missing constructor is louder on the class that lacks
-	it than on the class that inherits it.
-
-	TextIOWrapper, whose Python constructor takes an already-open BUFFER, not a
-	path, was excluded here while it was a FileIO subclass; it no longer is
-	(#2782)."
-	(self @env0:isKindOf: FileIO) ifTrue: [
-		"Opened already, by a Python __new__ that passed the file on."
-		(self @env0:dynamicInstVarAt: #_closed) == nil ifFalse: [^ self].
-		self @env1:___openInto___: positional kw: keywords].
 	^ self
 
 ]

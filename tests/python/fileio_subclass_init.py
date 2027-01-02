@@ -59,6 +59,30 @@ class New(io.FileIO):
         return super().__new__(cls, *args)
 
 
+class Records(io.FileIO):
+    """Construction calls no method of the subclass."""
+
+    calls = []
+
+    def close(self):
+        self.calls.append('close')
+        super().close()
+
+    def flush(self):
+        self.calls.append('flush')
+        super().flush()
+
+
+def records():
+    Records.calls.clear()
+    f = Records(path, 'rb')
+    made = list(Records.calls)
+    f.__init__(path, 'rb')
+    again = list(Records.calls)
+    f.close()
+    return made, again, Records.calls
+
+
 def write():
     with Forwards(path, 'wb') as f:
         answer = f.write(b'ab'), f.mode, f.name == path, f.writable(), f.readable()
@@ -105,6 +129,7 @@ check('inherits an __init__', attributes(Inherits))
 for cls in Forwards, Chains, Names, New:
     check('%s reads' % cls.__name__, read(cls))
 check('__init__ again', again)
+check('calls no close()', records)
 check('under a BufferedReader', buffered)
 check('never opened', not_opened)
 check('never opened, read', lambda: NeverOpens(path).read())
@@ -124,6 +149,7 @@ EXPECTED = {
     'Names reads': (b'ab', 'rb'),
     'New reads': (b'ab', 'rb'),
     '__init__ again': ('rb+', b'ab'),
+    'calls no close()': ([], [], ['close', 'flush']),
     'under a BufferedReader': b'ab',
     'never opened': (True, None),
     'never opened, read': 'ValueError',

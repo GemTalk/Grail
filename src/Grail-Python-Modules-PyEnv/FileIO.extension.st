@@ -861,9 +861,10 @@ FileIO >> ___descriptorIsClosed___ [
 { #category : 'Grail-Opening' }
 FileIO >> ___init__: positional kw: keywords [
 	"``super().__init__(...)'' in a subclass (#3664), or __init__ called again,
-	which closes the file it had, as fileio.c does."
+	which closes the file it had, as fileio.c does: without calling a
+	subclass's close()."
 
-	(self @env0:dynamicInstVarAt: #_closed) == false ifTrue: [self close].
+	(self @env0:dynamicInstVarAt: #_closed) == false ifTrue: [self ___closeLayers___].
 	self ___openInto___: positional kw: keywords.
 	^ None
 
@@ -945,11 +946,8 @@ FileIO >> ___openInto___: positional kw: keywords [
 	(Modules/_io/clinic/fileio.c.h): a mode is a str, and closefd is taken by
 	its truth.
 
-	Instance-side on purpose: the SUBCLASS path cannot allocate.  A Python
-	``class UnseekableIO(io.FileIO)'' is allocated by ClassDefAst's general
-	construction path and then handed to ___pyBuiltinSubclassInit___, which has an
-	instance and needs it initialised in place -- so both routes end here rather
-	than one of them answering a fresh object the other would throw away."
+	Instance-side on purpose: a subclass's instance is allocated first and
+	opened by its __init__, so both routes end here."
 
 	| arguments mode closefd |
 

@@ -12,7 +12,7 @@ Class {
 { #category : 'Grail-Fixture' }
 FileIOSubclassInitTestCase >> fixtureCheckCount [
 
-	^ 15
+	^ 16
 
 ]
 
