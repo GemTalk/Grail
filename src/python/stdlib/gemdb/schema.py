@@ -145,7 +145,10 @@ def rename(cls, old, new):
     yet, so this is a RELABEL: the position keeps its data and simply
     changes its name.  No instance is touched at all, however many there
     are.  Ship the code that assigns ``new`` afterwards and its import
-    finds the name already in the layout, holding the values.
+    finds the name already in the layout, holding the values.  Because it
+    looks at no instance it cannot see one that was given an attribute
+    called ``new`` of its own: that value would be hidden behind the
+    renamed one, so make sure there is none, or deploy first.
 
     **Deploy first and rename after**, and the import will have appended
     ``new`` as an empty position while ``old`` survives with the data, so
