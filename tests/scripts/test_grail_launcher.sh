@@ -168,6 +168,12 @@ exit_case "exit(3)"                       3   ""
 exit_case "quit('no')"                    1   "no"
 exit_case "exit()"                        0   ""
 
+# os.abort() is death by SIGABRT, which a shell reports as 128 + 6.
+printf 'import os\nos.abort()\n' > "$TMP/abort.py"
+( ./grail "$TMP/abort.py" ) >"$OUT_FILE" 2>/dev/null; got=$?
+if [ "$got" = 134 ] && [ ! -s "$OUT_FILE" ]; then ok
+else bad "os.abort()" "status: $got" "stdout: $(cat "$OUT_FILE")"; fi
+
 # A SystemExit the script itself catches must not exit at all.
 cat > "$TMP/caught.py" <<'EOF'
 import sys

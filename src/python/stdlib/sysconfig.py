@@ -121,6 +121,22 @@ def get_path(name, scheme=None, vars=None, expand=True):
     return get_paths(scheme, vars, expand)[name]
 
 
+def is_python_build(check_home=None):
+    """Whether this runs from a CPython build directory, which it never does."""
+    if check_home is not None:
+        import warnings
+        warnings.warn(
+            (
+                'The check_home argument of sysconfig.is_python_build is '
+                'deprecated and its value is ignored. '
+                'It will be removed in Python 3.15.'
+            ),
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    return False
+
+
 def get_python_version():
     """Return 'major.minor' of the running Python, as a string."""
     return _PY_VERSION_SHORT

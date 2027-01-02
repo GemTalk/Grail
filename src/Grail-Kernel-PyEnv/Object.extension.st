@@ -6669,6 +6669,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'struct_time' put: #('struct_time' 'time').
 		t @env0:at: #'PyStructPasswd' put: #('struct_passwd' 'pwd').
 		t @env0:at: #'PyStructGroup' put: #('struct_group' 'grp').
+		t @env0:at: #'PyStructRusage' put: #('struct_rusage' 'resource').
 		"os.stat_result -- a structseq CPython defines in posixmodule and publishes
 		from os; pickle saves it by that name."
 		t @env0:at: #'PyStatResult' put: #('stat_result' 'os').

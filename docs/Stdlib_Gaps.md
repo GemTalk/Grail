@@ -46,7 +46,7 @@ see the deviation notes in the next section for what "partial" means.
 | Importing Modules | importlib (+reload/metadata/util), pkgutil, zipimport | modulefinder, runpy, importlib.resources |
 | Language Services | ast, keyword | symtable, token, tokenize, py_compile, compileall, dis, pickletools |
 | MS Windows | — | msvcrt, winreg, winsound (out of scope) |
-| Unix-specific | shlex | posix, pwd, grp, termios, tty, pty, fcntl, resource, syslog |
+| Unix-specific | shlex, pwd, grp, resource | termios, tty, pty, fcntl, syslog |
 | Superseded | getopt | — |
 
 Builtins highlights beyond the module list: real `open()` with
