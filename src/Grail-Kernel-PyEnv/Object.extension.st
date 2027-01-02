@@ -21604,7 +21604,7 @@ Object >> ___pyAttrLoad___: aSym [
 		Metaclass3's instance side, so it is not a method named __prepare__
 		there: a metaclass written in Python would answer that one."
 		(aSym == #'__prepare__' and: [(self @env0:isKindOf: Metaclass3) and: [self ___grailIsEnumType___]])
-			ifTrue: [^ BoundMethod receiver: self selector: #'___grailEnumPrepare___'].
+			ifTrue: [^ BoundMethod receiver: self selector: #'__grailEnumPrepare___'].
 		"``__signature__'' is a PROPERTY on the enum metaclass (Enum class >>
 		__signature__), which is where inspect.signature gets what calling an
 		enum takes -- so it has to read as a VALUE, like the dunders above.
