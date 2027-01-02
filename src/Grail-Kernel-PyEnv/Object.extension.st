@@ -18709,6 +18709,20 @@ Object >> ___importFromStar___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___importFunction___: aSym [
+	"``from M import name'' where M is a module written in Smalltalk and name one
+	of its methods: the function.  Unless the program has put something else
+	there (``time.sleep = fake'', mock.patch), or something else in sys.modules:
+	then it is read as any attribute is."
+
+	((self @env0:dynamicInstVarAt: aSym) == nil
+		and: [NameAst @env0:isFastPathBuiltinName: aSym on: self @env0:class]) ifTrue: [
+			^ BoundMethod @env0:receiver: self selector: aSym].
+	^ self ___importFrom___: aSym
+
+]
+
 { #category : 'Grail-Initialization' }
 Object >> ___init__: positional kw: kwargs [
 	"Varargs object.__init__(*args, **kwargs) -- a no-op, as in
