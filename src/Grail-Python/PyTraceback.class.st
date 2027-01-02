@@ -27,6 +27,19 @@ Class {
 	#category : 'Grail-Tracebacks'
 }
 
+{ #category : 'Grail-Attribute Access' }
+PyTraceback class >> ___pythonValueAttrs___ [
+	"The fields that a read answers with their value, not with a bound method."
+
+	^ IdentitySet new
+		add: #'tb_frame';
+		add: #'tb_lasti';
+		add: #'tb_lineno';
+		add: #'tb_next';
+		yourself
+
+]
+
 { #category : 'Instance Creation' }
 PyTraceback class >> frame: aFrame lineno: aLineno next: aNext endLineno: anEndLineno colno: aColno endColno: anEndColno line: aLine [
 	"Build a traceback node.  ``aNext`` must be either a PyTraceback or the

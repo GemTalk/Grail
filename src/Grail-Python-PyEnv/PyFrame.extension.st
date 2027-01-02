@@ -201,6 +201,15 @@ PyFrame >> ___grailPositions___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyFrame >> ___isReadOnlyField___: aString [
+	"Is aString a field of a frame that Python code can only read?"
+
+	^ #('f_back' 'f_builtins' 'f_code' 'f_generator' 'f_globals' 'f_lasti' 'f_locals')
+		@env0:includesValue: aString
+
+]
+
 { #category : 'Grail-Tracebacks' }
 PyFrame >> ___liveLevelRun___ [
 	"The _frameContentsAt: levels that make up this frame, read from a fresh
@@ -530,6 +539,25 @@ PyFrame >> ___tracebackLiveFrame___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> __delattr__: name [
+	"Deleting a frame's trace function sets it to None; no other field of a
+	frame can be deleted."
+
+	| key |
+	key := name @env0:asString.
+	(key @env0:= 'f_trace') ifTrue: [
+		^ self @env0:dynamicInstVarAt: #'f_trace' put: None].
+	(key @env0:= 'f_trace_lines') ifTrue: [
+		^ TypeError ___signal___: 'can''t delete numeric/char attribute'].
+	((key @env0:= 'f_lineno') or: [key @env0:= 'f_trace_opcodes']) ifTrue: [
+		^ AttributeError ___signal___: 'attribute ''' @env0:, key @env0:, ''' of ''frame'' objects cannot be deleted'].
+	(self ___isReadOnlyField___: key) ifTrue: [
+		^ AttributeError ___signal___: 'attribute ''' @env0:, key @env0:, ''' of ''frame'' objects is not writable'].
+	^ super @env1:__delattr__: name
+
+]
+
 { #category : 'Grail-Comparison' }
 PyFrame >> __eq__: other [
 	"Two frames are equal when they describe the same frame: same code, same
@@ -619,6 +647,29 @@ PyFrame >> __repr__ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> __setattr__: name _: value [
+	"The fields of a frame that can be set, and CPython's refusals for the rest.
+	Any other name takes the ordinary store."
+
+	| key |
+	key := name @env0:asString.
+	(key @env0:= 'f_trace') ifTrue: [
+		^ self @env0:dynamicInstVarAt: #'f_trace' put: value].
+	((key @env0:= 'f_trace_lines') or: [key @env0:= 'f_trace_opcodes']) ifTrue: [
+		(value == true or: [value == false]) ifFalse: [
+			^ TypeError ___signal___: 'attribute value type must be bool'].
+		^ self @env0:dynamicInstVarAt: key @env0:asSymbol put: value].
+	(key @env0:= 'f_lineno') ifTrue: [
+		^ ValueError ___signal___: ((value @env0:isKindOf: Integer)
+			ifTrue: ['f_lineno can only be set in a trace function']
+			ifFalse: ['lineno must be an integer'])].
+	(self ___isReadOnlyField___: key) ifTrue: [
+		^ AttributeError ___signal___: 'attribute ''' @env0:, key @env0:, ''' of ''frame'' objects is not writable'].
+	^ super @env1:__setattr__: name _: value
+
+]
+
 { #category : 'Grail-Tracebacks' }
 PyFrame >> clear [
 	"CPython's frame.clear(): drop the frame's references to its local variables.
@@ -673,6 +724,29 @@ PyFrame >> f_back [
 		ifFalse: [(live @env0:dynamicInstVarAt: #'f_back') ifNil: [None]].
 	self @env0:dynamicInstVarAt: #'f_back' put: back.
 	^ back
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> f_code [
+	"The code object this frame runs, which every frame stores."
+
+	^ (self @env0:dynamicInstVarAt: #'f_code') ifNil: [None]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> f_generator [
+	"The generator, coroutine or async generator whose body this frame is, or
+	None.  A suspended one's gi_frame knows it (___frameGenerator___); a live
+	frame has it from the walk that built it, as weakly."
+
+	| ref gen |
+	gen := self ___frameGenerator___.
+	gen isNil ifTrue: [
+		ref := self @env0:dynamicInstVarAt: #'___runningGenerator___'.
+		ref isNil ifFalse: [gen := ref @env0:value]].
+	^ gen ifNil: [None]
 
 ]
 
@@ -758,6 +832,15 @@ PyFrame >> f_globals [
 			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
 	found isNil ifTrue: [^ None].
 	^ (Python @env0:at: #'PyModuleDict') @env0:on: found
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> f_lasti [
+	"CPython's offset of the last instruction.  Grail has none; -1 is what
+	CPython answers for a frame that has not run, and a traceback's tb_lasti here."
+
+	^ -1
 
 ]
 
@@ -875,5 +958,29 @@ PyFrame >> f_locals [
 				(g isNil or: [g == None]) ifTrue: [^ self ___liveLocalsSnapshotOrEmpty___].
 				^ g].
 	^ self ___liveLocalsViewNow___
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> f_trace [
+	"The frame's trace function: None until one is stored."
+
+	^ None
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> f_trace_lines [
+	"Whether a trace function gets line events: True until stored."
+
+	^ true
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyFrame >> f_trace_opcodes [
+	"Whether a trace function gets opcode events: False until stored."
+
+	^ false
 
 ]

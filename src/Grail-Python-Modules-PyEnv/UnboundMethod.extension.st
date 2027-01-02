@@ -96,9 +96,8 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 	method descriptors here, which pydoc and inspect call methods
 	(test_pydoc TestDescriptions).
 
-	The frame's four are the fields PyFrame answers with a method; its others,
-	and a traceback's, are dynamic instVars with no method for a class read to
-	find.  ``type(frame).f_locals'' is test_inspect's getset example and
+	The frame has all of CPython's but f_builtins, which Grail cannot answer
+	(PyFrame class >> ___pythonValueAttrs___).  ``type(frame).f_locals'' is test_inspect's getset example and
 	``timedelta.days'' its member one (test_excluding_predicates).  date's
 	year, month and day are listed once, under PyDate, so ``datetime.year is
 	date.year'' as in CPython, while time and datetime each have their own
@@ -122,6 +121,16 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#PyFrame #'f_locals' #getset 'Return the mapping used by the frame to look up local variables.')
 		#(#PyFrame #'f_lineno' #getset 'Return the current line number in the frame.')
 		#(#PyFrame #'f_globals' #getset 'Return the global variables in the frame.')
+		#(#PyFrame #'f_code' #getset 'Return the code object being executed in this frame.')
+		#(#PyFrame #'f_generator' #getset 'Return the generator or coroutine associated with this frame, or None.')
+		#(#PyFrame #'f_lasti' #getset 'Return the index of the last attempted instruction in the frame.')
+		#(#PyFrame #'f_trace' #getset 'Return the trace function for this frame, or None if no trace function is set.')
+		#(#PyFrame #'f_trace_lines' #member nil)
+		#(#PyFrame #'f_trace_opcodes' #getset 'Return True if opcode tracing is enabled, False otherwise.')
+		#(#PyTraceback #'tb_frame' #member nil)
+		#(#PyTraceback #'tb_lasti' #member nil)
+		#(#PyTraceback #'tb_lineno' #getset nil)
+		#(#PyTraceback #'tb_next' #getset nil)
 		#(#PyTimedelta #days #member 'Number of days.')
 		#(#PyTimedelta #seconds #member 'Number of seconds (>= 0 and less than 1 day).')
 		#(#PyTimedelta #microseconds #member 'Number of microseconds (>= 0 and less than 1 second).')
