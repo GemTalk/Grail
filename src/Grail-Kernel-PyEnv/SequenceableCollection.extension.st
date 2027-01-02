@@ -145,6 +145,33 @@ SequenceableCollection >> ___getslice___: lower _: upper _: step [
 
 ]
 
+{ #category : 'Grail-Private' }
+SequenceableCollection >> ___isListSubclassInstance___ [
+	"Am I an instance of a Python subclass of list?  Not of one of deque or of
+	another of Grail's own classes that are built on OrderedCollection."
+
+	| cls |
+	cls := self @env0:class.
+	(cls == OrderedCollection or: [(cls @env0:inheritsFrom: OrderedCollection) not])
+		ifTrue: [^ false].
+	[cls ___grailIsPythonClass___] @env0:whileTrue: [cls := cls @env0:superclass].
+	^ cls == OrderedCollection
+
+]
+
+{ #category : 'Grail-Private' }
+SequenceableCollection >> ___plainCopy___ [
+	"What an operation that makes a new sequence starts from.  A list subclass
+	gets a list, without the attributes of the object: ``L([1]) + [2]'',
+	``L([1]) * 2'' and ``L([1]).copy()'' are lists in CPython, whose list code
+	never asks for the type of its operand."
+
+	^ self ___isListSubclassInstance___
+		ifTrue: [OrderedCollection @env0:withAll: self]
+		ifFalse: [self @env0:copy]
+
+]
+
 { #category : 'Grail-Comparison' }
 SequenceableCollection >> ___pyElement___: a eq: b [
 	"PyObject_RichCompareBool(a, b, Py_EQ) for two elements of sequences being
@@ -330,7 +357,7 @@ SequenceableCollection >> __add__: other [
 	(self ___sameSequenceKindAs___: other) ifFalse: [
 		^ self ___binOpFallback___: other op: '+' reflected: #'__radd__:'].
 
-	result := self @env0:copy.
+	result := self ___plainCopy___.
 	result @env0:addAll: other.
 	^ result
 
@@ -593,7 +620,8 @@ SequenceableCollection >> __mul__: n [
 	itself (uncatchable ``does not understand'' DNU).  A method argument cannot
 	be assigned in Smalltalk, hence the temp."
 	count := n ___asRepeatCount___.
-	result := (self @env0:species) ___new___.
+	result := (self ___isListSubclassInstance___
+		ifTrue: [OrderedCollection] ifFalse: [self @env0:species]) ___new___.
 	(count @env0:<= 0) ifTrue: [
 		^ result
 	].

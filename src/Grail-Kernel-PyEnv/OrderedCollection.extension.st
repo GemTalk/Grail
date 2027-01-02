@@ -790,7 +790,7 @@ OrderedCollection >> clear [
 OrderedCollection >> copy [
 	"Return a shallow copy of the list."
 
-	^ self @env0:copy
+	^ self ___plainCopy___
 
 ]
 

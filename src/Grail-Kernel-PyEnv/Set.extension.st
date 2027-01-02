@@ -245,10 +245,11 @@ Set >> __ge__: other [
 
 { #category : 'Grail-Comparison' }
 Set >> __gt__: other [
-	"Proper superset test: self > other (requires a set operand)."
+	"Proper superset test: self > other (requires a set operand).  By size, as
+	set_richcompare: a subclass's __eq__ has no say, and may answer no Boolean."
 
 	(other isKindOf: Set) ifTrue: [
-		^ (self issuperset: other) @env0:and: [(self __eq__: other) @env0:not]].
+		^ (self @env0:size @env0:> other @env0:size) @env0:and: [self issuperset: other]].
 	^ self ___cmpFallback___: other op: '>' reflected: #'__lt__:'
 
 ]
@@ -281,10 +282,11 @@ Set >> __len__ [
 
 { #category : 'Grail-Comparison' }
 Set >> __lt__: other [
-	"Proper subset test: self < other (requires a set operand)."
+	"Proper subset test: self < other (requires a set operand).  By size, as
+	set_richcompare: a subclass's __eq__ has no say, and may answer no Boolean."
 
 	(other isKindOf: Set) ifTrue: [
-		^ (self issubset: other) @env0:and: [(self __eq__: other) @env0:not]].
+		^ (self @env0:size @env0:< other @env0:size) @env0:and: [self issubset: other]].
 	^ self ___cmpFallback___: other op: '<' reflected: #'__gt__:'
 
 ]
