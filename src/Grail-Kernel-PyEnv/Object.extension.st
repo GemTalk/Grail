@@ -14225,7 +14225,8 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession below: aClass [
 							ifFalse: [self ___compileMethod: src category: cat]]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
 		walker := walker @env0:superclass].
-	self __subclasses__ @env0:do: [:each |
+	"Not ``self __subclasses__'', which on a metaclass is type's own, unbound."
+	(importlib @env0:pythonDirectSubclassesOf: self) @env0:do: [:each |
 		each == self ifFalse: [
 			each ___grailForwardSlotSettersToSetattr___: isSession below: self]].
 	^ self

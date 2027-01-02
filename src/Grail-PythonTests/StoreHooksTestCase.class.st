@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 StoreHooksTestCase >> fixtureCheckCount [
 
-	^ 19
+	^ 20
 
 ]
 

@@ -657,6 +657,33 @@ def built_by_type():
     return out
 
 
+def on_a_metaclass():
+    """A __setattr__ that a metaclass has as a value, not a def.  The class statement
+    after it ended the session."""
+    class Body(type):
+        __setattr__ = None
+
+    class Assigned(type):
+        pass
+
+    class Before(metaclass=Assigned):
+        x = 1
+    Assigned.__setattr__ = lambda cls, name, value: None
+    out = []
+    for meta in Body, Assigned:
+        class C(metaclass=meta):
+            x = 1
+
+            def m(self):
+                return self.x
+
+        class D(C):
+            pass
+        D().y = 2
+        out.append((C.x, D().m(), type(D) is meta))
+    return out + [Before.x]
+
+
 RESULTS = {
     'assigned_after': [([None, [('a', 4), ('v', 1), ('w', 2)], None, None, None,
                         ('AttributeError', "'D' object has no attribute 'a'"), []],
@@ -1012,6 +1039,7 @@ RESULTS = {
                      ('AttributeError', "'D' object has no attribute 'a'"), ('AttributeError', 'a'),
                      ('AttributeError', 'a'), ('AttributeError', "'T' object has no attribute 'b'"), None,
                      None, ('AttributeError', "'T' object has no attribute 'b'")],
+    'on_a_metaclass': [(1, 1, True), (1, 1, True), 1],
 }
 
 
@@ -1021,7 +1049,7 @@ def actual():
         diamond, through_super, with_slots_and_builtins, one_of_two, joined_by_bases,
         bases_with_defs, built_by_type,
         kinds_in_the_body, kinds_assigned, kinds_one_after_another, defs, none_is_no_hook,
-        missing_names)}
+        missing_names, on_a_metaclass)}
 
 
 def mismatches():
