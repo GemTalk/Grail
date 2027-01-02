@@ -143,7 +143,9 @@ static void *remind(void *unused)
     return 0;
 }
 
-/* Start remind(), which takes no signal itself.  0 when it runs. */
+/* Start remind(), which takes no signal itself, but for those of a fault: where
+ * they are blocked one ends the process without the VM's report.  0 when it
+ * runs. */
 static int start_reminding(void)
 {
     pthread_t thread;
@@ -159,7 +161,12 @@ static int start_reminding(void)
     }
     sem_unlink(name);
     sigfillset(&all);
-    pthread_sigmask(SIG_BLOCK, &all, &mask);
+    sigdelset(&all, SIGSEGV);
+    sigdelset(&all, SIGBUS);
+    sigdelset(&all, SIGILL);
+    sigdelset(&all, SIGFPE);
+    sigdelset(&all, SIGABRT);
+    pthread_sigmask(SIG_SETMASK, &all, &mask);
     failed = pthread_create(&thread, 0, remind, 0);
     pthread_sigmask(SIG_SETMASK, &mask, 0);
     if (failed) return -1;
