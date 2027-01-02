@@ -203,8 +203,10 @@ TryAst >> ___emitIRExceptStarBodyOn___: aBuilder ex: exLeaf rest: restLeaf norm:
 	___emitIRExceptStarPartOn___: for the shape and for what it deliberately
 	leaves to the IR position machinery."
 
-	| beg |
+	| beg heldLeaf |
 	beg := aBuilder globalNamed: #BaseExceptionGroup.
+	"What a clause's body uses for ___ex: see ___emitIRHandlerBlockFor___:..."
+	heldLeaf := aBuilder addBlockTemp: #'___heldExc'.
 	"A return, break or continue out of the body is no exception."
 	aBuilder
 		if: (self ___emitIRControlSignalGuard___: exLeaf on: aBuilder)
@@ -213,6 +215,7 @@ TryAst >> ___emitIRExceptStarBodyOn___: aBuilder ex: exLeaf rest: restLeaf norm:
 		send: #'___atItsTry___:' to: (aBuilder globalNamed: #BaseException)
 		with: { aBuilder var: exLeaf } env: 0).
 	self ___emitIRPushCatchingFrameOn___: aBuilder ex: exLeaf.
+	aBuilder add: (aBuilder assign: heldLeaf from: (aBuilder var: exLeaf)).
 	aBuilder add: (aBuilder assign: normLeaf from: (aBuilder
 		send: #'___exceptStarNormalize___:' to: beg
 		with: { aBuilder var: exLeaf } env: 1)).
@@ -228,18 +231,18 @@ TryAst >> ___emitIRExceptStarBodyOn___: aBuilder ex: exLeaf rest: restLeaf norm:
 		typeVal := h type ___emitIRValueOn___: aBuilder.
 		clauseBlk := aBuilder blockWithArg: #'___estar_g___' do: [:gLeaf |
 			| clauseBody |
+			h name ifNotNil: [:n |
+				"The SAME module-scope-aware store the ordinary handler uses: a
+				``global''-declared as-name binds the MODULE variable, not a
+				method local that globals() cannot see.  Before the block below,
+				not in it: a function defined in the clause would hold the group."
+				aBuilder add: (self
+					___emitIRModuleScopeStoreOf___: n
+					from: (aBuilder var: gLeaf)
+					on: aBuilder)].
 			clauseBody := [
-				h name ifNotNil: [:n |
-					"The SAME module-scope-aware store the ordinary handler uses: a
-					``global''-declared as-name binds the MODULE variable, not a
-					method local that globals() cannot see."
-					aBuilder add: (self
-						___emitIRModuleScopeStoreOf___: n
-						from: (aBuilder var: gLeaf)
-						on: aBuilder)].
-				"A bare ``raise'' in the clause body names this ___ex, which is why
-				the text insists on that spelling for the outer argument."
-				aBuilder pushHandlerEx: exLeaf.
+				"A bare ``raise'' in the clause body names this exception."
+				aBuilder pushHandlerEx: heldLeaf.
 				[h body ___emitIRStatementsOn___: aBuilder]
 					ensure: [aBuilder popHandlerEx]].
 			"With a name, PEP 3110's cleanup: the clause runs in a block whose
@@ -258,6 +261,7 @@ TryAst >> ___emitIRExceptStarBodyOn___: aBuilder ex: exLeaf rest: restLeaf norm:
 			send: #'___exceptStarClause___:type:reraised:do:' to: beg
 			with: { aBuilder var: restLeaf. typeVal. aBuilder var: rrLeaf. clauseBlk }
 			env: 1))].
+	aBuilder add: (aBuilder assign: heldLeaf from: aBuilder nilLit).
 	aBuilder at: self ___irTryStampPosition___.
 	aBuilder add: (aBuilder
 		send: #'___exceptStarFinish___:original:reraised:' to: beg
@@ -389,14 +393,22 @@ TryAst >> ___emitIRExceptType___: aTypeNode on: aBuilder [
 TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answersFalse on: aBuilder [
 	"One handler's do: block -- printSmalltalkOn:'s shape:
 
-	  [:___ex | | ___savedExc |
+	  [:___ex | | ___savedExc ___heldExc |
 	    ((___ex isKindOf: PythonReturn) or: [(___ex isKindOf: PythonBreak)
 	        or: [___ex isKindOf: PythonContinue]]) ifTrue: [___ex @env0:pass].
 	    (payload) ___pushCatchingFrame___: (PyCode ...) pos: nil.
+	    ___heldExc := ___ex.
 	    ___savedExc := BaseException @env0:___beginHandler___: (payload) token: tok-or-nil.
 	    [ <name := payload.>  handler body...
-	    ] @env0:ensure: [BaseException @env0:___endHandler___: ___savedExc. <del name>].
+	    ] @env0:ensure: [BaseException @env0:___endHandler___: ___savedExc. <del name>.
+	        ___savedExc := nil. ___heldExc := nil].
 	    [false] ]
+
+	A FUNCTION DEFINED IN THE BODY HOLDS THIS BLOCK'S VARIABLES for as long as it
+	lives, so both exceptions are let go when the handler ends, as CPython lets
+	them go: the one handled outside it, and its own.  A block's argument cannot
+	be assigned, so the nested blocks use ___heldExc and not ___ex, which then
+	stays out of what a function holds.
 
 	The control-flow pass-guard keeps a Python ``except'' from swallowing a
 	pending return/break/continue.  The catch-site frame push is what BUILDS
@@ -409,11 +421,15 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 
 	^ aBuilder blockWithArg: #'___ex' temp: #'___savedExc'
 		do: [:exLeaf :savedLeaf |
-			| base guard innerBlk ensureBlk payload |
+			| base guard innerBlk ensureBlk payload heldLeaf heldPayload |
+			heldLeaf := aBuilder addBlockTemp: #'___heldExc'.
 			base := aBuilder globalNamed: #BaseException.
 			payload := [aBuilder
 				send: #'___payloadOf___:' to: base
 				with: { aBuilder var: exLeaf } env: 0].
+			heldPayload := [aBuilder
+				send: #'___payloadOf___:' to: base
+				with: { aBuilder var: heldLeaf } env: 0].
 			guard := aBuilder
 				send: #or:
 				to: (aBuilder send: #isKindOf: to: (aBuilder var: exLeaf)
@@ -455,6 +471,7 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 						to: payload value
 						with: { pyCode. aBuilder nilLit. aBuilder obj: n asString }
 						env: 0)]].
+			aBuilder add: (aBuilder assign: heldLeaf from: (aBuilder var: exLeaf)).
 			aBuilder add: (aBuilder assign: savedLeaf from: (aBuilder
 				send: #'___beginHandler___:token:' to: base
 				with: {
@@ -470,10 +487,10 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 					a method local that globals() cannot see."
 					aBuilder add: (self
 						___emitIRModuleScopeStoreOf___: n
-						from: payload value
+						from: heldPayload value
 						on: aBuilder)].
-				"A bare ``raise'' in the handler body names this ___ex."
-				aBuilder pushHandlerEx: exLeaf.
+				"A bare ``raise'' in the handler body names this exception."
+				aBuilder pushHandlerEx: heldLeaf.
 				[h body ___emitIRStatementsOn___: aBuilder]
 					ensure: [aBuilder popHandlerEx]].
 			ensureBlk := aBuilder inBlockDo: [
@@ -486,10 +503,12 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 					with: { aBuilder var: savedLeaf } env: 0).
 				h name ifNotNil: [:n |
 					aBuilder add: (aBuilder
-						send: #'___unbindCatchingTarget___:' to: payload value
+						send: #'___unbindCatchingTarget___:' to: heldPayload value
 						with: { aBuilder obj: n asString } env: 0).
 					"And the binding itself: PEP 3110's implicit ``del NAME''."
-					self ___emitIRCatchTargetDeleteOf___: n on: aBuilder]].
+					self ___emitIRCatchTargetDeleteOf___: n on: aBuilder].
+				aBuilder add: (aBuilder assign: savedLeaf from: aBuilder nilLit).
+				aBuilder add: (aBuilder assign: heldLeaf from: aBuilder nilLit)].
 			aBuilder add: (aBuilder
 				send: #ensure: to: innerBlk with: { ensureBlk } env: 0)].
 			answersFalse ifTrue: [aBuilder add: aBuilder falseLit]]
@@ -1261,10 +1280,9 @@ TryAst >> printExceptStarOn: aStream [
 	ordinary path."
 
 	| useEnsureFinally exVar restVar normVar rrVar |
-	"``___ex'' deliberately, NOT a star-specific name: a bare ``raise'' inside
-	a handler names the ___ex of the textually enclosing one, so any other
-	spelling leaves that re-raise pointing at an undefined symbol and the
-	whole method fails to compile."
+	"A bare ``raise'' inside a handler names the ___heldExc of the textually
+	enclosing one, so this block must have one too, or the whole method fails to
+	compile on an undefined symbol."
 	exVar := '___ex'.
 	restVar := '___estar_rest___'.
 	"The normalized group is kept SEPARATELY from the remainder because the
@@ -1288,12 +1306,13 @@ TryAst >> printExceptStarOn: aStream [
 	aStream decreaseIndent.
 	aStream nextPutAll: '] @env0:on: BaseException @env0:___catchAll___ do: [:'; nextPutAll: exVar;
 		nextPutAll: ' | | '; nextPutAll: restVar; nextPut: $ ; nextPutAll: normVar;
-		nextPut: $ ; nextPutAll: rrVar; nextPutAll: ' | '; increaseIndent; lf;
+		nextPut: $ ; nextPutAll: rrVar; nextPutAll: ' ___heldExc | '; increaseIndent; lf;
 		"A return, break or continue out of the body is no exception."
 		nextPutAll: '(BaseException @env0:___isControlFlowSignal___: '; nextPutAll: exVar;
 		nextPutAll: ') ifTrue: ['; nextPutAll: exVar; nextPutAll: ' @env0:pass].'; lf;
 		nextPutAll: 'BaseException @env0:___atItsTry___: '; nextPutAll: exVar; nextPut: $.; lf.
 	self ___emitPushCatchingFrameOn___: aStream.
+	aStream nextPutAll: '___heldExc := '; nextPutAll: exVar; nextPut: $.; lf.
 	aStream nextPutAll: normVar;
 		nextPutAll: ' := BaseExceptionGroup @env1:___exceptStarNormalize___: ';
 		nextPutAll: exVar; nextPutAll: '.'; lf.
@@ -1317,10 +1336,10 @@ TryAst >> printExceptStarOn: aStream [
 			runs in a block whose ensure deletes the name however the clause
 			ends -- the ordinary handler's ensure, minus the f_locals snapshot
 			removal (nothing pushed a target for it).  Only with a name, so a
-			clause without one is what it was."
-			aStream nextPut: $[; lf.
+			clause without one is what it was.  The store comes before that
+			block: in it, a function defined in the clause would hold the group."
 			self ___emitModuleScopeStoreOf___: n from: '___estar_g___' on: aStream.
-			aStream lf].
+			aStream lf; nextPut: $[; lf].
 		each body printSmalltalkOn: aStream.
 		each name ifNotNil: [:n |
 			aStream lf; nextPutAll: '] @env0:ensure: ['.
@@ -1328,6 +1347,7 @@ TryAst >> printExceptStarOn: aStream [
 			aStream nextPut: $]].
 		aStream decreaseIndent; nextPutAll: '].'; lf.
 	].
+	aStream nextPutAll: '___heldExc := nil.'; lf.
 	"TWO calls, one for each way the statement can end, so that a ___curPos___
 	store can sit BETWEEN them.  CPython blames different source for the two:
 	an unhandled remainder is blamed on the try body the exception came from,
@@ -1561,7 +1581,7 @@ TryAst >> printSmalltalkOn: aStream [
 						"Records the depth as it is INSTALLED, which is what makes the
 						shield exact under nesting."
 						aStream nextPutAll: '] shieldedFor: ', self ___tryTokenTempName___, ')']].
-		aStream nextPutAll: ' do: [:___ex | | ___savedExc |'; increaseIndent; lf.
+		aStream nextPutAll: ' do: [:___ex | | ___savedExc ___heldExc |'; increaseIndent; lf.
 		"Always re-raise Grail's control-flow signals so a Python
 		``except Exception`` doesn't swallow a pending ``return`` /
 		``break`` / ``continue``.  Without this guard, jinja2's
@@ -1597,7 +1617,11 @@ TryAst >> printSmalltalkOn: aStream [
 		___signalCarrying___:).  Everything from here on is Python-visible, so
 		it must see the PAYLOAD: sys.exc_info(), the ``as e'' binding and a bare
 		``raise'' in the body all read what these two lines record."
+		"The nested blocks use ___heldExc, which the ensure: lets go of with
+		___savedExc: a function defined in the body holds this block's variables
+		(___emitIRHandlerBlockFor___:token:answersFalse:on:)."
 		aStream
+			nextPutAll: '___heldExc := ___ex. ';
 			nextPutAll: '___savedExc := BaseException @env0:___beginHandler___: (BaseException @env0:___payloadOf___: ___ex) token: ';
 			nextPutAll: (useTryToken ifTrue: [self ___tryTokenTempName___] ifFalse: ['nil']);
 			nextPutAll: '. [';
@@ -1607,7 +1631,7 @@ TryAst >> printSmalltalkOn: aStream [
 			a module-level e binds the module variable rather than an
 			undeclared temp."
 			self ___emitModuleScopeStoreOf___: handler name
-				from: '(BaseException @env0:___payloadOf___: ___ex)' on: aStream.
+				from: '(BaseException @env0:___payloadOf___: ___heldExc)' on: aStream.
 			aStream lf.
 		].
 		handler body printSmalltalkOn: aStream.
@@ -1623,12 +1647,12 @@ TryAst >> printSmalltalkOn: aStream [
 		 of the handler unbinds too, exactly as CPython's does."
 		handler name ifNotNil: [:n |
 			aStream
-				nextPutAll: '(BaseException @env0:___payloadOf___: ___ex) @env0:___unbindCatchingTarget___: ''';
+				nextPutAll: '(BaseException @env0:___payloadOf___: ___heldExc) @env0:___unbindCatchingTarget___: ''';
 				nextPutAll: n asString;
 				nextPutAll: '''. '.
 			"And the binding itself: PEP 3110's implicit ``del NAME''."
 			self ___emitCatchTargetDeleteOf___: n on: aStream].
-		aStream nextPut: $]].
+		aStream nextPutAll: ' ___savedExc := nil. ___heldExc := nil]'].
 		"Answer ``false'' so a handler that RAN can never be mistaken for a body
 		that fell through -- otherwise the else would fire off whatever the
 		handler's last statement happened to evaluate to."

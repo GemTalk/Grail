@@ -254,6 +254,17 @@ def method_called_in_a_walk_and_a_traceback():
     return C
 
 
+def method_in_a_formatted_traceback():
+    class C:
+        def m(self):
+            try:
+                raise ValueError
+            except ValueError as e:
+                return traceback.format_exception(e)
+    C().m()
+    return C
+
+
 def descriptors_cleared():
     class C:
         pass
@@ -277,6 +288,7 @@ MAKERS = [plain, by_type, method_ran, with_super, multiple_inheritance,
           method_with_a_function_in_it,
           method_in_a_traceback, method_in_a_frame_walk,
           method_called_in_a_walk_and_a_traceback,
+          method_in_a_formatted_traceback,
           descriptors_cleared,
           replaced_by_a_slots_dataclass]
 
