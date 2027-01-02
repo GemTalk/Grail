@@ -184,6 +184,35 @@ Metaclass3 >> ___grailClassGetitemDispatch___: index [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+Metaclass3 >> ___grailEnumPrepare___: positional kw: kwargs [
+	"``EnumType.__prepare__(name, bases)'', the EnumDict an enum is built from.
+	types.new_class and a class statement in Cython ask the metaclass for it
+	(grpc's StatusCode); Grail's own class statement does not come here.
+	Named apart from __prepare__: every class inherits this side."
+
+	| args |
+	args := positional @env0:ifNil: [#()].
+	args @env0:size @env0:>= 2 ifFalse: [
+		^ TypeError ___signal___: 'EnumType.__prepare__() missing '
+			@env0:, (args @env0:isEmpty
+				ifTrue: ['2 required positional arguments: ''cls'' and ''bases''']
+				ifFalse: ['1 required positional argument: ''bases'''])].
+	^ Enum ___grailNamespaceNamed: (args @env0:at: 1) bases: (args @env0:at: 2)
+
+]
+
+{ #category : 'Grail-Python protocol' }
+Metaclass3 >> ___grailIsEnumType___ [
+	"Am I enum.EnumType to Python?  type(Color) answers ``Enum class'', and the
+	metaclass of a data-rooted enum is another object of the same name.  Every
+	class inherits this side too, and the first test sends those away."
+
+	^ self @env0:isMeta
+		and: [self ___grailPythonMetaclassName___ @env0:= 'EnumType']
+
+]
+
 { #category : 'Grail-Operators' }
 Metaclass3 >> ___grailMetaclassOperatorHook___: baseSym [
 	"The callable a metaclass written in Python defines for the operator
@@ -338,5 +367,28 @@ Metaclass3 >> __ror__: other [
 	hook == nil ifFalse: [^ hook ___pyCallValue___: { self. other } kw: nil].
 	(PyUnionType ___isTypeOperand___: other) ifFalse: [^ NotImplemented].
 	^ PyUnionType ___of___: other with: self
+
+]
+
+{ #category : 'Grail-Python protocol' }
+Metaclass3 >> value: positional value: kwargs [
+	"``EnumType(name, bases, namespace)'' builds an enum, as the metaclass's
+	call does in CPython.  No other Smalltalk metaclass is a value Python can
+	hold: type(x) answers ``type'' for them."
+
+	| args n |
+	self ___grailIsEnumType___ ifFalse: [^ super value: positional value: kwargs].
+	args := positional @env0:ifNil: [#()].
+	n := args @env0:size.
+	n @env0:> 3 ifTrue: [
+		^ TypeError ___signal___: 'EnumType.__new__() takes 4 positional arguments but '
+			@env0:, (n @env0:+ 1) @env0:printString @env0:, ' were given'].
+	n @env0:= 3 ifFalse: [
+		^ TypeError ___signal___: 'EnumType.__new__() missing '
+			@env0:, (#('3 required positional arguments: ''cls'', ''bases'', and ''classdict'''
+				'2 required positional arguments: ''bases'' and ''classdict'''
+				'1 required positional argument: ''classdict''') @env0:at: n @env0:+ 1)].
+	^ (builtins @env1:instance)
+		type: (args @env0:at: 1) _: (args @env0:at: 2) _: (args @env0:at: 3) kw: kwargs
 
 ]

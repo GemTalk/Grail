@@ -21600,6 +21600,11 @@ Object >> ___pyAttrLoad___: aSym [
 		((s @env0:= '__name__' or: [s @env0:= '__qualname__'])
 			and: [self @env0:isKindOf: Metaclass3])
 				ifTrue: [^ self ___grailPythonMetaclassName___].
+		"EnumType's __prepare__ is a classmethod.  Every class inherits
+		Metaclass3's instance side, so it is not a method named __prepare__
+		there: a metaclass written in Python would answer that one."
+		(aSym == #'__prepare__' and: [(self @env0:isKindOf: Metaclass3) and: [self ___grailIsEnumType___]])
+			ifTrue: [^ BoundMethod receiver: self selector: #'__grailEnumPrepare___'].
 		"``__signature__'' is a PROPERTY on the enum metaclass (Enum class >>
 		__signature__), which is where inspect.signature gets what calling an
 		enum takes -- so it has to read as a VALUE, like the dunders above.
@@ -23264,14 +23269,20 @@ Object >> ___pyContains___: item [
 	(which sees the inherited compiled __contains__:), so probe
 	___classAttrDunder___ for the sentinel.  Gated on PythonInstance --
 	kernel-backed containers never carry it and keep the direct __contains__:
-	path (one extra send)."
+	path (one extra send).
 
+	The answer is a bool whatever __contains__ answered, as
+	PySequence_Contains has it."
+
+	| answer |
 	(self @env0:isKindOf: PythonInstance) ifTrue: [
 		(self ___classAttrDunder___: #'__contains__') == None ifTrue: [
 			^ TypeError ___signal___: ('argument of type ''' @env0:,
 				(self ___pyTypeNameForError___) @env0:,
 				''' is not a container or iterable')]].
-	^ self __contains__: item
+	answer := self __contains__: item.
+	(answer == true or: [answer == false]) ifTrue: [^ answer].
+	^ answer ___isTruthy___
 
 ]
 

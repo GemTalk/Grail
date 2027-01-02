@@ -52,13 +52,24 @@ CompareAst >> ___chainTempClearing___ [
 { #category : 'Grail-other' }
 CompareAst >> ___chainTempNames___ [
 	"The temps a chained comparison keeps operands in: the shared one, then
-	each non-final membership test's container temp."
+	each non-final membership test's container temp and the value temp."
 
 	| out |
 	out := OrderedCollection new.
 	rhsTemp ifNotNil: [out add: rhsTemp asString].
 	opTemps ifNotNil: [opTemps do: [:t | t ifNotNil: [out add: t asString]]].
 	^ out asArray
+
+]
+
+{ #category : 'Grail-other' }
+CompareAst >> ___chainValueTemp___ [
+	"The temp that holds what a non-final comparison answered while its truth
+	value is asked, or nil when each of them answers a Boolean or there is
+	no chain."
+
+	opTemps ifNil: [^ nil].
+	^ (opTemps at: cmpopList size) ifNotNil: [:t | t asString]
 
 ]
 
@@ -90,9 +101,9 @@ CompareAst >> ___compileWarningsDo___: aBlock [
 { #category : 'Grail-IR Codegen' }
 CompareAst >> ___emitIRChainFrom___: i on: aBuilder [
 	"The i-th comparison of the chain, folded with the rest as the text folds
-	it (___emitSmalltalkOn___:): ``cmp ifTrue: [<rest>] ifFalse: [<clear>.
-	false]'', the inlined and: plus the clearing of the chain's temps on the
-	way out.  The last comparison clears them as its left operand is read."
+	it (___emitSmalltalkOn___:): ``(v := cmp) ___isTruthy___ ifTrue: [<rest>]
+	ifFalse: [v ___ignore___: (<clear>)]'', the inlined and: plus the clearing
+	of the chain's temps on the way out.  The last comparison clears them as its left operand is read."
 
 	| leaf leftV rightV carry isLast cmp |
 	leaf := aBuilder leafFor: rhsTemp asSymbol.
@@ -136,6 +147,14 @@ CompareAst >> ___emitIRChainFrom___: i on: aBuilder [
 	cmp := self ___emitIROpAt___: i left: leftV right: rightV carry: carry on: aBuilder.
 	isLast ifTrue: [^ cmp].
 	aBuilder atNode: self.
+	(self ___opAnswersBoolean___: i) ifFalse: [ | value |
+		value := aBuilder leafFor: self ___chainValueTemp___ asSymbol.
+		^ aBuilder
+			ifValue: (aBuilder send: #'___isTruthy___'
+				to: (aBuilder assign: value from: cmp) with: { })
+			then: [aBuilder add: (self ___emitIRChainFrom___: i + 1 on: aBuilder)]
+			else: [aBuilder add: (aBuilder send: #'___ignore___:' to: (aBuilder var: value)
+				with: { self ___emitIRClearTempsOn___: aBuilder })]].
 	^ aBuilder
 		ifValue: cmp
 		then: [aBuilder add: (self ___emitIRChainFrom___: i + 1 on: aBuilder)]
@@ -235,8 +254,15 @@ CompareAst >> ___emitIRValueOn___: aBuilder [
 CompareAst >> ___emitSmalltalkOn___: aStream [
 	"Chained: a < b < c ->
 
-	    (((a) ___cmpLt___: (___1 := b)) ifTrue: [((___1) ___cmpLt___:
-	        ((___1 := nil) ifNil: [(c)]))] ifFalse: [___1 := nil. false])
+	    (((___2 := ((a) ___cmpLt___: (___1 := b))) ___isTruthy___) ifTrue: [
+	        ((___1) ___cmpLt___: ((___1 := ___2 := nil) ifNil: [(c)]))]
+	            ifFalse: [___2 ___ignore___: (___1 := ___2 := nil)])
+
+	A comparison may answer any object: its truth value decides, and when that
+	is false the object itself is the chain's value, as in CPython -- ``1 < x <
+	3'' of a numpy float, whose comparison is a numpy.bool.  Sent ifTrue:
+	itself, it ended the program.  is, is not and not in answer a Boolean and
+	need neither.
 
 	The inlined ``and:'' it was, with the chain's temps cleared on every way
 	out of it.  A middle operand lives in a method temp so that it is
@@ -246,21 +272,31 @@ CompareAst >> ___emitSmalltalkOn___: aStream [
 	(#3310).  So the last comparison clears it as its left operand is read --
 	the receiver is on the stack by then, and a membership test reads it
 	through ___ignore___: instead, being its argument -- and a chain cut
-	short clears it before answering false.  Inlined, it costs a store."
+	short clears it before answering.  Inlined, it costs a store."
 
-	| clear n |
+	| clear n value |
 	n := cmpopList size.
 	clear := self ___chainTempClearing___.
+	value := self ___chainValueTemp___.
 	1 to: n do: [:i |
 		| thisLeft subRight |
 		thisLeft := i == 1 ifTrue: [left] ifFalse: [nil].
 		subRight := comparatorList copyFrom: i to: n.
+		(i < n and: [(self ___opAnswersBoolean___: i) not])
+			ifTrue: [aStream nextPutAll: '(('; nextPutAll: value; nextPutAll: ' := '].
 		(cmpopList at: i) printSmalltalkOn: aStream left: thisLeft rightList: subRight
-			rhsTemp: rhsTemp lhsTemp: (opTemps ifNotNil: [opTemps at: i])
+			rhsTemp: rhsTemp lhsTemp: (i < n ifTrue: [opTemps ifNotNil: [opTemps at: i]] ifFalse: [nil])
 			clearing: ((i == n and: [i > 1]) ifTrue: [clear] ifFalse: [nil]).
-		i < n ifTrue: [aStream nextPutAll: ' ifTrue: ['].
+		i < n ifTrue: [
+			(self ___opAnswersBoolean___: i) ifFalse: [aStream nextPutAll: ') ___isTruthy___)'].
+			aStream nextPutAll: ' ifTrue: ['].
 	].
-	n - 1 timesRepeat: [aStream nextPutAll: '] ifFalse: ['; nextPutAll: clear; nextPutAll: '. false]'].
+	n - 1 to: 1 by: -1 do: [:i |
+		aStream nextPutAll: '] ifFalse: ['.
+		(self ___opAnswersBoolean___: i)
+			ifTrue: [aStream nextPutAll: clear; nextPutAll: '. false]']
+			ifFalse: [aStream nextPutAll: value; nextPutAll: ' ___ignore___: (';
+				nextPutAll: clear; nextPutAll: ')]']].
 
 ]
 
@@ -379,6 +415,17 @@ CompareAst >> ___irWalrusTargetNames___: localSet [
 
 ]
 
+{ #category : 'Grail-other' }
+CompareAst >> ___opAnswersBoolean___: i [
+	"Does the i-th operator answer a Boolean whatever its operands are?  A rich
+	comparison and ``in'' answer what a method did."
+
+	| op |
+	op := cmpopList at: i.
+	^ (op isMemberOf: IsAst) or: [(op isMemberOf: IsNotAst) or: [op isMemberOf: NotInAst]]
+
+]
+
 { #category : 'Grail-initialization' }
 CompareAst >> cmpopList [
 	^cmpopList
@@ -461,6 +508,10 @@ CompareAst >> setParent: aNode [
 				opTemps at: i put: self allocateTemp.
 			].
 		].
+		"The last operator takes no container temp; its place holds the value
+		temp (___chainValueTemp___)."
+		((1 to: cmpopList size - 1) anySatisfy: [:i | (self ___opAnswersBoolean___: i) not])
+			ifTrue: [opTemps at: cmpopList size put: self allocateTemp].
 	].
 
 ]
