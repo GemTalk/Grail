@@ -1110,12 +1110,13 @@ functools >> singledispatch: aFunc [
 
 ]
 
-{ #category : 'Grail-Single Dispatch' }
+{ #category : 'Grail-Accessors' }
 functools >> singledispatchmethod [
-	"The class (#2614), for a Smalltalk sender.  Python reads it from the
-	module's slot, which initialize fills."
+	"The class (#2614), for a Smalltalk sender, or what Python assigned.  Python
+	reads it from the module's slot, which initialize fills."
 
-	^ functools_singledispatchmethod
+	^ self ___assignedGlobalAt___: #singledispatchmethod
+		otherwise: [functools_singledispatchmethod]
 
 ]
 
