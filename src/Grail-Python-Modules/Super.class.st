@@ -149,7 +149,7 @@ Super >> ___linearizationListingCls___ [
 	So the metaclass's MRO is used only when a class after cls in it is not on
 	cls's own chain.  When every one is, the chain finds the same classes and
 	something more: ``type''s Smalltalk chain is type > PythonInstance >
-	Object, and the MRO walk skips PythonInstance (_implementationOf:in:), so
+	Object, and the MRO walk skips PythonInstance (_implementationOf:in:forNew:), so
 	switching a one-base metaclass to it would change what its super() finds."
 
 	| il receiverCls mro idx meta |
@@ -223,6 +223,21 @@ Super >> _assignedInitSubclassOn: aClass [
 
 ]
 
+{ #category : 'Python-Dispatch' }
+Super >> _builtOnFor: aClass [
+	"aClass, a class of obj's MRO, or what stands for it where obj is, or is an
+	instance of, a Python subclass of int or float (importlib class >>
+	___rootsOfSubclassesOf___:)."
+
+	| root receiverClass |
+	root := aClass == Integer
+		ifTrue: [AbstractPyInt]
+		ifFalse: [aClass == Float ifTrue: [AbstractPyFloat] ifFalse: [^ aClass]].
+	receiverClass := (obj isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj class].
+	^ (receiverClass inheritsFrom: root) ifTrue: [root] ifFalse: [aClass]
+
+]
+
 { #category : 'Grail-Private' }
 Super >> _fixedSelectorFor: aString nargs: nargs [
 	"The fixed-arity Smalltalk selector a call of ``nargs'' positional arguments
@@ -239,7 +254,7 @@ Super >> _fixedSelectorFor: aString nargs: nargs [
 ]
 
 { #category : 'Python-Dispatch' }
-Super >> _implementationOf: aClass in: mro [
+Super >> _implementationOf: aClass in: mro forNew: isNew [
 	"aClass, then each Smalltalk superclass of it that the MRO does not list,
 	up to the next class it does -- the classes whose methods ARE aClass's
 	behaviour to Python.  A built-in type's MRO names one class, but its
@@ -252,11 +267,18 @@ Super >> _implementationOf: aClass in: mro [
 	PythonInstance ends the walk too: every Python class's Smalltalk superclass
 	is a Python base or PythonInstance, and PythonInstance's defaults must not
 	answer for a Python class ahead of the MRO classes after it -- the
-	cooperative-mixin order super() exists for."
+	cooperative-mixin order super() exists for.
+
+	For a subclass of int or float, the class such subclasses are built on, which
+	holds a number, in place of int or float: those classes' methods take
+	themselves for the number, and answered GemStone's ``anI'' as the repr of
+	``class I(R, int)'' from R's super().__repr__() (#3660).  Not for __new__, which
+	runs on int or float itself, with the class as an argument."
 
 	| out w |
-	out := OrderedCollection with: aClass.
-	w := aClass superClass.
+	w := isNew ifTrue: [aClass] ifFalse: [self _builtOnFor: aClass].
+	out := OrderedCollection with: w.
+	w := w superClass.
 	[w notNil and: [w ~~ PythonInstance and: [(mro includesIdentical: w) not]]]
 		whileTrue: [
 			out add: w.
@@ -432,8 +454,9 @@ Super >> _lookupMethodAndSideFirstOf: selectors metaSelectors: metaSelectors [
 					hook := self _assignedInitSubclassOn: (mro at: i).
 					hook == nil ifFalse: [^ { hook. #assigned }]].
 				"An MRO entry's HIDDEN implementation ancestors answer for it: see
-				_implementationOf:in:."
-				(self _implementationOf: (mro at: i) in: mro) do: [:impl |
+				_implementationOf:in:forNew:."
+				(self _implementationOf: (mro at: i) in: mro
+					forNew: (selectors includesIdentical: #'___new__:kw:')) do: [:impl |
 					1 to: selectors size do: [:k |
 						| sel metaSel |
 						sel := selectors at: k.

@@ -13432,8 +13432,22 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	| owner mro sourceIdx ownerIdx family |
 	family := self ___pythonNameFamilyOf___: aSelector.
 	(family size > 1
-		and: [self ___foreignBaseProvides___: family first forClass: aClass mergingFrom: aSource])
-			ifTrue: [^ true].
+		and: [(self ___foreignBaseProvides___: family first forClass: aClass mergingFrom: aSource)
+			or: [self ___numberProvides___: family forClass: aClass mergingFrom: aSource]])
+				ifTrue: [^ true].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	sourceIdx := mro indexOf: aSource.
+	"A built-in listed before aSource has one class method of a name, whatever
+	argument counts it takes them in: dict's ``fromkeys:'' hides a mixin's
+	``_fromkeys:kw:'' (#3663)."
+	(family size > 1 and: [sourceIdx > 0 and: [family anySatisfy: [:sel | | holder |
+		holder := aClass class whichClassIncludesSelector: sel environmentId: 1.
+		holder ~~ nil and: [holder isMeta
+			and: [(holder thisClass includesSelector: #'___pyDefinedClass___' environmentId: 1) not
+			and: [ | idx |
+				idx := self ___builtinIndexOf___: holder thisClass in: mro.
+				idx > 0 and: [idx < sourceIdx]]]]]]])
+					ifTrue: [^ true].
 	owner := aClass class whichClassIncludesSelector: aSelector environmentId: 1.
 	owner isNil ifTrue: [^ false].
 	owner == aClass class ifTrue: [^ true].
@@ -13454,13 +13468,12 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	``type object 'S' has no method''."
 	owner == Object ifTrue: [^ false].
 	owner isMeta ifFalse: [^ true].
-	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
-	sourceIdx := mro indexOf: aSource.
 	"A built-in collection's stands where the built-in does, as on the
 	instance side."
 	ownerIdx := (owner thisClass includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		ifTrue: [mro indexOf: owner thisClass]
-		ifFalse: [self ___builtinIndexOf___: owner thisClass in: mro].
+		ifFalse: [(self ___builtinIndexOf___: owner thisClass in: mro)
+			max: (mro indexOf: (self ___numberHeldBy___: owner thisClass))].
 	^ (sourceIdx > 0 and: [ownerIdx > sourceIdx]) not
 
 ]
@@ -14741,6 +14754,46 @@ importlib class >> ___noteOffChainNamesOf___: aClass [
 		(holder ___isInherited___: sym) ifFalse: [note value: sym]]
 ]
 
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___numberHeldBy___: aClass [
+	"int or float, for a class that stands in for one in the superclass chain of
+	its Python subclasses (___rootsOfSubclassesOf___:), or for such a subclass;
+	else nil."
+
+	(aClass == AbstractPyInt or: [aClass inheritsFrom: AbstractPyInt]) ifTrue: [^ Integer].
+	(aClass == AbstractPyFloat or: [aClass inheritsFrom: AbstractPyFloat]) ifTrue: [^ Float].
+	^ nil
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___numberProvides___: family forClass: aClass mergingFrom: aSource [
+	"Does int or float, which the MRO of aClass puts ahead of aSource, have the
+	name that family spells?  Then aSource's is not merged: ``class E(float,
+	Mixin)'' takes its hex() from float.
+
+	The chain tests do not see it, for a subclass of int or float is built on a
+	class that holds a number and forwards to it what it does not have.  The
+	special methods it has itself, and an enum's come from Enum's rules."
+
+	| number mro idx pyName allowed |
+	number := self ___numberHeldBy___: aClass.
+	number == nil ifTrue: [^ false].
+	pyName := family first asString.
+	((pyName beginsWith: '__') and: [pyName endsWith: '__']) ifTrue: [^ false].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	idx := mro indexOf: number.
+	(idx > 0 and: [idx < (mro indexOf: aSource)]) ifFalse: [^ false].
+	allowed := number @env1:___grailPythonDictNames___.
+	(allowed == nil or: [allowed includes: pyName]) ifFalse: [^ false].
+	^ { number. number class } anySatisfy: [:side |
+		family anySatisfy: [:sel | | owner |
+			owner := side whichClassIncludesSelector: sel environmentId: 1.
+			owner ~~ nil and: [owner ~~ Object
+				and: [side isMeta not or: [owner isMeta and: [owner thisClass ~~ Object]]]]]]
+
+]
+
 { #category : 'Grail-Private' }
 importlib class >> ___openServerFile___: pathString mode: modeString [
 	"Open a server-side file, or raise a legible error naming the path and the
@@ -15056,6 +15109,9 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 		ifTrue: [[self ___mroOf___: aClass] on: Error do: [:e | e return: #()]]
 		ifFalse: [#()].
 	sourceIdx := mro indexOf: aSource.
+	(family size > 1 and: [sourceIdx > 0
+		and: [self ___numberProvides___: family forClass: aClass mergingFrom: aSource]])
+			ifTrue: [^ true].
 	walker := aClass.
 	[(walker ~~ nil) and: [(walker ~~ PythonInstance) and: [walker ~~ Object]]]
 		whileTrue: [

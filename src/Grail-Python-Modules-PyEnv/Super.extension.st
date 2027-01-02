@@ -751,10 +751,18 @@ Super >> ___superValueMethodFor___: aSym [
 	wrapper already forwards to the value (AbstractPyFloat / AbstractPyInt >>
 	___pyAttrLoad___:); this is the same step for super(), and like the type
 	bridge above it is reached only once the ordinary walk has missed, so an
-	override between here and the built-in still wins."
+	override between here and the built-in still wins.
 
-	((obj @env0:isKindOf: AbstractPyFloat) or: [obj @env0:isKindOf: AbstractPyInt])
-		ifFalse: [^ nil].
+	Not for a class the MRO puts after the built-in: ``class C(int, Helper)'' has
+	nothing of int left for Helper's super() to find."
+
+	| builtin |
+	builtin := (obj @env0:isKindOf: AbstractPyInt)
+		ifTrue: [Integer]
+		ifFalse: [(obj @env0:isKindOf: AbstractPyFloat) ifTrue: [Float] ifFalse: [^ nil]].
+	(self @env0:___linearizationListingCls___) @env0:ifNotNil: [:mro |
+		((mro @env0:includesIdentical: builtin)
+			and: [(mro @env0:indexOf: builtin) @env0:< (mro @env0:indexOf: cls)]) ifTrue: [^ nil]].
 	(obj ___grailValueImplements___: aSym) ifFalse: [^ nil].
 	^ BoundMethod @env1:receiver: obj @env0:value selector: aSym
 
