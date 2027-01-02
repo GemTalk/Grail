@@ -2421,7 +2421,7 @@ CharacterCollection >> __contains__: item [
 	| sn subn last plain |
 	item @env0:___isPyStr___ ifFalse: [
 		^ TypeError ___signal___: ('''in <string>'' requires string as left operand, not '
-			@env0:, item @env0:class @env0:name @env0:asString)].
+			@env0:, item ___pyTypeNameForError___ @env0:asString)].
 	"A needle in the OTHER representation cannot be walked with ``at:'' /
 	``codePoint'', so route it through the shared code-point search.  This is
 	the operation the whole surrogate-str protocol was blocked on: ``s in

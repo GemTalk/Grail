@@ -441,8 +441,8 @@ PyStrSurrogate >> __contains__: other [
 
 	| c |
 	other @env0:___isPyStr___ ifFalse: [
-		^ TypeError ___signal___:
-			'''in <string>'' requires string as left operand'].
+		^ TypeError ___signal___: ('''in <string>'' requires string as left operand, not '
+			@env0:, other ___pyTypeNameForError___ @env0:asString)].
 	c := PyStrSurrogate @env0:___indexOf___: other in: self from: 1.
 	^ c @env0:> 0
 

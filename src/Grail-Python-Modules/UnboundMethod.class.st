@@ -383,12 +383,26 @@ UnboundMethod >> ___signalMissingParameters___ [
 	(SuperPreconditionErrorsTestCase >>
 	testAZeroParameterMethodCapturingSelfIsStillRefused)."
 
+	^ self ___signalMissingParametersGiven___: nil
+
+]
+
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___signalMissingParametersGiven___: keywords [
+	"___signalMissingParameters___, for a call that passed keywords, or nil:
+	a parameter given that way is not missing."
+
 	| specification names |
 	specification := self @env1:__signature_spec__.
 	(specification isKindOf: Array) ifFalse: [
 		^ TypeError @env1:___signal___: 'unbound method ''' , selector
 			, ''' must be called with an instance as the first argument'].
-	names := (specification select: [:each | each size = 2 and: [(each at: 2) <= 1]])
+	"A positional-only parameter is missing even when a keyword spells it: that
+	one went to the def's **kwargs."
+	names := (specification select: [:each |
+		each size = 2 and: [(each at: 2) <= 1
+			and: [keywords isNil or: [(each at: 2) = 0
+				or: [(keywords includesKey: (each at: 1) asString) not]]]]])
 		collect: [:each | each at: 1].
 	^ BaseException @env1:___signalMissingArguments___: names
 		kind: 'positional'

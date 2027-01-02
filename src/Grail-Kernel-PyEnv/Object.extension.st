@@ -25627,8 +25627,11 @@ Object >> __contains__: item [
 				(self ___pyTypeNameForError___) @env0:,
 				''' is not a container or iterable')].
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
-	it := self __iter__.
-	(it ___hasProtocolForCall___: '__next__') ifFalse: [
+	"Any TypeError of the __iter__ call becomes the containment error too, as
+	in _PySequence_IterSearch: a class answers the probe above for what its
+	instances have, and the user's own __iter__ may raise one."
+	it := [self __iter__] @env0:on: TypeError do: [:ex | ex @env0:return: nil].
+	(it @env0:~~ nil and: [it ___hasProtocolForCall___: '__next__']) ifFalse: [
 		^ TypeError ___signal___: 'argument of type ''' @env0:,
 			self ___pyTypeNameForError___ @env0:, ''' is not a container or iterable'].
 	[true] @env0:whileTrue: [ | elem eq |
