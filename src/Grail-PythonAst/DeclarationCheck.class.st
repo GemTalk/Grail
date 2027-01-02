@@ -60,6 +60,14 @@ DeclarationCheck class >> scope: aKind className: aName [
 ]
 
 { #category : 'Grail-private' }
+DeclarationCheck >> ___globalAndNonlocal___ [
+	"The names this scope declares both global and nonlocal."
+
+	^ globals select: [:each | nonlocals includes: each]
+
+]
+
+{ #category : 'Grail-private' }
 DeclarationCheck >> ___key___: aName [
 	"The name aName stands for.  The parser mangles a private name wherever it
 	is read, but a def, a class and a parameter keep the spelling written; and it

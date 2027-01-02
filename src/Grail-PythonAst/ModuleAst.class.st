@@ -67,6 +67,62 @@ ModuleAst class >> ___boundNamesOf___: aBody [
 
 ]
 
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___checkCompiles___: aModule allowAwait: allowAwait [
+	"Raise an error CPython's compiler has for aModule after its parse, if there
+	is one.  Not always the one CPython reports: that is worked out only once
+	there is an error (___signalFirstErrorOf___:allowAwait:)."
+
+	self ___validateDeclarations___: aModule.
+	self ___validateContext___: aModule.
+	self ___validateAsyncPlacement___: aModule scope: (allowAwait ifTrue: [#async] ifFalse: [#module]).
+	self ___validatePatternsIn___: aModule.
+	self ___validateForbiddenNamesIn___: aModule
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___codeOrderOf___: aNode [
+	"The parts of aNode in the order CPython generates code for them, where
+	that is not the order they are written in, or nil.  An assignment's value
+	comes before its targets, a for statement's iterable before its target, a
+	conditional's test before both arms, a comprehension's clauses before its
+	element, a class's body before its bases, a try's else before its
+	handlers.  A generator expression is a code object of its own, built before
+	its outermost iterable is evaluated."
+
+	(aNode isKindOf: AbstractNode) ifFalse: [^ nil].
+	(aNode isKindOf: ForAst) ifTrue: [
+		^ { aNode iter. aNode target. aNode body. aNode orelse }].
+	(aNode isKindOf: AssignAst) ifTrue: [^ { aNode value. aNode targets }].
+	(aNode isKindOf: AnnAssignAst) ifTrue: [
+		^ { aNode value. aNode target. aNode annotation }].
+	(aNode isKindOf: IfExpAst) ifTrue: [^ { aNode test. aNode body. aNode orelse }].
+	(aNode isKindOf: CallAst) ifTrue: [
+		^ { aNode function. aNode arguments. aNode keywords }].
+	(aNode isKindOf: ClassDefAst) ifTrue: [
+		^ { aNode decorator_list. aNode type_params. aNode body. aNode bases. aNode keywords }].
+	(aNode isKindOf: FunctionDefAst) ifTrue: [
+		^ { aNode decorator_list. aNode args defaults. aNode args kw_defaults.
+			aNode type_params. aNode args. aNode returns. aNode body }].
+	((aNode isKindOf: TryAst)
+		and: [(aNode handlers anySatisfy: [:each | each isStar == true]) not]) ifTrue: [
+			^ { aNode body. aNode orelse. aNode handlers. aNode finalbody }].
+	aNode ___comprehensionScopeName___ ifNotNil: [
+		| parts outermost |
+		parts := OrderedCollection new.
+		aNode generators do: [:each |
+			parts add: each iter; add: each target; add: each ifs].
+		(aNode isKindOf: GeneratorExpAst) ifTrue: [outermost := parts removeFirst].
+		(aNode isKindOf: DictCompAst)
+			ifTrue: [parts add: aNode key; add: aNode value]
+			ifFalse: [parts add: aNode elt].
+		outermost ifNotNil: [parts add: outermost].
+		^ parts].
+	^ nil
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst class >> ___collectComprehensionWalrusesFrom___: node inside: inComprehension into: aSet [
 	"The target of each walrus in a comprehension or generator expression at the top
@@ -95,6 +151,23 @@ ModuleAst class >> ___collectComprehensionWalrusesFrom___: node inside: inCompre
 				or: [(child isKindOf: AbstractNode) and: [node ___functionBodyHolds___: child]])
 					ifFalse: [
 						self ___collectComprehensionWalrusesFrom___: child inside: inside into: aSet]]]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___does___: aPart hold: anError [
+	"Whether anError's place is inside aPart, a node or a collection of them.
+	A node with no place of its own holds what its parts hold, and a def or a
+	class also its decorators, which are before its place."
+
+	(aPart isNil or: [aPart isString]) ifTrue: [^ false].
+	(((aPart isKindOf: FunctionDefAst) or: [aPart isKindOf: ClassDefAst])
+		and: [self ___does___: aPart decorator_list hold: anError]) ifTrue: [^ true].
+	(aPart isKindOf: AbstractLocationNode) ifTrue: [
+		(aPart position notNil and: [aPart endPosition notNil]) ifTrue: [
+			^ aPart position <= (anError at: 3)
+				and: [((anError at: 4) ifNil: [anError at: 3]) <= aPart endPosition]]].
+	^ (self ___partsOf___: aPart) anySatisfy: [:each | self ___does___: each hold: anError]
 
 ]
 
@@ -173,6 +246,41 @@ ModuleAst class >> ___doitSourceFor: aMethod [
 ]
 
 { #category : 'Grail-parsing' }
+ModuleAst class >> ___errorsOf___: aModule allowAwait: allowAwait [
+	"Every error the checks of ___checkCompiles___:allowAwait: have for aModule
+	and the parser noted for after the parse (PythonParser >>
+	___noteError___:from:to:by:), each {phase. message. start. end}.
+
+	CPython's symbol table meets a function's defaults before its parameters,
+	which is the order the parser noted them in, so the first noted of a kind
+	stands for all of them -- but not for the compiler's, which go by the
+	order code is generated in."
+
+	| collected temps noted |
+	temps := SessionTemps current.
+	collected := OrderedCollection with: #compiler.
+	temps at: #'GrailCompileErrors' put: collected.
+	[
+		self ___validateContext___: aModule.
+		self ___validatePatternsIn___: aModule.
+		collected at: 1 put: #symbolTable.
+		self ___validateDeclarations___: aModule.
+		self ___validateForbiddenNamesIn___: aModule.
+		self ___validateAsyncPlacement___: aModule scope: (allowAwait ifTrue: [#async] ifFalse: [#module])]
+			ensure: [temps removeKey: #'GrailCompileErrors' ifAbsent: []].
+	collected removeFirst.
+	noted := IdentitySet new.
+	(aModule laterErrors ifNil: [#()]) do: [:each |
+		((each at: 1) == #compiler or: [(noted includes: (each at: 1)) not]) ifTrue: [
+			noted add: (each at: 1).
+			collected add: {
+				((each at: 1) == #compiler ifTrue: [#compiler] ifFalse: [#symbolTable]).
+				each at: 2. each at: 3. each at: 4 }]].
+	^ collected
+
+]
+
+{ #category : 'Grail-parsing' }
 ModuleAst class >> ___firstDirectiveIn___: node naming: names [
 	"The first global or nonlocal statement under node, in source order, that
 	declares one of names -- in node's own scope, so not inside a def, a
@@ -195,6 +303,40 @@ ModuleAst class >> ___firstDirectiveIn___: node naming: names [
 			(self ___firstDirectiveIn___: (node instVarAt: i) naming: names)
 				ifNotNil: [:found | ^ found]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___firstGenerated___: someErrors in: aNode [
+	"Which of someErrors, the code generator's errors inside aNode in source
+	order, CPython meets first (___codeOrderOf___:).  aNode may be a
+	collection of nodes."
+
+	| errors parts |
+	someErrors size = 1 ifTrue: [^ someErrors first].
+	errors := someErrors.
+	"A call's keywords are checked before any of its parts, and a class's with
+	its bases."
+	(aNode isKindOf: CallAst) ifTrue: [
+		(self ___keywordErrorIn___: errors of: aNode) ifNotNil: [:found | ^ found]].
+	"A variable's annotation is compiled at the end of the scope it is in."
+	(aNode isKindOf: ModuleAst) ifTrue: [
+		errors := self ___withoutDeferred___: errors in: aNode body].
+	parts := self ___codeOrderOf___: aNode.
+	parts isNil ifTrue: [
+		parts := self ___partsOf___: aNode.
+		parts := parts select: [:each | self ___does___: each hold: errors first]].
+	parts do: [:part |
+		| inside |
+		inside := errors select: [:each | self ___does___: part hold: each].
+		inside isEmpty ifFalse: [
+			((aNode isKindOf: ClassDefAst) or: [aNode isKindOf: FunctionDefAst]) ifTrue: [
+				part == aNode body ifTrue: [
+					inside := self ___withoutDeferred___: inside in: part]].
+			^ self ___firstGenerated___: inside in: part].
+		((aNode isKindOf: ClassDefAst) and: [part == aNode body]) ifTrue: [
+			(self ___keywordErrorIn___: errors of: aNode) ifNotNil: [:found | ^ found]]].
+	^ errors first
 
 ]
 
@@ -351,6 +493,20 @@ ModuleAst class >> ___isTypingHelperCall___: aNode named: aString [
 ]
 
 { #category : 'Grail-parsing' }
+ModuleAst class >> ___keywordErrorIn___: someErrors of: aNode [
+	"The one of someErrors that is about a keyword of aNode, a call or a
+	class, and not about its value, or nil."
+
+	aNode keywords isNil ifTrue: [^ nil].
+	^ someErrors
+		detect: [:each |
+			aNode keywords anySatisfy: [:keyword |
+				keyword arg notNil and: [keyword position = (each at: 3)]]]
+		ifNone: [nil]
+
+]
+
+{ #category : 'Grail-parsing' }
 ModuleAst class >> ___namedExpressionIn___: aValue insideComprehension: aBoolean [
 	"A named expression in aValue that stands inside a comprehension -- past the
 	comprehension's outermost iterable, which runs in the scope around it -- and
@@ -467,6 +623,26 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 		isEvalInput
 			ifTrue: [PythonParser parseEvalInput: aText]
 			ifFalse: [PythonParser parse: aText]]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___partsOf___: aNode [
+	"The nodes, and collections of them, that aNode is made of."
+
+	| parts |
+	(aNode isKindOf: SequenceableCollection) ifTrue: [
+		^ aNode isString ifTrue: [#()] ifFalse: [aNode]].
+	(aNode isKindOf: AbstractNode) ifFalse: [^ #()].
+	parts := OrderedCollection new.
+	aNode class allInstVarNames doWithIndex: [:each :i |
+		each == #parent ifFalse: [
+			| part |
+			part := aNode instVarAt: i.
+			((part isKindOf: AbstractNode)
+				or: [(part isKindOf: SequenceableCollection) and: [part isString not]])
+					ifTrue: [parts add: part]]].
+	^ parts
 
 ]
 
@@ -780,53 +956,50 @@ ModuleAst class >> ___selectorIsReserved___: aString [
 ]
 
 { #category : 'Grail-parsing' }
-ModuleAst class >> ___signalEarliestOf___: someBlocks [
-	"Raise the SyntaxError that stands first in the source of those
-	someBlocks raise, the earlier block's where two stand at one place, and
-	one with no location last.  Nothing where none raises."
+ModuleAst class >> ___signalFirstErrorOf___: aModule allowAwait: allowAwait [
+	"Raise the error CPython reports for aModule, which has one or more that
+	its grammar does not refuse.
 
-	| first line column |
-	someBlocks do: [:each |
-		[each value] on: SyntaxError do: [:ex | | exLine exColumn |
-			exLine := ex dynamicInstVarAt: #'lineno'.
-			exColumn := ex dynamicInstVarAt: #'offset'.
-			((exLine isKindOf: Integer) and: [exColumn isKindOf: Integer]) ifFalse: [
-				exLine := SmallInteger maximumValue.
-				exColumn := 0].
-			(first isNil or: [exLine < line or: [exLine = line and: [exColumn < column]]]) ifTrue: [
-				first := each.
-				line := exLine.
-				column := exColumn].
-			ex return: nil]].
-	first isNil ifFalse: [first value]
+	CPython goes through the source in phases, and the first error ends it:
+	its symbol table visits every scope, then resolves their names
+	(#analysis), and only then does its compiler generate code.  So at module
+	level ``return await b'' is ``'await' outside function'', the symbol
+	table's, and a yield in a comprehension anywhere comes before a ``break''
+	outside a loop above it (#3518).  Within a phase the source's order
+	decides, except that the compiler goes by the order it generates code in
+	(___firstGenerated___:in:), and an error with no place is last.
+
+	The errors are collected first and raised afterwards: code that handles
+	the exception runs on top of this, and may compile something itself."
+
+	| errors first place |
+	errors := self ___errorsOf___: aModule allowAwait: allowAwait.
+	place := [:each | (each at: 3) ifNil: [SmallInteger maximumValue]].
+	#(#symbolTable #analysis #compiler) do: [:phase |
+		errors do: [:each |
+			((each at: 1) == phase
+				and: [first isNil or: [(place value: each) < (place value: first)]])
+					ifTrue: [first := each]].
+		first isNil ifFalse: [
+			(phase == #compiler and: [(first at: 3) notNil]) ifTrue: [
+				first := self
+					___firstGenerated___: ((errors select: [:each |
+						(each at: 1) == phase and: [(each at: 3) notNil]])
+							asSortedCollection: [:a :b | (a at: 3) <= (b at: 3)]) asArray
+					in: aModule].
+			^ self ___syntaxError___: (first at: 2) from: (first at: 3) to: (first at: 4)]]
 
 ]
 
 { #category : 'Grail-parsing' }
-ModuleAst class >> ___signalLaterErrorsOf___: aModule allowAwait: allowAwait [
-	"Raise the error CPython has for aModule, whose parse noted errors for
-	after it (PythonParser >> ___noteError___:from:to:by:).  Its symbol table
-	comes before its compiler, and each goes through the source in order.
-	The symbol table meets a function's defaults before its parameters, which
-	is the order the parser noted them in, so the first noted of a kind stands
-	for all of them.  It also refuses a name declared global after its use,
-	one bound as ``__debug__'', and an await outside a function."
+ModuleAst class >> ___signalNonlocalAndGlobal___: aDirective of: names [
+	"aDirective is the first statement to declare one of names, which its scope
+	declares both global and nonlocal."
 
-	| noted |
-	noted := [:aKind |
-		(aModule laterErrors detect: [:each | (each at: 1) == aKind] ifNone: [nil])
-			ifNil: [[]]
-			ifNotNil: [:error |
-				[self ___syntaxError___: (error at: 2) from: (error at: 3) to: (error at: 4)]]].
-	self ___signalEarliestOf___: {
-		noted value: #symbolTable.
-		noted value: #comprehension.
-		[self ___validateDeclarations___: aModule].
-		[self ___validateForbiddenNamesIn___: aModule].
-		[self ___validateAsyncPlacement___: aModule scope: (allowAwait ifTrue: [#async] ifFalse: [#module])] }.
-	self ___signalEarliestOf___: {
-		noted value: #compiler.
-		[self ___validateContext___: aModule] }
+	^ self ___syntaxError___: 'name '''
+			, (NameAst ___writtenSpellingOf___: (aDirective names detect: [:name | names includes: name]))
+			, ''' is nonlocal and global'
+		node: aDirective phase: #analysis
 
 ]
 
@@ -835,7 +1008,22 @@ ModuleAst class >> ___syntaxError___: aMessage from: aStart to: anEnd [
 	"___syntaxError___:node: for the source between two positions, the second
 	included: nil for a point, and a nil aStart for an error with no place."
 
-	| src loc endLine |
+	^ self ___syntaxError___: aMessage from: aStart to: anEnd phase: nil
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___syntaxError___: aMessage from: aStart to: anEnd phase: aPhase [
+	"___syntaxError___:from:to:, for an error CPython finds in aPhase:
+	#symbolTable, #analysis or #compiler, or nil for the phase of the check
+	that is running.  While ___signalFirstErrorOf___:allowAwait: collects the
+	errors of a module, this records the error and returns."
+
+	| collected src loc endLine |
+	collected := SessionTemps current at: #'GrailCompileErrors' otherwise: nil.
+	collected isNil ifFalse: [
+		collected add: { aPhase ifNil: [collected first]. aMessage. aStart. anEnd }.
+		^ self].
 	src := AbstractNode ___currentModuleSource___.
 	(src isNil or: [aStart isNil]) ifTrue: [^ SyntaxError signal: aMessage].
 	loc := PythonParser ___locationIn___: src from: aStart to: (anEnd ifNil: [aStart]) + 1.
@@ -867,6 +1055,15 @@ ModuleAst class >> ___syntaxError___: aMessage node: aNode [
 	placed every one of them at the end of the source."
 
 	^ self ___syntaxError___: aMessage from: aNode position to: aNode endPosition
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___syntaxError___: aMessage node: aNode phase: aPhase [
+	"___syntaxError___:node:, for an error CPython finds in aPhase
+	(___syntaxError___:from:to:phase:)."
+
+	^ self ___syntaxError___: aMessage from: aNode position to: aNode endPosition phase: aPhase
 
 ]
 
@@ -943,7 +1140,7 @@ ModuleAst class >> ___validateAnnotation___: anExpression [
 	anExpression ___annotationScopeOffender___ ifNotNil: [:offender |
 		^ self ___syntaxError___: offender ___annotationScopeRefusalName___
 				, ' cannot be used within an annotation'
-			node: offender]
+			node: offender phase: #symbolTable]
 
 ]
 
@@ -1013,19 +1210,20 @@ ModuleAst class >> ___validateAsyncPlacement___: node scope: scopeSym [
 		self ___validateAsyncPlacement___: node value scope: scopeSym.
 		^ self].
 	"A list/set/dict comprehension is INLINED (PEP 709) but keeps its own
-	async rule: unless the enclosing scope may await, everything after the
-	outermost iterable is #comp, where an await or an ``async for'' is CPython's
-	``asynchronous comprehension outside of an asynchronous function'' -- that
-	message, not ``'await' outside ...'', is what test_coroutines matches.  The
-	outermost iterable still runs in the enclosing scope."
+	async rule: unless the enclosing scope may await, an await or an ``async
+	for'' after the outermost iterable is CPython's ``asynchronous comprehension
+	outside of an asynchronous function'' -- that message, not ``'await' outside
+	...'', is what test_coroutines matches.  The error is at the outermost
+	comprehension, so that one is the scope of everything in it.  The outermost
+	iterable still runs in the enclosing scope."
 	((node isKindOf: ListCompAst) or: [(node isKindOf: SetCompAst)
 			or: [node isKindOf: DictCompAst]]) ifTrue: [ | inner |
-		inner := (#(#async #asyncgen #genexp) includes: scopeSym)
-			ifTrue: [scopeSym] ifFalse: [#comp].
+		inner := ((#(#async #asyncgen #genexp) includes: scopeSym) or: [scopeSym isKindOf: AbstractNode])
+			ifTrue: [scopeSym] ifFalse: [node].
 		node generators doWithIndex: [:g :i |
-			(g is_async = 1 and: [inner == #comp]) ifTrue: [
+			(g is_async = 1 and: [inner isKindOf: AbstractNode]) ifTrue: [
 				^ self ___syntaxError___:
-					'asynchronous comprehension outside of an asynchronous function' node: node].
+					'asynchronous comprehension outside of an asynchronous function' node: inner].
 			self ___validateAsyncPlacement___: g iter
 				scope: (i = 1 ifTrue: [scopeSym] ifFalse: [inner]).
 			self ___validateAsyncPlacement___: g target scope: inner.
@@ -1038,30 +1236,31 @@ ModuleAst class >> ___validateAsyncPlacement___: node scope: scopeSym [
 		^ self].
 	(node isKindOf: AwaitAst) ifTrue: [
 		(#(#async #asyncgen #genexp) includes: scopeSym) ifFalse: [
-			^ self ___syntaxError___: (scopeSym == #comp
-				ifTrue: ['asynchronous comprehension outside of an asynchronous function']
-				ifFalse: [(#(#module #class) includes: scopeSym)
+			(scopeSym isKindOf: AbstractNode) ifTrue: [
+				^ self ___syntaxError___:
+					'asynchronous comprehension outside of an asynchronous function' node: scopeSym].
+			^ self ___syntaxError___: ((#(#module #class) includes: scopeSym)
 				ifTrue: ['''await'' outside function']
 				ifFalse: [scopeSym == #annotation
 				ifTrue: ['await expression cannot be used within an annotation']
 				ifFalse: [scopeSym == #typealias
 				ifTrue: ['await expression cannot be used within a type alias']
-				ifFalse: ['''await'' outside async function']]]]) node: node].
+				ifFalse: ['''await'' outside async function']]]) node: node].
 		self ___validateAsyncPlacement___: node value scope: scopeSym.
 		^ self].
 	(node isKindOf: YieldFromAst) ifTrue: [
 		(#(#async #asyncgen) includes: scopeSym) ifTrue: [
-			^ self ___syntaxError___: '''yield from'' inside async function' node: node].
+			self ___syntaxError___: '''yield from'' inside async function' node: node phase: #compiler].
 		self ___validateAsyncPlacement___: node value scope: scopeSym.
 		^ self].
 	(node isKindOf: ReturnAst) ifTrue: [
 		(scopeSym == #asyncgen and: [node value notNil]) ifTrue: [
-			^ self ___syntaxError___: '''return'' with value in async generator' node: node].
+			self ___syntaxError___: '''return'' with value in async generator' node: node phase: #compiler].
 		self ___validateAsyncPlacement___: node value scope: scopeSym.
 		^ self].
 	((node isKindOf: AsyncForAst) or: [node isKindOf: AsyncWithAst]) ifTrue: [
 		(#(#async #asyncgen) includes: scopeSym) ifFalse: [
-			^ self ___syntaxError___: ((node isKindOf: AsyncForAst)
+			self ___syntaxError___: ((node isKindOf: AsyncForAst)
 				ifTrue: ['''async for'' outside async function']
 				ifFalse: ['''async with'' outside async function']) node: node]
 		"children walk in the same scope through the generic tail below"].
@@ -1081,7 +1280,6 @@ ModuleAst class >> ___validateContext___: aModule [
 
 	A def's body text run by exec() with a closure (builtins >>
 	___runClosureBody___:...) is checked as the function body it is."
-
 	self ___validateContext___: aModule
 		fn: ((SessionTemps current at: #'GrailParsingFunctionBody' otherwise: nil) == true
 			ifTrue: [#function] ifFalse: [#module])
@@ -1129,9 +1327,9 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 		^ self].
 	(node isKindOf: ReturnAst) ifTrue: [
 		(#(#module #class) includes: fnSym) ifTrue: [
-			^ self ___syntaxError___: '''return'' outside function' node: node].
+			self ___syntaxError___: '''return'' outside function' node: node].
 		(node value isKindOf: StarredAst) ifTrue: [
-			^ self ___syntaxError___: 'can''t use starred expression here' node: node value]].
+			self ___syntaxError___: 'can''t use starred expression here' node: node value]].
 	(node isKindOf: BreakAst) ifTrue: [
 		inLoop ifFalse: [^ self ___syntaxError___: '''break'' outside loop' node: node].
 		^ self].
@@ -1161,20 +1359,20 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 	((node isKindOf: YieldAst) or: [node isKindOf: YieldFromAst]) ifTrue: [
 		(#(#module #class) includes: fnSym) ifTrue: [
 			"CPython names the form: ``'yield from' outside function''."
-			^ self ___syntaxError___: ((node isKindOf: YieldFromAst)
+			self ___syntaxError___: ((node isKindOf: YieldFromAst)
 					ifTrue: ['''yield from'' outside function']
 					ifFalse: ['''yield'' outside function'])
 				node: node].
 		(fnSym isKindOf: Symbol) ifFalse: [
-			^ self ___syntaxError___: '''yield'' inside ' , fnSym node: node].
+			self ___syntaxError___: '''yield'' inside ' , fnSym node: node phase: #symbolTable].
 		"A yield's value is star_expressions, so a LONE starred one is refused
 		as an assignment's is: ``yield *a''; ``yield *a, b'' is a tuple."
 		((node isKindOf: YieldAst) and: [node value isKindOf: StarredAst]) ifTrue: [
-			^ self ___syntaxError___: 'can''t use starred expression here' node: node value]].
+			self ___syntaxError___: 'can''t use starred expression here' node: node value]].
 	(node isKindOf: NonlocalAst) ifTrue: [
 		fnSym == #module ifTrue: [
 			^ self ___syntaxError___: 'nonlocal declaration not allowed at module level'
-				node: node].
+				node: node phase: #analysis].
 		"CPython's symbol table: each name must be bound by an enclosing
 		FUNCTION -- a class body in between is skipped, and the module never
 		counts.  The parser records every scope's bound and nonlocal names on
@@ -1194,16 +1392,16 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 	(node isKindOf: AssignAst) ifTrue: [
 		node targets do: [:each | self ___validateStarredTarget___: each].
 		(node value isKindOf: StarredAst) ifTrue: [
-			^ self ___syntaxError___: 'can''t use starred expression here' node: node value]].
+			self ___syntaxError___: 'can''t use starred expression here' node: node value]].
 	"The annotated and augmented forms parse their value as star_expressions
 	too (#1419), so a LONE starred value -- ``x: int = *a'', ``t += *a'' --
 	needs the same refusal; with a comma it is a tuple and fine."
 	((node isKindOf: AnnAssignAst) or: [node isKindOf: AugAssignAst]) ifTrue: [
 		(node value isKindOf: StarredAst) ifTrue: [
-			^ self ___syntaxError___: 'can''t use starred expression here' node: node value]].
+			self ___syntaxError___: 'can''t use starred expression here' node: node value]].
 	(node isKindOf: ExprAst) ifTrue: [
 		(node value isKindOf: StarredAst) ifTrue: [
-			^ self ___syntaxError___: 'can''t use starred expression here' node: node value]].
+			self ___syntaxError___: 'can''t use starred expression here' node: node value]].
 	"So is a with statement's ``as'' target -- ``with x as *a:'' -- whose item
 	the generic walk below then validates as usual."
 	(node isKindOf: WithItemAst) ifTrue: [
@@ -1213,7 +1411,7 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 		CPython's code generator reads the iterable before the target, so its
 		error comes first: ``for *a in *b:''."
 		(node iter isKindOf: StarredAst) ifTrue: [
-			^ self ___syntaxError___: 'can''t use starred expression here' node: node iter].
+			self ___syntaxError___: 'can''t use starred expression here' node: node iter].
 		self ___validateStarredTarget___: node target.
 		self ___validateContext___: node target fn: fnSym loop: inLoop scopes: scopes.
 		self ___validateContext___: node iter fn: fnSym loop: inLoop scopes: scopes.
@@ -1235,7 +1433,7 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 		self ___validateContext___: node orelse fn: fnSym loop: inLoop scopes: scopes.
 		node handlers doWithIndex: [:handler :index |
 			(handler type isNil and: [index < node handlers size]) ifTrue: [
-				^ self ___syntaxError___: 'default ''except:'' must be last' node: handler].
+				self ___syntaxError___: 'default ''except:'' must be last' node: handler].
 			handler isStar == true ifTrue: [
 				handler body ___rejectExceptStarFlowControl___: false
 					inFunction: (#(#module #class) includes: fnSym) not].
@@ -1254,10 +1452,20 @@ ModuleAst class >> ___validateDeclarations___: aModule [
 	(DeclarationCheck).  First of the checks, because CPython finds it in its
 	symbol table and the others in its code generator, or in the symbol table
 	once every scope has been visited.  A source that declares nothing is not
-	walked."
+	walked.
 
+	A module may not declare a name nonlocal at all, but one it declares global
+	as well is refused for that, as in a function (___validateDirectivesOf___:)."
+
+	| check both directive |
 	aModule hasDeclarations ifFalse: [^ self].
-	(DeclarationCheck scope: #module className: nil) visit: aModule body
+	check := DeclarationCheck scope: #module className: nil.
+	check visit: aModule body.
+	both := check ___globalAndNonlocal___.
+	both isEmpty ifTrue: [^ self].
+	directive := self ___firstDirectiveIn___: aModule body naming: both.
+	directive isNil ifTrue: [^ self].
+	^ self ___signalNonlocalAndGlobal___: directive of: both
 
 ]
 
@@ -1276,10 +1484,7 @@ ModuleAst class >> ___validateDirectivesOf___: aBody [
 	both isEmpty ifTrue: [^ self].
 	directive := self ___firstDirectiveIn___: aBody naming: both.
 	directive isNil ifTrue: [^ self].
-	^ self ___syntaxError___: 'name '''
-			, (NameAst ___writtenSpellingOf___: (directive names detect: [:name | both includes: name]))
-			, ''' is nonlocal and global'
-		node: directive
+	^ self ___signalNonlocalAndGlobal___: directive of: both
 
 ]
 
@@ -1298,7 +1503,7 @@ ModuleAst class >> ___validateForbiddenNamesIn___: aModule [
 		((node isKindOf: CallAst) or: [node isKindOf: ClassDefAst]) ifTrue: [
 			self ___validateKeywords___: node keywords].
 		(self ___forbiddenBindingOf___: node) ifNotNil: [:aMessage |
-			^ self ___syntaxError___: aMessage node: (self ___forbiddenBindingSiteOf___: node)]]
+			self ___syntaxError___: aMessage node: (self ___forbiddenBindingSiteOf___: node)]]
 
 ]
 
@@ -1323,7 +1528,7 @@ ModuleAst class >> ___validateKeywords___: someKeywords [
 		each arg ifNotNil: [:name |
 			(seen includes: name asString) ifTrue: [
 				^ self ___syntaxError___: 'keyword argument repeated: ' , name asString
-					node: each].
+					node: each phase: #compiler].
 			seen add: name asString]]
 
 ]
@@ -1343,11 +1548,11 @@ ModuleAst class >> ___validateNonlocal___: aName of: aNonlocal in: enclosingScop
 	binder := enclosingScopes reverse detect: [:each | each includes: aName] ifNone: [nil].
 	binder isNil ifTrue: [
 		^ self ___syntaxError___: 'no binding for nonlocal ''' , written , ''' found'
-			node: aNonlocal].
+			node: aNonlocal phase: #analysis].
 	(binder includes: (self ___typeParameterMarkerFor___: aName)) ifTrue: [
 		^ self ___syntaxError___: 'nonlocal binding not allowed for type parameter '''
 				, written , ''''
-			node: aNonlocal]
+			node: aNonlocal phase: #analysis]
 
 ]
 
@@ -1403,12 +1608,12 @@ ModuleAst class >> ___validateTypeScope___: anExpression within: aPhrase compreh
 	anExpression ___annotationScopeOffender___ ifNotNil: [:offender |
 		^ self ___syntaxError___: offender ___annotationScopeRefusalName___
 				, ' cannot be used within ' , aPhrase
-			node: offender].
+			node: offender phase: #symbolTable].
 	(self ___namedExpressionIn___: anExpression insideComprehension: false)
 		ifNotNil: [:offender |
 			^ self ___syntaxError___: 'assignment expression within a comprehension cannot be used '
 					, aComprehensionPhrase
-				node: offender]
+				node: offender phase: #symbolTable]
 
 ]
 
@@ -1447,6 +1652,33 @@ ModuleAst class >> ___validateTypeScopesOf___: node [
 			self ___validateTypeScope___: (node arguments at: index) body
 				within: (phrases at: index - 2)
 				comprehension: 'in a TypeVar bound']]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___variableAnnotationsIn___: aPart into: aCollection [
+	"Add the annotations of the variables aPart declares in its own scope, so
+	none inside a def, a lambda or a class."
+
+	((aPart isKindOf: FunctionDefAst) or: [(aPart isKindOf: LambdaAst) or: [aPart isKindOf: ClassDefAst]])
+		ifTrue: [^ self].
+	(aPart isKindOf: AnnAssignAst) ifTrue: [^ aCollection add: aPart annotation].
+	(self ___partsOf___: aPart) do: [:each |
+		self ___variableAnnotationsIn___: each into: aCollection]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___withoutDeferred___: someErrors in: aBody [
+	"someErrors without those in the annotation of a variable of the scope
+	whose statements aBody is, unless that is all of them."
+
+	| annotations others |
+	annotations := OrderedCollection new.
+	self ___variableAnnotationsIn___: aBody into: annotations.
+	others := someErrors reject: [:each |
+		annotations anySatisfy: [:annotation | self ___does___: annotation hold: each]].
+	^ others isEmpty ifTrue: [someErrors] ifFalse: [others]
 
 ]
 
@@ -1957,14 +2189,10 @@ ModuleAst class >> parseSource: sourceString allowTopLevelAwait: allowAwait eval
 	| module |
 	module := self ___parse___: (PythonTokenizer translateNewlines: sourceString)
 		evalInput: isEvalInput.
-	module laterErrors isNil
-		ifTrue: [
-			self ___validateDeclarations___: module.
-			self ___validateContext___: module]
-		ifFalse: [self ___signalLaterErrorsOf___: module allowAwait: allowAwait].
-	self ___validateAsyncPlacement___: module scope: (allowAwait ifTrue: [#async] ifFalse: [#module]).
-	self ___validatePatternsIn___: module.
-	self ___validateForbiddenNamesIn___: module.
+	(module laterErrors notNil
+		or: [[self ___checkCompiles___: module allowAwait: allowAwait. false]
+			on: SyntaxError do: [:ex | ex return: true]])
+				ifTrue: [self ___signalFirstErrorOf___: module allowAwait: allowAwait].
 	self ___wrapReservedSelectorBindingsIn___: module.
 	^ module
 

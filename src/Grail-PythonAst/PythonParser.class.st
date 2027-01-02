@@ -1133,15 +1133,21 @@ PythonParser >> ___checkFutureImportsIn___: aModule [
 	``from __future__ import'' outside that block, at any depth, is misplaced
 	(Python/symtable.c:1813-1829, check_import_from).  Grail compiled every one
 	of them: an unknown feature, ``braces'' and a late import alike
-	(test_exceptions testSyntaxErrorOffset, test_future)."
+	(test_exceptions testSyntaxErrorOffset, test_future).
+
+	The late import is the symbol table's error, so an earlier one of its own,
+	``await a'' at module level, is the one reported, and ast.parse answers
+	the tree: it is noted for after the parse (___noteError___:from:to:by:)."
 
 	| leading |
 	leading := aModule ___leadingFutureImports___.
 	leading do: [:statement | self ___checkFeaturesOf___: statement].
 	futureImports do: [:statement |
 		(leading includesIdentical: statement) ifFalse: [
-			^ self ___syntaxError___: 'from __future__ imports must occur at the beginning of the file'
-				node: statement]]
+			self ___noteError___: 'from __future__ imports must occur at the beginning of the file'
+				from: statement to: statement by: #future.
+			aModule laterErrors: laterErrors.
+			^ self]]
 
 ]
 
