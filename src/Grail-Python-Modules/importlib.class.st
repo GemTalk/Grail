@@ -16338,6 +16338,9 @@ importlib class >> ___registerBases___: aClass bases: basesArray resolved: resol
 	resolved == basesArray ifFalse: [
 		aClass @env1:___classHolderAttrStore___: #'__orig_bases__'
 			put: (tuple @env0:withAll: basesArray)].
+	"No base left -- ``class C(*()): pass'', or a sole base whose __mro_entries__
+	answers () -- is object, as type.__new__ has it (#2663)."
+	resolved isEmpty ifTrue: [resolved := { Object }].
 	mro := self ___c3Linearize___: aClass bases: resolved.
 	self ___miRegistry___ at: aClass put: { Array withAll: resolved. mro }.
 	self ___registerMiExceptionBases___: aClass mro: mro.

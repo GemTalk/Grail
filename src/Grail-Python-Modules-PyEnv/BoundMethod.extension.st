@@ -120,8 +120,15 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	__new__ of its own keeps a handle bound to itself, exactly as before."
 
 	| objectMeta fromObject |
-	(aSymbol == #'__new__' and: [aReceiver @env0:isKindOf: Behavior])
-		ifFalse: [^ self receiver: aReceiver selector: aSymbol].
+	(aSymbol == #'__new__' and: [aReceiver @env0:isKindOf: Behavior]) ifFalse: [
+		"__class_getitem__ and __init_subclass__ are class methods without being
+		decorated (type_new_classmethod): read from an instance they have its
+		class bound (#4030)."
+		(((aSymbol == #'__class_getitem__') or: [aSymbol == #'__init_subclass__'])
+			and: [(aReceiver @env0:isKindOf: Behavior) not
+			and: [aReceiver @env0:class ___grailIsPythonClass___]])
+				ifTrue: [^ aReceiver @env0:class ___pyAttrLoad___: aSymbol].
+		^ self receiver: aReceiver selector: aSymbol].
 	aReceiver == object ifTrue: [^ self receiver: aReceiver selector: aSymbol].
 	"A BUILT-IN EXCEPTION'S __new__ takes the class to build first, as every
 	__new__ does in CPython; the class-side ``__new__:'' family it would

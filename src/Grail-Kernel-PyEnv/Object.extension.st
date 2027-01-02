@@ -11604,9 +11604,10 @@ Object >> ___classDict___ [
 	not a Python attribute.  int, list, tuple, float and bytes listed it, and
 	an enum member's dir(), which walks its mro's dicts, grew a name CPython's
 	does not have (test_enum test_dir_on_item).  A Python class that DEFINES
-	``new'' keeps it."
-	((self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) @env0:not)
-		ifTrue: [d @env0:removeKey: 'new' ifAbsent: [nil]].
+	``new'' keeps it, whether a class statement or a call of type() made it."
+	((self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
+		or: [self @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1])
+			ifFalse: [d @env0:removeKey: 'new' ifAbsent: [nil]].
 	"Nor is a built-in type's class-call transport, named after the type --
 	``datetime'' in datetime.__dict__ (___grailClassCallTransportName___)."
 	((self @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) @env0:not)
