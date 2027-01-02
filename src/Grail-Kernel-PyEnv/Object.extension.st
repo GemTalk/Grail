@@ -12504,15 +12504,15 @@ Object >> ___descriptorGet___: aValue [
 	it compile to the varargs selector ``___get__:kw:''; a defaultless
 	one would be the fixed ``__get__:_:''.  Try both."
 	(aValue ___respondsTo___: #'___get__:kw:')
-		ifTrue: [^ aValue ___get__: { self. self @env0:class } kw: nil].
+		ifTrue: [^ aValue ___get__: { self. self ___typeAsOwner___ } kw: nil].
 	(aValue ___respondsTo___: #'__get__:_:')
-		ifTrue: [^ aValue __get__: self _: self @env0:class].
+		ifTrue: [^ aValue __get__: self _: self ___typeAsOwner___].
 	"A class attribute of its type that is any callable: unlike __set__,
 	CPython's slot calls it with the descriptor passed explicitly, whatever
 	it is (Objects/typeobject.c:10524-10546, slot_tp_descr_get), so a
 	callable instance receives (descriptor, instance, owner)."
 	getter := aValue ___typeDunder___: #'__get__'.
-	getter isNil ifFalse: [^ getter ___pyCallValue___: { aValue. self. self @env0:class } kw: nil].
+	getter isNil ifFalse: [^ getter ___pyCallValue___: { aValue. self. self ___typeAsOwner___ } kw: nil].
 	^ aValue
 
 ]
@@ -12564,6 +12564,9 @@ Object >> ___directCallPaired___: aSym [
 	would miss, so that is load-then-call too, which names the missing argument."
 
 	| writer |
+	"A class that a method of its metaclass calls: what it answers ``m:'' with is
+	its own class method."
+	(self isKindOf: Behavior) ifTrue: [^ (self ___pyAttrLoad___: aSym) value: {} value: nil].
 	writer := self @env0:class ___grailWriterOf___: aSym.
 	(writer == nil
 		or: [(writer @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
@@ -15438,6 +15441,28 @@ Object >> ___grailMetaclassClassSideCall___: meta [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailMetaclassClassSideRead___: aSym family: family [
+	"What a read of aSym off me, a class, finds when it is a @classmethod or a
+	@staticmethod of my metaclass, as an Association; else nil (#3115).
+
+	    class Meta(type):
+	        @classmethod
+	        def registry(mcls): ...
+	    class K(metaclass=Meta): pass
+	    K.registry                # bound to Meta, as type(K).registry is
+
+	Asked at the miss: everything in my own MRO comes first."
+
+	| meta |
+	meta := self ___grailMetaclass___.
+	(meta == nil or: [(meta @env0:isKindOf: Behavior) not]) ifTrue: [^ nil].
+	^ (meta ___grailNearestDefSide___: aSym family: family) == #class
+		ifTrue: [#'value' @env0:-> (meta ___pyAttrLoad___: aSym)]
+		ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object >> ___grailMetaclassCmp___: baseSym with: other [
 	"An ordering dunder defined by this class's recorded METACLASS.  Python looks
@@ -15471,6 +15496,22 @@ Object >> ___grailMetaclassCmp___: baseSym with: other [
 	(r == (Python @env0:at: #NotImplemented otherwise: nil)
 		or: [r @env0:== NotImplemented]) ifTrue: [^ nil].
 	^ r
+
+]
+
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailMetaclassDataDescriptor___: aSym [
+	"{ d }, when my metaclass holds a data descriptor d under aSym, which then
+	takes a store to me or a delete; else nil."
+
+	| meta value |
+	meta := self ___grailMetaclass___.
+	meta == nil ifTrue: [^ nil].
+	(object ___grailMetaclassHasDataDescriptor___: meta) ifFalse: [^ nil].
+	value := meta ___grailMetaclassStored___: aSym.
+	^ (value ~~ nil and: [self ___isDataDescriptorValue___: value])
+		ifTrue: [{ value }]
+		ifFalse: [nil]
 
 ]
 
@@ -15697,17 +15738,21 @@ Object >> ___grailMetaclassOwnedCategory___: aSym [
 { #category : 'Grail-Class Namespace' }
 Object >> ___grailMetaclassPropertyDelete___: aSym [
 	"``del Cls.x'' where Cls's metaclass compiled a property x: has its deleter,
-	or the data descriptor that has replaced it, taken the delete?"
+	or the data descriptor that has replaced it, taken the delete?  Or has a
+	data descriptor that the metaclass holds under the name?"
 
 	| entry deleter |
 	(self ___grailMetaclass___) == nil ifTrue: [^ false].
 	entry := self ___grailMetaclassPropertyEntry___: aSym.
+	entry == nil ifTrue: [entry := self ___grailMetaclassDataDescriptor___: aSym].
 	(entry ~~ nil and: [entry @env0:isKindOf: Array]) ifTrue: [
 		(self ___isDataDescriptorValue___: (entry @env0:at: 1)) ifFalse: [^ false].
 		self ___descriptorDelete___: (entry @env0:at: 1).
 		^ true].
 	deleter := self ___grailMetaclassPropertyDeleter___: aSym.
-	deleter == nil ifTrue: [^ false].
+	deleter == nil ifTrue: [
+		entry == nil ifTrue: [^ false].
+		^ self ___raiseUndeletableProperty___: aSym].
 	self @env0:performMethod: deleter.
 	^ true
 
@@ -15862,10 +15907,13 @@ Object >> ___grailMetaclassPropertyRole___: aSym [
 { #category : 'Grail-Class Namespace' }
 Object >> ___grailMetaclassPropertyStore___: aName value: aValue [
 	"``Cls.x = v'' where Cls's metaclass compiled a property x: does the
-	property, or the data descriptor that has replaced it, take the store?"
+	property, or the data descriptor that has replaced it, take the store?  Or
+	does a data descriptor that the metaclass holds under the name?"
 
 	| entry |
 	entry := self ___grailMetaclassPropertyEntry___: aName @env0:asString @env0:asSymbol.
+	entry == nil ifTrue: [
+		entry := self ___grailMetaclassDataDescriptor___: aName @env0:asString @env0:asSymbol].
 	entry == nil ifTrue: [^ false].
 	"Not while type.__new__ is applying the class's namespace, which CPython
 	copies into the type's dict without a descriptor in sight (#3180)."
@@ -15912,6 +15960,61 @@ Object >> ___grailMetaclassSpecial___: aSym with: args [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailMetaclassStored___: aSym [
+	"The value that I, a metaclass, or a class I inherit from holds for aSym, as
+	stored, or nil: one a body assigned or one stored later, in the session's
+	overlay for a class of an imported module."
+
+	^ (self ___dynamicClassAttr___: aSym)
+		@env0:ifNil: [self ___grailMetaclassClassAttr___: aSym]
+
+]
+
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailMetaclassStoredRead___: aSym family: family [
+	"What a read of aSym off me, a class with a metaclass, finds among the
+	metaclass's VALUES, as an Association, or nil for none: one its body
+	assigned (``class Meta(type): registry = {}''; the singleton idiom keeps
+	``_instances = {}'' there), or one stored later, in the session's overlay
+	for a class of an imported module (#2475).
+
+	I am the instance it is read through: a descriptor is asked
+	``__get__(cls, Meta)'' and a function binds me (#2605).
+
+	A def in my own MRO comes before all but a data descriptor."
+
+	| meta value |
+	meta := self ___grailMetaclass___.
+	value := meta ___grailMetaclassStored___: aSym.
+	value == nil ifTrue: [^ nil].
+	((self ___pythonSourceChainOwnsAnyOf___: family orUnary: aSym from: self)
+		and: [(self ___isDataDescriptorValue___: value) not]) ifTrue: [^ nil].
+	"``type.__subclasses__'' is held as an UnboundMethod value, which
+	_py_abc's ABCMeta.__subclasscheck__ calls through the class."
+	(value isKindOf: UnboundMethod) ifTrue: [
+		^ #'value' @env0:-> (BoundMethod receiver: self selector: value @env0:selector
+			definingClass: value @env0:definingClass)].
+	^ #'value' @env0:-> ((self ___isValueDescriptor___: value)
+		ifTrue: [self ___descriptorGet___: value name: aSym]
+		ifFalse: [self ___typeAttrBound___: value])
+
+]
+
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailMetaclassTakesStore___: aSym [
+	"Does a property or a data descriptor of my metaclass take a store of aSym to
+	me, whatever my own namespace has under the name?"
+
+	| meta |
+	meta := self ___grailMetaclass___.
+	^ meta ~~ nil
+		and: [(object ___grailMetaclassHasDataDescriptor___: meta)
+		and: [(self ___grailMetaclassPropertyEntry___: aSym) ~~ nil
+			or: [(self ___grailMetaclassDataDescriptor___: aSym) ~~ nil]]]
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object >> ___grailMetaDataDescriptorRead___: aSym [
 	"What a DATA descriptor on this class's recorded metaclass answers for
@@ -15947,13 +16050,7 @@ Object >> ___grailMetaDataDescriptorRead___: aSym [
 			^ Array @env0:with: (self ___orGetattr___: aSym do: [self @env0:performMethod:
 				(entry @env0:compiledMethodAt: aSym environmentId: 1)])].
 		v := entry @env0:at: 1]
-	ifTrue: [
-		"As stored: ___classChainAttrLookup___: would ask the descriptor itself.
-		The session overlay first, where a canonical metaclass keeps what it
-		was given after its class statement, as an attribute read asks it."
-		v := meta ___classAttrOverlayLookup___: meta name: aSym.
-		v == nil ifTrue: [v := meta ___classChainRawLookup___: aSym].
-		v == nil ifTrue: [v := meta ___grailMetaclassClassAttr___: aSym]].
+	ifTrue: [v := meta ___grailMetaclassStored___: aSym].
 	((Object @env0:___grailIsDataDescriptor___: v)
 		and: [Object @env0:___grailHasDescriptorGet___: v]) ifFalse: [^ nil].
 	^ Array @env0:with: (self ___descriptorGet___: v name: aSym)
@@ -22212,32 +22309,8 @@ Object >> ___pyAttrLoad___: aSym [
 					ifTrue: [self ___descriptorGet___: (___po @env0:at: 1) name: aSym]
 					ifFalse: [self ___orGetattr___: aSym do: [self @env0:performMethod:
 						(___po @env0:compiledMethodAt: aSym environmentId: 1)]]].
-			"As stored: the class is the instance that a descriptor there is asked
-			for, ``__get__(cls, Meta)''."
-			(___meta ___classChainRawLookup___: aSym)
-				@env0:ifNotNil: [:___mv | ^ self ___descriptorGet___: ___mv name: aSym].
-			"A CLASS-BODY ASSIGNMENT IN THE METACLASS -- ``class Meta(type):
-			registry = {}'' -- which the store above does not hold.  ClassDefAst
-			compiles such an assignment to a class-side getter/setter PAIR, so
-			``Meta.registry'' resolves through the accessor branch of this
-			method while ``Owned.registry'' looked only in ___dynInstVars___
-			and raised AttributeError.
-
-			Methods reached the class and data did not, which broke half the
-			canonical metaclass idiom: CPython's singleton keeps
-			``_instances = {}'' on the metaclass and reads it as
-			``cls._instances'' from inside __call__."
-			"A FUNCTION found there binds to the class, as CPython's method
-			descriptors on the metatype do: ``type.__subclasses__'' is held as an
-			UnboundMethod value (so ``type.__subclasses__(C)'' takes the class
-			explicitly), and handing that back unbound made ``C.__subclasses__()''
-			a TypeError for every class whose metaclass is a Python subclass of
-			type -- which _py_abc's ABCMeta.__subclasscheck__ calls."
-			(___meta ___grailMetaclassClassAttr___: aSym)
-				@env0:ifNotNil: [:___cv | ^ (___cv isKindOf: UnboundMethod)
-					ifTrue: [BoundMethod receiver: self selector: ___cv @env0:selector
-						definingClass: ___cv @env0:definingClass]
-					ifFalse: [self ___descriptorGet___: ___cv name: aSym]].
+			(self ___grailMetaclassStoredRead___: aSym family: family)
+				@env0:ifNotNil: [:___mv | ^ ___mv @env0:value].
 			(self ___pythonSourceChainOwnsAnyOf___: family orUnary: aSym from: self)
 				ifTrue: [^ aSym == #'__init_subclass__'
 					ifTrue: [BoundMethod receiver: self selector: aSym
@@ -22903,6 +22976,9 @@ Object >> ___pyAttrLoad___: aSym [
 	type.__getattribute__ takes the metatype's methods first.  At the miss, so no
 	successful read pays for it."
 	(self @env0:isKindOf: Behavior) ifTrue: [
+		"A metaclass's own @classmethod or @staticmethod first."
+		(self ___grailMetaclassClassSideRead___: aSym family: family)
+			@env0:ifNotNil: [:assoc | ^ assoc @env0:value].
 		(self ___typeOwnMethod___: aSym family: family) @env0:ifNotNil: [:bound | ^ bound]].
 	"A CLASS's miss falls back to its METACLASS's __getattr__: ``Cls.x'' is
 	type(Cls).__getattribute__(Cls, 'x'), and the slot that runs __getattr__
@@ -24449,7 +24525,8 @@ Object >> ___raiseUndeletableProperty___: aName [
 	  property 'x' of 'C' object has no deleter"
 
 	| owner |
-	owner := [(self @env0:class ___pyAttrLoad___: #'__qualname__') @env0:asString]
+	owner := [(((self @env0:isKindOf: Behavior) ifTrue: [self __class__] ifFalse: [self @env0:class])
+			___pyAttrLoad___: #'__qualname__') @env0:asString]
 		@env0:on: AbstractException do: [:e | self @env0:class @env0:name @env0:asString].
 	^ AttributeError ___signal___:
 		'property ''' @env0:, aName @env0:asString @env0:, ''' of ''' @env0:, owner
@@ -25151,6 +25228,18 @@ Object >> ___subclassAttrShadowing___: aSym [
 				(v == nil or: [v @env0:isKindOf: walker]) ifFalse: [^ v]]].
 		walker := walker @env0:superClass].
 	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___typeAsOwner___ [
+	"The type a descriptor of mine is passed as ``owner'': my class, and for a
+	class its metaclass, which Grail records rather than making it the class's
+	Smalltalk class."
+
+	^ (self isKindOf: Behavior)
+		ifTrue: [self ___grailMetaclass___ @env0:ifNil: [self @env0:class]]
+		ifFalse: [self @env0:class]
 
 ]
 
@@ -27127,7 +27216,8 @@ Object >> __setattr__: name _: value [
 		and: [(self ___respondsTo___: sym)
 		and: [(self ___respondsTo___: setterSym)
 		and: [(self @env0:isKindOf: Behavior)
-			ifTrue: [(self ___grailIsCallForwarder___: sym or: setterSym in: self @env0:class) not]
+			ifTrue: [(self ___grailIsCallForwarder___: sym or: setterSym in: self @env0:class) not
+				and: [(self ___grailMetaclassTakesStore___: sym) not]]
 			ifFalse: [self ___grailSetterTakesStore___: sym setter: setterSym]]]]])
 		ifTrue: [
 			"Through the marked helper: on a CLASS receiver the setter is a

@@ -1130,6 +1130,24 @@ BoundMethod >> ___isClassOwnSlotWrapper___ [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+BoundMethod >> ___isMetaclassDef___ [
+	"Am I a def that the Python metaclass of my receiver, a class, was written
+	with?  An attribute read records that metaclass as my definingClass."
+
+	| owner |
+	(definingClass ~~ nil
+		and: [(receiver @env0:isKindOf: Behavior)
+		and: [definingClass ~~ receiver
+		and: [definingClass == receiver ___grailMetaclass___]]]) ifFalse: [^ false].
+	owner := self ___classReceiverOwner___.
+	^ owner ~~ nil
+		and: [(definingClass == owner or: [definingClass @env0:inheritsFrom: owner])
+		and: [(UnboundMethod definingClass: owner selector: selector)
+			___isPythonClass___: owner]]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___isPythonBoundMethod___ [
 	"True when this BoundMethod is what Python calls a BOUND METHOD -- a
@@ -1314,6 +1332,17 @@ BoundMethod >> ___loadLackedAttribute___: aSym [
 	^ AttributeError @env0:___signalAttr___: aSym @env0:asSymbol on: self
 		message: '''' @env0:, self ___pyTypeNameForError___
 			@env0:, ''' object has no attribute ''' @env0:, aSym @env0:asString @env0:, ''''
+
+]
+
+{ #category : 'Grail-Attribute Protocol' }
+BoundMethod >> ___metaclassFunction___ [
+	"The function I bind, when ___isMetaclassDef___."
+
+	^ UnboundMethod ___forClassReadMethod___: definingClass
+		family: ((UnboundMethod definingClass: definingClass selector: selector)
+			___selectorFamilyFor___: selector string: selector @env0:asString)
+		selector: selector
 
 ]
 
@@ -2348,6 +2377,9 @@ BoundMethod >> __func__ [
 		builtin -- sending @deprecated down its builtin branch."
 		definingClass == receiver ifTrue: [
 			^ UnboundMethod definingClass: receiver selector: selector].
+		"A def of the receiver's Python metaclass: the function a read off the
+		metaclass answers, ``K.mm.__func__ is Meta.mm'' (#3115)."
+		self ___isMetaclassDef___ ifTrue: [^ self ___metaclassFunction___].
 		"Otherwise definingClass is the METACLASS, not the class: Grail
 		compiles a @classmethod / @staticmethod onto the metaclass, so an
 		UnboundMethod on the class itself cannot resolve the selector (``type

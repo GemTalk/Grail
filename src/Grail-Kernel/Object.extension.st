@@ -3665,7 +3665,7 @@ Object >> ___tryMetaclassMethodDNU___: aSelector args: anArray [
 	defines the selector must not reach it -- in Python a metaclass method is not
 	part of the instance protocol."
 
-	| s base handle isVarargs |
+	| s base handle isVarargs special |
 	(self isKindOf: Behavior) ifFalse: [^ #'___noMetaMethod___'].
 	self @env1:___grailMetaclass___ == nil ifTrue: [^ #'___noMetaMethod___'].
 	s := aSelector asString.
@@ -3681,14 +3681,24 @@ Object >> ___tryMetaclassMethodDNU___: aSelector args: anArray [
 	"A special method first as the metaclass has it: a value with no handle -- a
 	staticmethod, a partial, None -- and where the handle below would be
 	object's default."
-	(isVarargs not and: [Object @env1:___grailIsProtocolDunderName___: base]) ifTrue: [
+	special := Object @env1:___grailIsProtocolDunderName___: base.
+	(special and: [isVarargs not]) ifTrue: [
 			(self @env1:___grailMetaclassSpecial___: base asSymbol with: anArray asArray)
 				ifNotNil: [:answer | ^ answer value]].
 	handle := self @env1:___metaclassMethodFor___: base asSymbol.
 	handle == nil ifTrue: [^ #'___noMetaMethod___'].
+	"A def in the class's own MRO is nearer, which an attribute read finds; then
+	what the metaclass has been given since, which replaces its def.  Only a name
+	it has a def of: Grail itself sends some that are data, as __module__ is."
+	special ifFalse: [ | stored |
+		(self @env1:___grailNearestDefSide___: base asSymbol
+			family: (self @env1:___selectorFamilyFor___: base asSymbol string: base)) == nil
+				ifFalse: [^ #'___noMetaMethod___'].
+		stored := self @env1:___grailMetaclass___ @env1:___dynamicClassAttr___: base asSymbol.
+		stored == nil ifFalse: [handle := self @env1:___typeAttrBound___: stored]].
 	isVarargs ifTrue: [
-		^ handle @env1:value: (anArray at: 1) value: (anArray at: 2)].
-	^ handle @env1:value: anArray asArray value: nil
+		^ handle @env1:___pyCallValue___: (anArray at: 1) kw: (anArray at: 2)].
+	^ handle @env1:___pyCallValue___: anArray asArray kw: nil
 
 ]
 
@@ -3910,29 +3920,16 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 
 	Invoked with the class prepended as the cls parameter, and dispatched off
 	the recorded metaclass because the class is not a Smalltalk instance of it."
-	(self isKindOf: Behavior) ifTrue: [ | meta base tbl |
+	(self isKindOf: Behavior) ifTrue: [ | tbl answer |
 		"The table is read DIRECTLY: this runs in the DNU path for EVERY class
 		that fails a send, including kernel classes whose metaclass chain does
 		not reach object, where the env-1 ___grailMetaclass___ send is itself a
 		MessageNotUnderstood."
 		tbl := SessionTemps @env0:current
 			@env0:at: #'GrailClassMetaclass' otherwise: nil.
-		meta := tbl == nil ifTrue: [nil] ifFalse: [tbl @env0:at: self otherwise: nil].
-		(meta @env0:notNil
-			and: [(meta @env0:whichClassIncludesSelector: aSelector environmentId: 1)
-				@env0:notNil]) ifTrue: [
-			base := (s @env0:includes: $:)
-				ifTrue: [s @env0:copyFrom: 1 to: (s @env0:indexOf: $:) @env0:- 1]
-				ifFalse: [s].
-			"What meta inherits here may be object's default, and the special
-			method it has a value: a staticmethod, a partial, None."
-			(Object @env1:___grailIsProtocolDunderName___: base) ifTrue: [
-				(self @env1:___grailMetaclassSpecial___: base @env0:asSymbol with: anArray @env0:asArray)
-					@env0:ifNotNil: [:answer | ^ answer @env0:value]].
-			"This method compiles in env 0, so the UnboundMethod protocol -- which
-			is env 1 -- needs explicit annotations."
-			^ (UnboundMethod @env1:definingClass: meta selector: base @env0:asSymbol)
-				@env1:value: (Array @env0:with: self) @env0:, anArray value: nil]].
+		(tbl ~~ nil and: [(tbl @env0:at: self otherwise: nil) ~~ nil]) ifTrue: [
+			answer := self ___tryMetaclassMethodDNU___: aSelector args: anArray.
+			answer == #'___noMetaMethod___' ifFalse: [^ answer]]].
 	"__init_subclass__ is an IMPLICIT CLASSMETHOD (PEP 487): its method
 	compiles INSTANCE-side and running it against a CLASS receiver is the
 	established convention -- the class-creation runner performMethod:s it

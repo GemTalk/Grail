@@ -239,7 +239,7 @@ def metaclass():
         pass
 
     L.late = Raises()
-    return [[outcome(getattr, k, n) for n in ('p', 'own', 'md', 'd', 'late', 'nowhere')]
+    return [[outcome(getattr, k, n) for n in ('p', 'own', 'md', 'mn', 'd', 'late', 'nowhere')]
             for k in (K, L, K, L)], K.p, K.d, outcome(lambda: K().d)
 
 
@@ -294,10 +294,10 @@ RESULTS = {
                         'hook z', ('AttributeError', 'p')),
     'side_effects': ['getter', 'left', 'hook', 'getter', 'left', 'hook'],
     'deep': (3, 200),
-    'metaclass': ([['meta p', 'meta own', 'meta md', 'meta d', 'meta late', 'meta nowhere'],
-                  ['meta p', 'meta own', 'meta md', 'meta d', 'meta late', 'meta nowhere'],
-                  ['meta p', 'meta own', 'meta md', 'meta d', 'meta late', 'meta nowhere'],
-                  ['meta p', 'meta own', 'meta md', 'meta d', 'meta late', 'meta nowhere']],
+    'metaclass': ([['meta p', 'meta own', 'meta md', 'meta mn', 'meta d', 'meta late', 'meta nowhere'],
+                  ['meta p', 'meta own', 'meta md', 'meta mn', 'meta d', 'meta late', 'meta nowhere'],
+                  ['meta p', 'meta own', 'meta md', 'meta mn', 'meta d', 'meta late', 'meta nowhere'],
+                  ['meta p', 'meta own', 'meta md', 'meta mn', 'meta d', 'meta late', 'meta nowhere']],
                  'meta p', 'meta d', ('AttributeError', 'get')),
     'stored_at_module_level': [('meta late', 'hook late', 'property', 'hook latest'),
                               ('meta late', 'hook late', 'property', 'hook latest')],
