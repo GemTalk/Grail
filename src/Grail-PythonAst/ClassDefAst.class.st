@@ -10879,6 +10879,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 										"A def a later statement reads gets its decorators
 										here, as CPython applies them at the def (#1580)."
 										(earlyDecorated includes: stmt) ifTrue: [
+											"Its defaults go first: a decorator reads
+											them from the function it is given."
+											flushDefaultsBefore value: entry key + 1.
+											CallAst classBodyBoundNames: bound.
 											e newline.
 											stmt
 												printMethodDecoratorsOn: e
@@ -10888,6 +10892,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 													base: (self ___classBodyDecoratorScopeWith___: classAttrs))].
 										((stmt isKindOf: FunctionDefAst)
 											and: [decoratedPropNames includes: stmt ___mangledName___ asSymbol]) ifTrue: [
+												flushDefaultsBefore value: entry key + 1.
+												CallAst classBodyBoundNames: bound.
 												e newline.
 												self ___printDecoratedPropertyStep___: stmt on: e
 													siblingNames: (self ___decoratorScopeFor___: stmt
