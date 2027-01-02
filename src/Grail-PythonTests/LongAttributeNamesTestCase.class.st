@@ -1,4 +1,4 @@
-"getattr, hasattr and delattr answer for a name of more than 1,024 characters,
+"getattr, hasattr and delattr answer for a name of more than 1,000 characters,
 which cannot be a Symbol.  They ended the program with an error that no except
 clause catches.
 

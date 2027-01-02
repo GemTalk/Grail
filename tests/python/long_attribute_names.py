@@ -1,4 +1,4 @@
-"""getattr, hasattr and delattr with a name of more than 1,024 characters.
+"""getattr, hasattr and delattr with a name of more than 1,000 characters.
 
 Nothing has such an attribute, unless a __getattr__ makes one.  Grail cannot
 store one either, which is where it differs from CPython; that is not checked
@@ -42,7 +42,7 @@ class Everything:
 SEEN = []
 LONG = 'n' * 3000
 WIDE = 'é' * 3000
-EDGE = 'e' * 1024
+EDGE = 'e' * 1000
 OBJECTS = {
     'instance': Plain(),
     'slots': Slots(),
@@ -76,7 +76,7 @@ r['a __setattr__ and a __delattr__'] = SEEN
 p = Plain()
 setattr(p, 'x', 1)
 setattr(p, EDGE, 2)
-r['1,024 characters'] = [getattr(p, EDGE), hasattr(p, EDGE), sorted(vars(p)) == [EDGE, 'x']]
+r['1,000 characters'] = [getattr(p, EDGE), hasattr(p, EDGE), sorted(vars(p)) == [EDGE, 'x']]
 delattr(p, EDGE)
 r['and deleted'] = hasattr(p, EDGE)
 r['the error names it'] = None
@@ -120,7 +120,7 @@ EXPECTED = {
     'a __getattr__': [True, ('made', 3000), 'AttributeError', 'default'],
     'object.__getattribute__': 'AttributeError',
     'a __setattr__ and a __delattr__': [('set', 3000, 1), ('del', 3000)],
-    '1,024 characters': [2, True, True],
+    '1,000 characters': [2, True, True],
     'and deleted': False,
     'the error names it': [True, True, True],
 }

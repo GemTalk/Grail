@@ -3691,11 +3691,12 @@ builtins >> ___attrLoad___: anObject named: aName [
 				@env0:on: KeyError do: [:ex |
 					ex @env0:return: (anObject ___pyAttrLoad___:
 						(self ___attrNameSymbol___: aName for: anObject))]]].
-	"Nor can a name of more than 1,024 characters be a Symbol.  Nothing has an
+	"Nor can a name of more than 1,024 characters be a Symbol, and Grail makes
+	longer ones from a name (``name:''), so it stops at 1,000.  Nothing has an
 	attribute of that name, but a __getattr__ may make one.  (A program that
 	builds a name from its input asks: test_ftplib's server takes the command
 	for a line, whatever its length, from ``hasattr(self, 'cmd_' + cmd)''.)"
-	aName @env0:size @env0:> 1024 ifTrue: [
+	aName @env0:size @env0:> 1000 ifTrue: [
 		^ anObject ___pyAttrHasGetattr___
 			ifTrue: [anObject ___pyAttrCallGetattr___: aName @env0:asString]
 			ifFalse: [AttributeError @env0:___signalMissing___: aName @env0:asString on: anObject]].
@@ -6646,7 +6647,7 @@ builtins >> ___isInstanceViaDunderClass___: anObject of: cls [
 builtins >> ___isNativeOverride___: aSelector of: anObject [
 	"Does a Grail class with a __setattr__ or __delattr__ of its own (a bound
 	method, a file, a module) answer aSelector for anObject?  Those keep names by
-	Symbol, which a name over 1,024 characters cannot become.  Object's own
+	Symbol, which a name over 1,000 characters cannot become.  Object's own
 	checks the length itself, and a Python class's takes any name."
 
 	| home |
@@ -11016,7 +11017,7 @@ builtins >> delattr: anObject _: aName [
 	___requireAttrName___:."
 	self ___requireAttrName___: aName.
 
-	(aName @env0:size @env0:> 1024 and: [self ___isNativeOverride___: #'__delattr__:' of: anObject])
+	(aName @env0:size @env0:> 1000 and: [self ___isNativeOverride___: #'__delattr__:' of: anObject])
 		ifTrue: [^ AttributeError @env0:___signalMissing___: aName @env0:asString on: anObject].
 	anObject __delattr__: aName.
 	^ None
@@ -12061,7 +12062,7 @@ builtins >> setattr: anObject _: aName _: aValue [
 	___requireAttrName___:."
 	self ___requireAttrName___: aName.
 
-	(aName @env0:size @env0:> 1024 and: [self ___isNativeOverride___: #'__setattr__:_:' of: anObject])
+	(aName @env0:size @env0:> 1000 and: [self ___isNativeOverride___: #'__setattr__:_:' of: anObject])
 		ifTrue: [^ AttributeError @env0:___signalNameTooLong___: aName on: anObject].
 	anObject __setattr__: aName _: aValue.
 	^ None

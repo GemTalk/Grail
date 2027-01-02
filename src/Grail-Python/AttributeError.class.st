@@ -112,7 +112,7 @@ AttributeError class >> ___signalMissing___: aName on: anObject [
 			(anObject @env0:___pyClassNameForError___) @env0:asString @env0:,
 			''' has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
 		ifFalse: ['''' @env0:, (((anObject @env1:___pyDeclaresSlots___)
-					and: [aName @env0:size @env0:<= 1024
+					and: [aName @env0:size @env0:<= 1000
 					and: [anObject @env1:___grailSlotDeclaredBefore___: nil name: aName @env0:asSymbol]])
 				ifTrue: [bytes @env1:___pyQualifiedTypeNameOf___: anObject]
 				ifFalse: [anObject @env0:___pyDnuTypeName___]) @env0:asString @env0:,
@@ -145,12 +145,13 @@ AttributeError class >> ___signalMissing___: aName on: anObject [
 { #category : 'Grail-Attribute Errors' }
 AttributeError class >> ___signalNameTooLong___: aName on: anObject [
 	"A store under a name that Grail cannot keep: it keeps attributes by Symbol,
-	and a Symbol has at most 1,024 characters.  CPython has no such limit."
+	and a Symbol has at most 1,024 characters, a few of which Grail adds itself
+	(``name:'').  CPython has no such limit."
 
 	^ self
 		___signalAttr___: aName asString
 		on: anObject
-		message: 'attribute name of ' , aName size printString , ' characters is too long: Grail allows 1024'
+		message: 'attribute name of ' , aName size printString , ' characters is too long: Grail allows 1000'
 
 ]
 

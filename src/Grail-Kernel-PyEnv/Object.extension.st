@@ -25674,7 +25674,7 @@ Object >> __delattr__: name [
 	(Objects/object.c:1945-1952)."
 
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
-	name @env0:size @env0:> 1024 ifTrue: [
+	name @env0:size @env0:> 1000 ifTrue: [
 		^ AttributeError @env0:___signalMissing___: name @env0:asString on: self].
 	self ___pyAttrDelete___: name.
 	^ None
@@ -26244,7 +26244,7 @@ Object >> __getattribute__: name [
 	the builtins give (builtins >> ___requireAttrName___:); it was read as
 	the name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
-	name @env0:size @env0:> 1024 ifTrue: [
+	name @env0:size @env0:> 1000 ifTrue: [
 		^ AttributeError @env0:___signalMissing___: name @env0:asString on: self].
 	sym := name @env0:asString @env0:asSymbol.
 	"An instance of an int or float SUBCLASS wraps its number, whose methods
@@ -26706,7 +26706,7 @@ Object >> __setattr__: name _: value [
 	1945-1952, typeobject.c:6247-6254); it stored an attribute under the
 	name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
-	name @env0:size @env0:> 1024 ifTrue: [
+	name @env0:size @env0:> 1000 ifTrue: [
 		^ AttributeError @env0:___signalNameTooLong___: name on: self].
 	sym := name @env0:asSymbol.
 	"Enum members are read-only: ``Color.RED = x'' raises AttributeError
