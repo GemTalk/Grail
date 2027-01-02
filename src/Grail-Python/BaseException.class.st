@@ -3915,11 +3915,20 @@ BaseException class >> ___liveFramePairsFrom___: st generator: aGenerator levels
 									(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 									ex @env0:return: false])
 								ifTrue: [
-									pairs @env0:add: { meth. ip. '<module>'. (blockLine ifNil: [0]).
+									| fromBlock |
+									"The line of a block of its own, where one is running, as
+									for a method below: an ``except'' body is such a block, and
+									this frame's ip is still at the statement that raised
+									(#3876)."
+									fromBlock := pendingHome @env0:== home and: [pendingLine notNil].
+									pairs @env0:add: { meth. ip. '<module>'.
+										(fromBlock ifTrue: [pendingLine] ifFalse: [blockLine ifNil: [0]]).
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
 											forHome: home
-											pendingHome: pendingHome). outerLvl. meth. meth. ip }.
+											pendingHome: pendingHome). outerLvl. meth.
+										(fromBlock ifTrue: [pendingSpanMeth] ifFalse: [meth]).
+										(fromBlock ifTrue: [pendingSpanIp] ifFalse: [ip]) }.
 									pendingHome := nil.
 									pendingLine := nil.
 									pendingContents := nil]
