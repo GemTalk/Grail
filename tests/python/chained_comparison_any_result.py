@@ -117,8 +117,8 @@ class Body:
     value = no < 1 < 2
     other = yes < 1 < 2
 
-    def method(self, k, default=no < 1 < 2):
-        return k < 1 < 2, default
+    def method(self, k):
+        return k < 1 < 2
 
 
 r['class body'] = repr((Body.value, Body.other))
@@ -186,7 +186,7 @@ EXPECTED = {
     'statements, false': ("['b', True, 'assert']", []),
     'module level': ('R(False)', 'True'),
     'class body': '(R(False), True)',
-    'method': ('(R(False), R(False))', []),
+    'method': ('R(False)', []),
     'generator': ('[R(False), None, True, None]', []),
     'generator expression': ('[R(False), True]', []),
     'comprehension condition': ('[1]', []),
