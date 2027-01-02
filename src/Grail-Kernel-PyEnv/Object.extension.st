@@ -4502,19 +4502,25 @@ Object class >> ___grailNsOwnFunctionFor___: aSym [
 	whose getter is also decorated -- ``@property @deprecated(...) def
 	__fields__'' -- is no property yet when its def is bound, so reading it ran
 	the property of that name on pydantic's ModelMetaclass, which warns (#2708).
-	The namespace then held what such a property answered."
+	The namespace then held what such a property answered.  That getter is
+	compiled as ___propGetter_<name>, and stands in until the decorators' result
+	is bound (___grailNsRebind___:)."
 
-	| family |
+	| family getter |
 	^ [(aSym @env0:asString @env0:beginsWith: '___')
 		ifTrue: [nil]
 		ifFalse: [
 			family := importlib @env0:___pythonNameFamilyOf___: aSym.
-			(self ___grailOwnsPythonDef___: aSym family: family forwarders: false)
-				ifTrue: [UnboundMethod definingClass: self selector: aSym]
+			getter := Symbol @env0:_existingWithAll: '___propGetter_' @env0:, aSym.
+			(getter ~~ nil and: [self @env0:includesSelector: getter environmentId: 1])
+				ifTrue: [UnboundMethod definingClass: self selector: getter]
 				ifFalse: [
-					(self @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false)
-						ifTrue: [self ___grailStaticDef___: aSym]
-						ifFalse: [nil]]]]
+					(self ___grailOwnsPythonDef___: aSym family: family forwarders: false)
+						ifTrue: [UnboundMethod definingClass: self selector: aSym]
+						ifFalse: [
+							(self @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false)
+								ifTrue: [self ___grailStaticDef___: aSym]
+								ifFalse: [nil]]]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil]
 
 ]
