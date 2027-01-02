@@ -1561,10 +1561,18 @@ BaseException class >> ___forgetMethodCaches___ [
 	They are pure memo tables -- each answer is re-derived from the method on
 	the next miss -- so dropping them whole is always safe and costs only
 	that.  NOT the def-site table (ExecBlockAttrs staticSlotTable): it is
-	state an old function object still reads, not a cache."
+	state an old function object still reads, not a cache.
+
+	gc.collect() drops them too (ClassRecordEphemeron class >>
+	_fullCollection): a method holds its class, so one traceback or one
+	sys._getframe() through a method kept the class for the session."
 
 	| st |
 	st := SessionTemps current.
+	#(#'GrailPyMethodCache' #'GrailFnNameCache' #'GrailSoleFnNameCache'
+	  #'GrailBlockStampCache' #'GrailIRBlockNameCache' #'GrailClassFileCache'
+	  #'___GrailUnmangledFrameNames___')
+		do: [:k | st removeKey: k otherwise: nil].
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
 	  #'GrailFrameNameCache' #'GrailFrameMethodKinds')
