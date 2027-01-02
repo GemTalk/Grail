@@ -367,6 +367,7 @@ PythonParser class >> ___parse___: aString with: parser [
 				(parser ___unclosedBracketPrecedes___: ex)
 					ifTrue: [parser ___signalUnclosedBracket___].
 				parser ___signalLegacyOperandBefore___: ex.
+				parser ___signalTypeAliasHintBefore___: ex.
 				ex pass].
 		module source: given.
 		parser ___signalTokenizerError___.
@@ -1133,15 +1134,21 @@ PythonParser >> ___checkFutureImportsIn___: aModule [
 	``from __future__ import'' outside that block, at any depth, is misplaced
 	(Python/symtable.c:1813-1829, check_import_from).  Grail compiled every one
 	of them: an unknown feature, ``braces'' and a late import alike
-	(test_exceptions testSyntaxErrorOffset, test_future)."
+	(test_exceptions testSyntaxErrorOffset, test_future).
+
+	The late import is the symbol table's error, so an earlier one of its own,
+	``await a'' at module level, is the one reported, and ast.parse answers
+	the tree: it is noted for after the parse (___noteError___:from:to:by:)."
 
 	| leading |
 	leading := aModule ___leadingFutureImports___.
 	leading do: [:statement | self ___checkFeaturesOf___: statement].
 	futureImports do: [:statement |
 		(leading includesIdentical: statement) ifFalse: [
-			^ self ___syntaxError___: 'from __future__ imports must occur at the beginning of the file'
-				node: statement]]
+			self ___noteError___: 'from __future__ imports must occur at the beginning of the file'
+				from: statement to: statement by: #future.
+			aModule laterErrors: laterErrors.
+			^ self]]
 
 ]
 
@@ -2242,7 +2249,10 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	after a generator expression end at a second one's ``for'', which nothing
 	reads past (``f(a for a in b, c for c in d'', #3501)."
 
-	| other own at |
+	| other own stopped at |
+	"Where the parse stopped, before the rules below are followed: what they
+	look at in turn is not read by the parse (``print a, (b = pass'', #3528)."
+	stopped := anIndex max: furthestRead.
 	"Raised as soon as the operand parses, so what follows is not read."
 	aString = 'cannot use a starred expression in a dictionary value' ifTrue: [^ false].
 	aString = 'invalid syntax. Perhaps you forgot a comma?' ifTrue: [
@@ -2262,7 +2272,7 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	own := (#('invalid syntax' 'expected '':''' 'expected ''(''') includes: aString) not.
 	(own and: [self ___ruleReadsToTheEndFrom___: anIndex message: aString])
 		ifTrue: [^ true].
-	at := own ifTrue: [anIndex max: furthestRead] ifFalse: [anIndex].
+	at := own ifTrue: [stopped] ifFalse: [anIndex].
 	((own or: [aString = 'invalid syntax'])
 		and: [(primaryEnd = at and: [self ___readsPastBraceAt___: at])
 			or: [(self ___starredOperandReadsToTheEndBefore___: at)
@@ -2508,7 +2518,15 @@ PythonParser >> ___expressionIsDueAt___: anIndex [
 	anIndex < 2 ifTrue: [^ false].
 	prev := tokens at: anIndex - 1.
 	(self ___inCasePattern___: anIndex) ifTrue: [^ false].
-	(#(':' '=' ':=') anySatisfy: [:k | prev isOp: k]) ifTrue: [^ true].
+	(#(':' ':=') anySatisfy: [:k | prev isOp: k]) ifTrue: [^ true].
+	"After an ``='' a keyword argument's value, a parameter's default or an
+	assignment's value is an expression.  In any other bracket it is the slip
+	invalid_named_expression looks for, whose operand is a bitwise_or:
+	``print a, (b = pass'' reads nothing after the pass (#3528)."
+	(prev isOp: '=') ifTrue: [
+		opener := self ___innermostOpenerAt___: anIndex - 1.
+		^ opener isNil or: [(self ___bracketOpensNameList___: opener)
+			or: [self ___isDirectlyInArgumentsAt___: anIndex - 1]]].
 	((#('(' '[' '{' ',') anySatisfy: [:k | prev isOp: k])
 		or: [#('for' 'else' 'yield' 'as') anySatisfy: [:k | prev isKeyword: k]])
 			ifFalse: [^ false].
@@ -4855,6 +4873,21 @@ PythonParser >> ___opensExpressionAt___: anIndex [
 
 ]
 
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___opensGenericAliasAt___: anIndex [
+	"Is the source's token at anIndex the ``type'' of a statement ``type A[...''?"
+
+	| tok before |
+	tok := sourceTokens at: anIndex.
+	(tok isName and: [tok value = 'type' and: [(sourceTokens at: anIndex + 1) isName
+		and: [(sourceTokens at: anIndex + 2) isOp: '[']]]) ifFalse: [^ false].
+	anIndex = 1 ifTrue: [^ true].
+	before := sourceTokens at: anIndex - 1.
+	^ (#(#NEWLINE #INDENT #DEDENT) includes: before type)
+		or: [(before isOp: ';') or: [before isOp: ':']]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___opensGroupAt___: anIndex [
 	"Does the token at anIndex open a parenthesized group, and not a call's
@@ -6021,9 +6054,7 @@ PythonParser >> ___parseTypeParams___ [
 	commas, and perhaps a last comma.  The parser is left at the ``]''."
 
 	| params |
-	(self atOp: ']') ifTrue: [
-		^ PythonParser ___signal___: SyntaxError message: 'Type parameter list cannot be empty'
-			in: source from: self peek position to: nil].
+	(self atOp: ']') ifTrue: [^ self ___signalEmptyTypeParams___].
 	params := OrderedCollection new.
 	[params add: self ___parseTypeParam___.
 	(self matchOp: ',') and: [(self atOp: ']') not]] whileTrue.
@@ -8156,6 +8187,28 @@ PythonParser >> ___signalDictKeyWithoutColon___: anEndPosition [
 
 ]
 
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___signalEmptyTypeParams___ [
+	"The parser is at the ``]'' of a type parameter list with nothing in it.
+	CPython's error ends where its tokenizer stands.  For a def or a class that
+	is at the ``]''.  A type alias's ``[]'' it has read as a list as well, with
+	what follows one (``type A[].b'', #3579)."
+
+	| message bracket head stop |
+	message := 'Type parameter list cannot be empty'.
+	bracket := position - 1.
+	head := bracket > 2 ifTrue: [tokens at: bracket - 2] ifFalse: [nil].
+	stop := (head isNil or: [(head isKeyword: 'def') or: [head isKeyword: 'class']])
+		ifTrue: [nil]
+		ifFalse: [self ___endOfExpressionFrom___: bracket].
+	stop isNil ifTrue: [
+		^ PythonParser ___signal___: SyntaxError message: message
+			in: source from: self peek position to: nil].
+	^ PythonParser ___signal___: SyntaxError message: message
+		in: source from: self peek position upToTheEndOf: (tokens at: stop) endPosition
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalErrorAfterTuple___: aTuple [
 	"Raise the error CPython names in what follows aTuple, a statement without
@@ -8330,6 +8383,34 @@ PythonParser >> ___signalGeneratorArgumentFrom___: startTokOrNode [
 	startTokOrNode isNil ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: clauses].
 	self ___signalSyntaxError___: 'Generator expression must be parenthesized'
 		from: startTokOrNode to: last
+
+]
+
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___signalGeneratorInBasesAt___: openIndex error: anError [
+	"A class's bases are arguments, but not a generator expression without
+	parentheses of its own, which Grail's argument list takes: ``class C(x for
+	x in y)'' is invalid syntax at the ``for'' (#4041).  CPython reads nothing
+	after it, so an error further on, anError, is not the one reported
+	(``class C(x for x in y z)'', #3273), unless it has a message of its own.
+	openIndex is the ``('' of the bases.  Returns where there is no such
+	generator expression, or where anError stands before its ``for''."
+
+	| index depth tok starred |
+	index := openIndex + 1.
+	depth := 0.
+	[index > tokens size ifTrue: [^ self].
+	tok := tokens at: index.
+	(depth = 0 and: [(tok isOp: ',') or: [(tok isOp: ')') or: [tok isNewline]]]) ifTrue: [^ self].
+	depth > 0 or: [((tok isKeyword: 'for') or: [tok isKeyword: 'async']) not]] whileTrue: [
+		(#('(' '[' '{') anySatisfy: [:each | tok isOp: each]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:each | tok isOp: each]) ifTrue: [depth := depth - 1].
+		index := index + 1].
+	anError isNil ifFalse: [
+		starred := (self ___messageOf___: anError) = 'iterable unpacking cannot be used in comprehension'.
+		(starred or: [(self ___messageOf___: anError) = 'invalid syntax'
+			and: [(self ___tokenIndexOfError___: anError) >= index]]) ifFalse: [^ self]].
+	^ self ___invalidSyntaxAt___: tok
 
 ]
 
@@ -9017,6 +9098,40 @@ PythonParser >> ___signalTryWithoutHandler___ [
 					offset: self ___endOfInputColumn___ endOffset: -1].
 	next type == #DEDENT ifTrue: [^ self ___signal___: SyntaxError message: message atDedent: next].
 	^ self ___syntaxError___: message at: next
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalTypeAliasHintBefore___: aSyntaxError [
+	"The parse failed with aSyntaxError.  Raise instead what CPython has for an
+	earlier ``type A[T = int] = T'', a valid one: once a parse fails it parses
+	the source again with the error rules on, and there reads the statement as
+	the name ``type'' and the subscript ``A[T = int]'', which is ``Maybe you
+	meant '==' or ':=' instead of '='?'' (#3579).  ___signalLegacyOperandBefore___:
+	is the same for a print."
+
+	| limit |
+	(sourceTokens isNil or: [self ___isRaisedWithoutErrorRules___: aSyntaxError]) ifTrue: [^ self].
+	((self ___tabErrorPrecedes___: aSyntaxError)
+		or: [self ___numberRefusalPrecedes___: aSyntaxError]) ifTrue: [^ self].
+	1 to: sourceTokens size - 3 do: [:k |
+		(self ___opensGenericAliasAt___: k) ifTrue: [
+			limit isNil ifTrue: [
+				limit := self ___positionReadBefore___: aSyntaxError.
+				limit isNil ifTrue: [^ self]].
+			(sourceTokens at: k + 2) position >= limit ifTrue: [^ self].
+			[self ___lookAheadAt___: k + 1 do: [
+				tokens := sourceTokens.
+				openExpressions := OrderedCollection new.
+				expressionStarts := nil.
+				memoizedStarts := nil.
+				memoizedOperand := nil.
+				walrusRefusalReads := nil.
+				self parseStarExpressions]]
+					on: SyntaxError do: [:ex |
+						(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [
+							^ self ___resignalInvalidSyntax___: ex as: (self ___messageOf___: ex)].
+						ex return: nil]]]
 
 ]
 
@@ -10946,12 +11061,14 @@ PythonParser >> parseAsync [
 	(self atKeyword: 'def') ifTrue: [
 		| funcNode |
 		funcNode := self parseFunctionDef.
+		funcNode ___startAt___: tok.
 		self ___markAsyncFunctionDef: funcNode.
 		^funcNode
 	].
 	(self atKeyword: 'for') ifTrue: [
 		| forNode |
 		forNode := self parseFor.
+		forNode ___startAt___: tok.
 		self ___requireVersion___: 5 for: 'Async for loops are'.
 		forNode changeClassTo: AsyncForAst.
 		^forNode
@@ -10959,6 +11076,7 @@ PythonParser >> parseAsync [
 	(self atKeyword: 'with') ifTrue: [
 		| withNode |
 		withNode := self parseWith.
+		withNode ___startAt___: tok.
 		self ___requireVersion___: 5 for: 'Async with statements are'.
 		withNode changeClassTo: AsyncWithAst.
 		^withNode
@@ -11326,7 +11444,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 					kwargs add: (KeywordAst new
 						arg: nil;
 						value: kwValue;
-						from: self lastToken to: self lastToken ; yourself).
+						from: argStartTok to: self lastToken ; yourself).
 					sawKwargsUnpack := true.
 				] ifFalse: [
 				"*args"
@@ -11368,7 +11486,7 @@ PythonParser >> parseCallArgList: afterGenerator [
 					args add: (StarredAst new
 						value: starValue;
 						ctx: self loadCtx;
-						from: self lastToken to: self lastToken ; yourself).
+						from: argStartTok to: self lastToken ; yourself).
 				] ifFalse: [
 					| expr exprStartTok exprStart firstPositional exprFailedAt |
 					"Kept so an unparenthesized generator expression can report its
@@ -11647,20 +11765,12 @@ PythonParser >> parseClassDefWithDecorators: decorators [
 	(self matchOp: '(') ifTrue: [
 		| result openIdx |
 		openIdx := position - 1.
-		result := self parseCallArgList.
-		"A class's bases are arguments, but not a generator expression without
-		parentheses of its own, which spans the class's: ``class C(x for x in
-		y)'' is invalid syntax at the ``for'' (#4041)."
+		result := [self parseCallArgList] on: SyntaxError do: [:ex |
+			self ___signalGeneratorInBasesAt___: openIdx error: ex.
+			ex pass].
 		(result first size = 1 and: [(result first first isKindOf: GeneratorExpAst)
-			and: [result first first position = (tokens at: openIdx) position]]) ifTrue: [
-				| k depth |
-				k := openIdx + 1.
-				depth := 0.
-				[k < position and: [depth > 0 or: [((tokens at: k) isKeyword: 'for') not]]] whileTrue: [
-					(#('(' '[' '{') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth + 1].
-					(#(')' ']' '}') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth - 1].
-					k := k + 1].
-				^ self ___invalidSyntaxAt___: (tokens at: k)].
+			and: [result first first position = (tokens at: openIdx) position]])
+				ifTrue: [self ___signalGeneratorInBasesAt___: openIdx error: nil].
 		bases := result first.
 		keywords := result last.
 		self expect: #OP value: ')'.
@@ -11861,9 +11971,10 @@ PythonParser >> parseDecorated [
 		^self parseClassDefWithDecorators: decorators
 	].
 	(self atKeyword: 'async') ifTrue: [
-		| funcNode |
-		self advance. "consume 'async'"
+		| funcNode asyncTok |
+		asyncTok := self advance. "consume 'async'"
 		funcNode := self parseFunctionDefWithDecorators: decorators.
+		funcNode ___startAt___: asyncTok.
 		self ___markAsyncFunctionDef: funcNode.
 		^funcNode
 	].
@@ -14914,10 +15025,11 @@ PythonParser >> parseTypeAlias [
 	| tok target valueExpr nameNode aliasValue |
 	tok := self advance.  "consume the soft keyword 'type'"
 	target := self expectType: #NAME.
+	"The rewrite took every list that is closed, so this one is an error: its
+	own, ``type A[T;'', or the bracket's."
 	(self atOp: '[') ifTrue: [
-		SyntaxError signal:
-			'Grail does not yet support type parameters on a type alias (type '
-				, target value , '[...] = ...) at line ' , tok line printString].
+		self ___typeParamsAt___: position.
+		^ self ___syntaxError___: 'invalid syntax' at: self peek].
 	self expect: #OP value: '='.
 	valueExpr := self parseExpression.
 	self ___requireVersion___: 12 for: 'Type statement is'.
