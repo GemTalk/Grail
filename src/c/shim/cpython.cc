@@ -179,6 +179,9 @@ extern "C" PyObject *_grail_raised_token_exc(PyObject *o);   /* shim_pyo3.cc */
 static inline int is_grail_wrapper_magic(uint64_t m) {
     return m == GRAIL_WRAP_MAGIC || m == GRAIL_FLOAT_MAGIC || m == GRAIL_DICT_MAGIC;
 }
+extern "C" int _grail_is_wrapper(PyObject *o) {
+    return is_grail_wrapper_magic(*(uint64_t *)((char *)o + 24));
+}
 /* "GRAILPX1": an int or str in CPython 3.14's OWN layout, with its OOP in a
    hidden PREFIX -- [magic][oop] at ptr-16 / ptr-8, before the object, as
    CPython hides its PyGC_Head (docs/Shim_Object_Model.md, section 2).  A
@@ -3037,6 +3040,18 @@ static void foreign_class_method_names(PyTypeObject *type, char *buf, size_t cap
    and np.dtypes.BoolDType never existed. */
 static int64 foreign_compare_hash_bits(PyObject *obj);   /* see below */
 static OopType foreign_text_value_oop(PyObject *obj);
+/* One of the shim's static builtin types, which cross into Grail as the
+   Grail class of that name (foreign_proxy_oop). */
+static int is_builtin_static_type(PyTypeObject *t) {
+    PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
+        &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
+        &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type, &PySet_Type,
+        &PyFrozenSet_Type, &PySlice_Type, &PyByteArray_Type };
+    for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
+        if (t == statics[i]) return 1;
+    return 0;
+}
+
 static OopType foreign_proxy_oop(PyObject *obj) {
     if (g_diag_on == 1) diag_foreign(obj);
 
@@ -3063,14 +3078,10 @@ static OopType foreign_proxy_oop(PyObject *obj) {
        Compared against the list, not is_shim_type: PyType_FromSpec heap types
        are registered shim types too. */
     {
-        PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
-            &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
-            &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type };
-        for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
-            if ((PyTypeObject *)obj == statics[i]) {
-                OopType nameOop = GciNewString(statics[i]->tp_name);
-                return GciPerform(server, "classForStaticTypeNamed:", &nameOop, 1);
-            }
+        if (is_builtin_static_type((PyTypeObject *)obj)) {
+            OopType nameOop = GciNewString(((PyTypeObject *)obj)->tp_name);
+            return GciPerform(server, "classForStaticTypeNamed:", &nameOop, 1);
+        }
     }
     /* An EXCEPTION TYPE crosses as a Grail exception class, not a proxy, so
        ``except pydantic_core.ValidationError'' and ``except ValueError'' both
@@ -5842,17 +5853,6 @@ static PyMethodDef grail_tp_new_def = {
     "Create and return a new object.  See help(type) for accurate signature."
 };
 
-/* One of the shim's static builtin types, which cross into Grail as the
-   Grail class of that name (foreign_proxy_oop). */
-static int is_builtin_static_type(PyTypeObject *t) {
-    PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
-        &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
-        &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type };
-    for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
-        if (t == statics[i]) return 1;
-    return 0;
-}
-
 /* One of the builtin types whose VALUE an instance of a C subtype holds in
    the layout it shares with them (foreign_value_attr). */
 static int is_value_type(PyTypeObject *t) {
@@ -7331,21 +7331,19 @@ extern "C" int PyObject_SetItem(PyObject *obj, PyObject *key, PyObject *value) {
    tp_new of its own: it crosses into Grail as the Grail class of that name
    (foreign_proxy_oop), so a call is the class's.  call_foreign found no tp_new
    on PyLong_Type and answered "foreign object of type 'type' is not callable",
-   so a C call of builtins.int, bytes, str or memoryview failed.  bytes and str
-   have a tp_new now, for a wheel's subtype, and their own call still goes to
-   Grail.  float has a tp_new (float_tp_new) and keeps it; so do the exception types (exc_tp_new,
+   so a C call of builtins.int, bytes, str or memoryview failed.  The rest have
+   a tp_new now, for a wheel's subtype or for C that calls it, and their own
+   call still goes to Grail: list's and dict's tp_new makes an empty one and
+   leaves the arguments to a tp_init the shim has not got, so PySequence_List
+   answered [] for everything.  float has a tp_new (float_tp_new) and keeps it; so do the exception types (exc_tp_new,
    which a wheel's exception pyclass builds on). */
 static int is_grail_class_type(PyObject *callable) {
     PyTypeObject *t = (PyTypeObject *)callable;
     if (callable->ob_type != &PyType_Type) return 0;
-    if (t->tp_new != NULL && t->tp_new != bytes_tp_new && t->tp_new != unicode_tp_new)
+    if (t->tp_new != NULL && t->tp_new != bytes_tp_new && t->tp_new != unicode_tp_new
+            && t->tp_new != builtin_tp_new)
         return 0;
-    PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyLong_Type,
-        &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type, &PyDict_Type,
-        &PyTuple_Type };
-    for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
-        if (t == statics[i]) return 1;
-    return 0;
+    return is_builtin_static_type(t);
 }
 
 /* The exception CLASS a static shim exception type stands for, as Grail

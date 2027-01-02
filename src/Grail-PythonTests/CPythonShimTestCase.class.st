@@ -32,6 +32,42 @@ CPythonShimTestCase >> testA128BitIntRoundTripsTheAbi3Way [
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testABuiltinTypeCalledFromCReadsItsArgument [
+	"list(x) and dict(x) called from C answered an empty one: the call went
+	through the type's tp_new, which leaves the arguments to tp_init.  set,
+	frozenset, slice and bytearray, with no tp_new, could not be called at
+	all, and came back from C as other objects.  Values are CPython's."
+
+	| shim call |
+	shim := CPythonShim current.
+	shim loadModule: '_shimtest'.
+	call := [:type :arg | (shim callModule: '_shimtest' method: 'test_call_one'
+		with: (self eval: type) with: (self eval: arg)) @env1:__repr__].
+	#(
+		#('list' '(1, 2)' '[1, 2]')
+		#('list' '{"a": 1}.keys()' '[''a'']')
+		#('list' 'iter("ab")' '[''a'', ''b'']')
+		#('dict' '[("a", 1)]' '{''a'': 1}')
+		#('tuple' '[1, 2]' '(1, 2)')
+		#('int' '"12"' '12')
+		#('bool' '[0]' 'True')
+		#('str' '5' '''5''')
+		#('bytes' '[65, 66]' 'b''AB''')
+		#('float' '"1.5"' '1.5')
+		#('set' '[1, 1]' '{1}')
+		#('frozenset' '[1, 1]' 'frozenset({1})')
+		#('slice' '3' 'slice(None, 3, None)')
+		#('bytearray' '[65]' 'bytearray(b''A'')')
+		#('complex' '2' '(2+0j)')
+		#('lambda t: t is set' 'set' 'True')
+		#('lambda t: t is slice' 'slice' 'True')
+	) do: [:row | self
+		assert: (call value: (row at: 1) value: (row at: 2))
+		equals: (row at: 3)]
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testABytesTypeHasItsSecondBasesAttributes [
 	"The same for numpy.bytes_, which is (bytes, character); here GenericBytes
@@ -1089,6 +1125,24 @@ def coded():
             made(ValueError, ''x'')
         return (type(e).__name__, e.code)
 repr((made(ValueError, ''a <= 0''), made(ValueError), made(KeyError, 5), made(OverflowError, ''a'', 2), renamed(), coded()))') equals: '((True, (''a <= 0'',)), (True, ()), (True, (5,)), (True, (''a'', 2)), (True, 2), (''CodedError'', 43))'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testAnExceptionIsNotTakenForATokenByWhatLiesBesideIt [
+	"The shim's token for a pending error has a tag at offset 68, and a Grail
+	exception's wrapper is 32 bytes.  The test for a token read past the
+	wrapper's end, and the tag was the start of every Grail object's own: an
+	exception beside one in memory stood for its neighbour's reference count,
+	1, and so for None (#4140)."
+
+	| shim |
+	shim := CPythonShim current.
+	shim loadModule: '_shimtest'.
+	self
+		assert: (shim callModule: '_shimtest' method: 'test_exception_beside_other_memory'
+			with: (self eval: 'KeyError("k", 2)')) @env1:__repr__
+		equals: '["(''k'', 2)", "(''k'', 2)", "(''k'', 2)"]'
 
 ]
 
