@@ -11017,7 +11017,7 @@ builtins >> delattr: anObject _: aName [
 	self ___requireAttrName___: aName.
 
 	(aName @env0:size @env0:> 1024 and: [self ___isNativeOverride___: #'__delattr__:' of: anObject])
-		ifTrue: [^ AttributeError @env0:___signalAttr___: aName @env0:asString on: anObject].
+		ifTrue: [^ AttributeError @env0:___signalMissing___: aName @env0:asString on: anObject].
 	anObject __delattr__: aName.
 	^ None
 
