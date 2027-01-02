@@ -1405,11 +1405,14 @@ BaseException >> ___pyHiddenStateNames___ [
 	payload: every one is spelled with Grail's ``___'' prefix.  Computed
 	rather than listed, so bookkeeping added later stays out of __dict__
 	too.  (The kernel's named instVars -- gsNumber, gsResumable, ... --
-	are never in the view, which lists dynamic instVars only.)"
+	are never in the view, which lists dynamic instVars only.)
+
+	And the fields of the exception's type, which CPython keeps in the C
+	struct: e.errno reads one, and vars(e) does not list it."
 
 	| pairs names |
 	pairs := self @env0:dynamicInstVarPairs.
-	names := OrderedCollection @env0:new.
+	names := OrderedCollection @env0:withAll: self ___structFieldNames___.
 	1 @env0:to: pairs @env0:size by: 2 do: [:i | | n |
 		n := pairs @env0:at: i.
 		((n isKindOf: CharacterCollection)
@@ -1538,6 +1541,19 @@ BaseException >> ___signal___: message [
 		self @env0:dynamicInstVarAt: #'___unseen___' put: true].
 	self ___captureFrameLocalsIfSuggestible___.
 	^ self @env0:signal: message
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BaseException >> ___structFieldNames___ [
+	"The fields CPython's struct for this exception's type has beside
+	BaseException's own, whose values are no entries of __dict__."
+
+	(self @env0:isKindOf: UnicodeError) ifTrue: [^ #(#encoding #object #start #end #reason)].
+	(self @env0:isKindOf: OSError) ifTrue: [
+		^ #(#errno #strerror #filename #filename2 #'characters_written')].
+	(self @env0:isKindOf: BaseExceptionGroup) ifTrue: [^ #(#message #exceptions)].
+	^ self ___memberAttributeNames___
 
 ]
 
