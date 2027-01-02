@@ -1392,6 +1392,7 @@ BaseException >> ___pyAttrStore___: aName put: aValue [
 			^ TypeError ___signal___: '__traceback__ must be a traceback or None'].
 		self @env0:dynamicInstVarAt: #'___tbAssignedOver___' put: self @env0:___headFrameName___.
 		tracebackObj := aValue == None ifTrue: [nil] ifFalse: [aValue].
+		self @env0:___nowCaught___.
 		self @env0:dynamicInstVarAt: #'___tbUserAttached___' put: false.
 		^ aValue].
 	^ super ___pyAttrStore___: aName put: aValue
@@ -1887,6 +1888,7 @@ BaseException >> with_traceback: tb [
 	prepend to it rather than discard it.  See there."
 
 	tracebackObj := (tb == None) ifTrue: [nil] ifFalse: [tb].
+	self @env0:___nowCaught___.
 	self @env0:dynamicInstVarAt: #'___tbUserAttached___' put: (tracebackObj notNil).
 	^ self
 

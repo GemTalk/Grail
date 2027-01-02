@@ -1084,7 +1084,7 @@ os >> ___awaitPipe___: n for: events [
 	(self ___waitsOnPipe___: n for: events) ifFalse: [^ self].
 	pause := 1.
 	[self ___isReady___: n for: events] @env0:whileFalse: [
-		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		PyProcessSignals @env0:___sleep___: pause.
 		pause := (pause @env0:* 2) @env0:min: 8].
 	^ self
 
@@ -2127,12 +2127,19 @@ os >> ___libc: aName with: anArray [
 
 { #category : 'Grail-File Descriptors' }
 os >> ___libc: aName with: anArray ifFail: aBlock [
-	"As ___libc:with:, handing the errno of a failure to aBlock."
+	"As ___libc:with:, handing the errno of a failure to aBlock.
 
-	| errno result |
+	A signal that interrupted the call (EINTR) is not one: its handler runs, and
+	unless that raises the call is made again (PEP 475).  But not close(2), whose
+	descriptor Linux has released then."
+
+	| errno result callout |
 	errno := Array @env0:new: 1.
-	result := (self @env0:class ___fdCallouts @env0:at: aName)
-		@env0:callWith: anArray errno: errno.
+	callout := self @env0:class ___fdCallouts @env0:at: aName.
+	[result := callout @env0:callWith: anArray errno: errno.
+	 result @env0:= -1 @env0:and: [(errno @env0:at: 1) @env0:= 4
+		@env0:and: [aName ~~ #close]]] @env0:whileTrue: [
+			_thread @env0:___runPendingSignals___].
 	result @env0:= -1 ifTrue: [^ aBlock @env0:value: (errno @env0:at: 1)].
 	^ result
 
@@ -2395,7 +2402,7 @@ os >> ___openNamedPipe___: aPath in: dirFd flags: flags mode: mode [
 					ifFalse: [^ self ___signalErrno: errno filename: (self ___fsPath___: aPath)]].
 		fd == nil
 	] @env0:whileTrue: [
-		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		PyProcessSignals @env0:___sleep___: pause.
 		pause := (pause @env0:* 2) @env0:min: 8].
 	self @env0:class ___openFds @env0:add: fd.
 	self @env0:class ___pipeFds @env0:add: fd.
@@ -5981,7 +5988,7 @@ os >> lockf: fd _: command _: length [
 	[(self ___libc: #lockf with: { n. 2. size } ifFail: [:errno |
 		(refusals @env0:includes: errno) ifFalse: [^ self ___signalErrno: errno].
 		nil]) == nil] @env0:whileTrue: [
-			(Delay @env0:forMilliseconds: pause) @env0:wait.
+			PyProcessSignals @env0:___sleep___: pause.
 			pause := (pause @env0:* 2) @env0:min: 8].
 	^ None
 
@@ -6803,7 +6810,8 @@ os >> system: command [
 		env: nil cwd: nil umask: -1 streams: #(-1 -1 -1) keep: #() closing: false
 		options: { None. false. false. #(). #(). None }.
 	(result @env0:at: 1) == nil ifTrue: [^ self ___signalErrno: (result @env0:at: 2)].
-	^ (self waitpid: (result @env0:at: 1) _: 0) @env0:at: 2
+	^ PyProcessSignals @env0:___waitAsSystem___: [
+		(self waitpid: (result @env0:at: 1) _: 0) @env0:at: 2]
 
 ]
 
@@ -6999,7 +7007,7 @@ os >> waitid: idtype _: id _: options [
 			info == nil ifFalse: [
 				^ self waitid: 1 _: (info @env0:at: 1) _: opts].
 			(opts @env0:bitAnd: 1) @env0:= 0 ifFalse: [^ None].
-			(Delay @env0:forMilliseconds: pause) @env0:wait.
+			PyProcessSignals @env0:___sleep___: pause.
 			pause := (pause @env0:* 2) @env0:min: 8]].
 	[true] @env0:whileTrue: [
 		children := self ___childrenFor___: (kind @env0:= 0 ifTrue: [-1]
@@ -7023,7 +7031,7 @@ os >> waitid: idtype _: id _: options [
 								@env0:bitOr: 1)]].
 				^ info]].
 		(opts @env0:bitAnd: 1) @env0:= 0 ifFalse: [^ None].
-		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		PyProcessSignals @env0:___sleep___: pause.
 		pause := (pause @env0:* 2) @env0:min: 8]
 
 ]
@@ -7057,7 +7065,7 @@ os >> waitpid: pid _: options [
 			status := each ___waitStatus___: opts.
 			status == nil ifFalse: [^ tuple @env0:withAll: { got. status }]].
 		(opts @env0:bitAnd: 1) @env0:= 0 ifFalse: [^ tuple @env0:withAll: #(0 0)].
-		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		PyProcessSignals @env0:___sleep___: pause.
 		pause := (pause @env0:* 2) @env0:min: 8]
 
 ]

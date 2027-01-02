@@ -332,6 +332,9 @@ libPath := System gemEnvironmentVariable:''SHIM_LIB_PATH''.
 Recorded unconditionally so a rebuild without it clears a stale path."
 _grail_openssl callbackLibraryPath: ((System gemEnvironmentVariable: ''GRAIL_SSL_LIB_PATH'')
 	ifNotNil: [:p | p isEmpty ifTrue: [nil] ifFalse: [p]]).
+"The library that brings a signal to a Python program (src/c/signal)."
+PyProcessSignals libraryPath: ((System gemEnvironmentVariable: ''GRAIL_SIGNAL_LIB_PATH'')
+	ifNotNil: [:p | p isEmpty ifTrue: [nil] ifFalse: [p]]).
 pyPath := System gemEnvironmentVariable:''PYTHON_LIB_PATH'' .
 (pyPath notNil and: [pyPath notEmpty]) ifTrue: [
 	CPythonLibrary libraryPath: pyPath .

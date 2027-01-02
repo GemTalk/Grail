@@ -74,7 +74,7 @@ PyRawSocket class >> ___await___: askBlock reading: readFds writing: writeFds ms
 				all ifFalse: [
 					left := left min: pause.
 					pause := pause * 2 min: 8].
-				signalled := sem waitForMilliseconds: left.
+				signalled := PyProcessSignals ___waitOn___: sem ms: left.
 				answer := askBlock value]]
 		] ensure: [
 			self ___cancelAll___: armedR forWrite: false on: sem.

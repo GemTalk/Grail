@@ -108,7 +108,7 @@ PyThreadRLock >> _take [
 	me := self _caller.
 	self _sem.
 	owner == me ifTrue: [count := count + 1. ^ true].
-	sem wait.
+	PyProcessSignals ___waitOn___: sem ms: nil.
 	owner := me.
 	count := 1.
 	PyThreadLock ___hold___: self.
@@ -127,11 +127,11 @@ PyThreadRLock >> _take: seconds [
 	self _sem.
 	owner == me ifTrue: [count := count + 1. ^ true].
 	seconds < 0
-		ifTrue: [sem wait]
+		ifTrue: [PyProcessSignals ___waitOn___: sem ms: nil]
 		ifFalse: [
 			(seconds = 0
 				ifTrue: [sem tryLock]
-				ifFalse: [sem waitForMilliseconds: (seconds * 1000) ceiling])
+				ifFalse: [PyProcessSignals ___waitOn___: sem ms: (seconds * 1000) ceiling])
 					ifFalse: [^ false]].
 	owner := me.
 	count := 1.
