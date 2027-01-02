@@ -3691,6 +3691,14 @@ builtins >> ___attrLoad___: anObject named: aName [
 				@env0:on: KeyError do: [:ex |
 					ex @env0:return: (anObject ___pyAttrLoad___:
 						(self ___attrNameSymbol___: aName for: anObject))]]].
+	"Nor can a name of more than 1,024 characters be a Symbol.  Nothing has an
+	attribute of that name, but a __getattr__ may make one.  (A program that
+	builds a name from its input asks: test_ftplib's server takes the command
+	for a line, whatever its length, from ``hasattr(self, 'cmd_' + cmd)''.)"
+	aName @env0:size @env0:> 1024 ifTrue: [
+		^ anObject ___pyAttrHasGetattr___
+			ifTrue: [anObject ___pyAttrCallGetattr___: aName @env0:asString]
+			ifFalse: [AttributeError @env0:___signalMissing___: aName @env0:asString on: anObject]].
 	^ anObject ___pyAttrLoad___: (self ___attrNameSymbol___: aName for: anObject)
 
 ]
