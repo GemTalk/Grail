@@ -130,6 +130,70 @@ if [ "$(ls -A "$ELSE" | tr '\n' ' ')" = ".setenv .topazini linked local_mod.py s
     bad "from another directory: nothing is written there" "$(ls -A "$ELSE")"
 fi
 
+# --- -m ----------------------------------------------------------------------
+
+# What -m runs is CPython's runpy: the packages above the module are imported
+# first, a package runs its __main__.py, and the module has the package for its
+# relative imports (#1237).  It ran a package's __init__.py as __main__ and
+# exited 0, and no relative import worked.  Every answer is python3.14's.
+mkdir -p "$ELSE/pk/sub" "$ELSE/ns"
+echo 'V = 9' > "$ELSE/pk/other.py"
+printf 'print("init", __name__)\nV = 3\n' > "$ELSE/pk/__init__.py"
+: > "$ELSE/pk/sub/__init__.py"
+echo 'x = 1' > "$ELSE/ns/m.py"
+cat > "$ELSE/pk/mod.py" <<'EOF'
+import sys
+print(__name__, repr(__package__), __spec__.name, __spec__.origin == __file__ == sys.argv[0], sys.argv[1:])
+from .other import *
+W = V
+from . import other, V
+def f():
+    from .other import V as in_def
+    return in_def
+print(W, V, other.V, f(), sorted(k for k in sys.modules if k.startswith('pk')))
+EOF
+cp "$ELSE/pk/mod.py" "$ELSE/pk/__main__.py"
+elsewhere "-m runs a package's __main__" "init pk
+__main__ 'pk' pk.__main__ True ['a', '-b']
+9 3 9 9 ['pk', 'pk.other']" -- "$ROOT/grail" -m pk a -b
+elsewhere "-m runs a module of a package" "init pk
+__main__ 'pk' pk.mod True []
+9 3 9 9 ['pk', 'pk.other']" -- "$ROOT/grail" -m pk.mod
+m_refused() {   # NAME WANT: what -m prints on stderr, after the program's name
+    local got rc
+    got=$(cd "$ELSE" && "$ROOT/grail" -m "$1" 2>&1 >/dev/null); rc=$?
+    if [ "${got#*/grail: }" = "$2" ] && [ $rc = 1 ]; then ok; else
+        bad "-m $1 is refused" "want: $2" "got:  $got (exit $rc)"
+    fi
+}
+m_refused ns "No module named ns.__main__; 'ns' is a package and cannot be directly executed"
+m_refused pk.sub "No module named pk.sub.__main__; 'pk.sub' is a package and cannot be directly executed"
+m_refused pk.none "No module named pk.none"
+m_refused none "No module named none"
+m_refused none.b "Error while finding module specification for 'none.b' (ModuleNotFoundError: No module named 'none')"
+m_refused .pk "Relative module names not supported"
+m_refused sys "No code object available for sys"
+cat > "$ELSE/test_mm.py" <<'EOF'
+import unittest
+class T(unittest.TestCase):
+    def test_a(self): pass
+    def test_b(self): self.fail()
+EOF
+got=$(cd "$ELSE" && "$ROOT/grail" -m unittest test_mm 2>&1); rc=$?
+if [ $rc = 1 ] && [ "$(echo "$got" | tail -1)" = "FAILED (failures=1)" ]; then ok; else
+    bad "-m unittest fails with its tests" "got:  $got (exit $rc)"
+fi
+
+# The __main__ of a script has no spec and no package, so argparse names the
+# program from sys.argv[0].
+cat > "$ELSE/sub/prog.py" <<'EOF'
+import argparse
+print(__spec__, __package__, __cached__, type(__loader__).__name__)
+print(argparse.ArgumentParser().format_usage(), end='')
+EOF
+elsewhere "a script's __main__" "None None None SourceFileLoader
+usage: prog.py [-h]" -- "$ROOT/grail" sub/prog.py
+
 # --- defect 2: sys.exit() ---------------------------------------------------
 
 # exit_case CODE_EXPRESSION EXPECTED_EXIT EXPECTED_STDERR

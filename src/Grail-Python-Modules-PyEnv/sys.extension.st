@@ -42,9 +42,8 @@ sys class >> ___argvFromCommandLine___: cmdArgs [
 	Resolving needs importlib, which is not safely reachable from sys's OWN
 	initialization -- that runs on first touch of ``sys instance'', which the
 	import machinery itself provokes -- so this method leaves the dotted name and
-	the LAUNCHER refines it: scripts/grail.tpz calls ___setArgv0___: with what
-	___moduleNameToPath___: answered.  A name that does not resolve keeps the
-	dotted spelling, and runModule: then raises ModuleNotFoundError anyway.
+	importlib class >> ___runMainModule___:, which runs the module, sets it
+	(___setArgv0___:).
 
 	Answering nil for ``no -- on the command line'' is what keeps this confined to
 	./grail: it is the only topaz invocation in the tree that passes ``--'', so a
@@ -218,9 +217,8 @@ sys class >> ___setArgv0___: aString [
 	"Replace ``sys.argv[0]'' on the live sys instance, answering the string
 	stored (or nil when there was no argv to patch).
 
-	The one caller is scripts/grail.tpz, for ``-m'': CPython's launcher puts the
-	module's RESOLVED FILE PATH in argv[0], and only the launcher has importlib
-	in hand to resolve it -- see ___argvFromCommandLine___:."
+	The one caller is importlib class >> ___runMainModule___:, for ``-m'', where
+	argv[0] is the module's RESOLVED FILE PATH -- see ___argvFromCommandLine___:."
 
 	| inst av |
 	aString == nil ifTrue: [^ nil].

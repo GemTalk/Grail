@@ -226,6 +226,17 @@ ImportFromAst >> ___importArgsSourceFor___: fromlistSource [
 
 ]
 
+{ #category : 'Grail-accessing' }
+ImportFromAst >> ___importerNameOf___: aModuleAst [
+	"The name a relative import in aModuleAst starts from: the module's own, or
+	for a ``__main__'' run by -m the name that was given (pkg.mod)."
+
+	| nm |
+	nm := aModuleAst name asString.
+	^ nm = '__main__' ifTrue: [importlib ___mainModuleName___] ifFalse: [nm]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ImportFromAst >> ___irBoundNames___ [
 	"The locals this statement binds, one per alias, as Strings (boundNameFor:)."
@@ -341,7 +352,7 @@ ImportFromAst >> ___packageDepth___ [
 	[node notNil and: [(node isKindOf: ModuleAst) not]] whileTrue: [
 		node := node parent].
 	(node isNil or: [node name isNil]) ifTrue: [^ nil].
-	parts := $. split: node name asString.
+	parts := $. split: (self ___importerNameOf___: node).
 	^ node isPackage
 		ifTrue: [parts size]
 		ifFalse: [parts size - 1]
@@ -572,7 +583,7 @@ ImportFromAst >> resolvedModuleName [
 		node := node parent
 	].
 	modAst := node.
-	importerName := modAst isNil ifTrue: [''] ifFalse: [modAst name asString].
+	importerName := modAst isNil ifTrue: [''] ifFalse: [self ___importerNameOf___: modAst].
 	parts := $. split: importerName.
 	"For an importing module `a.b.c`, the package is `a.b`. `level=1`
 	resolves against the package; `level=2` strips one more component.

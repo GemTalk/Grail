@@ -4113,9 +4113,12 @@ importlib class >> ___deployedSourcePathOf___: aModuleName [
 	(inst isNil or: [inst isCommitted not]) ifTrue: [^ nil].
 	spec := [inst dynamicInstVarAt: #'__spec__'] on: Error do: [:e | e return: nil].
 	spec isNil ifTrue: [^ nil].
-	origin := [self @env1:___specAttr___: spec named: #'origin']
-		on: AbstractException do: [:e | e return: nil].
 	none := System myUserProfile symbolList objectNamed: #'None'.
+	"An app's ``__main__'' has no spec when it was run as a script."
+	origin := spec == none
+		ifTrue: [inst dynamicInstVarAt: #'__file__']
+		ifFalse: [[self @env1:___specAttr___: spec named: #'origin']
+			on: AbstractException do: [:e | e return: nil]].
 	(origin isNil or: [origin == none]) ifTrue: [^ nil].
 	^ origin asString
 
@@ -7967,6 +7970,23 @@ importlib class >> ___initialMroOf___: aClass [
 		^ TypeError @env1:___signal___: 'super(type, obj): obj (type ' , pyName
 			, ') is not an instance or subtype of type (' , pyName , ').'].
 	self ___applyMroOverrideDispatch___: aClass
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___initMainAttrsOf___: aModule [
+	"What differs in the ``__main__'' of a file from the module its spec
+	describes (___initModuleAttrsFrom___:on:).  Under -m only the name: the
+	spec and the package are those of the module that was named, which is how
+	its relative imports work.  A script has no spec, package or __cached__, as
+	in CPython; argparse names the program from sys.argv[0] only when
+	``__main__.__spec__'' is None."
+
+	aModule @env1:__name__: '__main__'.
+	self ___mainModuleName___ = '__main__' ifFalse: [^ self].
+	aModule dynamicInstVarAt: #'__spec__' put: None.
+	aModule dynamicInstVarAt: #'__cached__' put: None.
+	aModule @env1:__package__: None
+
 ]
 
 { #category : 'Grail-Module Registry' }
@@ -12256,7 +12276,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord unload unloaded staleDefs rebound withheld importing |
+	  earlyEntry previousEntry previousRecord unload unloaded staleDefs rebound withheld importing specName |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -12534,16 +12554,18 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 	module ___forgetSessionGlobalsOf___: moduleName.
 	rerun ifFalse: [module ___withPersistentGlobalStores___: [
 	moduleInstance @env0:dynamicInstVarAt: #'__spec__' put: nil.
+	specName := moduleName = '__main__' ifTrue: [self ___mainModuleName___] ifFalse: [moduleName].
 	aFile = '<string>' ifTrue: [self ___initCommandAttrsOf___: moduleInstance] ifFalse: [
 	self
 		___initModuleAttrsFrom___: (self
-			___specFor___: moduleName
+			___specFor___: specName
 			origin: aFile
-			loader: (PySourceFileLoader name: moduleName path: aFile)
-			locations: ((pathString endsWith: '__init__.py')
+			loader: (PySourceFileLoader name: specName path: aFile)
+			locations: (((pathString endsWith: '__init__.py') and: [moduleName ~= '__main__'])
 				ifTrue: [{ aFile copyFrom: 1 to: aFile size - '/__init__.py' size }]
 				ifFalse: [nil]))
-		on: moduleInstance].
+		on: moduleInstance.
+	moduleName = '__main__' ifTrue: [self ___initMainAttrsOf___: moduleInstance]].
 	"Register BEFORE execution so circular imports resolve.  The parent
 	package gets the module only once the body has run, as in CPython
 	(#3507): ___moduleAfterBodyOf___:built:deployed: binds it."
@@ -12770,6 +12792,16 @@ importlib class >> ___looksLikeGrailDir___: aPath [
 { #category : 'Grail-For Tests' }
 importlib class >> ___lookupModule___: aName [
 	^ self @env1:lookupModule: aName
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___mainModuleName___ [
+	"The name of the module being run as ``__main__'' by -m, which is what its
+	spec is named and what its relative imports start from; '__main__' for a
+	script."
+
+	^ SessionTemps current at: #'GrailMainModuleName' otherwise: '__main__'
 
 ]
 
@@ -17350,6 +17382,53 @@ importlib class >> ___runExitFunctions___ [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___runMainModule___: aName [
+	"``./grail -m aName''.  sys.argv[0] is '-m' while the module is looked up,
+	which imports the packages it is in, and then its path, as in CPython.  A
+	name that cannot be run ends the program with CPython's message."
+
+	sys @env1:___setArgv0___: '-m'.
+	^ self
+		___runModule___: aName
+		found: [:path | path isNil ifFalse: [sys @env1:___setArgv0___: path]]
+		otherwise: [:message |
+			sys @env1:instance @env1:exit: ((sys @env1:instance @env1:___pyAttrLoad___: #executable) asString
+				, ': ' , message)]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___runModule___: aName found: aBlock otherwise: failBlock [
+	"Run the module aName as ``__main__'', as ``python3 -m'' does.  A package
+	runs its __main__ submodule, and the packages above the module are imported
+	first (_grail_main.py, which is CPython's runpy for this).  aBlock gets the
+	path of the file before it runs, nil for a module that is not a source file
+	on disk.  failBlock gets the reason when there is nothing to run.
+
+	The WORKING DIRECTORY goes on sys.path[0] before the name is resolved: that
+	entry is what lets ``-m'' run a module living only in the directory you are
+	standing in.  Guarded and never fatal -- see ___installCwdDir___."
+
+	| finder found path temps |
+	self @env1:___installCwdDir___.
+	finder := importlib @env1:instance @env1:import_module: '_grail_main'.
+	found := finder @env1:find: aName _: self @env1:extraSearchRoots.
+	(found @env1:__getitem__: 2) == None
+		ifFalse: [^ failBlock value: (found @env1:__getitem__: 2)].
+	path := found @env1:__getitem__: 1.
+	path == None ifTrue: [
+		aBlock value: nil.
+		^ finder @env1:run: aName].
+	aBlock value: path asString.
+	self ___grailAppFromEnvironment___.
+	temps := SessionTemps current.
+	temps at: #'GrailMainModuleName' put: (found @env1:__getitem__: 0) asString.
+	^ [self ___runTopFile___: path]
+		ensure: [temps removeKey: #'GrailMainModuleName' ifAbsent: []]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___runSessionInit___: moduleInstance [
 	"SESSION TIER (docs/Persistent_Modules_and_Classes.md par.10.4): run the
 	module's ``def __session_init__():`` hook, when it defines one.  The
@@ -20101,37 +20180,11 @@ importlib class >> runCommand: aString [
 
 { #category : 'Grail-Module Loading' }
 importlib class >> runModule: aName [
-	"Resolve a dotted module name to a file and execute it as __main__
-	(like running ``python3 -m aName'').  Reuses ___moduleNameToPath___:
-	for resolution and loadModuleFromPath:name: for execution, so class
-	defs / top-level defs / body share the one codegen path that runPath:
-	and the import machinery already use.  Signals a Python
-	ModuleNotFoundError when the name does not resolve to a file on the
-	loader search path.
+	"Run the module aName as ``__main__'', as ``python3 -m aName'' does,
+	leaving sys.argv alone (runModule:arguments:).
 
-	NOTE: for a stock CPython test module this runs the whole module
-	body, including any trailing ``if __name__ == '__main__':
-	unittest.main()'' tail — which raises TypeError because Grail's
-	unittest.main() requires an explicit ``module='' argument (it has no
-	__main__ introspection).  That is faithful ``-m'' behavior.  The
-	regression-test SCORING path (scripts/run_one_cpython_module.gs)
-	deliberately imports the module under its real dotted name instead,
-	so the ``__main__'' tail does not fire and unittest discovery runs.
+	importlib runModule: 'test.test_math'."
 
-	``___moduleNameToPath___:'' is an env-1 classmethod, so it is reached
-	via @env1: from this env-0 method (see the star-import expander for
-	the same idiom); ``___signal___:'' on the exception class is likewise
-	env-1.
-
-	importlib runModule: 'test.test_math'.
-	"
-	| path |
-	"CPython's ``-m'' puts the WORKING DIRECTORY on sys.path[0] before it
-	resolves the name -- that entry is what lets ``-m'' run a module living only
-	in the directory you are standing in.  It has to happen BEFORE
-	___moduleNameToPath___:, because that resolution is what the cwd entry
-	exists to be visible to.  Guarded and never fatal -- see
-	___installCwdDir___."
 	^ self runModule: aName arguments: nil
 
 ]
@@ -20141,27 +20194,19 @@ importlib class >> runModule: aName arguments: anArrayOrNil [
 	"Run the module aName as ``__main__'', with ``sys.argv'' set to the module's
 	RESOLVED FILE PATH followed by anArrayOrNil's elements (issue #850).
 
-	The resolved path and not the dotted name, because that is what CPython does:
-	``python3 -m pkg.mod'' answers '/.../pkg/mod.py' in argv[0].  scripts/grail.tpz
-	already patches argv[0] that way after the fact, via ___setArgv0___:; here the
-	path is in hand before the module runs, so it is simply set correctly.
+	The resolved path and not the dotted name, because that is what CPython
+	does: ``python3 -m pkg.mod'' answers '/.../pkg/mod.py' in argv[0].
 
 	``arguments: nil'' leaves sys.argv alone -- see runPath:arguments:.  The argv
 	is installed only AFTER the name resolves, so a bad name raises
 	ModuleNotFoundError without having disturbed sys.argv."
 
-	| path |
-	"CPython's ``-m'' puts the WORKING DIRECTORY on sys.path[0] before it
-	resolves the name -- see runModule:."
-	self @env1:___installCwdDir___.
-	path := self @env1:___moduleNameToPath___: aName.
-	path isNil ifTrue: [
-		ModuleNotFoundError @env1:___signal___: 'No module named ''', aName, ''''].
-	anArrayOrNil == nil ifFalse: [
-		sys @env1:___setArgv___:
-			(Array @env0:with: path @env0:asString) , anArrayOrNil].
-	self ___grailAppFromEnvironment___.
-	^ self ___runTopFile___: path
+	^ self
+		___runModule___: aName
+		found: [:path |
+			(anArrayOrNil isNil or: [path isNil]) ifFalse: [
+				sys @env1:___setArgv___: (Array with: path) , anArrayOrNil]]
+		otherwise: [:message | ModuleNotFoundError @env1:___signal___: message]
 
 ]
 
