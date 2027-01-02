@@ -2775,10 +2775,275 @@ static PyObject *grail_managed_dict_stale(PyObject *module, PyObject *type) {
     }
     return PyLong_FromLong(stale);
 }
+/* wapi(name, a, b, ...): the functions popular wheels import that the shim
+   went without (shim_wheels.cc), each called as a wheel calls it. */
+static PyObject *wapi_str(char *s) {
+    PyObject *r = s != NULL ? PyUnicode_FromString(s) : NULL;
+    PyMem_Free(s);
+    return r;
+}
+static PyObject *wapi_int(Py_ssize_t n) {
+    return n < 0 && PyErr_Occurred() ? NULL : PyLong_FromSsize_t(n);
+}
+static PyObject *wapi_none(int rc) {
+    if (rc < 0) return NULL;
+    Py_RETURN_NONE;
+}
+static PyObject *wapi_found(int rc, PyObject *v) {
+    if (rc < 0) return NULL;
+    return rc == 0 ? PyUnicode_FromString("absent") : v;
+}
+static PyObject *grail_wapi(PyObject *module, PyObject *const *args, Py_ssize_t nargs) {
+    (void)module;
+    const char *op = nargs > 0 ? PyUnicode_AsUTF8(args[0]) : NULL;
+    if (op == NULL) return NULL;
+    PyObject *a = nargs > 1 ? args[1] : Py_None, *b = nargs > 2 ? args[2] : Py_None, *c = nargs > 3 ? args[3] : Py_None;
+#define OP(s) (strcmp(op, s) == 0)
+#define TEXT(x) (x == Py_None ? NULL : PyUnicode_AsUTF8(x))
+#define NUM(x) PyLong_AsSsize_t(x)
+    if (OP("decode")) return PyUnicode_Decode(PyBytes_AS_STRING(a), PyBytes_GET_SIZE(a), TEXT(b), TEXT(c));
+    if (OP("decode_ascii")) return PyUnicode_DecodeASCII(PyBytes_AS_STRING(a), PyBytes_GET_SIZE(a), TEXT(b));
+    if (OP("decode_utf16") || OP("decode_utf32")) {
+        int order = (int)NUM(b);
+        PyObject *u = (OP("decode_utf16") ? PyUnicode_DecodeUTF16 : PyUnicode_DecodeUTF32)(
+            PyBytes_AS_STRING(a), PyBytes_GET_SIZE(a), TEXT(c), &order);
+        return u != NULL ? Py_BuildValue("(Ni)", u, order) : NULL;
+    }
+    if (OP("encodings")) return Py_BuildValue("(NNNNs)", PyUnicode_AsUTF16String(a), PyUnicode_AsUTF32String(a),
+        PyUnicode_AsUnicodeEscapeString(a), PyUnicode_AsRawUnicodeEscapeString(a), PyUnicode_GetDefaultEncoding());
+    if (OP("fs")) {
+        PyObject *e = PyUnicode_EncodeFSDefault(a);
+        return e != NULL ? Py_BuildValue("(NN)", e, PyUnicode_DecodeFSDefaultAndSize(PyBytes_AS_STRING(e), PyBytes_GET_SIZE(e))) : NULL;
+    }
+    if (OP("locale")) {
+        PyObject *e = PyUnicode_EncodeLocale(a, "strict");
+        return e != NULL ? Py_BuildValue("(NN)", e, PyUnicode_DecodeLocale(PyBytes_AS_STRING(e), "strict")) : NULL;
+    }
+    if (OP("fspath")) return PyOS_FSPath(a);
+    if (OP("fsconverter") || OP("fsdecoder")) {
+        PyObject *r = NULL;
+        return (OP("fsconverter") ? PyUnicode_FSConverter : PyUnicode_FSDecoder)(a, &r) ? r : NULL;
+    }
+    if (OP("wide")) {
+        Py_ssize_t n = 0;
+        wchar_t *w = PyUnicode_AsWideCharString(a, &n), small[3] = {0, 0, 7};
+        if (w == NULL) return NULL;
+        Py_ssize_t got = PyUnicode_AsWideChar(a, small, 2);
+        PyObject *r = Py_BuildValue("(nNNni)", n, PyUnicode_FromWideChar(w, n), PyUnicode_FromWideChar(w, -1), got, (int)small[2]);
+        PyMem_Free(w);
+        return r;
+    }
+    if (OP("wide_nosize")) {
+        wchar_t *w = PyUnicode_AsWideCharString(a, NULL);
+        PyObject *r = w != NULL ? PyUnicode_FromWideChar(w, -1) : NULL;
+        PyMem_Free(w);
+        return r;
+    }
+    if (OP("split")) return PyUnicode_Split(a, b == Py_None ? NULL : b, NUM(c));
+    if (OP("rsplit")) return PyUnicode_RSplit(a, b == Py_None ? NULL : b, NUM(c));
+    if (OP("splitlines")) return PyUnicode_Splitlines(a, (int)NUM(b));
+    if (OP("partition")) return PyUnicode_Partition(a, b);
+    if (OP("rpartition")) return PyUnicode_RPartition(a, b);
+    if (OP("find")) return wapi_int(PyUnicode_Find(a, b, 0, PY_SSIZE_T_MAX, (int)NUM(c)));
+    if (OP("count")) return wapi_int(PyUnicode_Count(a, b, 0, PY_SSIZE_T_MAX));
+    if (OP("readchar")) {
+        Py_UCS4 ch = PyUnicode_ReadChar(a, NUM(b));
+        return ch == (Py_UCS4)-1 && PyErr_Occurred() ? NULL : PyLong_FromUnsignedLong(ch);
+    }
+    if (OP("append")) {
+        PyObject *l = Py_NewRef(a);
+        PyUnicode_Append(&l, b);
+        return l;
+    }
+    if (OP("equal_utf8")) return PyBool_FromLong(PyUnicode_EqualToUTF8(a, PyUnicode_AsUTF8(b)));
+    if (OP("ascii")) return PyObject_ASCII(a);
+    if (OP("identifier")) return PyBool_FromLong(PyUnicode_IsIdentifier(a));
+    if (OP("double")) {                         /* (value, code, precision, flags) */
+        int type = -1;
+        char *s = PyOS_double_to_string(PyFloat_AsDouble(a), PyUnicode_AsUTF8(b)[0], (int)NUM(c), (int)NUM(args[4]), &type);
+        return s != NULL ? Py_BuildValue("(Ni)", wapi_str(s), type) : NULL;
+    }
+    if (OP("pack")) {
+        char p[24] = {0};
+        double x = PyFloat_AsDouble(a);
+        if (PyFloat_Pack4(x, p, 0) < 0 || PyFloat_Pack4(x, p + 4, 1) < 0
+            || PyFloat_Pack8(x, p + 8, 0) < 0 || PyFloat_Pack8(x, p + 16, 1) < 0) return NULL;
+        return Py_BuildValue("(y#dddd)", p, (Py_ssize_t)24, PyFloat_Unpack4(p, 0), PyFloat_Unpack4(p + 4, 1),
+                             PyFloat_Unpack8(p + 8, 0), PyFloat_Unpack8(p + 16, 1));
+    }
+    if (OP("tobase")) return PyNumber_ToBase(a, (int)NUM(b));
+    if (OP("size_t")) {
+        size_t n = PyLong_AsSize_t(a);
+        return n == (size_t)-1 && PyErr_Occurred() ? NULL : PyLong_FromSize_t(n);
+    }
+    if (OP("bytes_format")) return PyBytes_FromFormat("%s=%d %5.2s|%x %c %zd%%", "ab", 7, "xyz", 255, 'q', (Py_ssize_t)-3);
+    if (OP("bytes_resize")) {                   /* filled in C, and then resized */
+        PyObject *r = PyBytes_FromStringAndSize(NULL, 6);
+        if (r == NULL) return NULL;
+        memcpy(PyBytes_AS_STRING(r), "abcdef", 6);
+        Py_ssize_t had = 6, want = NUM(a);
+        if (_PyBytes_Resize(&r, want) < 0) return r == NULL ? NULL : PyUnicode_FromString("kept");
+        for (Py_ssize_t i = had; i < want; i++) PyBytes_AS_STRING(r)[i] = '.';
+        return r;
+    }
+    if (OP("bytes_concat")) {
+        PyObject *l = Py_NewRef(a);
+        PyBytes_ConcatAndDel(&l, Py_NewRef(b));
+        return l;
+    }
+    if (OP("getslice")) return PySequence_GetSlice(a, NUM(b), NUM(c));
+    if (OP("setslice")) return wapi_none(PySequence_SetSlice(a, 1, 3, b));
+    if (OP("delslice")) return wapi_none(PySequence_DelSlice(a, NUM(b), NUM(c)));
+    if (OP("delitem")) return wapi_none(PySequence_DelItem(a, NUM(b)));
+    if (OP("seq_count")) return wapi_int(PySequence_Count(a, b));
+    if (OP("seq_index")) return wapi_int(PySequence_Index(a, b));
+    if (OP("list_extend")) return wapi_none(PyList_Extend(a, b));
+    if (OP("list_clear")) return wapi_none(PyList_Clear(a));
+    if (OP("set_pop")) return PySet_Pop(a);
+    if (OP("mapping")) return PyBool_FromLong(PyMapping_Check(a));
+    if (OP("keys")) return PyMapping_Keys(a);
+    if (OP("values")) return PyMapping_Values(a);
+    if (OP("haskey")) return Py_BuildValue("(ii)", PyMapping_HasKey(a, b), PyMapping_HasKeyString(a, "k"));
+    if (OP("optional_item")) { PyObject *v; int rc = PyMapping_GetOptionalItem(a, b, &v); return wapi_found(rc, v); }
+    if (OP("optional_attr")) { PyObject *v; int rc = PyObject_GetOptionalAttrString(a, PyUnicode_AsUTF8(b), &v); return wapi_found(rc, v); }
+    if (OP("delattr")) return wapi_none(PyObject_DelAttr(a, b));
+    if (OP("classmethod")) return PyClassMethod_New(a);
+    if (OP("staticmethod")) return PyStaticMethod_New(a);
+    if (OP("contiguous")) return PyMemoryView_GetContiguous(a, (int)NUM(b), PyUnicode_AsUTF8(c)[0]);
+    if (OP("addmodule")) return Py_XNewRef(PyImport_AddModule(PyUnicode_AsUTF8(a)));
+    if (OP("importlevel")) return PyImport_ImportModuleLevel(PyUnicode_AsUTF8(a), NULL, NULL, b == Py_None ? NULL : b, 0);
+    if (OP("filename")) return PyModule_GetFilenameObject(a);
+    if (OP("handled")) { PyObject *e = PyErr_GetHandledException(); return e != NULL ? e : Py_NewRef(Py_None); }
+    if (OP("set_handled")) {                    /* set, read, and put back */
+        PyObject *was = PyErr_GetHandledException(), *t, *v, *tb;
+        PyErr_SetHandledException(a);
+        PyObject *now = PyErr_GetHandledException();
+        PyErr_GetExcInfo(&t, &v, &tb);
+        int same = now == a && v == a && t == (PyObject *)Py_TYPE(a);
+        Py_XDECREF(t); Py_XDECREF(v); Py_XDECREF(tb); Py_XDECREF(now);
+        PyErr_SetHandledException(was);
+        Py_XDECREF(was);
+        return PyBool_FromLong(same);
+    }
+    if (OP("var_reset")) return wapi_none(PyContextVar_Reset(a, b));
+    if (OP("tss")) {
+        static Py_tss_t key = Py_tss_NEEDS_INIT;
+        int was = PyThread_tss_is_created(&key), x = 5;
+        int rc = PyThread_tss_create(&key) + PyThread_tss_create(&key);
+        void *before = PyThread_tss_get(&key);
+        rc += PyThread_tss_set(&key, &x);
+        int got = PyThread_tss_get(&key) == &x;
+        PyThread_tss_delete(&key);
+        return Py_BuildValue("(iiiii)", was, rc, before == NULL, got, PyThread_tss_is_created(&key));
+    }
+    if (OP("ident")) return PyLong_FromUnsignedLong(PyThread_get_thread_ident());
+    if (OP("version")) return PyUnicode_FromString(Py_GetVersion());
+    if (OP("recursion")) return PyLong_FromLong(Py_GetRecursionLimit());
+    if (OP("repr_enter")) {
+        int first = Py_ReprEnter(a), again = Py_ReprEnter(a), other = Py_ReprEnter(b);
+        Py_ReprLeave(a);
+        Py_ReprLeave(b);
+        int after = Py_ReprEnter(a);
+        Py_ReprLeave(a);
+        return Py_BuildValue("(iiii)", first, again, other, after);
+    }
+    if (OP("raise")) {                          /* each static exception type, by name */
+#define RAISE(n) if (PyUnicode_CompareWithASCIIString(a, #n) == 0) { PyErr_SetString(PyExc_##n, "why"); return NULL; }
+        RAISE(Warning) RAISE(PendingDeprecationWarning) RAISE(SyntaxWarning) RAISE(UnicodeWarning) RAISE(BytesWarning)
+        RAISE(ResourceWarning) RAISE(EncodingWarning) RAISE(BlockingIOError) RAISE(ChildProcessError) RAISE(ConnectionError)
+        RAISE(BrokenPipeError) RAISE(ConnectionAbortedError) RAISE(ConnectionRefusedError) RAISE(ConnectionResetError)
+        RAISE(FileExistsError) RAISE(FileNotFoundError) RAISE(InterruptedError) RAISE(IsADirectoryError)
+        RAISE(NotADirectoryError) RAISE(PermissionError) RAISE(ProcessLookupError) RAISE(TimeoutError) RAISE(SyntaxError)
+        RAISE(IndentationError) RAISE(TabError) RAISE(SystemExit) RAISE(ReferenceError) RAISE(EnvironmentError)
+    }
+    if (OP("matches")) {                        /* what a call raised, as C's tests see it */
+        PyObject *r = PyObject_CallNoArgs(a);
+        if (r != NULL) return r;
+        r = Py_BuildValue("(iiii)", PyErr_ExceptionMatches(PyExc_OSError), PyErr_ExceptionMatches(PyExc_FileNotFoundError),
+                          PyErr_ExceptionMatches(PyExc_Warning), PyErr_ExceptionMatches(PyExc_ConnectionError));
+        PyErr_Clear();
+        return r;
+    }
+    if (strcmp(op, "module_state") == 0) {
+        /* Single-phase init: the state is there, zeroed, as soon as the module is. */
+        static struct PyModuleDef def = {PyModuleDef_HEAD_INIT, .m_name = "_grail_demo.single", .m_size = 16};
+        static PyObject *made = NULL;
+        if (made == NULL) made = PyModule_Create(&def);
+        long *state = made ? (long *)PyModule_GetState(made) : NULL;
+        return made == NULL ? NULL : Py_BuildValue("(ii)", state != NULL, state != NULL && state[0]++ == 0);
+    }
+    if (strcmp(op, "exception_links") == 0) {
+        PyObject *cause = PyException_GetCause(a), *context = PyException_GetContext(a);
+        PyObject *r = Py_BuildValue("(OO)", cause ? cause : Py_False, context ? context : Py_False);
+        Py_XDECREF(cause);
+        Py_XDECREF(context);
+        return r;
+    }
+    if (strcmp(op, "new_exception") == 0)     /* a name; base or bases; a dict */
+        return PyErr_NewExceptionWithDoc(PyUnicode_AsUTF8(a), "its doc", b, c == Py_None ? NULL : c);
+    if (strcmp(op, "raise_type") == 0) {
+        PyErr_SetString(a, "from C");
+        return PyErr_ExceptionMatches(b) ? NULL : PyErr_Format(PyExc_SystemError, "no match");
+    }
+    if (strcmp(op, "tuple_hash") == 0) {
+        PyObject *tup = PyList_AsTuple(a);
+        PyObject *cut = tup ? PyTuple_GetSlice(tup, 0, 0) : NULL;
+        Py_hash_t h = cut ? PyObject_Hash(tup) : -1, h0 = cut ? PyObject_Hash(cut) : -1;
+        Py_XDECREF(tup);
+        Py_XDECREF(cut);
+        return PyErr_Occurred() ? NULL : Py_BuildValue("(nn)", h, h0);
+    }
+    PyErr_Format(PyExc_ValueError, "wapi: no %s", op);
+    return NULL;
+#undef OP
+#undef TEXT
+#undef NUM
+#undef RAISE
+}
+/* ClsHolder.make: a class method put in a C type's dict, as Cython does. */
+static PyObject *holder_make(PyObject *cls, PyObject *x) { return Py_BuildValue("(OO)", cls, x); }
+static PyMethodDef holder_item_def = {"__class_getitem__", Py_GenericAlias, METH_O, NULL};
+static PyMethodDef holder_make_def = {"make", holder_make, METH_O, NULL};
+static PyObject *
+holder_echo(PyObject *module, PyObject *arg)
+{
+    (void)module;
+    return Py_NewRef(arg);
+}
+static PyMethodDef holder_echo_def = {"echo", holder_echo, METH_O, NULL};
+static PyType_Spec holder_spec = {
+    "_grail_demo.ClsHolder", sizeof(PyObject), 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, plain_slots
+};
 static PyType_Spec sealed_spec = {
     "_grail_demo.Sealed", sizeof(PyObject), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION, plain_slots
 };
+/* Descr: a data descriptor as a class in C makes it, for a Python class's
+   attribute.  It tells what it was called with. */
+static PyObject *descr_get(PyObject *self, PyObject *obj, PyObject *type) {
+    (void)self;
+    return Py_BuildValue("(sOO)", "get", obj ? obj : Py_None, type ? type : Py_None);
+}
+static int descr_set(PyObject *self, PyObject *obj, PyObject *value) {
+    (void)self;
+    PyObject *d = PyObject_GetAttrString(obj, "__dict__");
+    int rc = d ? PyObject_SetItem(d, value ? value : Py_None, Py_None) : -1;
+    Py_XDECREF(d);
+    return rc;
+}
+static PyObject *descr_set_name(PyObject *self, PyObject *const *args, Py_ssize_t n) {
+    (void)self;
+    if (n == 2 && PyUnicode_CompareWithASCIIString(args[1], "refused") == 0)
+        return PyErr_Format(PyExc_TypeError, "no name %U", args[1]);
+    return PyObject_SetAttrString(args[0], "named", args[1]) < 0 ? NULL : Py_NewRef(Py_None);
+}
+static PyMethodDef descr_methods[] = {
+    {"__set_name__", (PyCFunction)(void (*)(void))descr_set_name, METH_FASTCALL, NULL}, {0}
+};
+static PyType_Slot descr_slots[] = {
+    {Py_tp_descr_get, descr_get}, {Py_tp_descr_set, descr_set}, {Py_tp_methods, descr_methods}, {0, NULL}
+};
+static PyType_Spec descr_spec = {"_grail_demo.Descr", sizeof(PyObject), 0, Py_TPFLAGS_DEFAULT, descr_slots};
 static PyObject *grail_inherits_init(PyObject *module, PyObject *t) {
     (void)module;
     if (!PyType_Check(t)) {
@@ -3079,6 +3344,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"kw_conv", (PyCFunction)(void *)grail_kw_conv, METH_VARARGS | METH_KEYWORDS, NULL},
     {"inherits_init", (PyCFunction)(void *)grail_inherits_init, METH_O, NULL},
     {"managed_dict_stale", grail_managed_dict_stale, METH_O, NULL},
+    {"wapi", (PyCFunction)(void *)grail_wapi, METH_FASTCALL, NULL},
 #endif
     {NULL, NULL, 0, NULL}
 };
@@ -3219,6 +3485,23 @@ grail_demo_exec(PyObject *mod) {
     }
     if (PyModule_Add(mod, "Plain", PyType_FromSpec(&plain_spec)) < 0) return -1;
     if (PyModule_Add(mod, "Sealed", PyType_FromSpec(&sealed_spec)) < 0) return -1;
+    if (PyModule_Add(mod, "Descr", PyType_FromSpec(&descr_spec)) < 0) return -1;
+    {
+        PyObject *holder = PyType_FromSpec(&holder_spec);
+        PyObject *make = holder ? PyDescr_NewClassMethod((PyTypeObject *)holder, &holder_make_def) : NULL;
+        int rc = make ? PyDict_SetItemString(((PyTypeObject *)holder)->tp_dict, "make", make) : -1;
+        Py_XDECREF(make);
+        PyObject *echo = PyCFunction_New(&holder_echo_def, NULL);
+        PyObject *fixed = echo ? PyStaticMethod_New(echo) : NULL;
+        if (rc == 0) rc = fixed ? PyDict_SetItemString(((PyTypeObject *)holder)->tp_dict, "echo", fixed) : -1;
+        Py_XDECREF(echo);
+        Py_XDECREF(fixed);
+        PyObject *item = holder ? PyDescr_NewClassMethod((PyTypeObject *)holder, &holder_item_def) : NULL;
+        if (rc == 0)
+            rc = item ? PyDict_SetItemString(((PyTypeObject *)holder)->tp_dict, "__class_getitem__", item) : -1;
+        Py_XDECREF(item);
+        if (rc < 0 || PyModule_Add(mod, "ClsHolder", holder) < 0) return -1;
+    }
     {
         PyObject *managed = PyType_FromSpec(&managed_spec);
         PyObject *bases = managed ? PyTuple_Pack(1, managed) : NULL;

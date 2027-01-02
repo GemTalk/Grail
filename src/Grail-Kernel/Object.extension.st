@@ -1175,10 +1175,12 @@ Object class >> ___grailIsBindingDescriptor___: aValue [
 Object class >> ___grailIsDataDescriptor___: aValue [
 	"Is aValue, bound as a class attribute, a data descriptor (Object >>
 	___isDataDescriptorValue___:)?  Asked of every value a class binds, so
-	whatever cannot be one is turned away first: only a property and an instance
-	of a Python class can."
+	whatever cannot be one is turned away first: only a property, an instance
+	of a Python class and a C object can."
 
 	(aValue isKindOf: AbstractPropertyDescriptor) ifTrue: [^ true].
+	(aValue isKindOf: ShimForeignObject)
+		ifTrue: [^ aValue @env1:___respondsTo___: #'__set__:_:'].
 	(aValue isKindOf: PythonInstance) ifFalse: [
 		(aValue == nil or: [aValue isSpecial
 			or: [(aValue isKindOf: Behavior)

@@ -23,7 +23,7 @@ else
   CFLAGS += -I/usr/include/python3.14 -I/usr/include/python3.13
 endif
 
-EXT_OBJECTS = _statisticsmodule.o _bisectmodule.o _crc32cmodule.o _shimtestmodule.o _heapqmodule.o _grail_demo.o _sre.o shim_numpy.o shim_numpy_compat.o shim_pyo3.o shim_cffi.o shim_getargs.o
+EXT_OBJECTS = _statisticsmodule.o _bisectmodule.o _crc32cmodule.o _shimtestmodule.o _heapqmodule.o _grail_demo.o _sre.o shim_numpy.o shim_numpy_compat.o shim_pyo3.o shim_cffi.o shim_getargs.o shim_wheels.o
 
 LIB = libcpython_ua.$(SHARED_EXT)
 OBJECTS = cpython.o $(EXT_OBJECTS)
@@ -70,6 +70,9 @@ shim_pyo3.o: shim_pyo3.cc cpython.h
 
 shim_cffi.o: shim_cffi.cc cpython.h
 	$(CXX) $(CXXFLAGS) -c shim_cffi.cc -o shim_cffi.o
+
+shim_wheels.o: shim_wheels.cc cpython.h
+	$(CXX) $(CXXFLAGS) -c shim_wheels.cc -o shim_wheels.o
 
 shim_getargs.o: shim_getargs.cc cpython.h
 	$(CXX) $(CXXFLAGS) -c shim_getargs.cc -o shim_getargs.o

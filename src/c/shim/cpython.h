@@ -663,6 +663,10 @@ extern PyObject *PyExc_LookupError;
 extern PyObject *PyExc_ArithmeticError;
 extern PyObject *PyExc_NotImplementedError;
 extern PyObject *PyExc_OSError;
+extern PyObject *PyExc_Warning;
+extern PyObject *PyExc_FileNotFoundError;
+extern PyObject *PyExc_PermissionError;
+extern PyObject *PyExc_SystemExit;
 extern PyObject *PyExc_IOError;          /* alias of OSError in CPython */
 extern PyObject *PyExc_ImportError;
 extern PyObject *PyExc_ModuleNotFoundError;

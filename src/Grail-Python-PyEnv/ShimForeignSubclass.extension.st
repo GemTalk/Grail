@@ -1,6 +1,25 @@
 Extension { #name : 'ShimForeignSubclass' }
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass class >> ___grailClassGetitemDispatch___: index [
+	"``C[index]'': a hook written in Python, the class's or its metaclass's,
+	else the C base's __class_getitem__, with C as cls.  It answered C, and
+	C[int].__origin__ was an AttributeError (frozenlist's FrozenList)."
+
+	| answer hook |
+	answer := super ___grailClassGetitemDispatch___: index.
+	(answer ~~ self or: [self ___grailDefinesBelowForeignBase___: '__class_getitem__'])
+		ifTrue: [^ answer].
+	hook := [self ___pyAttrLoad___: #'__class_getitem__']
+		@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+	hook == nil ifTrue: [
+		TypeError ___signal___: ('type ''' @env0:,
+			(self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''' is not subscriptable')].
+	^ hook value: { index } value: nil
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass class >> ___grailDefinesBelowForeignBase___: aName [
 	"Does a Python class between this one and the foreign base define aName
 	in its own __dict__ -- or hold another base's, which __dict__ leaves out?
@@ -105,6 +124,9 @@ ShimForeignSubclass class >> ___pyAttrLoad___: aSym [
 		ifTrue: [nil]
 		ifFalse: [[self @env0:___grailForeignBaseProxy___ ___pyAttrLoad___: aSym]
 			@env0:on: AttributeError do: [:ex | ex @env0:return: nil]].
+	((v @env0:isKindOf: ShimForeignObject)
+		and: [v @env0:typeName @env0:= 'builtin_function_or_method']) ifTrue: [
+			^ (CPythonShim @env0:current) @env0:foreignRebind: v @env0:cPtr toClass: self].
 	v == nil ifFalse: [^ v].
 	^ AttributeError ___signal___: ('type object ''' @env0:,
 		(self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''' has no attribute '''

@@ -3825,7 +3825,7 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'managed_dict_stale' 'match_kw'
 			'metaclass_in_c'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
-			'sum_inline' 'type_names' 'unicode_compare').
+			'sum_inline' 'type_names' 'unicode_compare' 'wapi').
 
 ]
 
@@ -5259,17 +5259,16 @@ repr([d.capi(''count'', *range(n)) for n in (0, 4, 5, 6, 7, 8, 9, 12)])') equals
 
 { #category : 'Grail-Tests - Error Handling' }
 CPythonShimTestCase >> testNewExceptionRaisesByName [
-	"PyErr_NewException creates a type whose raises carry its short name."
+	"PyErr_NewException creates a class, and what C raises is an instance of
+	it, as in CPython."
 
 	| raised |
-	raised := false.
+	raised := nil.
 	[ CPythonShim current callModule: '_shimtest' method: 'test_new_exception' ]
-		on: Error
-		do: [:e |
-			raised := true.
-			self assert: (e messageText includesString: 'CustomError').
-			self assert: (e messageText includesString: 'custom failure') ].
-	self assert: raised.
+		on: ValueError
+		do: [:e | raised := BaseException ___payloadOf___: e. e return: nil].
+	self assert: (raised class @env1:___pyAttrLoad___: #'__name__') equals: 'CustomError'.
+	self assert: raised @env1:__str__ equals: 'custom failure'.
 
 ]
 
@@ -6667,6 +6666,23 @@ CPythonShimTestCase >> testSysFunctionsReadAsFunctions [
 
 	self assert: (self eval: 'import sys
 repr((callable(getattr(sys, ''getrefcount'', None)), isinstance(sys.getrefcount(object()), int), sys.call_tracing(lambda a, b: a + b, (1, 2)), callable(sys.call_tracing)))') equals: '(True, True, 3, True)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testTheFunctionsPopularWheelsImport [
+	"Each C API function shim_wheels.cc has, called from C: results and errors
+	are CPython's (tests/python/c_api_wheel_names.py, #4139)."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	importlib @env1:modules removeKey: #'c_api_wheel_names' ifAbsent: [].
+	importlib
+		loadModuleFromPath: (importlib grailDir, '/tests/python/c_api_wheel_names.py')
+		name: 'c_api_wheel_names'.
+	self assert: (self eval: 'import c_api_wheel_names as m
+repr(m.mismatches())') equals: '[]'
 
 ]
 

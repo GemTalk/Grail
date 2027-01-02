@@ -7973,7 +7973,9 @@ Object class >> ___runSetName___: aBlock on: aValue named: attrName [
 			py := BaseException @env0:___payloadOf___: ex.
 			(py @env0:isKindOf: BaseException) ifTrue: [
 				py add_note: ('Error calling __set_name__ on '''
-					@env0:, (self ___displayNameOf___: aValue @env0:class)
+					@env0:, ((aValue isKindOf: ShimForeignObject)
+						ifTrue: [aValue ___pyTypeNameForError___]
+						ifFalse: [self ___displayNameOf___: aValue @env0:class])
 					@env0:, ''' instance ''' @env0:, attrName @env0:asString
 					@env0:, ''' in ''' @env0:, (self ___displayNameOf___: self)
 					@env0:, '''') @env0:asUnicodeString].
@@ -8039,10 +8041,19 @@ Object class >> ___setNameOn___: aValue named: aSym [
 
 	| attrName |
 	((aValue isKindOf: PythonInstance)
-		or: [aValue isKindOf: AbstractPropertyDescriptor]) ifFalse: [^ self].
+		or: [(aValue isKindOf: AbstractPropertyDescriptor)
+		or: [aValue isKindOf: ShimForeignObject]]) ifFalse: [^ self].
 	attrName := aSym @env0:asString @env0:asUnicodeString.
 	(aValue ___respondsTo___: #'__set_name__:_:') ifTrue: [
 		^ self ___runSetName___: [aValue __set_name__: self _: attrName]
+			on: aValue named: attrName].
+	"A C descriptor's is in its type's method table."
+	(aValue isKindOf: ShimForeignObject) ifTrue: [ | hook |
+		((aValue ___respondsTo___: #'__get__:_:') not or: [aValue ___isForeignType___]) ifTrue: [^ self].
+		hook := [aValue ___pyAttrLoad___: #'__set_name__']
+			@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+		hook == nil ifTrue: [^ self].
+		^ self ___runSetName___: [hook ___pyCallValue___: { self. attrName } kw: nil]
 			on: aValue named: attrName].
 	"A hook of any OTHER arity still has to be CALLED, not skipped.  The
 	fixed-arity probe above is the only thing that used to run, so
@@ -13868,7 +13879,7 @@ Object >> ___grailDerivedDataDescriptorFor: aSym [
 	owner := self @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1.
 	owner == nil ifTrue: [^ nil].
 	isData := [:x | x ~~ nil and: [(x isKindOf: AbstractPropertyDescriptor)
-		or: [(x isKindOf: PythonInstance)
+		or: [((x isKindOf: PythonInstance) or: [x isKindOf: ShimForeignObject])
 			and: [(x ___respondsTo___: #'__set__:_:')
 			or: [(x ___respondsTo___: #'___set__:kw:')
 			or: [x ___respondsTo___: #'__delete__:']]]]]].
@@ -16325,7 +16336,7 @@ Object >> ___grailObjectFormat___: formatSpec [
 	raising the intended TypeError."
 	TypeError ___signal___:
 		('unsupported format string passed to '
-			@env0:, (self __class__ __name__) @env0:asString
+			@env0:, self ___pyTypeNameForError___
 			@env0:, '.__format__')
 
 ]
@@ -19392,6 +19403,10 @@ Object >> ___isValueDescriptor___: aValue [
 	``super(C)'' stored on a class binds to the instance it is read through
 	(Super >> __get__:_:)."
 	(aValue @env0:isKindOf: Super) ifTrue: [^ true].
+	"A C object whose type has tp_descr_get binds as C says (propcache's
+	cached_property, a Cython function)."
+	(aValue isKindOf: ShimForeignObject)
+		ifTrue: [^ aValue ___respondsTo___: #'__get__:_:'].
 	(aValue isKindOf: PythonInstance) ifFalse: [^ false].
 	"ASK the marker, do not merely detect it.  Whether one of these binds self
 	can depend on what it wraps: functools.partialmethod answers false over a
@@ -20912,8 +20927,14 @@ Object >> ___pyAttrDelete___: aName [
 			((self ___pySlotAt___: slotIdx) == nil
 				@env0:and: [(self @env0:dynamicInstVarAt: sym) == nil]) ifTrue: [
 				"The bare name, unquoted: CPython's member descriptor refuses
-				with nothing else (Python/structmember.c:168)."
-				^ AttributeError ___signal___: aName @env0:asString
+				with nothing else (Python/structmember.c:168).  That is a
+				declared slot; any other name with a position is an ordinary
+				attribute, and misses as one."
+				^ (self ___pyDeclaresSlots___
+						and: [self @env0:class ___pyDeclaredSlotInChain___: sym])
+					ifTrue: [AttributeError ___signal___: aName @env0:asString]
+					ifFalse: [AttributeError ___signal___: '''' @env0:, self @env0:___pyDnuTypeName___ @env0:asString
+						@env0:, ''' object has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
 			].
 			(self @env0:dynamicInstVarAt: sym) == nil ifFalse: [self @env0:removeDynamicInstVar: sym].
 			^ self ___pySlotAt___: slotIdx put: nil
