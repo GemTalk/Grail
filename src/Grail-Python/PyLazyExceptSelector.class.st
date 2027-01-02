@@ -177,8 +177,10 @@ PyLazyExceptSelector >> handles: anException [
 		and: [BaseException ___handlerDepth___ > shieldAbove])
 			ifTrue: [^ self ___passOn___: anException].
 	(self _selector handles: anException) ifTrue: [
-		BaseException ___atItsTry___: anException.
+		"In this order: ___atItsTry___: can overflow the stack again, and the
+		later clauses of this try must not take that one."
 		tryToken isNil ifFalse: [BaseException ___enteringTry___: tryToken].
+		BaseException ___atItsTry___: anException.
 		^ true].
 	^ self ___passOn___: anException
 
