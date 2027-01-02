@@ -365,6 +365,20 @@ ShimForeignObject >> ___pyTypeNameForError___ [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject >> ___respondsTo___: aSymbol [
+	"The descriptor messages every proxy understands stand for slots that few C
+	types fill, and a type without tp_descr_get is no descriptor.  Grail asks
+	this of each value a class holds."
+
+	(aSymbol == #'__get__:_:')
+		ifTrue: [^ compareHash @env0:notNil and: [(compareHash @env0:bitAnd: 16) @env0:~= 0]].
+	(aSymbol == #'__set__:_:' or: [aSymbol == #'__delete__:'])
+		ifTrue: [^ compareHash @env0:notNil and: [(compareHash @env0:bitAnd: 32) @env0:~= 0]].
+	^ super ___respondsTo___: aSymbol
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> ___sq_concat___: other [
 	"The object's own C sq_concat applied to other, or None when its type has
 	none.  operator.concat asks for it first, as CPython's PySequence_Concat
@@ -510,6 +524,12 @@ ShimForeignObject >> __contains__: value [
 
 ]
 
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __delete__: anInstance [
+	^ self ___foreignOp: '__delete__' with: anInstance with: nil
+
+]
+
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __delitem__: key [
 	^ self ___foreignOp: '__delitem__' with: key with: nil
@@ -575,9 +595,11 @@ ShimForeignObject >> __format__: aSpec [
 	format() sends this message, and object's answered for every C object:
 	an f-string of np.float64(1.5) with a spec raised ``unsupported format
 	string passed to ShimForeignObject.__format__''.  A type with none keeps
-	object's."
+	object's.  A wheel's TYPE is formatted by object's too: the __format__ C
+	finds on it is the one for its instances."
 
 	| found fn |
+	self ___isForeignType___ ifTrue: [^ super __format__: aSpec].
 	found := true.
 	fn := [(CPythonShim @env0:current) @env0:foreignGetAttr: cPtr name: '__format__']
 		@env0:on: AttributeError do: [:ex | found := false. ex @env0:return: nil].
@@ -593,6 +615,15 @@ ShimForeignObject >> __ge__: other [
 	(compareHash @env0:notNil and: [(compareHash @env0:bitAnd: 1) @env0:= 0])
 		ifTrue: [^ Python @env0:at: #NotImplemented].
 	^ self ___foreignOp: '__ge__' with: other with: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __get__: anInstance _: aClass [
+	"tp_descr_get: what a class attribute that is a C descriptor answers, read
+	through an instance, or off the class for None."
+
+	^ self ___foreignOp: '__get__' with: anInstance with: aClass
 
 ]
 
@@ -991,6 +1022,12 @@ ShimForeignObject >> __rtruediv__: other [
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __rxor__: other [
 	^ self ___foreignOp: '__rxor__' with: other with: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __set__: anInstance _: aValue [
+	^ self ___foreignOp: '__set__' with: anInstance with: aValue
 
 ]
 

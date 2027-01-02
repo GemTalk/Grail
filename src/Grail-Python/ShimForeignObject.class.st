@@ -37,7 +37,8 @@ ShimForeignObject >> ___compareHashBits [
 { #category : 'Grail-Private' }
 ShimForeignObject >> ___compareHashBits: anInteger [
 	"What the object's C type does for == and hash: 1 = tp_richcompare,
-	2 = tp_hash, 4 = unhashable.  Set by the shim as the object first
+	2 = tp_hash, 4 = unhashable; 16 = tp_descr_get, 32 = tp_descr_set (see
+	___respondsTo___:).  Set by the shim as the object first
 	crosses; nil (a proxy built by hand) means ask C every time."
 
 	compareHash := anInteger

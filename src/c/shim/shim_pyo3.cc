@@ -520,6 +520,7 @@ PyObject *PyCMethod_New(PyMethodDef *ml, PyObject *self, PyObject *module,
    d_qualname stay NULL: a descriptor is cached in its type's tp_dict for the
    life of the process, and a Grail str there would outlive its session. */
 extern "C" PyTypeObject PyMethodDescr_Type;
+extern "C" PyTypeObject PyClassMethodDescr_Type;
 extern "C" PyTypeObject PyGetSetDescr_Type;
 extern "C" PyTypeObject PyMemberDescr_Type;
 extern "C" PyObject *PyMember_GetOne(const char *, PyMemberDef *);   /* cpython.cc */
@@ -556,7 +557,8 @@ static const char *descr_owner_name(PyObject *descr) {
 
 static const char *descr_def_name(PyObject *descr) {
     PyTypeObject *dt = Py_TYPE(descr);
-    return dt == &PyMethodDescr_Type ? ((GrailMethodDescr *)descr)->d_method->ml_name
+    return dt == &PyMethodDescr_Type || dt == &PyClassMethodDescr_Type
+             ? ((GrailMethodDescr *)descr)->d_method->ml_name
          : dt == &PyGetSetDescr_Type ? ((GrailGetSetDescr *)descr)->d_getset->name
          : ((GrailMemberDescr *)descr)->d_member->name;
 }
@@ -575,7 +577,7 @@ static int descr_check(PyObject *descr, PyObject *obj) {
 
 static PyObject *descr_repr(PyObject *descr) {
     PyTypeObject *dt = Py_TYPE(descr);
-    const char *kind = dt == &PyMethodDescr_Type ? "method" : dt == &PyGetSetDescr_Type ? "attribute" : "member";
+    const char *kind = dt == &PyMethodDescr_Type || dt == &PyClassMethodDescr_Type ? "method" : dt == &PyGetSetDescr_Type ? "attribute" : "member";
     return PyUnicode_FromFormat("<%s '%s' of '%s' objects>", kind, descr_def_name(descr), descr_owner_name(descr));
 }
 
@@ -605,6 +607,58 @@ static PyObject *gmd_get(PyObject *descr, PyObject *obj, PyObject *type) {
     if (obj == NULL || obj == Py_None) { Py_INCREF(descr); return descr; }
     if (!descr_check(descr, obj)) return NULL;
     return PyCMethod_New(d->d_method, obj, NULL, d->c.d_type);
+}
+
+/* A class method of a C type (PyDescr_NewClassMethod, which Cython calls for a
+   cdef class's): the same struct, bound to the type it is read from. */
+PyTypeObject PyClassMethodDescr_Type;
+static PyObject *gcd_get(PyObject *descr, PyObject *obj, PyObject *type) {
+    GrailMethodDescr *d = (GrailMethodDescr *)descr;
+    const char *name = d->d_method->ml_name, *owner = descr_owner_name(descr);
+    if (type == NULL && obj != NULL) type = (PyObject *)Py_TYPE(obj);
+    if (type == NULL)
+        PyErr_Format(PyExc_TypeError, "descriptor '%s' for type '%.100s' needs either an object or a type",
+                     name, owner);
+    else if (!(Py_TYPE(type)->tp_flags & Py_TPFLAGS_TYPE_SUBCLASS)) {
+        PyErr_Format(PyExc_TypeError, "descriptor '%s' for type '%.100s' needs a type, not a '%.100s' as arg 2",
+                     name, owner, Py_TYPE(type)->tp_name);
+        type = NULL;
+    } else if (!PyType_IsSubtype((PyTypeObject *)type, d->c.d_type)) {
+        PyErr_Format(PyExc_TypeError, "descriptor '%s' requires a subtype of '%.100s' but received '%.100s'",
+                     name, owner, ((PyTypeObject *)type)->tp_name);
+        type = NULL;
+    }
+    if (type == NULL) return NULL;
+    return PyCMethod_New(d->d_method, type, NULL, d->c.d_type);
+}
+/* A class method f that was bound to a C type, bound to cls, a class below it:
+   the read went to the C type itself (ShimForeignSubclass class >>
+   ___pyAttrLoad___:).  __new__ is no class method, and keeps its type. */
+extern "C" PyObject *_grail_rebind_class_method(PyObject *f, PyObject *cls) {
+    if (Py_TYPE(f) == &PyCFunction_Type) {
+        GrailCMethodObject *c = (GrailCMethodObject *)f;
+        if (c->m_self != NULL && c->m_self != cls && c->m_ml != NULL
+                && !(c->m_ml->ml_flags & METH_STATIC) && strcmp(c->m_ml->ml_name, "__new__") != 0
+                && (Py_TYPE(c->m_self)->tp_flags & Py_TPFLAGS_TYPE_SUBCLASS)
+                && PyType_IsSubtype((PyTypeObject *)cls, (PyTypeObject *)c->m_self))
+            return PyCMethod_New(c->m_ml, cls, c->m_module, NULL);
+    }
+    return Py_NewRef(f);
+}
+static PyObject *gcd_call(PyObject *descr, PyObject *args, PyObject *kwargs) {
+    GrailMethodDescr *d = (GrailMethodDescr *)descr;
+    Py_ssize_t n = PyTuple_Size(args);
+    if (n < 1) {
+        PyErr_Format(PyExc_TypeError, "descriptor '%s' of '%.100s' object needs an argument",
+                     d->d_method->ml_name, descr_owner_name(descr));
+        return NULL;
+    }
+    PyObject *bound = gcd_get(descr, NULL, PyTuple_GetItem(args, 0));
+    PyObject *rest = bound != NULL ? PyTuple_GetSlice(args, 1, n) : NULL;
+    PyObject *r = rest != NULL ? PyObject_Call(bound, rest, kwargs) : NULL;
+    Py_XDECREF(rest);
+    Py_XDECREF(bound);
+    return r;
 }
 
 static PyObject *ggs_get(PyObject *descr, PyObject *obj, PyObject *type) {
@@ -654,7 +708,7 @@ static PyObject *descr_getattro(PyObject *descr, PyObject *name) {
     if (n == NULL) return NULL;
     PyTypeObject *dt = Py_TYPE(descr);
     const char *dname = NULL, *doc = NULL;
-    if (dt == &PyMethodDescr_Type) {
+    if (dt == &PyMethodDescr_Type || dt == &PyClassMethodDescr_Type) {
         dname = ((GrailMethodDescr *)descr)->d_method->ml_name;
         doc = ((GrailMethodDescr *)descr)->d_method->ml_doc;
     } else if (dt == &PyGetSetDescr_Type) {
@@ -706,6 +760,9 @@ static void init_descr_types(void) {
     init_descr_type(&PyMethodDescr_Type, "method_descriptor", sizeof(GrailMethodDescr));
     PyMethodDescr_Type.tp_call = gmd_call;
     PyMethodDescr_Type.tp_descr_get = gmd_get;
+    init_descr_type(&PyClassMethodDescr_Type, "classmethod_descriptor", sizeof(GrailMethodDescr));
+    PyClassMethodDescr_Type.tp_call = gcd_call;
+    PyClassMethodDescr_Type.tp_descr_get = gcd_get;
     init_descr_type(&PyGetSetDescr_Type, "getset_descriptor", sizeof(GrailGetSetDescr));
     PyGetSetDescr_Type.tp_descr_get = ggs_get;
     PyGetSetDescr_Type.tp_descr_set = ggs_set;
@@ -727,6 +784,12 @@ PyObject *PyDescr_NewMethod(PyTypeObject *type, PyMethodDef *ml) {
     d->c.d_type = type;
     d->d_method = ml;
     return (PyObject *)d;
+}
+
+PyObject *PyDescr_NewClassMethod(PyTypeObject *type, PyMethodDef *ml) {
+    PyObject *d = PyDescr_NewMethod(type, ml);
+    if (d != NULL) d->ob_type = &PyClassMethodDescr_Type;
+    return d;
 }
 
 PyObject *PyDescr_NewGetSet(PyTypeObject *type, PyGetSetDef *gs) {
@@ -915,12 +978,28 @@ const char *_grail_raised_message(PyObject *o) {
 }
 
 int _grail_is_c_exception(PyObject *o);
-PyObject *PyException_GetCause(PyObject *exc) {
-    if (exc == NULL || !_grail_is_c_exception(exc)) return NULL;
-    PyObject *cause = ((GrailRaisedException *)exc)->cause;
-    Py_XINCREF(cause);
-    return cause;
+PyObject *PyObject_GetAttrString(PyObject *o, const char *name);
+
+/* A Grail exception (a token standing for one too) answers its own attribute;
+   one C made keeps it in the struct.  None is NULL.  GetCause answered NULL
+   for every Grail exception. */
+static PyObject *exception_link(PyObject *exc, int cause) {
+    if (exc == NULL) return NULL;
+    PyObject *link = NULL;
+    if (_grail_is_c_exception(exc)) {
+        link = cause ? ((GrailRaisedException *)exc)->cause : ((GrailRaisedException *)exc)->context;
+        Py_XINCREF(link);
+        exc = _grail_raised_token_exc(exc);
+        if (link != NULL || exc == NULL) return link;
+    }
+    link = PyObject_GetAttrString(exc, cause ? "__cause__" : "__context__");
+    if (link == NULL) PyErr_Clear();
+    if (link != Py_None) return link;
+    Py_DECREF(link);
+    return NULL;
 }
+PyObject *PyException_GetCause(PyObject *exc) { return exception_link(exc, 1); }
+PyObject *PyException_GetContext(PyObject *exc) { return exception_link(exc, 0); }
 
 /* A C-level exception object (a token, or a wheel's own instance) keeps its
    traceback in the struct, where Cython reads it; the shim makes none, so
@@ -997,7 +1076,9 @@ PyObject *PyMapping_Items(PyObject *o) {
 }
 
 int PyObject_DelItem(PyObject *o, PyObject *key) {
-    PyObject *r = PyObject_CallMethod(o, "__delitem__", "O", key);
+    /* "(O)": a tuple is one key, and not the method's arguments. */
+    PyObject *r = PyObject_CallMethod(o, "__delitem__", "(O)", key);
+    Py_XDECREF(r);
     return r ? 0 : -1;
 }
 

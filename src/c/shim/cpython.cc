@@ -402,7 +402,7 @@ static void init_type(PyTypeObject *type, const char *name,
     type->ob_base.ob_base.ob_type = &PyType_Type;
     type->tp_name = name;
     type->tp_base = base;
-    type->tp_flags = flags | Py_TPFLAGS_READY;
+    type->tp_flags = flags | Py_TPFLAGS_READY | Py_TPFLAGS_IMMUTABLETYPE;
     type->tp_dealloc = grail_object_dealloc;
     type->tp_free = PyObject_Free;
 }
@@ -900,6 +900,31 @@ PyObject *PyExc_BaseExceptionGroup = (PyObject *)&_exc_BaseExceptionGroup;
 PyObject *PyExc_GeneratorExit     = (PyObject *)&_exc_GeneratorExit;
 PyObject *PyExc_UnboundLocalError = (PyObject *)&_exc_UnboundLocalError;
 
+/* The rest of CPython's exception types, X(name, its base): the OSError
+   family, the warnings, the SyntaxError family.  Rust's std maps an errno to
+   one of the first, so a PyO3 wheel that opens a file links all of those. */
+#define GRAIL_MORE_EXCEPTIONS(X) \
+    X(Warning, Exception) \
+    X(PendingDeprecationWarning, Warning) X(SyntaxWarning, Warning) \
+    X(UnicodeWarning, Warning) X(BytesWarning, Warning) \
+    X(ResourceWarning, Warning) X(EncodingWarning, Warning) \
+    X(BlockingIOError, OSError) X(ChildProcessError, OSError) \
+    X(ConnectionError, OSError) X(BrokenPipeError, ConnectionError) \
+    X(ConnectionAbortedError, ConnectionError) X(ConnectionRefusedError, ConnectionError) \
+    X(ConnectionResetError, ConnectionError) X(FileExistsError, OSError) \
+    X(FileNotFoundError, OSError) X(InterruptedError, OSError) \
+    X(IsADirectoryError, OSError) X(NotADirectoryError, OSError) \
+    X(PermissionError, OSError) X(ProcessLookupError, OSError) X(TimeoutError, OSError) \
+    X(SyntaxError, Exception) X(IndentationError, SyntaxError) X(TabError, IndentationError) \
+    X(SystemExit, BaseException) X(ReferenceError, Exception) \
+    X(UnicodeTranslateError, UnicodeError)
+#define X(name, base) \
+    static PyTypeObject _exc_##name; \
+    PyObject *PyExc_##name = (PyObject *)&_exc_##name;
+GRAIL_MORE_EXCEPTIONS(X)
+#undef X
+PyObject *PyExc_EnvironmentError = (PyObject *)&_exc_OSError;  /* alias, as in CPython */
+
 /* Exception hierarchy for PyErr_(Given)ExceptionMatches. Each row is
    { child, parent }; matching walks child→parent until NULL. Only the
    relationships extensions actually test for are modeled. */
@@ -936,6 +961,14 @@ static PyTypeObject *const exc_parent_table[][2] = {
     { &_exc_Exception,          &_exc_BaseException },
     { &_exc_KeyboardInterrupt,  &_exc_BaseException },
     { &_exc_GeneratorExit,      &_exc_BaseException },
+    { &_exc_DeprecationWarning, &_exc_Warning },
+    { &_exc_FutureWarning,      &_exc_Warning },
+    { &_exc_ImportWarning,      &_exc_Warning },
+    { &_exc_RuntimeWarning,     &_exc_Warning },
+    { &_exc_UserWarning,        &_exc_Warning },
+#define X(name, base) { &_exc_##name, &_exc_##base },
+    GRAIL_MORE_EXCEPTIONS(X)
+#undef X
     { NULL, NULL }
 };
 
@@ -1069,6 +1102,9 @@ static void init_exception_types(void) {
     init_exc_type(&_exc_GeneratorExit, "GeneratorExit");
     init_exc_type(&_exc_UnboundLocalError, "UnboundLocalError");
     init_exc_type(&_exc_BaseExceptionGroup, "BaseExceptionGroup");
+#define X(name, base) init_exc_type(&_exc_##name, #name);
+    GRAIL_MORE_EXCEPTIONS(X)
+#undef X
     for (int i = 0; exc_parent_table[i][0]; i++)
         exc_parent_table[i][0]->tp_base = exc_parent_table[i][1];
     PyTypeObject *const unparented[] = {
@@ -1112,23 +1148,6 @@ static void init_exception_types(void) {
         if (unparented[i]->tp_base == NULL)
             unparented[i]->tp_base = (unparented[i] == &_exc_BaseException)
                 ? &PyBaseObject_Type : &_exc_Exception;
-}
-
-/* Dynamically created exception types (PyErr_NewException). Each is a
-   bare sentinel object plus its dotted name; get_error_type reports the
-   part after the last dot so the server raises a sensibly named error. */
-#define MAX_DYN_EXCEPTIONS 32
-
-static struct {
-    PyTypeObject   obj;       /* a real type object; see init_exc_type */
-    char           name[128];
-    PyObject      *base;
-} dyn_exceptions[MAX_DYN_EXCEPTIONS];
-static int dyn_exception_count = 0;
-
-static int is_dyn_exception(const void *type) {
-    return (const char *)type >= (const char *)dyn_exceptions
-        && (const char *)type < (const char *)(dyn_exceptions + MAX_DYN_EXCEPTIONS);
 }
 
 /* NotImplemented singleton.  Typed by init_types (NotImplementedType), and
@@ -1453,7 +1472,7 @@ static int exc_type_of_its_own(PyObject *type) {
         || (_grail_static_exc_name(type) == NULL && is_foreign_type(type));
 }
 static int err_set_made(PyObject *type, PyObject *value) {
-    if (type == NULL || is_dyn_exception(type)) return 0;
+    if (type == NULL) return 0;
     int no_value = value == NULL || value == Py_None;
     if (!exc_type_of_its_own(type)
             && (no_value || PyUnicode_Check(value) || type->ob_type != &PyType_Type))
@@ -1614,14 +1633,9 @@ static const char *name_for_exc_type(PyObject *current_error_type) {
     if (current_error_type == PyExc_UserWarning)       return "UserWarning";
     if (current_error_type == PyExc_DeprecationWarning) return "DeprecationWarning";
     if (current_error_type == PyExc_FutureWarning)     return "FutureWarning";
-    /* Dynamically created exception types: report the name after the
-       last dot ("spam.error" → "error"). */
-    for (int i = 0; i < dyn_exception_count; i++) {
-        if (current_error_type == (PyObject *)&dyn_exceptions[i].obj) {
-            const char *dot = strrchr(dyn_exceptions[i].name, '.');
-            return dot ? dot + 1 : dyn_exceptions[i].name;
-        }
-    }
+#define X(name, base) if (current_error_type == PyExc_##name) return #name;
+    GRAIL_MORE_EXCEPTIONS(X)
+#undef X
     return NULL;
 }
 
@@ -3085,9 +3099,8 @@ static OopType foreign_proxy_oop(PyObject *obj) {
     }
     /* An EXCEPTION TYPE crosses as a Grail exception class, not a proxy, so
        ``except pydantic_core.ValidationError'' and ``except ValueError'' both
-       catch what the wheel raises.  One of the shim's own static types (and a
-       PyErr_NewException one) answers the Grail class of that name; a wheel's
-       pyclass answers a Grail subclass of its nearest such ancestor, built
+       catch what the wheel raises.  One of the shim's own static types
+       answers the Grail class of that name; a wheel's pyclass answers a Grail subclass of its nearest such ancestor, built
        once per type (CPythonShim>>foreignExceptionTypeForPointer:...). */
     if (t == (PyTypeObject *)obj && is_foreign_type(obj)
             && (t->tp_flags & Py_TPFLAGS_BASE_EXC_SUBCLASS)) {
@@ -4977,6 +4990,8 @@ static int64 foreign_compare_hash_bits(PyObject *obj) {
         bits |= 1;
         if (!unhashable) bits |= 2;
     }
+    if (t->tp_descr_get != NULL) bits |= 16;
+    if (t->tp_descr_set != NULL) bits |= 32;
     return bits;
 }
 
@@ -5299,6 +5314,8 @@ static int is_text_concat_op(const ForeignOpDef *d) {
    of self's own type when owner is NULL (an operator).  ``Base.__len__(x)''
    called in Derived's own __len__ found Derived's again. */
 static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b, PyTypeObject *owner);
+static PyObject *foreign_slot_call(PyObject *self, const ForeignOpDef *op, PyObject *args,
+                                   Py_ssize_t from, PyObject *kw, PyTypeObject *owner);
 static PyObject *foreign_op_invoke(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b, PyTypeObject *owner = NULL) {
     PyTypeObject *t = owner ? owner : Py_TYPE(self);
     if (t != NULL && is_text_subtype(t) && !is_foreign_type(self)) {
@@ -5451,6 +5468,21 @@ static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, 
             if (f != NULL) return f(self, a);
             ssizeargfunc g = (ssizeargfunc)foreign_sq_item(t);
             if (g == NULL) {
+                /* T[int], for a wheel's type T: its __class_getitem__, as in
+                   PyObject_GetItem. */
+                if (is_foreign_type(self)) {
+                    PyObject *m = PyObject_GetAttrString(self, "__class_getitem__");
+                    if (m == NULL && !PyErr_ExceptionMatches(PyExc_AttributeError)) return NULL;
+                    PyErr_Clear();
+                    if (m != NULL && m != Py_None) {
+                        PyObject *r = PyObject_CallOneArg(m, a);
+                        Py_DECREF(m);
+                        return r;
+                    }
+                    PyErr_Format(PyExc_TypeError, "type '%.200s' is not subscriptable",
+                                 ((PyTypeObject *)self)->tp_name);
+                    return NULL;
+                }
                 PyErr_Format(PyExc_TypeError, "'%s' object is not subscriptable", tn);
                 return NULL;
             }
@@ -5512,6 +5544,16 @@ static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, 
                 }
             }
         }
+        /* A C descriptor that is a Python class's attribute (ShimForeignObject
+           >>__get__:_:). */
+        case FOP_DESCR_GET: case FOP_DESCR_SET: case FOP_DESCR_DELETE: {
+            PyObject *args = b != NULL ? PyTuple_Pack(2, a, b) : PyTuple_Pack(1, a);
+            if (args == NULL) return NULL;
+            PyObject *r = foreign_slot_call(self, d, args, 0, NULL, owner);
+            Py_DECREF(args);
+            return r;
+        }
+        default: break;
     }
     PyErr_SetString(PyExc_SystemError, "unknown foreign operator");
     return NULL;
@@ -6170,6 +6212,19 @@ static PyObject *foreign_type_repr(PyTypeObject *t) {
     return PyUnicode_FromFormat("<class '%s'>", qual);
 }
 
+extern "C" PyTypeObject PyClassMethodDescr_Type;
+/* v.__get__(obj, type) for a class or static method in a C type's dict. */
+static int is_class_or_static_method(PyObject *v) {
+    PyTypeObject *t = Py_TYPE(v);
+    if (t == &PyClassMethodDescr_Type) return 1;
+    if (t == NULL || !plausible_pyobj(t) || t->tp_name == NULL || is_foreign(v)) return 0;
+    return strcmp(t->tp_name, "classmethod") == 0 || strcmp(t->tp_name, "staticmethod") == 0;
+}
+static PyObject *_grail_bind_class_entry(PyObject *v, PyObject *obj, PyObject *type) {
+    if (Py_TYPE(v) == &PyClassMethodDescr_Type) return Py_TYPE(v)->tp_descr_get(v, obj, type);
+    return PyObject_CallMethod(v, "__get__", "OO", obj != NULL ? obj : Py_None, type);
+}
+
 static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
     int is_type = is_foreign_type(obj);
     PyTypeObject *start = is_type ? (PyTypeObject *)obj : obj->ob_type;
@@ -6325,6 +6380,14 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
                            : foreign_value_attr(obj, value_base, name);
         if (v != NULL) {
             if (own == NULL) Py_INCREF(v);
+            /* A class or static method in the type's dict binds whichever it
+               is read from (type_getattro): a cdef class's class method is a
+               classmethod_descriptor there, and its static one Grail's. */
+            if (is_class_or_static_method(v)) {
+                PyObject *bound = _grail_bind_class_entry(v, is_type ? NULL : obj, (PyObject *)start);
+                Py_DECREF(v);
+                return bound;
+            }
             if (is_type) return v;
             /* A descriptor found in the type's dict binds to an instance, as
                in CPython's PyObject_GenericGetAttr.  A type read caches one
@@ -7014,6 +7077,15 @@ extern "C" void *PyModule_GetState(PyObject *module) {
     return NULL;
 }
 
+/* The module made from def: the def itself (PyModuleDef_Init), once it is one.
+   CPython answers NULL for a multi-phase module, which then has other ways to
+   its state; nothing asks it about one. */
+extern "C" PyObject *PyState_FindModule(PyModuleDef *def) {
+    return def != NULL && def->m_base.ob_base.ob_type != NULL ? (PyObject *)def : NULL;
+}
+extern "C" int PyState_AddModule(PyObject *module, PyModuleDef *def) { (void)module; (void)def; return 0; }
+extern "C" int PyState_RemoveModule(PyModuleDef *def) { (void)def; return 0; }
+
 static void *allocate_module_state(PyModuleDef *def) {
     if (def->m_size <= 0) return NULL;
     void *state = calloc(1, (size_t)def->m_size);
@@ -7023,6 +7095,16 @@ static void *allocate_module_state(PyModuleDef *def) {
         module_state_count++;
     }
     return state;
+}
+
+/* PyModule_Create's module has its state at once, zeroed: the init function
+   goes on to fill it (ujson and hiredis do), and PyModule_GetState answered
+   NULL there, since only a multi-phase module's exec step allocated one. */
+extern "C" PyObject *PyModule_Create2(PyModuleDef *def, int apiver) {
+    (void)apiver;
+    PyObject *mod = PyModuleDef_Init(def);
+    if (PyModule_GetState(mod) == NULL) allocate_module_state(def);
+    return mod;
 }
 
 /* ====================================================================
@@ -7079,6 +7161,21 @@ extern "C" unsigned long PyLong_AsUnsignedLong(PyObject *obj) {
         PyErr_SetString(PyExc_OverflowError, _PyLong_Sign(obj) < 0
             ? "can't convert negative value to unsigned int"
             : "Python int too large to convert to C unsigned long");
+    }
+    return v;
+}
+
+extern "C" size_t PyLong_AsSize_t(PyObject *obj) {
+    if (obj != NULL && !PyLong_Check(obj)) {
+        PyErr_SetString(PyExc_TypeError, "an integer is required");
+        return (size_t)-1;
+    }
+    size_t v = (size_t)PyLong_AsUnsignedLongLong(obj);
+    if (v == (size_t)-1 && PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_OverflowError)) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_OverflowError, _PyLong_Sign(obj) < 0
+            ? "can't convert negative value to size_t"
+            : "Python int too large to convert to C size_t");
     }
     return v;
 }
@@ -7162,7 +7259,7 @@ extern "C" PyObject *PyNumber_Float(PyObject *o) {
 }
 
 extern "C" PyObject *PyLong_FromSize_t(size_t v) {
-    return PyLong_FromSsize_t((Py_ssize_t)v);
+    return PyLong_FromUnsignedLongLong(v);
 }
 
 /* ====================================================================
@@ -8127,11 +8224,17 @@ extern "C" int _grail_unicode_isalnum(Py_UCS4 ch) {
  * CPython API — Misc
  * ==================================================================== */
 
+/* origin[args], for a C type's __class_getitem__.  It answered origin itself,
+   so FrozenList[int] had no __origin__ or __args__. */
 extern "C" PyObject *Py_GenericAlias(PyObject *origin, PyObject *args) {
-    /* Used for __class_getitem__. Return origin unchanged for now. */
-    (void)args;
-    Py_INCREF(origin);
-    return origin;
+    PyObject *types = PyImport_ImportModule("types");
+    PyObject *alias = types ? PyObject_GetAttrString(types, "GenericAlias") : NULL;
+    PyObject *both = alias ? Py_BuildValue("(OO)", origin, args) : NULL;
+    PyObject *r = both ? PyObject_Call(alias, both, NULL) : NULL;
+    c_release(types);
+    c_release(alias);
+    c_release(both);
+    return r;
 }
 
 /* ====================================================================
@@ -8366,7 +8469,7 @@ static void raise_error(const char *message) {
    captures, for the session.  0 when inst is of a wheel's own type. */
 static int note_static_exc_instance(PyObject *inst) {
     PyObject *type = (PyObject *)inst->ob_type;
-    if (is_dyn_exception(type) || _grail_static_exc_name(type) == NULL) return 0;
+    if (_grail_static_exc_name(type) == NULL) return 0;
     PyObject *args = ((ShimBaseExceptionObject *)inst)->args;
     Py_ssize_t n = args != NULL && PyTuple_Check(args) ? PyTuple_Size(args) : 0;
     OopType size = GciI64ToOop(n);
@@ -8387,7 +8490,7 @@ static void note_cause_of_text(const char *text) {
     if (exc == NULL || !is_foreign_exc_instance(exc)) return;
     PyObject *cause = ((ShimBaseExceptionObject *)exc)->cause;
     PyObject *type = (PyObject *)exc->ob_type;
-    if (cause == NULL || is_dyn_exception(type) || _grail_static_exc_name(type) == NULL) return;
+    if (cause == NULL || _grail_static_exc_name(type) == NULL) return;
     OopType size = GciI64ToOop(1);
     OopType a[3] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1), pyobj_oop(cause) };
     GciStoreOop(a[1], 1, pyobj_oop(PyUnicode_FromString(text)));
@@ -8807,7 +8910,11 @@ static PyObject *static_exc_named(const char *name) {
         PyExc_AssertionError, PyExc_BaseExceptionGroup, PyExc_DeprecationWarning,
         PyExc_FutureWarning, PyExc_RuntimeWarning, PyExc_UserWarning,
         PyExc_GeneratorExit, PyExc_UnboundLocalError, PyExc_FloatingPointError,
-        PyExc_ImportWarning };
+        PyExc_ImportWarning,
+#define X(name, base) PyExc_##name,
+        GRAIL_MORE_EXCEPTIONS(X)
+#undef X
+    };
     for (size_t i = 0; i < sizeof(excs) / sizeof(excs[0]); i++) {
         const char *n = name_for_exc_type(excs[i]);
         if (n && strcmp(n, name) == 0) return excs[i];
@@ -8972,6 +9079,9 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
     if (type->tp_base == NULL && type != &PyBaseObject_Type)
         type->tp_base = &PyBaseObject_Type;
     type->tp_flags |= Py_TPFLAGS_READY;
+    /* CPython marks every static type immutable; numpy and Cython read the
+       flag, and ``T.__flags__'' shows it. */
+    if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) type->tp_flags |= Py_TPFLAGS_IMMUTABLETYPE;
     /* A readied type has its dict and its MRO, as in CPython: Cython stores
        a cdef class's __pyx_vtable__ straight into tp_dict, and reads tp_mro. */
     if (type->tp_dict == NULL) type->tp_dict = PyDict_New();
@@ -9986,6 +10096,20 @@ static OopType shimForeignGetAttr(OopType ptrOop, OopType nameOop)
     return res;
 }
 
+/* See _grail_rebind_class_method (shim_pyo3.cc). */
+extern "C" PyObject *_grail_rebind_class_method(PyObject *f, PyObject *cls);
+static OopType shimForeignRebind(OopType fnOop, OopType clsOop)
+{
+    PyErr_Clear();
+    PyObject *v = _grail_rebind_class_method((PyObject *)(intptr_t)GciOopToI64(fnOop),
+                                             (PyObject *)(intptr_t)GciOopToI64(clsOop));
+    check_and_raise_error();
+    if (v == NULL) return OOP_NIL;
+    OopType res = take_result(v);
+    check_and_raise_error();
+    return res;
+}
+
 /* ``proxy.attr = value'' from Grail (ShimForeignObject>>___pyAttrStore___:put:):
    the value arrives as its wrap: address, and is stored the way
    PyObject_SetAttrString stores on a wheel's own object -- tp_dict for a
@@ -10968,14 +11092,6 @@ int PyErr_GivenExceptionMatches(PyObject *given, PyObject *exc) {
     for (PyObject *e = given; e != NULL; e = exc_parent_of(e)) {
         if (e == exc) return 1;
     }
-    /* Dynamic exceptions match their declared base (and its ancestry). */
-    for (int i = 0; i < dyn_exception_count; i++) {
-        if (given == (PyObject *)&dyn_exceptions[i].obj) {
-            PyObject *base = dyn_exceptions[i].base;
-            if (base == NULL) base = PyExc_Exception;
-            return PyErr_GivenExceptionMatches(base, exc);
-        }
-    }
     /* A type MIRROR -- the C face of an exception class Python defined --
        matches its own tp_base chain, which ends in the static types:
        decimal.InvalidOperation -> DecimalException -> ArithmeticError.  So
@@ -10986,8 +11102,15 @@ int PyErr_GivenExceptionMatches(PyObject *given, PyObject *exc) {
        refused "/" instead of trying str (FastAPI's test_openapi_servers). */
     if (is_type_mirror(given) || is_foreign_type(given)) {
         PyObject *base = (PyObject *)((PyTypeObject *)given)->tp_base;
-        if (base != NULL && base != given)
-            return PyErr_GivenExceptionMatches(base, exc);
+        if (base != NULL && base != given && PyErr_GivenExceptionMatches(base, exc))
+            return 1;
+        /* A Python class's second base is none of tp_base's. */
+        if (is_type_mirror(given) && (is_type_mirror(exc) || _grail_static_exc_name(exc) != NULL)) {
+            OopType args[2] = { pyobj_oop(given), pyobj_oop(exc) };
+            OopType r = GciPerform(server, "PyObject_IsSubclass:cls:", args, 2);
+            GciErrSType e;
+            return !GciErr(&e) && r == OOP_TRUE;
+        }
     }
     return 0;
 }
@@ -10996,36 +11119,44 @@ int PyErr_ExceptionMatches(PyObject *exc) {
     return PyErr_GivenExceptionMatches(PyErr_Occurred(), exc);
 }
 
+/* type(name, bases, dict), as CPython makes it: a class of Grail's, which C
+   holds as it holds any Python class.  It was an entry in a table of the
+   shim's, and reached Python as plain Exception: ``except
+   hiredis.ReplyError'' caught every error there is. */
+static PyObject *new_exception(const char *name, const char *doc, PyObject *base, PyObject *dict) {
+    const char *dot = name ? strrchr(name, '.') : NULL;
+    if (dot == NULL) {
+        err_set_text(PyExc_SystemError, "PyErr_NewException: name must be module.class");
+        return NULL;
+    }
+    PyObject *ns = dict != NULL ? PyDict_Copy(dict) : PyDict_New(), *r = NULL;
+    if (ns == NULL) return NULL;
+    PyObject *module = PyUnicode_FromStringAndSize(name, dot - name);
+    PyObject *text = doc != NULL ? PyUnicode_FromString(doc) : NULL;
+    if (base == NULL) base = PyExc_Exception;
+    PyObject *bases = PyTuple_Check(base) ? Py_NewRef(base) : PyTuple_Pack(1, base);
+    if (module != NULL && bases != NULL
+            && (PyDict_GetItemString(ns, "__module__") != NULL
+                || PyDict_SetItemString(ns, "__module__", module) == 0)
+            && (text == NULL || PyDict_SetItemString(ns, "__doc__", text) == 0)) {
+        PyObject *args = Py_BuildValue("(sOO)", dot + 1, bases, ns);
+        if (args != NULL) r = _grail_call_in_grail((PyObject *)&PyType_Type, args);
+        Py_XDECREF(args);
+    }
+    Py_XDECREF(bases);
+    Py_XDECREF(text);
+    Py_XDECREF(module);
+    Py_DECREF(ns);
+    return r;
+}
+
 PyObject *PyErr_NewException(const char *name, PyObject *base, PyObject *dict) {
-    (void)dict;
-    /* Reuse an existing slot if the same dotted name was created before
-       (modules may be re-initialized within a session). */
-    for (int i = 0; i < dyn_exception_count; i++) {
-        if (strcmp(dyn_exceptions[i].name, name) == 0)
-            return (PyObject *)&dyn_exceptions[i].obj;
-    }
-    if (dyn_exception_count >= MAX_DYN_EXCEPTIONS) {
-        /* Degrade gracefully: errors raise as RuntimeError. */
-        return PyExc_RuntimeError;
-    }
-    int idx = dyn_exception_count++;
-    snprintf(dyn_exceptions[idx].name, sizeof(dyn_exceptions[idx].name),
-             "%s", name);
-    init_exc_type(&dyn_exceptions[idx].obj, dyn_exceptions[idx].name);
-    /* tp_base only when the declared base is itself one of our exception
-       types; a tuple of bases, or anything else, keeps Exception, which is
-       also what PyErr_GivenExceptionMatches below assumes for a NULL base. */
-    dyn_exceptions[idx].obj.tp_base =
-        (base != NULL && is_type_object(base))
-            ? (PyTypeObject *)base : &_exc_Exception;
-    dyn_exceptions[idx].base = base;
-    return (PyObject *)&dyn_exceptions[idx].obj;
+    return new_exception(name, NULL, base, dict);
 }
 
 PyObject *PyErr_NewExceptionWithDoc(const char *name, const char *doc,
                                     PyObject *base, PyObject *dict) {
-    (void)doc;
-    return PyErr_NewException(name, base, dict);
+    return new_exception(name, doc, base, dict);
 }
 
 /* A GRAIL exception OBJECT handed to C as an error value -- the instance
@@ -12209,6 +12340,23 @@ extern "C" int PySequence_Check(PyObject *obj) {
     return r == OOP_TRUE;
 }
 
+/* Whether obj can be subscripted: its type has an mp_subscript, as list, str
+   and dict do and a C type with only sq_item does not. */
+extern "C" int PyMapping_Check(PyObject *obj) {
+    if (obj == NULL || Py_TYPE(obj) == NULL) return 0;
+    PyTypeObject *t = Py_TYPE(obj);
+    if (t->tp_as_mapping && t->tp_as_mapping->mp_subscript) return 1;
+    if (t->tp_flags & (Py_TPFLAGS_LIST_SUBCLASS | Py_TPFLAGS_TUPLE_SUBCLASS |
+                       Py_TPFLAGS_UNICODE_SUBCLASS | Py_TPFLAGS_BYTES_SUBCLASS |
+                       Py_TPFLAGS_DICT_SUBCLASS))
+        return 1;
+    if (is_foreign(obj) || is_real_layout(obj) || is_type_mirror(obj)) return 0;
+    OopType oop = pyobj_oop(obj);
+    OopType r = GciPerform(server, "PyMapping_Check:", &oop, 1);
+    if (check_gci_error()) return 0;
+    return r == OOP_TRUE;
+}
+
 extern "C" int PySequence_Contains(PyObject *seq, PyObject *item) {
     if (seq == NULL || item == NULL) return -1;
     OopType args[2] = { pyobj_oop(seq), pyobj_oop(item) };
@@ -12662,6 +12810,7 @@ extern "C" void GciUserActionInit(void) {
     GCI_DECLARE_ACTION("shimForeignDirNames", shimForeignDirNames, 1);
     GCI_DECLARE_ACTION("shimForeignBuffer", shimForeignBuffer, 4);
     GCI_DECLARE_ACTION("shimForeignGetAttr", shimForeignGetAttr, 2);
+    GCI_DECLARE_ACTION("shimForeignRebind", shimForeignRebind, 2);
     GCI_DECLARE_ACTION("shimForeignSetAttr", shimForeignSetAttr, 3);
     GCI_DECLARE_ACTION("shimForeignOp", shimForeignOp, 4);
     GCI_DECLARE_ACTION("shimForeignStr", shimForeignStr, 2);

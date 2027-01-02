@@ -121,6 +121,9 @@ static int grail_isinstance(PyObject *obj, PyObject *cls) {
    "Exception ignored in: <obj>" for an unraisable one.  No traceback: the
    traceback module formats with generators, and a generator cannot run in a
    C callback (its body needs a GsProcess switch, error 6011). */
+extern "C" PyObject *PyException_GetCause(PyObject *);      /* shim_pyo3.cc */
+extern "C" PyObject *PyException_GetContext(PyObject *);
+static void grail_print_exception(PyObject *value, int depth);
 static void grail_report_exception(PyObject *unraisableObj, PyObject *type, PyObject *value) {
     (void)type;
     if (unraisableObj != NULL) {
@@ -129,6 +132,32 @@ static void grail_report_exception(PyObject *unraisableObj, PyObject *type, PyOb
         fprintf(stderr, "Exception ignored in: %s\n", t == NULL ? "<object repr() failed>" : t);
         Py_XDECREF(r);
         PyErr_Clear();
+    }
+    grail_print_exception(value, 0);
+    fflush(stderr);
+}
+
+/* The exceptions behind this one first, as CPython prints them: a PyO3 class
+   that cannot be made says only "An error occurred while initializing class
+   X", and its cause says why. */
+static void grail_print_exception(PyObject *value, int depth) {
+    if (value != NULL && depth < 20) {
+        PyObject *cause = PyException_GetCause(value), *context = NULL;
+        PyErr_Clear();
+        if (cause == NULL) {
+            PyObject *hide = PyObject_GetAttrString(value, "__suppress_context__");
+            if (hide != NULL && PyObject_IsTrue(hide) == 0) context = PyException_GetContext(value);
+            Py_XDECREF(hide);
+            PyErr_Clear();
+        }
+        PyObject *behind = cause != NULL ? cause : context;
+        if (behind != NULL && behind != Py_None && behind != value) {
+            grail_print_exception(behind, depth + 1);
+            fprintf(stderr, cause != NULL
+                ? "\nThe above exception was the direct cause of the following exception:\n\n"
+                : "\nDuring handling of the above exception, another exception occurred:\n\n");
+        }
+        Py_XDECREF(behind);
     }
     const char *tn = NULL, *msg = NULL;
     PyObject *cls = value == NULL ? NULL : PyObject_GetAttrString(value, "__class__");
@@ -140,7 +169,6 @@ static void grail_report_exception(PyObject *unraisableObj, PyObject *type, PyOb
         fprintf(stderr, "%s: %s\n", tn == NULL ? "Exception" : tn, msg);
     else
         fprintf(stderr, "%s\n", tn == NULL ? "Exception" : tn);
-    fflush(stderr);
     Py_XDECREF(cls); Py_XDECREF(nm); Py_XDECREF(s);
     PyErr_Clear();
 }

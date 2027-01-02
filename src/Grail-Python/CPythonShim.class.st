@@ -1610,7 +1610,14 @@ CPythonShim >> ___staticExceptionNames [
 		'UnicodeError' 'UnicodeDecodeError' 'UnicodeEncodeError' 'AssertionError'
 		'BaseExceptionGroup' 'DeprecationWarning' 'FutureWarning' 'RuntimeWarning'
 		'UserWarning' 'GeneratorExit' 'UnboundLocalError' 'FloatingPointError'
-		'ImportWarning')
+		'ImportWarning' 'Warning' 'PendingDeprecationWarning' 'SyntaxWarning'
+		'UnicodeWarning' 'BytesWarning' 'ResourceWarning' 'EncodingWarning'
+		'BlockingIOError' 'ChildProcessError' 'ConnectionError' 'BrokenPipeError'
+		'ConnectionAbortedError' 'ConnectionRefusedError' 'ConnectionResetError'
+		'FileExistsError' 'FileNotFoundError' 'InterruptedError' 'IsADirectoryError'
+		'NotADirectoryError' 'PermissionError' 'ProcessLookupError' 'TimeoutError'
+		'SyntaxError' 'IndentationError' 'TabError' 'SystemExit' 'ReferenceError'
+		'UnicodeTranslateError')
 
 ]
 
@@ -2672,6 +2679,16 @@ CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger v
 ]
 
 { #category : 'Grail-Calling' }
+CPythonShim >> foreignRebind: fnPtr toClass: aClass [
+	"A class method read off a C type, bound to aClass, a Python class below
+	it; any other attribute as it is."
+
+	^ self ___shimUserAction: #shimForeignRebind
+		withArgs: { fnPtr . (self wrap: aClass) memoryAddress }
+
+]
+
+{ #category : 'Grail-Calling' }
 CPythonShim >> foreignSequenceCheck: cPtr [
 	"CPython's PySequence_Check of a wheel's own C object: false for a dict
 	subclass, else whether its type has sq_item.  nil when cPtr is not a
@@ -3466,7 +3483,10 @@ CPythonShim >> PyList_Append: aList item: anItem [
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyList_AsTuple: aList [
-	^ (self wrap: (Array withAll: aList)) memoryAddress
+	"A tuple, not a plain Array, whose hash is not a tuple's: C's
+	hash(tuple(x)) was not Grail's hash((1, 2, 3))."
+
+	^ (self wrap: (tuple withAll: aList)) memoryAddress
 
 ]
 
@@ -3583,6 +3603,14 @@ CPythonShim >> PyLong_U64Parts: anInt mask: aBoolean [
 					ifFalse: ['int too big to convert'])].
 		n := n bitAnd: 16rFFFFFFFFFFFFFFFF.
 		{ n bitAnd: 16rFFFFFFFF. (n bitShift: -32) bitAnd: 16rFFFFFFFF }]
+
+]
+
+{ #category : 'Grail-CPython API' }
+CPythonShim >> PyMapping_Check: obj [
+	"Whether obj's type has a __getitem__ -- see PySequence_Check:."
+
+	^ [obj @env1:___hasOwnGetitem___] on: AbstractException do: [:e | e return: false]
 
 ]
 
@@ -3937,7 +3965,7 @@ CPythonShim >> PyTuple_GetSlice: anArray from: lo to: hi [
 	len := anArray size.
 	oneLo := (lo max: 0) + 1.
 	oneHi := hi min: len.
-	oneHi < oneLo ifTrue: [^ (self wrap: (Array new: 0)) memoryAddress].
+	oneHi < oneLo ifTrue: [^ (self wrap: (tuple new: 0)) memoryAddress].
 	^ (self wrap: (anArray copyFrom: oneLo to: oneHi)) memoryAddress
 
 ]

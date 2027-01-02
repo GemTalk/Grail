@@ -50,14 +50,7 @@ const char *Py_FileSystemDefaultEncoding = "utf-8";
  * Modules
  * ==================================================================== */
 
-/* SINGLE-phase init.  The shim never builds a separate module object -- the
-   def IS the module (PyModuleDef_Init in cpython.cc) -- so creating one is
-   stamping the def.  The init function then adds its attributes to it the
-   usual way, and a def with no m_slots runs no exec phase. */
-PyObject *PyModule_Create2(PyModuleDef *def, int apiver) {
-    (void)apiver;
-    return PyModuleDef_Init(def);
-}
+/* PyModule_Create2, single-phase init, is in cpython.cc with the module state. */
 
 /* ====================================================================
  * Threads, the interpreter and the GIL

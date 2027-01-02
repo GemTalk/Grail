@@ -864,6 +864,31 @@ memoryview >> ___flatIndexOf___: aTuple [
 
 ]
 
+{ #category : 'Grail-Conversion' }
+memoryview >> ___fortranOrder___: bytes dims: dims itemSize: item [
+	"bytes, items in C order by dims, with the items in Fortran's order."
+
+	| result count strides index at |
+	count := dims @env0:inject: 1 into: [:product :each | product @env0:* each].
+	strides := Array @env0:new: dims @env0:size.
+	at := 1.
+	dims @env0:size @env0:to: 1 @env0:by: -1 do: [:i |
+		strides @env0:at: i put: at.
+		at := at @env0:* (dims @env0:at: i)].
+	result := ByteArray @env0:new: bytes @env0:size.
+	0 @env0:to: count @env0:- 1 do: [:n |
+		index := n.
+		at := 0.
+		1 @env0:to: dims @env0:size do: [:i |
+			at := at @env0:+ ((index @env0:\\ (dims @env0:at: i)) @env0:* (strides @env0:at: i)).
+			index := index @env0:// (dims @env0:at: i)].
+		result
+			@env0:replaceFrom: n @env0:* item @env0:+ 1 to: n @env0:+ 1 @env0:* item
+			with: bytes startingAt: at @env0:* item @env0:+ 1].
+	^ result
+
+]
+
 { #category : 'Grail-Comparison' }
 memoryview >> ___hasStructureOf___: aView [
 	"Whether aView's items are this view's: the same format, an '@' prefix
@@ -1842,6 +1867,18 @@ memoryview >> _hex: positional kw: keywords [
 
 ]
 
+{ #category : 'Grail-Conversion' }
+memoryview >> _tobytes: positional kw: keywords [
+	"``mv.tobytes(order='F')''."
+
+	| arguments |
+	arguments := TypeError @env0:___argumentsOf___: positional keywords: keywords
+		named: #('order') positionalOnly: 0 required: 0 for: 'tobytes'.
+	(arguments @env0:at: 1) @env0:isNil ifTrue: [^ self tobytes].
+	^ self tobytes: (arguments @env0:at: 1)
+
+]
+
 { #category : 'Grail-Attributes' }
 memoryview >> c_contiguous [
 	"memoryview.c_contiguous, a getset in CPython.  A view stores it, and an
@@ -2182,6 +2219,27 @@ memoryview >> tobytes [
 	answers immutable bytes whatever the source was."
 
 	^ ByteArray @env0:withAll: (self ___viewBytes___)
+
+]
+
+{ #category : 'Grail-Conversion' }
+memoryview >> tobytes: order [
+	"``mv.tobytes(order)'': 'C', 'F' or 'A', and None for 'C'.  Fortran's order
+	has the first index change fastest.  Every N-D view here is C-contiguous
+	(___isContiguous___), so 'A', the order the memory has, is 'C'."
+
+	| bytes item dims |
+	bytes := self tobytes.
+	(order == None or: [(order @env0:= 'C') or: [order @env0:= 'A']]) ifTrue: [^ bytes].
+	(order @env0:isKindOf: CharacterCollection) ifFalse: [
+		TypeError ___signal___: ('tobytes() argument ''order'' must be str or None, not '
+			@env0:, order @env0:class @env1:__name__)].
+	(order @env0:= 'F') ifFalse: [
+		ValueError ___signal___: 'order must be ''C'', ''F'' or ''A'''].
+	dims := (self @env0:dynamicInstVarAt: #'shape') @env0:asArray.
+	dims @env0:size @env0:< 2 ifTrue: [^ bytes].
+	item := self @env0:dynamicInstVarAt: #'itemsize'.
+	^ self ___fortranOrder___: bytes dims: dims itemSize: item
 
 ]
 
