@@ -6309,13 +6309,17 @@ builtins >> ___isInstance___: anObject of: aClassOrTuple depth: aDepth [
 
 	Between two built-in types the answer is remembered (#3823).  Working out a
 	False asks a dozen questions, and code that tells types apart with a chain of
-	isinstance calls gets one at nearly every step."
+	isinstance calls gets one at nearly every step.  So is the answer for an
+	instance of a Python class, in PyKnownCall's table."
 
-	| cls known |
+	| cls known noted |
 	(anObject @env0:class == aClassOrTuple) ifTrue: [^ true].
 	known := (self ___builtinTypeAnswers___ @env0:at: aClassOrTuple otherwise: nil)
 		@env0:ifNotNil: [:answers | answers @env0:at: anObject @env0:class otherwise: nil].
 	(known == true or: [known == false]) ifTrue: [^ known].
+	known == nil ifTrue: [
+		noted := PyKnownCall @env0:answerFor: anObject @env0:class isInstanceOf: aClassOrTuple.
+		(noted == true or: [noted == false]) ifTrue: [^ noted]].
 	aDepth @env0:> 50 ifTrue: [
 		RecursionError ___signal___:
 			'maximum recursion depth exceeded in __instancecheck__'].
@@ -6342,9 +6346,13 @@ builtins >> ___isInstance___: anObject of: aClassOrTuple depth: aDepth [
 	].
 	cls := (self ___isInstanceSingle___: anObject of: cls)
 		or: [self ___isInstanceViaDunderClass___: anObject of: cls].
-	known == nil ifFalse: [
-		(self ___builtinTypeAnswers___ @env0:at: aClassOrTuple)
-			@env0:at: anObject @env0:class put: cls].
+	known == nil
+		ifFalse: [
+			(self ___builtinTypeAnswers___ @env0:at: aClassOrTuple)
+				@env0:at: anObject @env0:class put: cls]
+		ifTrue: [
+			noted == nil ifTrue: [
+				PyKnownCall @env0:note: cls for: anObject isInstanceOf: aClassOrTuple]].
 	^ cls
 
 ]
@@ -10005,6 +10013,7 @@ builtins >> _getattr: positional kw: kwargs [
 	(positional @env0:size) @env0:>= 3 ifTrue: [
 		| default |
 		default := positional @env0:at: 3.
+		(anObject ___pyKnownAbsent___: aName) ifTrue: [^ default].
 		^ [(self ___probingAttr___: anObject named: aName)]
 			@env0:on: AttributeError do: [:ex | ex @env0:return: default]
 	].
@@ -11228,6 +11237,7 @@ builtins >> hasattr: anObject _: aName [
 	missing error at all: it is a silent write to an unreachable slot.  See
 	___requireAttrName___:."
 	self ___requireAttrName___: aName.
+	(anObject ___pyKnownAbsent___: aName) ifTrue: [^ false].
 
 	^ [[(self ___probingAttr___: anObject named: aName).
 	    true]
@@ -11907,6 +11917,13 @@ builtins >> repr: anObject [
 	text."
 
 	| slot |
+	"Nothing but a class written in Python can hold that None, or an object
+	that takes its attribute reads over."
+	((anObject isKindOf: Behavior)
+		or: [anObject @env0:class ___grailIsPythonClass___
+		or: [(anObject @env0:class @env0:whichClassIncludesSelector: #'___pyAttrLoad___:'
+			environmentId: 1) ~~ object]])
+				ifFalse: [^ anObject __repr__ @env0:___reprResult___].
 	slot := [anObject ___pyAttrLoad___: #'__repr__']
 		@env0:on: AbstractException do: [:ex |
 			"CATCH BROADLY, BUT NEVER A STACK OVERFLOW.  A __repr__ that reprs

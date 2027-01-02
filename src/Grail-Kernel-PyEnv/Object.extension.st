@@ -14149,13 +14149,27 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 	Each setter is compiled on THIS class -- its own, and an ancestor's that
 	its instances reach -- as the installer's own forwarding pass compiles
 	them.  object >> __setattr__:_: stores without the accessor, so a hook that
-	ends in ``object.__setattr__'' does not come back here."
+	ends in ``object.__setattr__'' does not come back here.
+
+	So is each on a SUBCLASS there is already, whose methods store through
+	setters of its own (#4134)."
+
+	self ___grailForwardSlotSettersToSetattr___: isSession below: object.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailForwardSlotSettersToSetattr___: isSession below: aClass [
+	"Compile the forwarding setters on this class for its own slots and those of
+	the classes it inherits them from, up to aClass, which has its own; and then
+	on its subclasses."
 
 	| lf done walker |
 	lf := String @env0:with: Character @env0:lf.
 	done := IdentitySet @env0:new.
 	walker := self.
-	[walker @env0:notNil and: [walker ~~ object]] whileTrue: [
+	[walker @env0:notNil and: [walker ~~ object and: [walker ~~ aClass]]] whileTrue: [
 		(walker @env0:selectorsForEnvironment: 1) @env0:do: [:sel | | ss cat n src |
 			ss := sel @env0:asString.
 			((ss @env0:size @env0:> 14)
@@ -14173,6 +14187,9 @@ Object >> ___grailForwardSlotSettersToSetattr___: isSession [
 							ifFalse: [self ___compileMethod: src category: cat]]
 								@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
 		walker := walker @env0:superclass].
+	self __subclasses__ @env0:do: [:each |
+		each == self ifFalse: [
+			each ___grailForwardSlotSettersToSetattr___: isSession below: self]].
 	^ self
 
 ]
@@ -23497,6 +23514,26 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___pyKnownAbsent___: aName [
+	"Has an earlier read on an instance of my class found that it has no attribute
+	aName (PyKnownCall class >> noteAbsent:in:), and have I none of my own?  A
+	caller that only wants to know need not raise AttributeError to be told."
+
+	| table byName sym idx |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifTrue: [^ false].
+	byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
+	byName == nil ifTrue: [^ false].
+	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	sym := aName @env0:asSymbol.
+	(byName @env0:at: sym otherwise: nil) == #absent ifFalse: [^ false].
+	idx := self ___pySlotIndexFor___: sym.
+	(idx == 0 or: [(self ___pySlotAt___: idx) == nil]) ifFalse: [^ false].
+	^ (self @env0:dynamicInstVarAt: sym) == nil
+
+]
+
 { #category : 'Grail-Python Protocol' }
 Object >> ___pyKwargsSplat___ [
 	"___pyKwargsSplatFor___: with no callee to name."
@@ -23811,6 +23848,37 @@ Object >> ___pySlotIndexFor___: aSym [
 	is handled by the override, which retries with the interned Symbol."
 
 	^ 0
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___pyStoreAsBefore___: aName value: aValue [
+	"Store aValue as my attribute aName if PyKnownCall's table says that no
+	property, descriptor or refusal of my class has a say in it, and answer true.
+	False says that one may have, and nil that nobody has looked
+	(PyKnownCall class >> noteStore:of:)."
+
+	| table stores classes known sym idx |
+	table := System @env0:__sessionStateAt: 29.
+	table == nil ifTrue: [^ nil].
+	stores := (table @env0:at: 1) @env0:at: #stores otherwise: nil.
+	stores == nil ifTrue: [^ nil].
+	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	sym := aName @env0:asSymbol.
+	classes := stores @env0:at: sym otherwise: nil.
+	classes == nil ifTrue: [^ nil].
+	known := classes @env0:at: self @env0:class otherwise: nil.
+	(known == nil or: [known == false]) ifTrue: [^ known].
+	idx := self ___pySlotIndexFor___: sym.
+	idx == 0
+		ifTrue: [self ___pyStoreDynamic___: sym put: aValue]
+		ifFalse: [
+			self ___pySlotAt___: idx put: aValue.
+			(self @env0:dynamicInstVarAt: sym) == nil
+				ifFalse: [self @env0:removeDynamicInstVar: sym]].
+	known == #noMethod
+		ifFalse: [self @env0:___grailNoteInstanceOverride___: sym value: aValue].
+	^ true
 
 ]
 
@@ -26616,7 +26684,10 @@ Object >> __setattr__: name _: value [
 	conversion, audit, etc.); to bypass the override and hit the
 	default behavior, call ``super().__setattr__(name, value)''."
 
-	| sym setterSym enumCls rec |
+	| sym setterSym enumCls rec known |
+	"A name that an earlier store on an instance of my class put in me."
+	known := self ___pyStoreAsBefore___: name value: value.
+	known == true ifTrue: [^ None].
 	"A name that is no str is CPython's TypeError (Objects/object.c:
 	1945-1952, typeobject.c:6247-6254); it stored an attribute under the
 	name its printString spells."
@@ -26708,6 +26779,7 @@ Object >> __setattr__: name _: value [
 	"Every path answers None, as CPython's slot wrapper does
 	(Objects/typeobject.c:9592-9607, wrap_setattr); it answered the value."
 	self ___pyAttrStore___: name put: value.
+	known == nil ifTrue: [PyKnownCall @env0:noteStore: sym of: self].
 	^ None
 
 ]

@@ -34,7 +34,9 @@ instance (#3999).
 
 A METHOD READ OFF A PYTHON CLASS, ``Base.m'', is in the table too, under the
 metaclass, which no plan above is made for: the UnboundMethod the full load
-answered, or false for a name that came to something else (#2809).
+answered, or false for a name that came to something else (#2809).  A
+@classmethod or @staticmethod read off its class, ``C.make'', is there as the
+BoundMethod that each read of it answers.
 
 So is WHERE ANOTHER NAME'S READ ENDS.  #classAttribute says that the class body's
 ``x = v'' has it, which a read asks for the value each time: for an instance's
@@ -51,10 +53,19 @@ asked for each: under #plain, the classes whose instances object.__new__ makes
 and no __del__ watches -> whether it takes arguments; under #noInit, those that
 no program has assigned an __init__ to.
 
+So is WHERE ``o.x = v'' PUTS ITS VALUE, under #stores: name -> class -> true for
+an instance that takes it itself, #noMethod when the class has no method of the
+name either, and false where a property, a descriptor or a refusal may have a
+say, which the store asks each time.
+
+So is WHAT isinstance(o, C) ANSWERS, under #instances: C -> o's class -> true,
+false, or #ask where it is not the same for every instance, or for good.
+
 WHAT KEEPS A PLAN TRUE.  It is made only from a full load that has just answered
 a plain bound method (noteLoad:of:name:).  A value of the instance's own is
 asked for at each load.  A store on any class under the name empties the table
-(forget:), and so do a store to __bases__, __class__ or __getattribute__, a pin
+(forget:), and so do a store to __bases__, __class__ or
+__getattribute__, a __set__ or __delete__ given to a descriptor's class, a pin
 (BoundMethod class >> ___grailPinSelector___:in:, which every dispatcher and
 deletion makes) and gc.collect(), since the table holds its classes.  And the
 call checks that the VM still finds the selector where the plan says.
@@ -83,6 +94,22 @@ Class {
 }
 
 { #category : 'Grail-Known Calls' }
+PyKnownCall class >> answerFor: aClass isInstanceOf: anotherClass [
+	"What isinstance(o, anotherClass) came to for an o of aClass: true, false, #ask
+	or nil (note:for:isInstanceOf:)."
+
+	| table answers byClass |
+	table := System __sessionStateAt: 29.
+	table == nil ifTrue: [^ nil].
+	answers := (table at: 1) at: #instances otherwise: nil.
+	answers == nil ifTrue: [^ nil].
+	byClass := answers at: anotherClass otherwise: nil.
+	byClass == nil ifTrue: [^ nil].
+	^ byClass at: aClass otherwise: nil
+
+]
+
+{ #category : 'Grail-Known Calls' }
 PyKnownCall class >> forget: aName [
 	"A class is getting or losing a value of its own under aName.  Every class's
 	plans go, for a subclass may have inherited the method.  When the name is only
@@ -94,13 +121,15 @@ PyKnownCall class >> forget: aName [
 	table := System __sessionStateAt: 29.
 	table == nil ifTrue: [^ self].
 	sym := aName asString asSymbol.
+	((table at: 1) at: #stores otherwise: nil)
+		ifNotNil: [:stores | stores removeKey: sym otherwise: nil].
 	marks := (table at: 1) at: #marks otherwise: nil.
 	marks == nil ifFalse: [
 		(marks removeKey: sym otherwise: nil) ifNotNil: [:classes |
 			classes do: [:each |
 				((table at: 1) at: each otherwise: nil)
 					ifNotNil: [:byName | byName removeKey: sym otherwise: nil]]]].
-	((sym == #'__bases__' or: [sym == #'__getattribute__'])
+	((#( #'__bases__' #'__class__' #'__getattribute__' #'__set__' #'__delete__' ) includesIdentical: sym)
 		or: [((table at: 1) at: #names) includes: sym])
 		ifTrue: [self forgetAll]
 
@@ -157,6 +186,51 @@ PyKnownCall class >> markReadOf: aClass name: aSym [
 	byName size > 500 ifTrue: [^ nil].
 	byName at: aSym put: false.
 	^ table
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> metaclassOf: aClass leaves: aSym [
+	"Does the metaclass of aClass leave a read of its attribute aSym to the class?"
+
+	| meta |
+	meta := aClass @env1:___grailMetaclass___.
+	^ meta == nil
+		or: [(object @env1:___grailMetaclassDefinesGetattribute___: meta) not
+			and: [(aClass @env1:___grailMetaclassPropertyEntry___: aSym) == nil
+			and: [(meta @env1:___classChainRawLookup___: aSym) == nil
+			and: [(meta @env1:___grailMetaclassClassAttr___: aSym) == nil]]]]
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> note: aBoolean for: anObject isInstanceOf: aClass [
+	"isinstance(anObject, aClass) has just come to aBoolean.  Remember it when all
+	instances of anObject's class get that answer: it is a plain Python class that
+	says nothing of __class__, and aClass has no metaclass to ask, nor a check of
+	its own but int's and float's, which look at the class alone."
+
+	| cls owner fixed answers byClass |
+	cls := anObject class.
+	(cls inheritsFrom: PythonInstance) ifFalse: [^ self].
+	(aClass isKindOf: Behavior) ifFalse: [^ self].
+	owner := aClass class whichClassIncludesSelector: #'__instancecheck__:' environmentId: 1.
+	fixed := (self takesMarks: cls name: #'__class__')
+		and: [(owner == nil or: [owner == Integer class or: [owner == Float class]])
+		and: [(aClass @env1:___grailMetaclass___) == nil
+		and: [(anObject @env1:___declaresOwnClassAttr___: #'__class__') not
+		and: [#( #'__class__' #'__getattribute__:' ) allSatisfy: [:sel | | home |
+			home := cls whichClassIncludesSelector: sel environmentId: 1.
+			home == nil or: [(home @env1:___grailIsPythonClass___) ~~ true]]]]]].
+	answers := (self tableToFill at: 1) at: #instances otherwise: nil.
+	(answers == nil or: [answers size > 1000]) ifTrue: [
+		answers := IdentityKeyValueDictionary new.
+		(self tableToFill at: 1) at: #instances put: answers].
+	byClass := answers at: aClass otherwise: nil.
+	(byClass == nil or: [byClass size > 500]) ifTrue: [
+		byClass := IdentityKeyValueDictionary new.
+		answers at: aClass put: byClass].
+	byClass at: cls put: (fixed ifTrue: [aBoolean] ifFalse: [#ask])
 
 ]
 
@@ -218,6 +292,37 @@ PyKnownCall class >> noteClassSideLoad: aBoundMethod of: anObject name: aSym [
 	(owner ~~ nil and: [(owner thisClass @env1:___grailIsPythonClass___) == true])
 		ifFalse: [^ self].
 	self putPlan: aBoundMethod for: cls name: aSym
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteClassSideRead: aHandle of: aClass name: aSym in: aTable [
+	"The full read of aClass's attribute aSym, which began with aTable in place,
+	has answered the BoundMethod aHandle.  Remember it when it is a @classmethod
+	or @staticmethod that a Python class defines with a def, which every read
+	answers with this one handle; noteRead:of:name:in: says what is left out, and
+	why.  Nor a dunder, some of which the full read makes up."
+
+	| sel owner |
+	(System __sessionStateAt: 29) == aTable ifFalse: [^ self].
+	(aClass @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
+	(aHandle selector == aSym
+		and: [aHandle receiver == aClass
+			or: [(aHandle receiver isKindOf: Behavior)
+				and: [aClass inheritsFrom: aHandle receiver]]]) ifFalse: [^ self].
+	(aSym size > 2 and: [(aSym at: 1) == $_ and: [(aSym at: 2) == $_]]) ifTrue: [^ self].
+	(aClass class whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == Object
+		ifFalse: [^ self].
+	((aClass @env1:___classChainRawLookup___: aSym) == nil
+		and: [(aClass @env1:___classAttrOverlayLookup___: aClass name: aSym) == nil])
+			ifFalse: [^ self].
+	sel := ('_' , aSym asString , ':kw:') asSymbol.
+	owner := aClass class whichClassIncludesSelector: sel environmentId: 1.
+	(owner ~~ nil and: [(owner thisClass @env1:___grailIsPythonClass___) == true])
+		ifFalse: [^ self].
+	(self metaclassOf: aClass leaves: aSym) ifFalse: [^ self].
+	((aTable at: 1) at: #names) add: aSym.
+	((aTable at: 1) at: aClass class) at: aSym put: aHandle
 
 ]
 
@@ -348,7 +453,7 @@ PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 	it, as ABCMeta does to find what is abstract, before the class has all that
 	its body gives it."
 
-	| owner meta |
+	| owner |
 	(System __sessionStateAt: 29) == aTable ifFalse: [^ self].
 	(aClass @env1:___classBodyBindingRecord___) == nil ifFalse: [^ self].
 	(aHandle selector == aSym
@@ -361,15 +466,42 @@ PyKnownCall class >> noteRead: aHandle of: aClass name: aSym in: aTable [
 	(owner ~~ nil and: [object @env1:___grailIsClassAttrAccessorCategory___:
 			(owner categoryOfSelector: aSym environmentId: 1)])
 		ifTrue: [^ self].
-	meta := aClass @env1:___grailMetaclass___.
-	(meta == nil
-		or: [(object @env1:___grailMetaclassDefinesGetattribute___: meta) not
-			and: [(aClass @env1:___grailMetaclassPropertyEntry___: aSym) == nil
-			and: [(meta @env1:___classChainRawLookup___: aSym) == nil
-			and: [(meta @env1:___grailMetaclassClassAttr___: aSym) == nil]]]])
-				ifFalse: [^ self].
+	(self metaclassOf: aClass leaves: aSym) ifFalse: [^ self].
 	((aTable at: 1) at: #names) add: aSym.
 	((aTable at: 1) at: aClass class) at: aSym put: aHandle
+
+]
+
+{ #category : 'Grail-Known Calls' }
+PyKnownCall class >> noteStore: aSym of: anObject [
+	"object.__setattr__ has just stored anObject's attribute aSym.  Note for its
+	class whether the value went into the object and nothing else had a say: no
+	property, no data descriptor, no name of Python's own."
+
+	| cls stores classes plain |
+	cls := anObject class.
+	plain := (self takesMarks: cls name: aSym)
+		and: [aSym size > 0
+		and: [(aSym size > 2 and: [(aSym at: 1) == $_ and: [(aSym at: 2) == $_]]) not
+		and: [((anObject @env1:___respondsTo___: aSym)
+				and: [anObject @env1:___respondsTo___: (aSym asString , ':') asSymbol]) not
+		and: [(anObject @env1:___instanceDataDescriptorFor___: aSym) == nil
+		and: [(anObject @env1:___pySlotIndexFor___: aSym) ~= 0
+			or: [(anObject dynamicInstVarAt: aSym) ~~ nil]]]]]].
+	stores := (self tableToFill at: 1) at: #stores otherwise: nil.
+	(stores == nil or: [stores size > 1000]) ifTrue: [
+		stores := IdentityKeyValueDictionary new.
+		(self tableToFill at: 1) at: #stores put: stores].
+	classes := stores at: aSym otherwise: nil.
+	(classes == nil or: [classes size > 500]) ifTrue: [
+		classes := IdentityKeyValueDictionary new.
+		stores at: aSym put: classes].
+	"#noMethod: the value cannot stand over a method either, for there is none."
+	classes at: cls put: (plain and: [
+		((cls ___grailAttributeHidesMethod___: aSym)
+			or: [((Array with: aSym) , (cls @env1:___selectorFamilyFor___: aSym string: aSym asString))
+				anySatisfy: [:sel | (cls class whichClassIncludesSelector: sel environmentId: 1) ~~ nil]])
+				ifTrue: [true] ifFalse: [#noMethod]])
 
 ]
 
