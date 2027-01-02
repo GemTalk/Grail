@@ -689,8 +689,25 @@ UnboundMethod >> ___call__: positional kw: kwargs [
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs [
 	"``Cls.m(x, ...)'' run as ``x.m(...)'': the method x answers under this
-	handle's name, called with the arguments after x."
+	handle's name, called with the arguments after x.
 
+	But ``type.__delattr__(C, n)'', read as object's own, is the change itself,
+	without the __delattr__ of C's metaclass, as type.__setattr__ is."
+
+	| nargs |
+	self ___isAttributeSlotOfObject___ ifTrue: [
+		self ___hackcheck___: aReceiver.
+		nargs := selector == #'__setattr__' ifTrue: [2] ifFalse: [1].
+		(kwargs == nil or: [kwargs @env0:isEmpty]) ifFalse: [
+			^ TypeError ___signal___: 'wrapper ' @env0:, selector @env0:asString
+				@env0:, '() takes no keyword arguments'].
+		positional @env0:size @env0:= (nargs @env0:+ 1) ifFalse: [
+			^ TypeError ___signal___: 'expected ' @env0:, nargs @env0:printString
+				@env0:, (nargs == 1 ifTrue: [' argument, got '] ifFalse: [' arguments, got '])
+				@env0:, (positional @env0:size @env0:- 1) @env0:printString].
+		^ nargs == 1
+			ifTrue: [aReceiver ___grailTypeDelattr___: (positional @env0:at: 2)]
+			ifFalse: [aReceiver ___grailTypeSetattr___: (positional @env0:at: 2) value: (positional @env0:at: 3)]].
 	^ (aReceiver ___pyAttrLoad___: selector)
 		___pyCallValue___: (positional @env0:copyFrom: 2 to: positional @env0:size)
 		kw: kwargs
@@ -1483,6 +1500,16 @@ UnboundMethod >> ___internedAnnotateForClass___: cls [
 	fn == nil ifTrue: [^ None].
 	perClass @env0:at: selector @env0:asString put: fn.
 	^ fn
+
+]
+
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___isAttributeSlotOfObject___ [
+	"Am I object's own __setattr__ or __delattr__, which a read off type answers
+	too?"
+
+	^ definingClass == Object
+		and: [selector == #'__setattr__' or: [selector == #'__delattr__']]
 
 ]
 

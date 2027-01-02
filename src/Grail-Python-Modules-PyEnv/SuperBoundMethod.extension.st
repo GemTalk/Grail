@@ -523,6 +523,13 @@ SuperBoundMethod >> value: positional value: kwargs [
 	"Varargs parent: dispatch as (positional, kwargs) via the 2-arg
 	primitive, regardless of the call-site arity."
 	resolvedSel := method @env0:selector.
+	"super().__setattr__ and __delattr__ that reach type's are the store and the
+	delete themselves: the metaclass's own, which started this, is not asked."
+	((method @env0:inClass == Object and: [recv @env0:isKindOf: Behavior]) and: [kwOk]) ifTrue: [
+		(resolvedSel == #'__setattr__:_:' and: [nargs @env0:= 2]) ifTrue: [
+			^ recv ___grailTypeSetattr___: (args @env0:at: 1) value: (args @env0:at: 2)].
+		(resolvedSel == #'__delattr__:' and: [nargs @env0:= 1]) ifTrue: [
+			^ recv ___grailTypeDelattr___: (args @env0:at: 1)]].
 	(resolvedSel @env0:asString @env0:endsWith: ':kw:') ifTrue: [
 		"The keyword form of a def with fixed parameters is no body: it sends the
 		name to recv, and recv's class has the override making this call."

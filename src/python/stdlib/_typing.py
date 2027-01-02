@@ -755,5 +755,5 @@ Union = type(int | str)
 # Classes defined in this file would otherwise print as ``_typing.Generic``.
 for _cls in (TypeVar, ParamSpec, TypeVarTuple, ParamSpecArgs, ParamSpecKwargs,
              TypeAliasType, Generic, _NoDefaultType):
-    _cls.__module__ = 'typing'
+    type.__setattr__(_cls, '__module__', 'typing')  # _ImmutableType refuses a plain store
 del _cls

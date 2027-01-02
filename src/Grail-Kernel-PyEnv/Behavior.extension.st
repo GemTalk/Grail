@@ -1,5 +1,14 @@
 Extension { #name : 'Behavior' }
 
+{ #category : 'Grail-Calling' }
+Behavior >> ___bindsUnboundCallOf___: anUnboundMethod [
+	"type's __setattr__ and __delattr__ on a class have a path of their own:
+	UnboundMethod >> ___callBoundOn___:positional:kw:."
+
+	^ anUnboundMethod ___isAttributeSlotOfObject___
+
+]
+
 { #category : 'Grail-Instance Creation' }
 Behavior >> ___clsFirstTypeFor___: cls [
 	"Object class >> ___clsFirstTypeFor___: answers for a class.  A Smalltalk

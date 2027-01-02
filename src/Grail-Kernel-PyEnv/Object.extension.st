@@ -8003,6 +8003,7 @@ Object class >> ___setattr__: instance _: attrName _: attrValue [
 
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: attrName.
 	self ___grailHackcheckSetattr___: instance.
+	(instance isKindOf: Behavior) ifTrue: [^ instance ___grailTypeSetattr___: attrName value: attrValue].
 	instance ___pyAttrStore___: attrName put: attrValue.
 	^ None
 ]
@@ -8031,6 +8032,7 @@ Object class >> ___setattr__: args kw: kwargs [
 	self ___grailHackcheckSetattr___: instance.
 	"None, as CPython's object.__setattr__ answers (Objects/typeobject.c:
 	9592-9607, wrap_setattr); it answered the value."
+	(instance isKindOf: Behavior) ifTrue: [^ instance ___grailTypeSetattr___: attrName value: attrValue].
 	instance ___pyAttrStore___: attrName put: attrValue.
 	^ None
 ]
@@ -12794,7 +12796,7 @@ Object >> ___grailApplyingTypeNamespaceDo___: aBlock [
 	"Run aBlock while type.__new__ applies a namespace to the receiver, a class,
 	and answer its value.  CPython's type.__new__ copies the namespace into the
 	type's dict: no metaclass __setattr__ and no metaclass property setter sees
-	those writes, and ___grailMetaclassSetattr___:value: and
+	those writes, and ___grailMetaclassHook___:with: and
 	___grailMetaclassPropertyStore___:value: stand aside for a class marked here
 	(#3180).  An assignment to the class once it exists still goes through them.
 
@@ -15439,7 +15441,7 @@ Object >> ___grailMetaclassGetattr___: aName [
 	"The recorded metaclass's own __getattr__, run for a class receiver whose
 	attribute read missed, as an Association holding its answer -- or nil when
 	the metaclass defines none below type and object, so the miss goes on.
-	The read-side counterpart of ___grailMetaclassSetattr___:value:, but it sees
+	The read-side counterpart of ___grailMetaclassHook___:with:, but it sees
 	one assigned to the metaclass too."
 
 	| hook |
@@ -15467,6 +15469,55 @@ Object >> ___grailMetaclassHook___: aSym [
 	(owner == nil or: [owner == object or: [owner == Object or: [owner == type]]])
 		ifTrue: [^ nil].
 	^ owner @env0:compiledMethodAt: sel environmentId: 1
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailMetaclassHook___: aSelector with: args [
+	"Run the recorded metaclass's own __setattr__ or __delattr__, aSelector, for
+	``self.x = v'' or ``del self.x'' on a class receiver, where args are the
+	name as a string and the value, if any.  Answer true when it ran.  CPython
+	routes every class attribute store and delete through type(cls), so a
+	metaclass that refuses -- typing's NoDefault type is immutable, as NoneType
+	is -- or that records the change, sees it.  Grail changed the class
+	directly, for a delete until #2808.
+
+	Only a metaclass that DEFINES the hook below type and object: compiled, as
+	the class-body ``def __setattr__(cls, name, value)'' gives it, or a value
+	that was assigned to it, None among them.  Its
+	``super().__setattr__(name, value)'' comes back here for the same class
+	and name, and that nested call must do the plain store: the pair is held
+	in SessionTemps for the duration, and a store already inside the hook
+	for it is not intercepted again.  So with a delete, which a __setattr__ may
+	make of the name it is storing, so the hook is part of what is held."
+
+	| meta owner active m value |
+	meta := self ___grailMetaclass___.
+	(meta @env0:notNil and: [meta @env0:isKindOf: Behavior]) ifFalse: [^ false].
+	value := meta ___dynamicClassAttr___: (importlib @env0:___pythonNameFamilyOf___: aSelector) @env0:first.
+	owner := meta @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	(value == nil and: [owner @env0:isNil or: [owner == object or: [owner == (Python @env0:at: #type)]]])
+		ifTrue: [^ false].
+	"Nor while type.__new__ is applying the class's namespace: CPython copies
+	it into the type's dict and calls no __setattr__.  Grail replays there the
+	names a metaclass __new__ added, and __qualname__, so a __setattr__ that
+	transforms values corrupted them and one that refuses blocked the class
+	(#3180)."
+	self ___grailIsApplyingTypeNamespace___ ifTrue: [^ false].
+	active := SessionTemps @env0:current @env0:at: #'GrailMetaSetattrActive'
+		ifAbsentPut: [OrderedCollection @env0:new].
+	(active @env0:anySatisfy: [:p | (p @env0:at: 1) == self
+			and: [(p @env0:at: 2) @env0:= (args @env0:at: 1)
+			and: [(p @env0:at: 3) == aSelector]]])
+		ifTrue: [^ false].
+	value == nil ifTrue: [m := owner @env0:compiledMethodAt: aSelector environmentId: 1].
+	self ___grailWithoutMetaclassHook___: aSelector for: (args @env0:at: 1) do: [
+		value == nil
+			ifFalse: [self ___callTypeAttr___: value with: args]
+			ifTrue: [args @env0:size == 1
+				ifTrue: [self @env0:with: (args @env0:at: 1) performMethod: m]
+				ifFalse: [self @env0:with: (args @env0:at: 1) with: (args @env0:at: 2) performMethod: m]]].
+	^ true
+
 ]
 
 { #category : 'Grail-Metaclass' }
@@ -15708,42 +15759,9 @@ Object >> ___grailMetaclassPropertyStore___: aName value: aValue [
 
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailMetaclassSetattr___: aName value: aValue [
-	"Run the recorded metaclass's own __setattr__ for ``self.aName = aValue''
-	on a class receiver, answering true when it ran.  CPython routes every
-	class attribute store through type(cls).__setattr__, so a metaclass that
-	refuses -- typing's NoDefault type is immutable, as NoneType is -- or
-	that records the write, sees it.  Grail stored straight into the class.
+	"Has the metaclass's own __setattr__ taken ``self.aName = aValue''?"
 
-	Only a metaclass that DEFINES __setattr__ below type and object, compiled
-	as the class-body ``def __setattr__(cls, name, value)'' gives it.  Its
-	``super().__setattr__(name, value)'' comes back here for the same class
-	and name, and that nested call must do the plain store: the pair is held
-	in SessionTemps for the duration, and a store already inside the hook
-	for it is not intercepted again."
-
-	| meta owner active pair m |
-	meta := self ___grailMetaclass___.
-	(meta @env0:notNil and: [meta @env0:isKindOf: Behavior]) ifFalse: [^ false].
-	owner := meta @env0:whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1.
-	(owner @env0:isNil or: [owner == object or: [owner == (Python @env0:at: #type)]])
-		ifTrue: [^ false].
-	"Nor while type.__new__ is applying the class's namespace: CPython copies
-	it into the type's dict and calls no __setattr__.  Grail replays there the
-	names a metaclass __new__ added, and __qualname__, so a __setattr__ that
-	transforms values corrupted them and one that refuses blocked the class
-	(#3180)."
-	self ___grailIsApplyingTypeNamespace___ ifTrue: [^ false].
-	active := SessionTemps @env0:current @env0:at: #'GrailMetaSetattrActive'
-		ifAbsentPut: [OrderedCollection @env0:new].
-	(active @env0:anySatisfy: [:p | (p @env0:at: 1) == self
-			and: [(p @env0:at: 2) @env0:= aName @env0:asString]])
-		ifTrue: [^ false].
-	m := owner @env0:compiledMethodAt: #'__setattr__:_:' environmentId: 1.
-	pair := Array @env0:with: self with: aName @env0:asString.
-	active @env0:addLast: pair.
-	[self @env0:with: aName @env0:asString with: aValue performMethod: m]
-		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]].
-	^ true
+	^ self ___grailMetaclassHook___: #'__setattr__:_:' with: { aName @env0:asString. aValue }
 
 ]
 
@@ -18353,6 +18371,16 @@ Object >> ___grailTryDivertCallsToGetattribute___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailTypeDelattr___: aName [
+	"type.__delattr__(self, aName), for a class: the delete itself, which asks no
+	metaclass's hook."
+
+	^ self ___grailWithoutMetaclassHook___: #'__delattr__:' for: aName @env0:asString
+		do: [self __delattr__: aName]
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailTypeDescriptorsCleared___ [
 	"Has sys._clear_type_descriptors removed this class's __dict__ /
@@ -18415,6 +18443,16 @@ Object >> ___grailTypeNamespaceOrder___ [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	holder == nil ifTrue: [^ nil].
 	^ holder @env0:dynamicInstVarAt: #'___typeNsOrder___'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailTypeSetattr___: aName value: aValue [
+	"type.__setattr__(self, aName, aValue), for a class: the store itself, which
+	asks no metaclass's hook."
+
+	^ self ___grailWithoutMetaclassHook___: #'__setattr__:_:' for: aName @env0:asString
+		do: [self __setattr__: aName _: aValue]
 
 ]
 
@@ -18524,6 +18562,20 @@ Object >> ___grailWeakrefSubclassNew___: positional kw: keywords [
 	^ positional @env0:size @env0:= 1
 		ifTrue: [self @env1:__new__: (positional @env0:at: 1)]
 		ifFalse: [self @env1:__new__: (positional @env0:at: 1) _: (positional @env0:at: 2)]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailWithoutMetaclassHook___: aSelector for: aName do: aBlock [
+	"Evaluate aBlock while the metaclass's __setattr__ or __delattr__, aSelector,
+	stands aside for aName of the receiver, a class (___grailMetaclassHook___:with:)."
+
+	| active entry |
+	active := SessionTemps @env0:current @env0:at: #'GrailMetaSetattrActive'
+		ifAbsentPut: [OrderedCollection @env0:new].
+	entry := { self. aName. aSelector }.
+	active @env0:addLast: entry.
+	^ aBlock @env0:ensure: [active @env0:removeIdentical: entry ifAbsent: [nil]]
 
 ]
 
@@ -20815,6 +20867,9 @@ Object >> ___pyAttrDelete___: aName [
 		^ self ___grailEmptyNameDelete___].
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
+		"``del Cls.x'' is type(Cls).__delattr__(Cls, 'x')."
+		(self ___grailMetaclassHook___: #'__delattr__:' with: { aName @env0:asString })
+			ifTrue: [^ self].
 		sym @env0:== #'__call__' ifTrue: [self ___grailForgetMetaclassCalls___].
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
 		type's __dict__ getset has no setter, and CPython words a delete the
@@ -20967,7 +21022,7 @@ Object >> ___pyAttrDelete___: aName [
 			importlib @env0:___nameDeleted___: sym from: self wasDef: true.
 			^ self].
 		^ AttributeError ___signal___:
-			'type object ''' @env0:, self @env0:name @env0:asString @env0:,
+			'type object ''' @env0:, self ___grailPyNameForError___ @env0:asString @env0:,
 				''' has no attribute ''' @env0:, aName @env0:asString @env0:, ''''
 	].
 	"A type's read-only attributes refuse a delete as they refuse a store."
@@ -22880,7 +22935,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 	(self isKindOf: Behavior) ifTrue: [
 		| setterSym getterSym |
 		"``Cls.x = v'' is type(Cls).__setattr__(Cls, 'x', v): a METACLASS that
-		defines __setattr__ decides.  See ___grailMetaclassSetattr___:value:."
+		defines __setattr__ decides.  See ___grailMetaclassHook___:with:."
 		(self ___grailMetaclassSetattr___: aName value: aValue) ifTrue: [^ aValue].
 		"...and a metaclass @property takes the store through its setter -- a
 		read-only one refuses it, which typing.final swallows (see the read side
@@ -26812,6 +26867,10 @@ Object >> __setattr__: name _: value [
 	name its printString spells."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: name.
 	sym := name @env0:asSymbol.
+	"``C.x = v'' is type(C).__setattr__(C, 'x', v), also for a name the class body
+	declares, whose setter below stores it: the metaclass's hook never saw those."
+	((self isKindOf: Behavior) and: [self ___grailMetaclassSetattr___: name value: value])
+		ifTrue: [^ None].
 	"Enum members are read-only: ``Color.RED = x'' raises AttributeError
 	(CPython EnumType.__setattr__).  Guard for a class receiver whose enum
 	registry (byName) records `name` as a member -- BEFORE the accessor-
