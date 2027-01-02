@@ -76,7 +76,7 @@ PyLazyExceptSelector >> ___handlesForOldToken___: anException [
 ]
 
 { #category : 'Grail-Exception Selector' }
-PyLazyExceptSelector >> ___passOn___: anException for: aToken [
+PyLazyExceptSelector >> ___passOn___: anException for: aClause [
 	"This clause does not handle anException: answer false, so that on:do: asks
 	the next one out.
 
@@ -93,12 +93,21 @@ PyLazyExceptSelector >> ___passOn___: anException for: aToken [
 	for once no clause among them handles it.  BaseException class >>
 	___ensureFinally___:finally: propagates one the same way.
 
-	aToken is the try's when the clause may be asked again, and nil when it is
-	shielded from anException."
+	aClause is the receiver when it may take anException when asked again, and
+	nil when it is shielded from it."
 
 	anException _basicSize < 100 ifTrue: [^ false].
 	(BaseException ___isPythonPropagation___: anException) ifFalse: [^ false].
-	^ BaseException ___unwindToTry___: anException past: false for: aToken
+	^ BaseException ___unwindToTry___: anException past: false for: aClause
+
+]
+
+{ #category : 'Grail-Exception Selector' }
+PyLazyExceptSelector >> ___toBeAskedAgain___ [
+	"The stack was unwound to the receiver's try, and an exception is about to be
+	signalled from there: see handles:."
+
+	tryToken at: 1 put: self
 
 ]
 
@@ -153,8 +162,9 @@ PyLazyExceptSelector >> handles: anException [
 	What the body raises is asked of the first clause first.  So the try's token
 	holds the exception that one was last asked about, and a later clause takes
 	no other.  A clause that takes it empties the token, which leaves nothing for
-	the others.  #again says that the stack was unwound to the try and the
-	exception signalled from there, past the clauses that were done with it.
+	the others.  When the stack was unwound to the try, the exception is signalled
+	from there, past the clauses that were done with it, and the token holds the
+	clause to be asked first.
 
 	The token stands for one ENTRY of the try (TryAst >>
 	___tryTokenTempName___).  Code compiled before it was an Array is asked as it
@@ -172,13 +182,13 @@ PyLazyExceptSelector >> handles: anException [
 		ifFalse: [
 			asked := tryToken at: 1.
 			asked == anException ifFalse: [
-				asked == #again ifFalse: [
+				asked == self ifFalse: [
 					^ self ___passOn___: anException for: nil].
 				tryToken at: 1 put: anException]].
 	(self _selector handles: anException) ifFalse: [
-		^ self ___passOn___: anException for: tryToken].
+		^ self ___passOn___: anException for: self].
 	tryToken at: 1 put: nil.
-	BaseException ___atItsTry___: anException for: tryToken.
+	BaseException ___atItsTry___: anException for: self.
 	^ true
 
 ]
