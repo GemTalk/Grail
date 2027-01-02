@@ -18709,6 +18709,20 @@ Object >> ___importFromStar___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___importFunction___: aSym [
+	"``from M import name'' where M is a module written in Smalltalk and name one
+	of its methods: the function.  Unless the program has put something else
+	there (``time.sleep = fake'', mock.patch), or something else in sys.modules:
+	then it is read as any attribute is."
+
+	((self @env0:dynamicInstVarAt: aSym) == nil
+		and: [NameAst @env0:isFastPathBuiltinName: aSym on: self @env0:class]) ifTrue: [
+			^ BoundMethod receiver: self selector: aSym].
+	^ self ___importFrom___: aSym
+
+]
+
 { #category : 'Grail-Initialization' }
 Object >> ___init__: positional kw: kwargs [
 	"Varargs object.__init__(*args, **kwargs) -- a no-op, as in
@@ -23107,9 +23121,9 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	the caller runs it next; the built-in's runs if that one calls it.  Both
 	ran, so ``class K(I): pass'' over ``class I(list)'' with an ``__init__(self,
 	x, y)'' was refused two arguments, and with ``__init__(self, x)'' it was
-	filled from x (#2832).  Only for list and set: complex's value is made by
-	CPython's __new__ whatever __init__ says, and FileIO has no __init__ for a
-	subclass's to call, so it is opened below."
+	filled from x (#2832).  Only for list and set: complex's value
+	is made by CPython's __new__ whatever __init__ says, and FileIO opens its
+	file in an __init__ that the caller runs (#3664)."
 
 	(self @env0:isKindOf: PythonInstance) ifTrue: [^ self].
 	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
@@ -23181,27 +23195,6 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 		(ownNew or: [self @env0:class ___grailInheritsPythonNew___]) ifTrue: [^ self].
 		v := complex @env1:_new: positional kw: keywords.
 		self @env1:__init__: (v @env1:real) _: (v @env1:imag)].
-
-	"A FileIO subclass -- ``class UnseekableIO(io.FileIO)'' -- carries its GsFile
-	and the readable/writable/closed bookkeeping in dynamic instVars that only
-	FileIO's constructor writes.  The general allocation path never wrote them, so
-	the instance was returned UNINITIALISED and the failure surfaced later and
-	elsewhere: ``nil does not understand #close'', naming neither the class nor
-	the missing initialisation.  20 of test_wave's errors were this one thing.
-
-	Worth noting what made it hard to see: the BASE class raised properly
-	(``io.FileIO(p, 'rb')'' answered ``FileIO() takes wrong number of arguments'',
-	because FileIO had no Python-visible constructor at all) while the SUBCLASS
-	silently succeeded.  A missing constructor is louder on the class that lacks
-	it than on the class that inherits it.
-
-	TextIOWrapper, whose Python constructor takes an already-open BUFFER, not a
-	path, was excluded here while it was a FileIO subclass; it no longer is
-	(#2782)."
-	(self @env0:isKindOf: FileIO) ifTrue: [
-		"A Python __new__ has already built whatever it built; do not reopen over it."
-		(ownNew or: [self @env0:class ___grailInheritsPythonNew___]) ifTrue: [^ self].
-		self @env1:___openInto___: positional kw: keywords].
 	^ self
 
 ]

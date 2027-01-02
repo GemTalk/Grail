@@ -136,7 +136,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	semantics).  Members are written back as the class attributes and
 	recorded in EnumRegistry."
 
-	| byValue byName members allOrdered lastInt maxInt allNames dynHolder autoResolved hasUserInit hasUserNew newDefClass tupleClass gnvClass gnvStaticClass genValues foreignMixin forcedMembers ntClass privPat previous valueNew valueInit valueGnv |
+	| byValue byName members allOrdered lastInt maxInt allNames dynHolder autoResolved hasUserInit hasUserNew newDefClass tupleClass gnvClass gnvStaticClass genValues foreignMixin forcedMembers ntClass privPat previous valueNew valueInit valueGnv ignored |
 	"CPython _check_for_existing_members_: adding members to -- or otherwise
 	subclassing -- an enum that already HAS members is illegal (that enum is
 	final).  Raise before building anything (test_extending / test_extending2);
@@ -213,7 +213,9 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	it.  Grail's class body has already STORED them by now, so the equivalent is
 	a delete; done here, before the member passes, so the names are invisible to
 	every one of them exactly as they are upstream."
+	ignored := allNames.
 	allNames := Enum ___grailDropIgnoredNames: cls from: allNames.
+	ignored := ignored @env0:reject: [:each | allNames @env0:includes: each].
 	"enum.nonmember(x): x is deliberately NOT a member.  Unwrap it, store the
 	raw value as a plain class attribute (Outer.Inner is Inner; MyTypes.f is
 	float; Example.ALL == 3, type int), and DROP the name from member building
@@ -256,6 +258,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 						(nameSym @env0:asString @env0:, ':') @env0:asSymbol on: cls with: rawVal]
 				ifFalse: [dynHolder @env0:isNil
 					ifFalse: [dynHolder @env0:dynamicInstVarAt: nameSym put: rawVal]]].
+		"``mass: float'' alone binds nothing, so the name is no member: the body
+		made its accessor, and nothing filled it."
+		(raw == nil and: [(nameSym @env0:at: 1) @env0:~= $_]) ifTrue: [
+			dropped @env0:add: nameSym].
 		(raw isKindOf: GrailEnumNonmember) ifTrue: [
 			unwrap @env0:value: raw @env0:value.
 			dropped @env0:add: nameSym].
@@ -356,19 +362,24 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	reachable test pins that text (test_dynamic_members_with_static_methods
 	does, but fails earlier, on ``vars().update()'' in a class body), and
 	matching CPython's shape keeps ``already defined'' regexes working."
-	[ | dups |
-	dups := (cls @env0:class @env0:whichClassIncludesSelector:
-		#'___classBodyDuplicates___' environmentId: 1) @env0:isNil
-			ifTrue: [nil]
-			ifFalse: [cls @env0:perform: #'___classBodyDuplicates___' env: 1].
+	[ | dups listed |
+	listed := [:sel |
+		(cls @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1) @env0:isNil
+			ifTrue: [#()]
+			ifFalse: [cls @env0:perform: sel env: 1]].
 	"Only a MEMBER name, or a descriptor a member would overwrite, is
-	refused: _EnumDict lets a dunder, a _sunder_ or a private name be bound
-	again, as any class body may (``def _missing_ ...; _missing_ =
-	classmethod(_missing_)'', #3035)."
-	dups @env0:notNil ifTrue: [
-		dups := dups @env0:reject: [:each |
-			Enum ___grailIsHookShapedName: each @env0:asString inClassNamed: cls @env0:name @env0:asString]].
-	(dups @env0:notNil and: [dups @env0:isEmpty @env0:not]) ifTrue: [ | nm prior |
+	refused: _EnumDict lets a dunder, a _sunder_, a private name or one in
+	_ignore_ be bound again, as any class body may (``def _missing_ ...;
+	_missing_ = classmethod(_missing_)'', #3035).  A name first bound to a
+	function is refused if it ends as a member, and not if it ends as another
+	function or descriptor: ``b = deco(b)'', a property's setter (#2653)."
+	dups := (listed @env0:value: #'___classBodyDuplicates___') @env0:reject: [:each |
+		(ignored @env0:includes: each)
+			or: [Enum ___grailIsHookShapedName: each @env0:asString inClassNamed: cls @env0:name @env0:asString]].
+	dups := dups @env0:, ((listed @env0:value: #'___classBodyRedefined___') @env0:select: [:each |
+		(allNames @env0:includes: each)
+			and: [(Enum ___grailIsHookShapedName: each @env0:asString inClassNamed: cls @env0:name @env0:asString) @env0:not]]).
+	dups @env0:isEmpty ifFalse: [ | nm prior |
 		nm := (dups @env0:at: 1) @env0:asString.
 		prior := [cls @env1:___pyAttrLoad___: nm @env0:asSymbol]
 			@env0:on: AbstractException do: [:e | nil].

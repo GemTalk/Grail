@@ -11720,17 +11720,24 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 
 	Every spelling the parser gives ``_'' is the one name ``_'' here, as in the
 	class's namespace (NameAst class >> ___bindingKeyFor___:, #2613)."
-	[:orderNames :repeated | | seen |
-	seen := Set new.
+	[:orderNames :repeated :redefined | | seen |
+	"seen has, by name, whether the first binding was a function."
+	seen := KeyValueDictionary new.
 	body body do: [:stmt |
 		(stmt isKindOf: DeleteAst) ifTrue: [
 			stmt targets do: [:tgt |
 				(tgt isKindOf: NameAst) ifTrue: [
 					orderNames remove: (NameAst ___bindingKeyFor___: tgt ___mangledId___) ifAbsent: []]]].
 		(stmt ___boundTargetNames___ collect: [:each | NameAst ___bindingKeyFor___: each]) do: [:nm |
-			(seen includes: nm)
-				ifTrue: [(repeated includes: nm) ifFalse: [repeated add: nm]]
-				ifFalse: [seen add: nm].
+			"``b: int'' alone binds nothing, so ``b = 4'' below it is the first."
+			((stmt isKindOf: AnnAssignAst) and: [stmt value isNil]) ifFalse: [
+				(seen includesKey: nm)
+					ifTrue: [ | list |
+						list := (seen at: nm) ifTrue: [redefined] ifFalse: [repeated].
+						(list includes: nm) ifFalse: [list add: nm]]
+					ifFalse: [
+						seen at: nm put: ((stmt isKindOf: FunctionDefAst)
+							or: [(stmt isKindOf: AssignAst) and: [stmt value isKindOf: LambdaAst]])]].
 			(orderNames includes: nm) ifFalse: [orderNames add: nm]]].
 	orderNames isEmpty ifFalse: [
 		| src |
@@ -11767,22 +11774,28 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	nobody except Enum's ___grailBuildMembers:.  Rebinding a name in a class
 	body is ordinary Python (``x = 1'' then ``x = f(x)'') and stays legal
 	everywhere else -- CPython restricts it to enums for the same reason, the
-	rule lives in _EnumDict rather than in type.__new__."
-	repeated isEmpty ifFalse: [
-		| src |
-		src := WriteStream on: String new.
-		src nextPutAll: '___classBodyDuplicates___'; lf.
-		src nextPutAll: '	^ #('.
-		repeated do: [:nm |
-			src nextPutAll: ' #'''; nextPutAll: nm asString; nextPut: $'].
-		src nextPutAll: ' )'.
-		self
-			emitCompileMethodOn: self ___stVarName___
-			source: src contents
-			category: 'Grail-Class Attrs'
-			env: 1
-			classSide: true
-			emitter: e]]
+	rule lives in _EnumDict rather than in type.__new__.
+
+	A name whose FIRST binding is a function is listed apart, in
+	___classBodyRedefined___: _EnumDict lets a function be replaced by another,
+	so such a name is refused only if it ends as a member (#2653)."
+	{ { #'___classBodyDuplicates___'. repeated }. { #'___classBodyRedefined___'. redefined } } do: [:pair |
+		(pair at: 2) isEmpty ifFalse: [
+			| src |
+			src := WriteStream on: String new.
+			src nextPutAll: (pair at: 1); lf.
+			src nextPutAll: '	^ #('.
+			(pair at: 2) do: [:nm |
+				src nextPutAll: ' #'''; nextPutAll: nm asString; nextPut: $'].
+			src nextPutAll: ' )'.
+			self
+				emitCompileMethodOn: self ___stVarName___
+				source: src contents
+				category: 'Grail-Class Attrs'
+				env: 1
+				classSide: true
+				emitter: e]]]
+		value: OrderedCollection new
 		value: OrderedCollection new
 		value: OrderedCollection new.
 

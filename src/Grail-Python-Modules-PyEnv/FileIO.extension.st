@@ -232,6 +232,16 @@ FileIO class >> ___invalidModeMessageFor: aMode [
 ]
 
 { #category : 'Grail-Opening' }
+FileIO class >> ___isFileClass___: anObject [
+	"Is anObject the class that ``FileIO.__new__(cls, ...)'' is asked to make an
+	instance of?  A file is never a class, so the two calls cannot be confused."
+
+	^ (anObject @env0:isKindOf: Behavior)
+		and: [anObject == FileIO or: [anObject @env0:inheritsFrom: FileIO]]
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO class >> ___isOpenOwnedDescriptor___: aDescriptor [
 	"Whether aDescriptor is the one under an open Grail file whose fileno()
 	handed it out."
@@ -791,16 +801,20 @@ FileIO class >> __new__ [
 
 { #category : 'Grail-Opening' }
 FileIO class >> __new__: fileArg [
-	"``io.FileIO(name)'' -- CPython's default mode is 'r'."
+	"``io.FileIO(name)'' -- CPython's default mode is 'r' -- or
+	``FileIO.__new__(cls)'', which opens nothing: __init__ does."
 
+	(self ___isFileClass___: fileArg) ifTrue: [^ fileArg @env0:new].
 	^ self ___construct___: fileArg mode: 'r'
 
 ]
 
 { #category : 'Grail-Opening' }
 FileIO class >> __new__: fileArg _: modeArg [
-	"``io.FileIO(name, mode)''."
+	"``io.FileIO(name, mode)'', or ``FileIO.__new__(cls, name)'' (see
+	__new__:)."
 
+	(self ___isFileClass___: fileArg) ifTrue: [^ fileArg @env0:new].
 	^ self ___construct___: fileArg mode: modeArg
 
 ]
@@ -809,8 +823,11 @@ FileIO class >> __new__: fileArg _: modeArg [
 FileIO class >> _new: posArgs kw: kwArgs [
 
 	"``io.FileIO(file, mode='r', closefd=True, opener=None)'' in its varargs
-	form, which is also the form a keyword call arrives in."
+	form, which is also the form a keyword call arrives in, or
+	``FileIO.__new__(cls, ...)'' (see __new__:)."
 
+	(posArgs @env0:size @env0:> 0 and: [self ___isFileClass___: (posArgs @env0:at: 1)])
+		ifTrue: [^ (posArgs @env0:at: 1) @env0:new].
 	^ self @env0:new ___openInto___: posArgs kw: kwArgs
 
 ]
@@ -838,6 +855,18 @@ FileIO >> ___descriptorIsClosed___ [
 	"GrailIOBase's (#2782)."
 
 	^ super ___descriptorIsClosed___
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO >> ___init__: positional kw: keywords [
+	"``super().__init__(...)'' in a subclass (#3664), or __init__ called again,
+	which closes the file it had, as fileio.c does: without calling a
+	subclass's close()."
+
+	(self @env0:dynamicInstVarAt: #_closed) == false ifTrue: [self ___closeLayers___].
+	self ___openInto___: positional kw: keywords.
+	^ None
 
 ]
 
@@ -917,11 +946,8 @@ FileIO >> ___openInto___: positional kw: keywords [
 	(Modules/_io/clinic/fileio.c.h): a mode is a str, and closefd is taken by
 	its truth.
 
-	Instance-side on purpose: the SUBCLASS path cannot allocate.  A Python
-	``class UnseekableIO(io.FileIO)'' is allocated by ClassDefAst's general
-	construction path and then handed to ___pyBuiltinSubclassInit___, which has an
-	instance and needs it initialised in place -- so both routes end here rather
-	than one of them answering a fresh object the other would throw away."
+	Instance-side on purpose: a subclass's instance is allocated first and
+	opened by its __init__, so both routes end here."
 
 	| arguments mode closefd |
 
@@ -1186,8 +1212,9 @@ FileIO >> _blksize [
 
 { #category : 'Grail-Private' }
 FileIO >> _checkOpen [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782), and a file whose __init__ has not run is closed."
 
+	(self @env0:dynamicInstVarAt: #_closed) == nil ifTrue: [^ ValueError ___signal___: 'I/O operation on closed file'].
 	^ super _checkOpen
 
 ]
@@ -1262,16 +1289,19 @@ FileIO >> _remaining [
 
 { #category : 'Grail-State' }
 FileIO >> close [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782).  A file whose __init__ has not run has nothing to
+	close."
 
+	(self @env0:dynamicInstVarAt: #_closed) == nil ifTrue: [^ None].
 	^ super close
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> closed [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782), and a file whose __init__ has not run is closed."
 
+	(self @env0:dynamicInstVarAt: #_closed) == nil ifTrue: [^ true].
 	^ super closed
 
 ]

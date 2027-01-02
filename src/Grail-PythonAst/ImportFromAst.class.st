@@ -84,7 +84,7 @@ ImportFromAst >> ___emitIRImportValueFor___: alias on: aBuilder [
 	      @env1:___importFrom___: #attr
 	or, when the module class is known at compile time and ``attr'' is one of
 	its env-1 fast-path methods (a callable on a converted module), the
-	BoundMethod wrap the text emits instead of the attribute load.  Shared by
+	___importFunction___: the text emits instead.  Shared by
 	the statement emit and a class-body import's attribute value
 	(RawSmalltalkAst >> ___emitIRValueOn___:, plan P3.7)."
 
@@ -108,8 +108,8 @@ ImportFromAst >> ___emitIRImportValueFor___: alias on: aBuilder [
 	^ (moduleClass notNil
 		and: [NameAst isFastPathBuiltinName: attrName asSymbol on: moduleClass])
 			ifTrue: [aBuilder
-				send: #receiver:selector: to: (aBuilder globalNamed: #BoundMethod)
-				with: { imported. aBuilder obj: attrName asSymbol } env: 1]
+				send: #'___importFunction___:' to: imported
+				with: { aBuilder obj: attrName asSymbol } env: 1]
 			ifFalse: [aBuilder
 				send: #'___importFrom___:' to: imported
 				with: { aBuilder obj: attrName asSymbol } env: 1]
@@ -122,7 +122,7 @@ ImportFromAst >> ___emitIRStarImportOn___: aBuilder [
 	Each name the parser expanded it to is bound from M's namespace --
 	``___pyAttrLoad___:'' for a name M's __all__ lists, ``___importFromStar___:''
 	for a GUESSED one, which answers a marker rather than raising when M lacks
-	it, and the binding is then skipped (#1416) -- or the BoundMethod of a
+	it, and the binding is then skipped (#1416) -- or the function of a
 	converted module's fast-path callable, as valueSourceFor: spells all three.
 	Then the runtime merge copies whatever the expansion missed:
 	``self ___mergePublicAttrsFrom___: (<import with fromlist ('*',)>)''."
@@ -140,8 +140,8 @@ ImportFromAst >> ___emitIRStarImportOn___: aBuilder [
 		(moduleClass notNil
 			and: [NameAst isFastPathBuiltinName: attrName asSymbol on: moduleClass])
 				ifTrue: [v := aBuilder
-					send: #receiver:selector: to: (aBuilder globalNamed: #BoundMethod)
-					with: { imported. aBuilder obj: attrName asSymbol } env: 1]
+					send: #'___importFunction___:' to: imported
+					with: { aBuilder obj: attrName asSymbol } env: 1]
 				ifFalse: [v := aBuilder
 					send: (guessed ifTrue: [#'___importFromStar___:'] ifFalse: [#'___pyAttrLoad___:'])
 					to: imported with: { aBuilder obj: attrName asSymbol } env: 1].
@@ -179,8 +179,8 @@ ImportFromAst >> ___emitIRStatementOn___: aBuilder [
 	            @env1:___importFrom___: #attr
 	or, when the module class is known at compile time and ``attr'' is one of
 	its env-1 fast-path methods (a callable on a converted module), the
-	BoundMethod wrap the text emits instead of the attribute load:
-	  name := BoundMethod receiver: (<the import>) selector: #attr"
+	send the text emits instead of the attribute load:
+	  name := (<the import>) @env1:___importFunction___: #attr"
 
 	"A module body's star import (P4.2): see ___emitIRStarImportOn___:."
 	self wasStarImport ifTrue: [^ self ___emitIRStarImportOn___: aBuilder].
@@ -480,7 +480,7 @@ ImportFromAst >> printSmalltalkOn: aStream [
 	package at compile time so the runtime `___import__:` call always
 	receives an absolute name.  Each imported name then comes off the
 	imported module object via a unary send (stored attribute) or a
-	BoundMethod wrap (callable on a converted module).
+	BoundMethod (callable on a converted module).
 
 	Star imports (`from X import *`) are intentionally NOT yet handled
 	here — they require a runtime walk of the imported module's
@@ -633,15 +633,15 @@ ImportFromAst >> valueSourceFor: anAlias [
 	(moduleClass notNil
 		and: [NameAst isFastPathBuiltinName: attrName asSymbol on: moduleClass])
 		ifTrue: [
-			"Callable on a converted module — wrap in BoundMethod."
+			"Callable on a converted module: object >> ___importFunction___:."
 			stream
-				nextPutAll: '(BoundMethod receiver: (((Python @env0:at: #builtins) @env0:___instance___) ';
+				nextPutAll: '((((Python @env0:at: #builtins) @env0:___instance___) ';
 				nextPutAll: self ___importSelectorPrefix___;
 				nextPutAll: ': ';
 				nextPutAll: (self ___importArgsSourceFor___: '{ ''' , attrName , ''' }');
-				nextPutAll: ' kw: nil) selector: #';
+				nextPutAll: ' kw: nil) @env1:___importFunction___: #''';
 				nextPutAll: attrName;
-				nextPutAll: ')'.
+				nextPutAll: ''')'.
 		]
 		ifFalse: [
 			"Stored attribute or unconverted module — go through

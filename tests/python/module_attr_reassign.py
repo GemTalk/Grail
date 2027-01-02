@@ -55,7 +55,7 @@ ACCESSORS = {
                  'timezone', 'tzinfo', 'UTC'],
     'enum': ['Enum', 'Flag', 'IntEnum', 'IntFlag', 'KEEP', 'StrEnum'],
     'fractions': ['Fraction'],
-    'functools': ['WRAPPER_ASSIGNMENTS', 'WRAPPER_UPDATES'],
+    'functools': ['WRAPPER_ASSIGNMENTS', 'WRAPPER_UPDATES', 'singledispatchmethod'],
     'html': ['entities'],
     'html.entities': ['codepoint2name', 'entitydefs', 'html5', 'name2codepoint'],
     'io': ['BufferedIOBase', 'BufferedRandom', 'BufferedReader', 'BufferedRWPair',

@@ -65,7 +65,8 @@ ModuleAttrReassignTestCase class >> accessors [
 			#(#IntFlag #IntFlag) #(#KEEP #KEEP) #(#StrEnum #StrEnum)) }.
 		{ 'fractions'. #fractions. #(#(#Fraction #Fraction)) }.
 		{ 'functools'. #functools. #(#(#'WRAPPER_ASSIGNMENTS' #'WRAPPER_ASSIGNMENTS')
-			#(#'WRAPPER_UPDATES' #'WRAPPER_UPDATES')) }.
+			#(#'WRAPPER_UPDATES' #'WRAPPER_UPDATES')
+			#(#singledispatchmethod #singledispatchmethod)) }.
 		{ 'gemstone'. #gemstone. #(#(#mySymbolList #mySymbolList)
 			#(#needs_commit #needs_commit) #(#repository #repository)
 			#(#session_ids #session_ids) #(#session_serial #session_serial)

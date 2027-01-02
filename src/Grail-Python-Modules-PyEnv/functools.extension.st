@@ -994,6 +994,11 @@ functools >> initialize [
 	method of that name SHADOWS the entry -- and a method cannot be
 	subclassed or instantiated through Grail's __new__ protocol."
 	self @env0:at: #partialmethod put: functools_partialmethod.
+	"singledispatchmethod: the class too (#2614), but in the slot a Python
+	assignment would fill, which is read before the function
+	singledispatchmethod: below.  An incremental install cannot remove that one
+	(rowan/needs-newer-rowan.txt)."
+	self @env0:dynamicInstVarAt: #singledispatchmethod put: functools_singledispatchmethod.
 	"What reading a singledispatchmethod answers.  inspect.isroutine names it, as
 	CPython's does."
 	self @env0:at: #'_singledispatchmethod_get' put: functools_singledispatchmethod_get.
@@ -1102,6 +1107,16 @@ functools >> singledispatch: aFunc [
 		wrapped: aFunc
 		assigned: self ___wrapperAssignments___
 		updated: self ___wrapperUpdates___
+
+]
+
+{ #category : 'Grail-Accessors' }
+functools >> singledispatchmethod [
+	"The class (#2614), for a Smalltalk sender, or what Python assigned.  Python
+	reads it from the module's slot, which initialize fills."
+
+	^ self ___assignedGlobalAt___: #singledispatchmethod
+		otherwise: [functools_singledispatchmethod]
 
 ]
 

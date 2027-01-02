@@ -517,7 +517,7 @@ enum >> initialize [
 	x in a marker the enum metaclass unwraps to a plain (non-member) class
 	attribute -- NOT PropertyDescriptor, which the builder counted as a member
 	(Django's Choices.do_not_call_in_templates, test_*_with_nonmember)."
-	self @env0:dynamicInstVarAt: #nonmember put: (BoundMethod receiver: self selector: #nonmember:).
+	self @env0:dynamicInstVarAt: #nonmember put: (BoundMethod receiver: self selector: #nonmember).
 	"``member(x)'' / ``@member'' is nonmember's mirror: a real 1-arg callable
 	wrapping x in a marker the enum builder unwraps into a FORCED member.  It
 	used to be bound to PropertyDescriptor, so ``@member class Inner'' produced
@@ -526,7 +526,7 @@ enum >> initialize [
 	skipped entirely, and whose post-decorator ``__qualname__'' store raised a
 	raw Smalltalk doesNotUnderstand (test_enum
 	test_nested_classes_in_enum_with_member)."
-	self @env0:dynamicInstVarAt: #member put: (BoundMethod receiver: self selector: #member:).
+	self @env0:dynamicInstVarAt: #member put: (BoundMethod receiver: self selector: #member).
 	"``_reduce_ex_by_global_name'' is assigned OVER a class's __reduce_ex__
 	(test_pickle_by_name), so it has to be a plain function taking self first --
 	an UnboundMethod.  The module-attribute BoundMethod every other helper here
