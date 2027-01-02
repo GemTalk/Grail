@@ -88,6 +88,22 @@ r['and no class attribute'] = [hasattr(Annotated, n) for n in ('label', 'name_',
 r['and are kept'] = sorted(Annotated.__annotations__)
 r['a class statement'] = [(p.name, p.label) for p in Planet]
 
+from enum import member, nonmember
+
+
+class Marked(enum.Enum):
+    A = 1
+    b = nonmember(2)
+    c = member(3)
+    d = getattr(enum, 'nonmember')(4)
+
+    @nonmember
+    class Inner:
+        pass
+
+
+r['member and nonmember'] = [[m.name for m in Marked], Marked.b, Marked.d, Marked.Inner.__name__]
+
 try:
     0 in None
 except TypeError as e:
@@ -117,6 +133,7 @@ EXPECTED = {
     'and no class attribute': [False, False, True, True],
     'and are kept': ['BLUE', 'label', 'name_'],
     'a class statement': [('EARTH', 'Earth'), ('MARS', 'Mars')],
+    'member and nonmember': [['A', 'c'], 2, 4, 'Inner'],
     'in None': "argument of type 'NoneType' is not a container or iterable",
 }
 

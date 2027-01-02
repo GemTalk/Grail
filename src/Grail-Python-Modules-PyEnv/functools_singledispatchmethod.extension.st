@@ -47,7 +47,9 @@ functools_singledispatchmethod class >> __name__ [
 
 { #category : 'Grail-Reflection' }
 functools_singledispatchmethod class >> __qualname__ [
-	^ 'singledispatchmethod'
+	^ self == functools_singledispatchmethod
+		ifTrue: ['singledispatchmethod']
+		ifFalse: [super __qualname__]
 
 ]
 
