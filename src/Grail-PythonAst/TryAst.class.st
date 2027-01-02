@@ -432,7 +432,7 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 					send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)].
 			"A clause with a type, or after another, asks in
 			PyLazyExceptSelector >> handles:."
-			(h type isNil and: [tokLeaf isNil]) ifTrue: [aBuilder add: (aBuilder
+			(h type isNil and: [aTokenOrNil isNil]) ifTrue: [aBuilder add: (aBuilder
 				send: #'___atItsTry___:' to: base
 				with: { aBuilder var: exLeaf } env: 0)].
 			h ___cannotSeeItsException___
