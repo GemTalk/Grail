@@ -23280,6 +23280,22 @@ Object >> ___pyDeclaresSlots___ [
 
 ]
 
+{ #category : 'Grail-Hashability' }
+Object >> ___pyElementHash___ [
+	"The receiver's Python hash, for a container that hashes what it holds (a
+	tuple, a frozenset, a slice, a generic alias).
+
+	A CLASS is hashed as hash() hashes it -- by type.__hash__, which its
+	metaclass may replace -- never by sending it __hash__, which reads the
+	class's own attribute: the one describing its INSTANCES.  A class with
+	``__hash__ = None'' raised ``unhashable type'' there, and one that defines
+	__hash__ answered the function, which then failed in the arithmetic."
+
+	(self @env0:isKindOf: Behavior) ifTrue: [^ (builtins instance) hash: self].
+	^ self __hash__
+
+]
+
 { #category : 'Grail-Python Protocol' }
 Object >> ___pyFunctionStrPrefix___: aCallee [
 	"CPython's _PyObject_FunctionStr of aCallee and a space, the prefix of a

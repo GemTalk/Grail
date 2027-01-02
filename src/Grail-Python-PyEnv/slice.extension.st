@@ -145,9 +145,9 @@ slice >> __hash__ [
 	preserve -- only self-consistency with __eq__, which this has."
 
 	| h |
-	h := self start __hash__.
-	h := (h @env0:* 1000003) @env0:bitXor: (self stop __hash__).
-	h := (h @env0:* 1000003) @env0:bitXor: (self step __hash__).
+	h := self start ___pyElementHash___.
+	h := (h @env0:* 1000003) @env0:bitXor: (self stop ___pyElementHash___).
+	h := (h @env0:* 1000003) @env0:bitXor: (self step ___pyElementHash___).
 	^ h @env0:bitAnd: 16r3FFFFFFF
 
 ]

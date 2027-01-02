@@ -72,7 +72,7 @@ frozenset >> __hash__ [
 	hash := 0.
 	count := 0.
 	self @env0:___elementsAndHashesDo___: [:each :stored | | h |
-		h := stored == true ifTrue: [each __hash__] ifFalse: [stored].
+		h := stored == true ifTrue: [each ___pyElementHash___] ifFalse: [stored].
 		count := count @env0:+ 1.
 		hash := hash @env0:bitXor:
 			((((h @env0:bitXor: (h @env0:bitShift: 16)) @env0:bitXor: 89869747)

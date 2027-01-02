@@ -438,7 +438,7 @@ PyGenericAlias >> __hash__ [
 	"CPython's ga_hash: ``hash(origin) ^ hash(args)''.  Hashing the args
 	alone put ``list[int]'' and ``set[int]'' in one bucket."
 
-	^ ((self @env0:dynamicInstVarAt: #'__origin__') @env1:__hash__)
+	^ ((self @env0:dynamicInstVarAt: #'__origin__') @env1:___pyElementHash___)
 		@env0:bitXor: ((self @env0:dynamicInstVarAt: #'__args__') @env1:__hash__)
 
 ]
