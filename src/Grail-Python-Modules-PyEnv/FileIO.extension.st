@@ -842,6 +842,17 @@ FileIO >> ___descriptorIsClosed___ [
 ]
 
 { #category : 'Grail-Opening' }
+FileIO >> ___init__: positional kw: keywords [
+	"``super().__init__(...)'' in a subclass (#3664), or __init__ called again,
+	which closes the file it had, as fileio.c does."
+
+	(self @env0:dynamicInstVarAt: #_closed) == false ifTrue: [self close].
+	self ___openInto___: positional kw: keywords.
+	^ None
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO >> ___initGsFile___: gsfile name: aName mode: aMode readable: isReadable writable: isWritable [
 	"GrailIOBase's (#2782)."
 
@@ -1186,8 +1197,9 @@ FileIO >> _blksize [
 
 { #category : 'Grail-Private' }
 FileIO >> _checkOpen [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782), and a file whose __init__ has not run is closed."
 
+	(self @env0:dynamicInstVarAt: #_closed) == nil ifTrue: [^ ValueError ___signal___: 'I/O operation on closed file'].
 	^ super _checkOpen
 
 ]
@@ -1262,16 +1274,19 @@ FileIO >> _remaining [
 
 { #category : 'Grail-State' }
 FileIO >> close [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782).  A file whose __init__ has not run has nothing to
+	close."
 
+	(self @env0:dynamicInstVarAt: #_closed) == nil ifTrue: [^ None].
 	^ super close
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> closed [
-	"GrailIOBase's (#2782)."
+	"GrailIOBase's (#2782), and a file whose __init__ has not run is closed."
 
+	(self @env0:dynamicInstVarAt: #_closed) == nil ifTrue: [^ true].
 	^ super closed
 
 ]

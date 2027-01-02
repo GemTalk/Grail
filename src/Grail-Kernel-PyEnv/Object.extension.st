@@ -23107,12 +23107,11 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	the caller runs it next; the built-in's runs if that one calls it.  Both
 	ran, so ``class K(I): pass'' over ``class I(list)'' with an ``__init__(self,
 	x, y)'' was refused two arguments, and with ``__init__(self, x)'' it was
-	filled from x (#2832).  Only for list and set: complex's value is made by
-	CPython's __new__ whatever __init__ says, and FileIO has no __init__ for a
-	subclass's to call, so it is opened below."
+	filled from x (#2832).  Only for list, set and FileIO (#3664): complex's
+	value is made by CPython's __new__ whatever __init__ says."
 
 	(self @env0:isKindOf: PythonInstance) ifTrue: [^ self].
-	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
+	(((self @env0:isKindOf: OrderedCollection) or: [(self @env0:isKindOf: set) or: [self @env0:isKindOf: FileIO]])
 		and: [self @env0:class ___grailInheritsPythonInit___]) ifTrue: [^ self].
 	(self @env0:isKindOf: OrderedCollection) ifTrue: [
 		((keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not])
@@ -23199,8 +23198,8 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: ownNew [
 	path, was excluded here while it was a FileIO subclass; it no longer is
 	(#2782)."
 	(self @env0:isKindOf: FileIO) ifTrue: [
-		"A Python __new__ has already built whatever it built; do not reopen over it."
-		(ownNew or: [self @env0:class ___grailInheritsPythonNew___]) ifTrue: [^ self].
+		"Opened already, by a Python __new__ that passed the file on."
+		(self @env0:dynamicInstVarAt: #_closed) == nil ifFalse: [^ self].
 		self @env1:___openInto___: positional kw: keywords].
 	^ self
 
