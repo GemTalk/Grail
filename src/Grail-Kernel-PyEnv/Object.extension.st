@@ -1700,9 +1700,12 @@ Object class >> ___grailDecoratedPropertyStep___: aName kind: aKind accessor: an
 	``property(fget, fset, fdel)'', so their decorators ran after every
 	other decorator of the body and after any nested class was built
 	(#2330).  Built this way the final object is the same one: the property
-	over the three decorated accessors, None for an absent one."
+	over the three decorated accessors, None for an absent one.
 
-	| current g s d |
+	A metaclass finds that property in the namespace too, in place of the
+	function the def put there."
+
+	| current g s d prop |
 	current := self ___grailNsHolderValueFor___: aName.
 	(current @env0:isKindOf: AbstractPropertyDescriptor)
 		ifTrue: [
@@ -1713,10 +1716,12 @@ Object class >> ___grailDecoratedPropertyStep___: aName kind: aKind accessor: an
 	aKind == #getter ifTrue: [g := anAccessor].
 	aKind == #setter ifTrue: [s := anAccessor].
 	aKind == #deleter ifTrue: [d := anAccessor].
-	^ self ___classHolderAttrStore___: aName put: (PropertyDescriptor
+	prop := self ___classHolderAttrStore___: aName put: (PropertyDescriptor
 		__new__: (g == nil ifTrue: [None] ifFalse: [g])
 		_: (s == nil ifTrue: [None] ifFalse: [s])
-		_: (d == nil ifTrue: [None] ifFalse: [d]))
+		_: (d == nil ifTrue: [None] ifFalse: [d])).
+	self ___grailNsRebind___: aName.
+	^ prop
 
 ]
 
