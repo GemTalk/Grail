@@ -5901,7 +5901,7 @@ importlib class >> ___grailDropCanonicalClass___: aKey [
 	rather than looking like a bug.  Reachability is not a question GemStone
 	can answer more cheaply than by collecting."
 
-	| reg cls tree byClass found |
+	| reg cls tree byClass found modName hashes |
 	(self ___grailNeedsNamespaceOfClassKey___: aKey) ifTrue: [
 		^ self ___grailInNamespaceOfClassKey___: aKey do: [self ___grailDropCanonicalClass___: aKey]].
 	reg := self ___canonicalClassRegistry___.
@@ -5922,6 +5922,15 @@ importlib class >> ___grailDropCanonicalClass___: aKey [
 			'HOLDS, and an unlinked object stays there until it is collected'].
 	self ___grailForgetCanonicalClass___: cls key: aKey.
 	self ___grailForgetSelfSendOverridesOf___: {cls}.
+	"The module's committed instance still binds the class, and its source hash
+	still says it was built from the source that defines it.  Going back to that
+	source would bind the instance without running the body: no class statement
+	would run, so the class would never be registered again, and no later
+	refusal would protect what was stored against it (#1230).  A hash no source
+	has makes the next import rebuild the module, whichever source it finds."
+	modName := self ___grailModulePartOf___: aKey asString.
+	((hashes := self ___canonicalModuleHashes___) includesKey: modName)
+		ifTrue: [hashes at: modName put: ''].
 	^ Array with: 1 with: 0
 
 ]
@@ -6959,8 +6968,9 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 		names := names isEmpty ifTrue: [n] ifFalse: [names , ', ' , n]].
 	^ ImportError @env1:___signal___:
 		'module ' , aModuleName asString , ' no longer defines ' , names ,
-		', and instances of it stay in the repository: run ' ,
-		'gemdb.schema.drop_class for each (it refuses while any instance exists), ' ,
+		', and the repository may hold instances: run ' ,
+		'gemdb.schema.drop_class for each (it succeeds when there are none, and ' ,
+		'refuses while any exists), ' ,
 		'or gemdb.schema.rename_class when the class was renamed rather than removed'
 
 ]
