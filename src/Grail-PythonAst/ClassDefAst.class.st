@@ -6056,19 +6056,23 @@ ClassDefAst >> ___isProtocolDunderAttr___: aName [
 
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isRebindLaterInBody___: aDef [
-	"Does a LATER statement of this class body bind aDef's name again -- another
-	def, or a plain ``name = ...''?  Then aDef's decorator must not store over
-	the class: CPython runs the body in order, so the LAST binding is what the
-	class holds.
+	"Does a LATER def of this class body bind aDef's name again?  Then aDef's
+	decorator must not store over the class: both compile to a method of one
+	name, of which the last stands, and a decorator's store shadows it.  So
+	``@overload def m'' x2 followed by the implementation ``def m'' left m bound
+	to typing's _overload_dummy, and calling it raised NotImplementedError --
+	pydantic's GenerateSchema._get_args_resolving_forward_refs, for every
+	generic field type (docs/Support_Pydantic.md, Phase 5).  Only top-level
+	statements are considered; a def inside a compound statement has its own
+	emit.
 
-	Grail compiles every def to a method (the last compile wins, which is
-	already source order) but applies method decorators AFTER all of them, and
-	a decorator's store shadows the compiled method.  So ``@overload def m'' x2
-	followed by the implementation ``def m'' left m bound to typing's
-	_overload_dummy, and calling it raised NotImplementedError -- pydantic's
-	GenerateSchema._get_args_resolving_forward_refs, for every generic field
-	type (docs/Support_Pydantic.md, Phase 5).  Only top-level statements are
-	considered; a def inside a compound statement has its own emit."
+	A decorated def that is no overload stub is bound as a value in that case
+	and never asked about (___classBodyDefsReplacedAfterUse___).
+
+	An assignment to the name after aDef does not count: the decorators run at
+	the def, so its store comes after theirs, and its value may be the def
+	(``d = d'', ``d = wrap(d)'').  When they ran after the whole body it did,
+	and the def went undecorated (#2642)."
 
 	| stmts idx nm |
 	body isNil ifTrue: [^ false].
@@ -6084,9 +6088,6 @@ ClassDefAst >> ___isRebindLaterInBody___: aDef [
 		(((st isKindOf: FunctionDefAst) or: [st isKindOf: AsyncFunctionDefAst])
 				and: [st ___mangledName___ asSymbol == nm
 				and: [(st ___readsEarlierBindingOf___: nm) not]])
-			ifTrue: [^ true].
-		((st isKindOf: AssignAst)
-				and: [st targets anySatisfy: [:t | (t isKindOf: NameAst) and: [t id asSymbol == nm]]])
 			ifTrue: [^ true]].
 	^ false
 
@@ -7131,7 +7132,7 @@ ClassDefAst >> classBodyAttributes [
 	value AST (emitted once below, the rest aliased); attribute and
 	subscript targets declare nothing on the class and yield no entry."
 
-	| pairs aliasNames nonlocals globals |
+	| pairs aliasNames selfAliasNames nonlocals globals |
 	"Sibling-method aliases (``__lt__ = __eq__'') are compiled as real
 	delegating methods (see ___classBodyMethodAliases___), NOT materialized
 	as class attributes -- exclude their names here."
@@ -7147,8 +7148,10 @@ ClassDefAst >> classBodyAttributes [
 
 	CPython makes the statement a pure no-op -- it reads the name the def just
 	bound and binds it right back -- so declaring nothing is not an
-	approximation, it is the whole meaning."
-	aliasNames addAll: self ___classBodyDefSelfAliasNames___.
+	approximation, it is the whole meaning.  Only that statement declares
+	nothing: an assignment of the name after it is one like any other (``p = p;
+	p = deco(p)'', #2642)."
+	selfAliasNames := self ___classBodyDefSelfAliasNames___.
 	"A name the body declared ``nonlocal'' names the ENCLOSING function's
 	binding, so an assignment to it is not a class attribute at all -- CPython
 	keeps it out of the class __dict__, which test_scope's testNonLocalClass
@@ -7181,8 +7184,10 @@ ClassDefAst >> classBodyAttributes [
 	body body do: [:stmt |
 		(self ___classBodyAttributePairsOf___: stmt) do: [:pair |
 			((aliasNames includes: pair key)
+				or: [((selfAliasNames includes: pair key)
+					and: [(pair value isKindOf: NameAst) and: [pair value id asSymbol == pair key]])
 				or: [(nonlocals includes: pair key asSymbol)
-				or: [globals includes: pair key asSymbol]])
+				or: [globals includes: pair key asSymbol]]])
 					ifFalse: [pairs add: pair]]].
 	^ pairs
 
