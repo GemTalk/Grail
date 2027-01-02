@@ -37,7 +37,7 @@ CPythonShimTestCase >> testABuiltinTypeCalledFromCReadsItsArgument [
 	"list(x) and dict(x) called from C answered an empty one: the call went
 	through the type's tp_new, which leaves the arguments to tp_init.  set,
 	frozenset, slice and bytearray, with no tp_new, could not be called at
-	all.  Values are CPython's."
+	all, and came back from C as other objects.  Values are CPython's."
 
 	| shim call |
 	shim := CPythonShim current.
@@ -60,6 +60,8 @@ CPythonShimTestCase >> testABuiltinTypeCalledFromCReadsItsArgument [
 		#('slice' '3' 'slice(None, 3, None)')
 		#('bytearray' '[65]' 'bytearray(b''A'')')
 		#('complex' '2' '(2+0j)')
+		#('lambda t: t is set' 'set' 'True')
+		#('lambda t: t is slice' 'slice' 'True')
 	) do: [:row | self
 		assert: (call value: (row at: 1) value: (row at: 2))
 		equals: (row at: 3)]

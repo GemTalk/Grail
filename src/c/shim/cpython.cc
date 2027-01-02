@@ -3040,6 +3040,18 @@ static void foreign_class_method_names(PyTypeObject *type, char *buf, size_t cap
    and np.dtypes.BoolDType never existed. */
 static int64 foreign_compare_hash_bits(PyObject *obj);   /* see below */
 static OopType foreign_text_value_oop(PyObject *obj);
+/* One of the shim's static builtin types, which cross into Grail as the
+   Grail class of that name (foreign_proxy_oop). */
+static int is_builtin_static_type(PyTypeObject *t) {
+    PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
+        &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
+        &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type, &PySet_Type,
+        &PyFrozenSet_Type, &PySlice_Type, &PyByteArray_Type };
+    for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
+        if (t == statics[i]) return 1;
+    return 0;
+}
+
 static OopType foreign_proxy_oop(PyObject *obj) {
     if (g_diag_on == 1) diag_foreign(obj);
 
@@ -3066,14 +3078,10 @@ static OopType foreign_proxy_oop(PyObject *obj) {
        Compared against the list, not is_shim_type: PyType_FromSpec heap types
        are registered shim types too. */
     {
-        PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
-            &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
-            &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type };
-        for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
-            if ((PyTypeObject *)obj == statics[i]) {
-                OopType nameOop = GciNewString(statics[i]->tp_name);
-                return GciPerform(server, "classForStaticTypeNamed:", &nameOop, 1);
-            }
+        if (is_builtin_static_type((PyTypeObject *)obj)) {
+            OopType nameOop = GciNewString(((PyTypeObject *)obj)->tp_name);
+            return GciPerform(server, "classForStaticTypeNamed:", &nameOop, 1);
+        }
     }
     /* An EXCEPTION TYPE crosses as a Grail exception class, not a proxy, so
        ``except pydantic_core.ValidationError'' and ``except ValueError'' both
@@ -5845,17 +5853,6 @@ static PyMethodDef grail_tp_new_def = {
     "Create and return a new object.  See help(type) for accurate signature."
 };
 
-/* One of the shim's static builtin types, which cross into Grail as the
-   Grail class of that name (foreign_proxy_oop). */
-static int is_builtin_static_type(PyTypeObject *t) {
-    PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyFloat_Type,
-        &PyLong_Type, &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type,
-        &PyDict_Type, &PyTuple_Type, &_PyNone_Type, &PyComplex_Type };
-    for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
-        if (t == statics[i]) return 1;
-    return 0;
-}
-
 /* One of the builtin types whose VALUE an instance of a C subtype holds in
    the layout it shares with them (foreign_value_attr). */
 static int is_value_type(PyTypeObject *t) {
@@ -7346,12 +7343,7 @@ static int is_grail_class_type(PyObject *callable) {
     if (t->tp_new != NULL && t->tp_new != bytes_tp_new && t->tp_new != unicode_tp_new
             && t->tp_new != builtin_tp_new)
         return 0;
-    PyTypeObject *const statics[] = { &PyType_Type, &PyBaseObject_Type, &PyLong_Type,
-        &PyBool_Type, &PyUnicode_Type, &PyBytes_Type, &PyList_Type, &PyDict_Type,
-        &PyTuple_Type, &PySet_Type, &PyFrozenSet_Type, &PySlice_Type, &PyByteArray_Type };
-    for (size_t i = 0; i < sizeof(statics) / sizeof(statics[0]); i++)
-        if (t == statics[i]) return 1;
-    return 0;
+    return is_builtin_static_type(t);
 }
 
 /* The exception CLASS a static shim exception type stands for, as Grail
