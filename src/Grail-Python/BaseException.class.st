@@ -58,6 +58,14 @@ BaseException class >> ___adoptFrameState___: aFresh into: aFrame [
 
 { #category : 'Grail-Handler Depth' }
 BaseException class >> ___atItsTry___: anException [
+	"See ___atItsTry___:for:.  The handler's try has one clause, or none."
+
+	^ self ___atItsTry___: anException for: nil
+
+]
+
+{ #category : 'Grail-Handler Depth' }
+BaseException class >> ___atItsTry___: anException for: aClause [
 	"Called as a handler of Python code takes anException, before it does
 	anything: unwind to its try first, when the stack holds too many handlers
 	that are done for.  Then this does not return.  The same exception is
@@ -75,20 +83,39 @@ BaseException class >> ___atItsTry___: anException [
 	unwound to, or a lower one seen since: the handlers below it are running for
 	good reason.
 
-	A with statement lets an exception go on from its own try the same way
-	(___passFromWith___:), and must not take that one again."
+	A STACK OVERFLOW is unwound to its try whatever the count.  The handler
+	would otherwise run in what the overflow left, a few hundred frames: enough
+	to return a value, but a second runaway recursion in it ended the session,
+	and so did formatting its traceback (#1261).  Once only: a try at the very
+	end of the stack has no room for its own handler search either, and would be
+	unwound to for ever.  #GrailOverflowUnwound says that an overflow is on its
+	way from its try; when another overflow arrives instead, the handler runs
+	where it is.
 
-	| st depth base |
+	A with statement lets an exception go on from its own try the same way
+	(___passFromWith___:), and must not take that one again.
+
+	aClause is the PyLazyExceptSelector that took it, or nil."
+
+	| st depth base cls |
 	(anException dynamicInstVarAt: #'___pastItsTry___') == true ifTrue: [
 		anException dynamicInstVarAt: #'___pastItsTry___' put: nil.
 		^ anException pass].
 	st := self ___threadExceptionState___.
+	cls := anException class.
+	(cls == AlmostOutOfStackError or: [cls == AlmostOutOfStack]) ifTrue: [
+		(st at: #'GrailOverflowUnwound' otherwise: false) ifTrue: [
+			st at: #'GrailOverflowUnwound' put: false.
+			^ self].
+		st at: #'GrailOverflowUnwound' put: true.
+		^ self ___unwindToTry___: anException past: false for: aClause].
+	cls == RecursionError ifTrue: [st at: #'GrailOverflowUnwound' put: false].
 	depth := st at: #'GrailHandlerDepth' otherwise: 0.
 	base := st at: #'GrailUnwoundDepth' otherwise: 0.
 	depth < base ifTrue: [st at: #'GrailUnwoundDepth' put: depth. ^ self].
 	depth - base < 4 ifTrue: [^ self].
 	(self ___isPythonPropagation___: anException) ifFalse: [^ self].
-	^ self ___unwindToTry___: anException past: false
+	^ self ___unwindToTry___: anException past: false for: aClause
 
 ]
 
@@ -1963,18 +1990,8 @@ BaseException class >> ___handledExceptionIn___: aThreadState [
 BaseException class >> ___handlerDepth___ [
 	"How many ``except'' handler BODIES are currently running on this thread.
 
-	Used to keep an exception raised in one handler from being caught by a LATER
-	handler of the same try.  Python's except clauses are alternatives for the try
-	BODY only, but they compile to nested protected blocks -- so the later
-	handlers' on:do: enclose the earlier handlers' bodies and would catch what
-	they raise.
-
-	A selector records this depth when it is INSTALLED and refuses to handle
-	anything once the depth has risen above it (PyLazyExceptSelector
-	>>on:shieldedAbove:).  Recording the depth rather than a flag is what makes
-	nesting work: a try INSIDE a handler installs its own selectors at the raised
-	depth, so its own handlers still catch from its own body, while the outer
-	try's later handlers stay shielded."
+	___atItsTry___:for: asks, to unwind the stack before the handlers that are
+	done for fill it."
 
 	^ (self ___threadExceptionState___ @env0:at: #'GrailHandlerDepth' otherwise: 0)
 
@@ -3097,7 +3114,7 @@ BaseException class >> ___isRetryBlock___: anObject [
 	"Is this the block ___unwindToTry___:past: left in place of the try's own?"
 
 	^ (anObject isKindOf: ExecBlock) and: [
-		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:')]
+		anObject method homeMethod == (BaseException class compiledMethodAt: #'___unwindToTry___:past:for:')]
 
 ]
 
@@ -5131,7 +5148,7 @@ BaseException class >> ___passFromWith___: anException [
 	(anException _basicSize < 100
 		or: [(self ___isPythonPropagation___: anException) not])
 			ifTrue: [^ anException pass].
-	^ self ___unwindToTry___: anException past: true
+	^ self ___unwindToTry___: anException past: true for: nil
 
 ]
 
@@ -7191,13 +7208,16 @@ BaseException class >> ___unreadableFrame___: anIndex of: aDepth in: aProcess wh
 ]
 
 { #category : 'Grail-Handler Depth' }
-BaseException class >> ___unwindToTry___: anException past: aBoolean [
+BaseException class >> ___unwindToTry___: anException past: aBoolean for: aClause [
 	"Unwind the stack to the try whose handler is taking anException, and signal
 	the same exception from there.  The handler stays in force, so it takes it
 	again, unless aBoolean says that it is done with it.
 
 	The frames unwound are no longer there for the traceback to read variables
-	from, so those are kept."
+	from, so those are kept.
+
+	aClause, when not nil, is the PyLazyExceptSelector to be asked next, though
+	the first clause of the try is not asked again (see its handles:)."
 
 	| payload |
 	self ___saveFramesUnwoundTo___: nil in: nil by: anException.
@@ -7206,6 +7226,7 @@ BaseException class >> ___unwindToTry___: anException past: aBoolean [
 	^ anException retryUsing: [
 		self ___threadExceptionState___
 			at: #'GrailUnwoundDepth' put: self ___handlerDepth___.
+		aClause == nil ifFalse: [aClause ___toBeAskedAgain___].
 		aBoolean
 			ifFalse: [self ___signalOnward___: payload]
 			ifTrue: [ | carrier |

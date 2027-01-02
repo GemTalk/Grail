@@ -11,7 +11,6 @@ Class {
 		'block',
 		'selector',
 		'evaluated',
-		'shieldAbove',
 		'shieldToken',
 		'tryToken'
 	],
@@ -30,35 +29,10 @@ PyLazyExceptSelector class >> on: aBlock [
 { #category : 'Grail-Private' }
 PyLazyExceptSelector class >> on: aBlock firstFor: aToken [
 	"As on:, for the first of several clauses of the try activation aToken
-	stands for.  Nothing shields it, but it says when it has taken an exception
-	(BaseException class >> ___enteringTry___:)."
+	stands for.  Nothing shields it, but it tells the later ones what it was
+	asked about (handles:)."
 
 	^ self new _setBlock: aBlock firstFor: aToken
-
-]
-
-{ #category : 'Grail-Private' }
-PyLazyExceptSelector class >> on: aBlock shieldedAbove: aDepth [
-	"As on:, plus the handler depth at which this selector was INSTALLED.  It
-	handles nothing once the depth has risen above that.
-
-	This is what stops an exception raised in one ``except'' handler from being
-	caught by a LATER handler of the same try.  Python's except clauses are
-	alternatives for the try BODY only; they compile to nested protected blocks,
-	so the later handlers' on:do: enclose the earlier handlers' bodies.
-
-	A DEPTH rather than a flag, and captured at install time rather than read
-	from a shared place, because that is what makes nesting come out right: a try
-	inside a handler installs its selectors at the raised depth, so its own
-	handlers still catch from its own body while the enclosing try's later
-	handlers stay shielded.  Two earlier designs failed here -- moving handler
-	bodies outside the on:do: makes a bare ``raise'' impossible (GemStone will not
-	re-signal an unwound exception), and a per-statement flag in an enclosing
-	block costs a stack frame per try, which turned test_richcmp's
-	test_recursion into a RecursionError.  An integer in the selector costs
-	neither."
-
-	^ self new _setBlock: aBlock shieldAbove: aDepth
 
 ]
 
@@ -74,16 +48,35 @@ PyLazyExceptSelector class >> on: aBlock shieldedFor: aToken [
 
 	The token identifies the try ACTIVATION -- a fresh object each time the try
 	is entered, shared by that try's clauses through a temp of the enclosing
-	frame (TryAst >> ___tryTokenTempName___).  See BaseException >>
-	___handlerTokenActive___: for why identity, and why per activation rather
-	than per try site."
+	frame (TryAst >> ___tryTokenTempName___).  handles: says what it holds."
 
 	^ self @env0:new _setBlock: aBlock shieldFor: aToken
 
 ]
 
 { #category : 'Grail-Exception Selector' }
-PyLazyExceptSelector >> ___passOn___: anException [
+PyLazyExceptSelector >> ___handlesForOldToken___: anException [
+	"handles: for a try whose token is a plain object, as they were compiled
+	before the token kept what the first clause was asked about.
+
+	Keyed to the try ACTIVATION (shieldToken), not to a global handler depth: a
+	depth cannot tell a handler of this try from one in a function that the body
+	called."
+
+	(shieldToken notNil
+		and: [(BaseException ___handlerTokenActive___: shieldToken)
+			or: [BaseException ___isEnteringTry___: shieldToken]])
+			ifTrue: [^ self ___passOn___: anException for: nil].
+	(self _selector handles: anException) ifFalse: [
+		^ self ___passOn___: anException for: nil].
+	BaseException ___atItsTry___: anException.
+	BaseException ___enteringTry___: tryToken.
+	^ true
+
+]
+
+{ #category : 'Grail-Exception Selector' }
+PyLazyExceptSelector >> ___passOn___: anException for: aClause [
 	"This clause does not handle anException: answer false, so that on:do: asks
 	the next one out.
 
@@ -98,11 +91,23 @@ PyLazyExceptSelector >> ___passOn___: anException [
 	exception is signalled from there.  Nothing can tell: a Python exception
 	is never resumed, and the frames between the raise and this try are done
 	for once no clause among them handles it.  BaseException class >>
-	___ensureFinally___:finally: propagates one the same way."
+	___ensureFinally___:finally: propagates one the same way.
+
+	aClause is the receiver when it may take anException when asked again, and
+	nil when it is shielded from it."
 
 	anException _basicSize < 100 ifTrue: [^ false].
 	(BaseException ___isPythonPropagation___: anException) ifFalse: [^ false].
-	^ BaseException ___unwindToTry___: anException past: false
+	^ BaseException ___unwindToTry___: anException past: false for: aClause
+
+]
+
+{ #category : 'Grail-Exception Selector' }
+PyLazyExceptSelector >> ___toBeAskedAgain___ [
+	"The stack was unwound to the receiver's try, and an exception is about to be
+	signalled from there: see handles:."
+
+	tryToken at: 1 put: self
 
 ]
 
@@ -135,15 +140,6 @@ PyLazyExceptSelector >> _setBlock: aBlock firstFor: aToken [
 ]
 
 { #category : 'Grail-Private' }
-PyLazyExceptSelector >> _setBlock: aBlock shieldAbove: aDepth [
-	block := aBlock.
-	evaluated := false.
-	shieldAbove := aDepth.
-	^ self
-
-]
-
-{ #category : 'Grail-Private' }
 PyLazyExceptSelector >> _setBlock: aBlock shieldFor: aToken [
 	block := aBlock.
 	evaluated := false.
@@ -156,30 +152,43 @@ PyLazyExceptSelector >> _setBlock: aBlock shieldFor: aToken [
 { #category : 'Grail-Exception Selector' }
 PyLazyExceptSelector >> handles: anException [
 	"Sent by on:do: only while searching for a handler for a signalled
-	exception -- which is precisely when Python evaluates the clause."
+	exception -- which is precisely when Python evaluates the clause.
 
-	"Shielded: a handler body of THIS SAME TRY is running, so this clause is not
-	an alternative for what that handler raised -- Python's except clauses are
-	alternatives for the try BODY only.
+	The clauses of one try are alternatives for its BODY only.  They compile to
+	nested protected blocks, so the later ones enclose the earlier ones: their
+	handlers, and also the code that asks them.  What is raised in there, a
+	stack overflow among them, is not for a later clause.
 
-	Keyed to the try ACTIVATION (shieldToken), not to a global handler depth.
-	The depth test this replaces could not tell my own handler from a handler in
-	a function my body merely CALLED: both raise the depth, so an exception
-	raised inside a callee's except clause was shielded from my later clauses and
-	escaped uncaught, where CPython catches it.  ___handlerTokenActive___: asks
-	the question the shield actually means."
-	(shieldToken notNil
-		and: [(BaseException ___handlerTokenActive___: shieldToken)
-			or: [BaseException ___isEnteringTry___: shieldToken]])
-			ifTrue: [^ self ___passOn___: anException].
-	"The depth form is kept for any selector still built the old way."
-	(shieldAbove notNil
-		and: [BaseException ___handlerDepth___ > shieldAbove])
-			ifTrue: [^ self ___passOn___: anException].
-	(self _selector handles: anException) ifTrue: [
+	What the body raises is asked of the first clause first.  So the try's token
+	holds the exception that one was last asked about, and a later clause takes
+	no other.  A clause that takes it empties the token, which leaves nothing for
+	the others.  When the stack was unwound to the try, the exception is signalled
+	from there, past the clauses that were done with it, and the token holds the
+	clause to be asked first.
+
+	The token stands for one ENTRY of the try (TryAst >>
+	___tryTokenTempName___).  Code compiled before it was an Array is asked as it
+	was then: ___handlesForOldToken___:."
+
+	| asked |
+	tryToken == nil ifTrue: [
+		(self _selector handles: anException) ifFalse: [
+			^ self ___passOn___: anException for: nil].
 		BaseException ___atItsTry___: anException.
-		tryToken isNil ifFalse: [BaseException ___enteringTry___: tryToken].
 		^ true].
-	^ self ___passOn___: anException
+	tryToken class == Array ifFalse: [^ self ___handlesForOldToken___: anException].
+	shieldToken == nil
+		ifTrue: [tryToken at: 1 put: anException]
+		ifFalse: [
+			asked := tryToken at: 1.
+			asked == anException ifFalse: [
+				asked == self ifFalse: [
+					^ self ___passOn___: anException for: nil].
+				tryToken at: 1 put: anException]].
+	(self _selector handles: anException) ifFalse: [
+		^ self ___passOn___: anException for: self].
+	tryToken at: 1 put: nil.
+	BaseException ___atItsTry___: anException for: self.
+	^ true
 
 ]

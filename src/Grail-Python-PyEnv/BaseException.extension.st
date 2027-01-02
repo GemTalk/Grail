@@ -586,6 +586,10 @@ BaseException class >> ___recursionGuard___: aBlock [
 	 cost is one SessionTemps probe per guarded boundary -- and guards sit at
 	 boundaries (module init, one per test), never in a hot loop."
 	importlib @env0:___ensureStackErrorFlavour___.
+	"And the capture.  A raise turns it on, but an overflow is the VM's own
+	 signal, so when it was the session's first exception its traceback had one
+	 frame (#1261)."
+	BaseException @env0:___ensureStackCapture___.
 	^ aBlock @env0:on: (AlmostOutOfStack @env0:, AlmostOutOfStackError) do: [:ex | | re |
 		"INSTRUMENTATION, because the interesting failure is not this handler
 		 running -- it is this handler running OUT.
