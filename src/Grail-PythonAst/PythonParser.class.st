@@ -8350,6 +8350,34 @@ PythonParser >> ___signalGeneratorArgumentFrom___: startTokOrNode [
 
 ]
 
+{ #category : 'Grail-parsing - arguments' }
+PythonParser >> ___signalGeneratorInBasesAt___: openIndex error: anError [
+	"A class's bases are arguments, but not a generator expression without
+	parentheses of its own, which Grail's argument list takes: ``class C(x for
+	x in y)'' is invalid syntax at the ``for'' (#4041).  CPython reads nothing
+	after it, so an error further on, anError, is not the one reported
+	(``class C(x for x in y z)'', #3273), unless it has a message of its own.
+	openIndex is the ``('' of the bases.  Returns where there is no such
+	generator expression, or where anError stands before its ``for''."
+
+	| index depth tok starred |
+	index := openIndex + 1.
+	depth := 0.
+	[index > tokens size ifTrue: [^ self].
+	tok := tokens at: index.
+	(depth = 0 and: [(tok isOp: ',') or: [(tok isOp: ')') or: [tok isNewline]]]) ifTrue: [^ self].
+	depth > 0 or: [((tok isKeyword: 'for') or: [tok isKeyword: 'async']) not]] whileTrue: [
+		(#('(' '[' '{') anySatisfy: [:each | tok isOp: each]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:each | tok isOp: each]) ifTrue: [depth := depth - 1].
+		index := index + 1].
+	anError isNil ifFalse: [
+		starred := (self ___messageOf___: anError) = 'iterable unpacking cannot be used in comprehension'.
+		(starred or: [(self ___messageOf___: anError) = 'invalid syntax'
+			and: [(self ___tokenIndexOfError___: anError) >= index]]) ifFalse: [^ self]].
+	^ self ___invalidSyntaxAt___: tok
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalLegacyCallAt___: anIndex to: aTok [
 	"Raise the print hint for the print or exec at token anIndex, whose
@@ -11667,20 +11695,12 @@ PythonParser >> parseClassDefWithDecorators: decorators [
 	(self matchOp: '(') ifTrue: [
 		| result openIdx |
 		openIdx := position - 1.
-		result := self parseCallArgList.
-		"A class's bases are arguments, but not a generator expression without
-		parentheses of its own, which spans the class's: ``class C(x for x in
-		y)'' is invalid syntax at the ``for'' (#4041)."
+		result := [self parseCallArgList] on: SyntaxError do: [:ex |
+			self ___signalGeneratorInBasesAt___: openIdx error: ex.
+			ex pass].
 		(result first size = 1 and: [(result first first isKindOf: GeneratorExpAst)
-			and: [result first first position = (tokens at: openIdx) position]]) ifTrue: [
-				| k depth |
-				k := openIdx + 1.
-				depth := 0.
-				[k < position and: [depth > 0 or: [((tokens at: k) isKeyword: 'for') not]]] whileTrue: [
-					(#('(' '[' '{') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth + 1].
-					(#(')' ']' '}') anySatisfy: [:each | (tokens at: k) isOp: each]) ifTrue: [depth := depth - 1].
-					k := k + 1].
-				^ self ___invalidSyntaxAt___: (tokens at: k)].
+			and: [result first first position = (tokens at: openIdx) position]])
+				ifTrue: [self ___signalGeneratorInBasesAt___: openIdx error: nil].
 		bases := result first.
 		keywords := result last.
 		self expect: #OP value: ')'.
