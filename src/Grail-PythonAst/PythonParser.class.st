@@ -367,6 +367,7 @@ PythonParser class >> ___parse___: aString with: parser [
 				(parser ___unclosedBracketPrecedes___: ex)
 					ifTrue: [parser ___signalUnclosedBracket___].
 				parser ___signalLegacyOperandBefore___: ex.
+				parser ___signalTypeAliasHintBefore___: ex.
 				ex pass].
 		module source: given.
 		parser ___signalTokenizerError___.
@@ -4872,6 +4873,21 @@ PythonParser >> ___opensExpressionAt___: anIndex [
 
 ]
 
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___opensGenericAliasAt___: anIndex [
+	"Is the source's token at anIndex the ``type'' of a statement ``type A[...''?"
+
+	| tok before |
+	tok := sourceTokens at: anIndex.
+	(tok isName and: [tok value = 'type' and: [(sourceTokens at: anIndex + 1) isName
+		and: [(sourceTokens at: anIndex + 2) isOp: '[']]]) ifFalse: [^ false].
+	anIndex = 1 ifTrue: [^ true].
+	before := sourceTokens at: anIndex - 1.
+	^ (#(#NEWLINE #INDENT #DEDENT) includes: before type)
+		or: [(before isOp: ';') or: [before isOp: ':']]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___opensGroupAt___: anIndex [
 	"Does the token at anIndex open a parenthesized group, and not a call's
@@ -6038,9 +6054,7 @@ PythonParser >> ___parseTypeParams___ [
 	commas, and perhaps a last comma.  The parser is left at the ``]''."
 
 	| params |
-	(self atOp: ']') ifTrue: [
-		^ PythonParser ___signal___: SyntaxError message: 'Type parameter list cannot be empty'
-			in: source from: self peek position to: nil].
+	(self atOp: ']') ifTrue: [^ self ___signalEmptyTypeParams___].
 	params := OrderedCollection new.
 	[params add: self ___parseTypeParam___.
 	(self matchOp: ',') and: [(self atOp: ']') not]] whileTrue.
@@ -8173,6 +8187,28 @@ PythonParser >> ___signalDictKeyWithoutColon___: anEndPosition [
 
 ]
 
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___signalEmptyTypeParams___ [
+	"The parser is at the ``]'' of a type parameter list with nothing in it.
+	CPython's error ends where its tokenizer stands.  For a def or a class that
+	is at the ``]''.  A type alias's ``[]'' it has read as a list as well, with
+	what follows one (``type A[].b'', #3579)."
+
+	| message bracket head stop |
+	message := 'Type parameter list cannot be empty'.
+	bracket := position - 1.
+	head := bracket > 2 ifTrue: [tokens at: bracket - 2] ifFalse: [nil].
+	stop := (head isNil or: [(head isKeyword: 'def') or: [head isKeyword: 'class']])
+		ifTrue: [nil]
+		ifFalse: [self ___endOfExpressionFrom___: bracket].
+	stop isNil ifTrue: [
+		^ PythonParser ___signal___: SyntaxError message: message
+			in: source from: self peek position to: nil].
+	^ PythonParser ___signal___: SyntaxError message: message
+		in: source from: self peek position upToTheEndOf: (tokens at: stop) endPosition
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalErrorAfterTuple___: aTuple [
 	"Raise the error CPython names in what follows aTuple, a statement without
@@ -9062,6 +9098,40 @@ PythonParser >> ___signalTryWithoutHandler___ [
 					offset: self ___endOfInputColumn___ endOffset: -1].
 	next type == #DEDENT ifTrue: [^ self ___signal___: SyntaxError message: message atDedent: next].
 	^ self ___syntaxError___: message at: next
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalTypeAliasHintBefore___: aSyntaxError [
+	"The parse failed with aSyntaxError.  Raise instead what CPython has for an
+	earlier ``type A[T = int] = T'', a valid one: once a parse fails it parses
+	the source again with the error rules on, and there reads the statement as
+	the name ``type'' and the subscript ``A[T = int]'', which is ``Maybe you
+	meant '==' or ':=' instead of '='?'' (#3579).  ___signalLegacyOperandBefore___:
+	is the same for a print."
+
+	| limit |
+	(sourceTokens isNil or: [self ___isRaisedWithoutErrorRules___: aSyntaxError]) ifTrue: [^ self].
+	((self ___tabErrorPrecedes___: aSyntaxError)
+		or: [self ___numberRefusalPrecedes___: aSyntaxError]) ifTrue: [^ self].
+	1 to: sourceTokens size - 3 do: [:k |
+		(self ___opensGenericAliasAt___: k) ifTrue: [
+			limit isNil ifTrue: [
+				limit := self ___positionReadBefore___: aSyntaxError.
+				limit isNil ifTrue: [^ self]].
+			(sourceTokens at: k + 2) position >= limit ifTrue: [^ self].
+			[self ___lookAheadAt___: k + 1 do: [
+				tokens := sourceTokens.
+				openExpressions := OrderedCollection new.
+				expressionStarts := nil.
+				memoizedStarts := nil.
+				memoizedOperand := nil.
+				walrusRefusalReads := nil.
+				self parseStarExpressions]]
+					on: SyntaxError do: [:ex |
+						(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [
+							^ self ___resignalInvalidSyntax___: ex as: (self ___messageOf___: ex)].
+						ex return: nil]]]
 
 ]
 
@@ -14955,10 +15025,11 @@ PythonParser >> parseTypeAlias [
 	| tok target valueExpr nameNode aliasValue |
 	tok := self advance.  "consume the soft keyword 'type'"
 	target := self expectType: #NAME.
+	"The rewrite took every list that is closed, so this one is an error: its
+	own, ``type A[T;'', or the bracket's."
 	(self atOp: '[') ifTrue: [
-		SyntaxError signal:
-			'Grail does not yet support type parameters on a type alias (type '
-				, target value , '[...] = ...) at line ' , tok line printString].
+		self ___typeParamsAt___: position.
+		^ self ___syntaxError___: 'invalid syntax' at: self peek].
 	self expect: #OP value: '='.
 	valueExpr := self parseExpression.
 	self ___requireVersion___: 12 for: 'Type statement is'.
