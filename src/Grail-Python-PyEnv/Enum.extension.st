@@ -281,6 +281,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	member (``class MyTypes(Enum): i = int''), and CPython separates the two by
 	__qualname__ alone; see ___grailIsInternalClass:inClassNamed:.
 
+	A DELETED name (nil here): ``_m = _missing_; ...; del _m'' held a
+	descriptor, so it is no member.  CPython raises KeyError when what the name
+	held would have been one; what it held is not known here.
+
 	Nothing needs to be re-stored for either: the class-body store already holds
 	the value (an accessor pair for a declared name, the ___dynInstVars___ holder for
 	one assigned under a class-body ``if''), so dropping the name leaves
@@ -298,9 +302,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 				ifFalse: [dynHolder @env0:isNil
 					ifTrue: [nil]
 					ifFalse: [dynHolder @env0:dynamicInstVarAt: nameSym]].
-			((Enum ___grailIsBodyDescriptor: raw)
+			(raw == nil
+				or: [(Enum ___grailIsBodyDescriptor: raw)
 				or: [Enum ___grailIsInternalClass: raw
-					inClassNamed: cls @env0:name @env0:asString])
+					inClassNamed: cls @env0:name @env0:asString]])
 						ifTrue: [dropped @env0:add: nameSym]]].
 	dropped @env0:isEmpty ifFalse: [
 		allNames := allNames @env0:reject: [:n | dropped @env0:includes: n]] ] @env0:value.

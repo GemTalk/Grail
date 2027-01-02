@@ -130,6 +130,19 @@ r['class body'] = (
 )
 r['class body, a method value'] = Body._lower('ABC')
 r['class body, a flag'] = [m.name for m in Bits], (Bits.A | Bits._B).name, Bits(2) is Bits._B
+
+
+def deleted():
+    class E(enum.Enum):
+        A = 1
+        b = classmethod(lambda cls: 1)
+        _c = b
+        del b, _c
+
+    return [m.name for m in E]
+
+
+r['class body, deleted names'] = t(deleted)
 r['functional'] = t(lambda: [(m.name, m.value) for m in enum.Enum('F', ['a', '_b', 'c'])])
 
 EXPECTED = {
@@ -259,6 +272,7 @@ EXPECTED = {
     'class body': (['RED', '_one'], ('_one', 2), True, 3, '_one'),
     'class body, a method value': 'abc',
     'class body, a flag': (['A', '_B'], 'A|_B', True),
+    'class body, deleted names': ['A'],
     'functional': [('a', 1), ('_b', 2), ('c', 3)],
 }
 
