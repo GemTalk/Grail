@@ -23531,10 +23531,10 @@ Object >> ___pyKnownAbsent___: aName [
 	byName := (table @env0:at: 1) @env0:at: self @env0:class otherwise: nil.
 	byName == nil ifTrue: [^ false].
 	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
-	"The table's names are Symbols already, so this makes none: a name of more
-	than 1,024 characters cannot be one, and asSymbol ended the session."
-	sym := Symbol @env0:_existingWithAll: aName @env0:asString.
-	sym == nil ifTrue: [^ false].
+	"A name of more than 1,024 characters cannot be a Symbol: asSymbol ended the
+	session."
+	aName @env0:size @env0:> 1000 ifTrue: [^ false].
+	sym := aName @env0:asSymbol.
 	(byName @env0:at: sym otherwise: nil) == #absent ifFalse: [^ false].
 	idx := self ___pySlotIndexFor___: sym.
 	(idx == 0 or: [(self ___pySlotAt___: idx) == nil]) ifFalse: [^ false].
@@ -23873,8 +23873,8 @@ Object >> ___pyStoreAsBefore___: aName value: aValue [
 	stores == nil ifTrue: [^ nil].
 	(aName @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
 	"See ___pyKnownAbsent___:."
-	sym := Symbol @env0:_existingWithAll: aName @env0:asString.
-	sym == nil ifTrue: [^ nil].
+	aName @env0:size @env0:> 1000 ifTrue: [^ nil].
+	sym := aName @env0:asSymbol.
 	classes := stores @env0:at: sym otherwise: nil.
 	classes == nil ifTrue: [^ nil].
 	known := classes @env0:at: self @env0:class otherwise: nil.

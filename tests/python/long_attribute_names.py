@@ -41,6 +41,7 @@ class Everything:
 
 SEEN = []
 LONG = 'n' * 3000
+LONGER = 'n' * 9000
 WIDE = 'é' * 3000
 EDGE = 'e' * 1000
 OBJECTS = {
@@ -59,7 +60,7 @@ OBJECTS = {
 r = {}
 # Twice: the second call is answered from what the first one learned.
 for name, o in OBJECTS.items():
-    r['hasattr of ' + name] = [t(hasattr, o, n) for n in (LONG, WIDE, 'nosuch', LONG, 'nosuch')]
+    r['hasattr of ' + name] = [t(hasattr, o, n) for n in (LONG, WIDE, 'nosuch', LONGER, 'nosuch')]
     r['getattr of ' + name] = [t(getattr, o, LONG, 'default'), t(getattr, o, LONG)]
     r['delattr of ' + name] = t(delattr, o, LONG)
 r['a __getattr__'] = [
