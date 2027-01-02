@@ -970,6 +970,46 @@ ClassDefAst >> ___classBodyDefSelfAliasNames___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDefsReplacedAfterUse___ [
+	"The top-level defs of this body that a later def of the same name replaces
+	and that something has used by then: a decorator, or a statement in between
+	that mentions the name.
+
+	    class C:
+	        def m(self): return 'first'
+	        first = m
+	        def m(self): return 'second'
+
+	Both compiled to a method m, the second over the first, so ``first'' ran
+	the second and a decorator of the first never ran (#2452).  Bound as values
+	they are functions of their own (___classBodyValueBindings___).
+
+	A def nothing has used leaves no trace, so it stays as it was.  So do an
+	overload stub, the accessors of a property, which build one object
+	together, and a def that the later one's decorator starts from
+	(``@f.register def f'')."
+
+	| result last |
+	result := IdentitySet new.
+	last := IdentityKeyValueDictionary new.
+	body body doWithIndex: [:stmt :pos |
+		((stmt isKindOf: FunctionDefAst) and: [stmt name notNil]) ifTrue: [ | nm earlier |
+			nm := stmt ___mangledName___ asSymbol.
+			earlier := last at: nm otherwise: nil.
+			last at: nm put: pos.
+			(earlier notNil
+				and: [(self ___isPlainlyReplaceable___: (body body at: earlier))
+				and: [(#(nil #getter) includes: stmt ___propertyAccessorKind___)
+				and: [(stmt ___readsEarlierBindingOf___: nm) not
+				and: [(body body at: earlier) applicableMethodDecorators notEmpty
+					or: [self ___classBodyMentions___: (body body at: earlier) name asSymbol
+						between: earlier and: pos]]]]])
+							ifTrue: [result add: (body body at: earlier)]]].
+	^ result
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyDeletedNames___ [
 	"Names this class body ``del''s, anywhere in it, as Symbols.
 
@@ -1102,6 +1142,17 @@ ClassDefAst >> ___classBodyLocalsKeyOf___: aTarget [
 	((key isKindOf: ConstantAst) and: [key value isKindOf: CharacterCollection])
 		ifFalse: [^ nil].
 	^ key value asSymbol
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyMentions___: aSymbol between: aPosition and: anotherPosition [
+	"Does a statement of this body between the two mention the name aSymbol?"
+
+	aPosition + 1 to: anotherPosition - 1 do: [:i |
+		(body body at: i) ___descendantsDo___: [:node |
+			((node isKindOf: NameAst) and: [node id asSymbol == aSymbol]) ifTrue: [^ true]]].
+	^ false
 
 ]
 
@@ -1517,6 +1568,8 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    (PythonParser >> underscoreDefName), and compiled to a method of that
 	    selector it left the class no attribute ``_''.  Built as a value it is
 	    stored through the definitional store, which keeps it under ``_''.
+	  * a ``def'' that a later ``def'' of the name replaces, if it has been
+	    used by then (___classBodyDefsReplacedAfterUse___, #2452).
 
 	Such a statement is a RUNTIME statement of the walk, as a def in a
 	class-body ``try'' is: the function or class is built where it stands and
@@ -1540,6 +1593,7 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	(self dynamicInstVarAt: #'___classBodyValueBindings___') ifNotNil: [:known | ^ known].
 	result := IdentitySet new.
 	self dynamicInstVarAt: #'___classBodyValueBindings___' put: result.
+	result addAll: self ___classBodyDefsReplacedAfterUse___.
 	unbinds := nil.
 	seesLocals := nil.
 	body body doWithIndex: [:stmt :pos |
@@ -6047,6 +6101,16 @@ ClassDefAst >> ___isPackedPropertyGetter___: aDef [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isPlainlyReplaceable___: aDef [
+	"Is aDef neither an overload stub nor one accessor of a property with more?
+	An ``@property'' counts only where the next def of its name starts a new
+	one."
+
+	^ aDef isOverloadStub not and: [#(nil #getter) includes: aDef ___propertyAccessorKind___]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isProtocolDunderAttr___: aName [
 	"See the class-side method, which NameAst asks too."
 
@@ -7879,8 +7943,11 @@ ClassDefAst >> emitMethodAttributeAssign: anAssign on: e [
 	nested model was validated through a Python call and its errors lost the
 	outer field's location (docs/Support_Pydantic.md, Phase 5).
 
-	Stored onto the same UnboundMethod a later ``C.f.attr = v'' stores
-	through, under the class-body runtime class so the value expression reads
+	Stored onto what the class's namespace holds for f (object class >>
+	___classBodySiblingValue___:) -- for a plain def the same UnboundMethod a
+	later ``C.f.attr = v'' stores through, for a decorated one what its
+	decorators made of it, for one a later def replaces its own function
+	(#2452) -- under the class-body runtime class so the value expression reads
 	the body's names.  Sent from the source-order flush, at the statement's
 	OWN position: the method already exists there, compiled before the body
 	runs, and a statement after it reads the mark.  Emitted once the whole
@@ -7894,8 +7961,8 @@ ClassDefAst >> emitMethodAttributeAssign: anAssign on: e [
 	e statementWithoutNewline: [
 		e send: #'__setattr__:_:' env: 1
 			to: [e paren: [
-				e send: #'definingClass:selector:' env: nil to: [e var: 'UnboundMethod']
-					with: {[e var: self ___stVarName___]. [e symbol: target value id asString]}]]
+				e send: #'___classBodySiblingValue___:' env: 1 to: [e var: self ___stVarName___]
+					with: {[e symbol: target value id asString]}]]
 			with: {
 				[e string: target attr asString].
 				[e paren: [
