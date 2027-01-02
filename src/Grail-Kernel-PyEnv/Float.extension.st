@@ -230,6 +230,10 @@ Float class >> ___fromNumberValue___: obj [
 	instead of duplicating the numeric-only rules."
 
 	(obj isKindOf: float) ifTrue: [^ obj].
+	"A class: its metaclass's."
+	(obj isKindOf: Behavior) ifTrue: [
+		(obj ___grailMetaclassSpecial___: #'__float__' with: #()) @env0:ifNotNil: [:answer |
+			^ self ___coerceFloatResult___: answer @env0:value from: '__float__']].
 	((obj @env0:class @env0:whichClassIncludesSelector: #'___float__:kw:' environmentId: 1) @env0:notNil) ifTrue: [
 		^ self ___coerceFloatResult___: (obj ___float__: { } kw: nil) from: '__float__'
 	].
@@ -609,6 +613,10 @@ Float class >> __new__: obj [
 
 	"Try __float__ (varargs form first, mirroring int's __int__ probe --
 	a vendored Fraction-shaped __float__ can carry defaulted params)."
+	"A class: its metaclass's."
+	(obj isKindOf: Behavior) ifTrue: [
+		(obj ___grailMetaclassSpecial___: #'__float__' with: #()) @env0:ifNotNil: [:answer |
+			^ self ___coerceFloatResult___: answer @env0:value from: '__float__']].
 	((obj @env0:class @env0:whichClassIncludesSelector: #'___float__:kw:' environmentId: 1) @env0:notNil) ifTrue: [
 		^ self ___coerceFloatResult___: (obj ___float__: { } kw: nil) from: '__float__'
 	].

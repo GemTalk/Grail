@@ -687,8 +687,20 @@ type class >> value: positional value: kwargs [
 	name WITHOUT this method was tried and broke class creation outright --
 	``type('NewClass', (object,), {})'' died with ``a Metaclass3 does not
 	understand #_new:kw:'' (test_subclassinit test_type).  The name and the
-	call protocol have to land together, which is why they do."
+	call protocol have to land together, which is why they do.
 
+	A metaclass that type() made, ``P = type('P', (type,), ns)'', has no
+	value:value: of its own as one that a class statement made has: P('C', (), {})
+	came here and made a class of type (#4174).  It takes the same steps here."
+
+	| result |
+	(self ~~ type and: [self ___grailIsPythonClass___]) ifTrue: [
+		result := self ___grailMetaclassCall___: positional kw: kwargs.
+		result == #'___noMetaCall___' ifFalse: [^ result].
+		result := self ___allocateInstance___: positional kw: kwargs.
+		^ (result @env0:isKindOf: Behavior)
+			ifTrue: [self ___grailInitBuiltClass___: result pos: positional kw: kwargs]
+			ifFalse: [result]].
 	^ self _new: positional kw: kwargs
 
 ]

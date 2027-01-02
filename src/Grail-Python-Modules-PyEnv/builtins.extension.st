@@ -3522,7 +3522,7 @@ builtins >> ___asIterator___: anIterator [
 	which names the iterator protocol.  Object's __iter__ refusal used to answer
 	instead, so ``next(object())'' said ``not iterable''."
 	((anIterator ___respondsTo___: #'__next__') not
-		and: [(anIterator ___grailMetaclassMethodFor___: #'__next__') @env0:isNil])
+		and: [(anIterator ___grailMetaclassHasSpecial___: #'__next__') not])
 		ifTrue: [
 			(anIterator ___hasProtocolForCall___: '__iter__') ifTrue: [^ anIterator __iter__].
 			^ TypeError ___signal___: ('''' @env0:, anIterator ___pyTypeNameForError___
@@ -7076,6 +7076,7 @@ builtins >> ___metaclassDir___: aClass [
 	meta := aClass ___pyMetaclass___.
 	(meta @env0:isKindOf: Behavior) ifFalse: [^ nil].
 	meta == type ifTrue: [^ nil].
+	(meta ___dynamicClassAttr___: #'__dir__') @env0:ifNotNil: [:value | ^ value].
 	definer := meta @env0:whichClassIncludesSelector: #'__dir__' environmentId: 1.
 	definer == nil ifTrue: [^ nil].
 	(definer @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) ifFalse: [^ nil].
@@ -10499,6 +10500,10 @@ builtins >> _round: positional kw: kwargs [
 	the kernel arithmetic below MNUs on PythonInstances, including
 	round(x, None) which must raise a TypeError from the type's own
 	None-check rather than crash in `10 raisedTo: nil`."
+	(number isKindOf: Behavior) ifTrue: [
+		(number ___grailMetaclassSpecial___: #'__round__'
+			with: ((ndigits == nil or: [ndigits == None]) ifTrue: [#()] ifFalse: [{ ndigits }]))
+				@env0:ifNotNil: [:answer | ^ answer @env0:value]].
 	((number @env0:class @env0:whichClassIncludesSelector: #'___round__:kw:' environmentId: 1) @env0:notNil)
 		ifTrue: [^ number perform: #'___round__:kw:' env: 1
 			withArguments: { (ndigits @env0:isNil ifTrue: [{ }] ifFalse: [{ ndigits }]). nil }].
@@ -11271,19 +11276,20 @@ builtins >> hash: anObject [
 	__hash__ = None'' makes every class of M unhashable, as test_typing's
 	union of such classes checks (``unhashable type: 'M''')."
 	(anObject @env0:isKindOf: Behavior) ifTrue: [
-		(anObject ___grailMetaclass___) @env0:ifNotNil: [:meta |
-			((meta @env0:isKindOf: Behavior)
-				and: [([meta @env1:___pyAttrLoad___: #'__hash__']
-						@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == None])
-				ifTrue: [
-					^ TypeError ___signal___: 'unhashable type: '''
-						@env0:, (meta @env1:___pyAttrLoad___: #'__name__') @env0:asString
-						@env0:, '''']].
+		(anObject ___grailMetaclass___) @env0:ifNotNil: [:meta | | hashed |
+			hashed := (meta @env0:isKindOf: Behavior) ifTrue: [
+				[meta @env1:___pyAttrLoad___: #'__hash__']
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			hashed == None ifTrue: [
+				^ TypeError ___signal___: 'unhashable type: '''
+					@env0:, (meta @env1:___pyAttrLoad___: #'__name__') @env0:asString
+					@env0:, ''''].
+			"``__hash__ = type.__hash__'', which goes with an __eq__."
+			((hashed @env0:isKindOf: UnboundMethod) and: [hashed ___isMethodOfTypeOrObject___])
+				ifTrue: [^ anObject @env0:identityHash]].
 		"...or computes its own: typing's _UnionGenericAliasMeta hashes as Union."
-		(anObject ___grailMetaclassDefines___: #'__hash__') ifTrue: [
-			^ self ___requireHashInteger___:
-				((UnboundMethod definingClass: anObject ___grailMetaclass___
-					selector: #'__hash__') ___pyCallValue___: { anObject } kw: nil)].
+		(anObject ___grailMetaclassSpecial___: #'__hash__' with: #()) @env0:ifNotNil: [:answer |
+			^ self ___requireHashInteger___: answer @env0:value].
 		^ anObject @env0:identityHash].
 	^ self ___requireHashInteger___: ([anObject __hash__]
 		@env0:on: MessageNotUnderstood do: [:ex |
@@ -11973,6 +11979,10 @@ builtins >> round: aNumber [
 	so it does not understand ___respondsTo___: at all
 	(MessageNotUnderstood, not just a false answer)."
 
+	"A class: its metaclass's."
+	(aNumber isKindOf: Behavior) ifTrue: [
+		(aNumber ___grailMetaclassSpecial___: #'__round__' with: #())
+			@env0:ifNotNil: [:answer | ^ answer @env0:value]].
 	((aNumber @env0:class @env0:whichClassIncludesSelector: #'___round__:kw:' environmentId: 1) @env0:notNil)
 		ifTrue: [^ aNumber perform: #'___round__:kw:' env: 1 withArguments: { { }. nil }].
 	((aNumber @env0:class @env0:whichClassIncludesSelector: #'__round__' environmentId: 1) @env0:notNil)

@@ -3678,6 +3678,12 @@ Object >> ___tryMetaclassMethodDNU___: aSelector args: anArray [
 	isVarargs := (s endsWith: ':kw:')
 		and: [base size > 1 and: [(base at: 1) == $_]].
 	isVarargs ifTrue: [base := base copyFrom: 2 to: base size].
+	"A special method first as the metaclass has it: a value with no handle -- a
+	staticmethod, a partial, None -- and where the handle below would be
+	object's default."
+	(isVarargs not and: [Object @env1:___grailIsProtocolDunderName___: base]) ifTrue: [
+			(self @env1:___grailMetaclassSpecial___: base asSymbol with: anArray asArray)
+				ifNotNil: [:answer | ^ answer value]].
 	handle := self @env1:___metaclassMethodFor___: base asSymbol.
 	handle == nil ifTrue: [^ #'___noMetaMethod___'].
 	isVarargs ifTrue: [
@@ -3918,6 +3924,11 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 			base := (s @env0:includes: $:)
 				ifTrue: [s @env0:copyFrom: 1 to: (s @env0:indexOf: $:) @env0:- 1]
 				ifFalse: [s].
+			"What meta inherits here may be object's default, and the special
+			method it has a value: a staticmethod, a partial, None."
+			(Object @env1:___grailIsProtocolDunderName___: base) ifTrue: [
+				(self @env1:___grailMetaclassSpecial___: base @env0:asSymbol with: anArray @env0:asArray)
+					@env0:ifNotNil: [:answer | ^ answer @env0:value]].
 			"This method compiles in env 0, so the UnboundMethod protocol -- which
 			is env 1 -- needs explicit annotations."
 			^ (UnboundMethod @env1:definingClass: meta selector: base @env0:asSymbol)
@@ -4024,10 +4035,12 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	attempted, because it has no Python class body that could still supply
 	the dunder.  A PythonInstance can not, so it is refused at the END of
 	the 0-arg path instead, once the varargs, classmethod and metaclass
-	probes have all missed -- see the matching send down there.  Splitting
+	probes have all missed -- see the matching send down there.  Nor can a
+	class with a metaclass, whose dunder may be a value the metaclass holds.  Splitting
 	it that way is what lets both kinds reach the same TypeError without
 	this early exit shadowing a method a user class really does define."
-	(self isKindOf: PythonInstance) ifFalse: [
+	((self isKindOf: PythonInstance)
+		or: [(self isKindOf: Behavior) and: [self @env1:___grailMetaclass___ ~~ nil]]) ifFalse: [
 		(self ___unaryOperandErrorMessage___: aSelector) ifNotNil: [:___um |
 			TypeError @env1:___signal___: ___um]].
 	"GRAIL_DIRECT_CALLS: a direct ``recv foo: a'' / ``recv foo'' that missed is a

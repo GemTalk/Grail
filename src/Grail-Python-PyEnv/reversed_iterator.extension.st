@@ -47,6 +47,10 @@ reversed_iterator class >> ___reversing___: aSequence [
 
 	| namespace |
 	namespace := builtins @env0:___instance___.
+	"A class: its metaclass's."
+	(aSequence isKindOf: Behavior) ifTrue: [
+		(aSequence ___grailMetaclassSpecial___: #'__reversed__' with: #())
+			@env0:ifNotNil: [:answer | ^ answer @env0:value]].
 	(namespace ___reversedBlocked___: aSequence)
 		ifTrue: [^ namespace ___notReversible___: aSequence].
 	((aSequence ___respondsTo___: #'__reversed__')

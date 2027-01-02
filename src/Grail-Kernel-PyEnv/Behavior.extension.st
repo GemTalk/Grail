@@ -3,9 +3,11 @@ Extension { #name : 'Behavior' }
 { #category : 'Grail-Calling' }
 Behavior >> ___bindsUnboundCallOf___: anUnboundMethod [
 	"type's __setattr__ and __delattr__ on a class have a path of their own:
-	UnboundMethod >> ___callBoundOn___:positional:kw:."
+	UnboundMethod >> ___callBoundOn___:positional:kw:.  So has any special method
+	of type's that the metaclass overrides."
 
 	^ anUnboundMethod ___isAttributeSlotOfObject___
+		or: [anUnboundMethod ___isDefaultOverriddenFor___: self]
 
 ]
 

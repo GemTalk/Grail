@@ -12374,7 +12374,7 @@ Object >> ___definesProtocolMethod___: aName selectors: selectorArray [
 		the block's FIRST statement, so the delegation in object >>
 		__aenter__ never got a chance."
 		(self ___grailMetaclassMethodFor___: sel) @env0:notNil ifTrue: [^ true]].
-	^ false
+	^ self ___grailMetaclassHasSpecial___: aName @env0:asSymbol
 
 ]
 
@@ -15197,8 +15197,10 @@ Object >> ___grailMetaclassCall___: positional kw: kwargs [
 	known to exist, so a class with no metaclass __call__ never pays for it."
 	bypass := SessionTemps @env0:current
 		@env0:at: #'GrailMetaCallBypass' otherwise: nil.
-	(bypass @env0:notNil @env0:and: [bypass @env0:includes: self])
-		ifTrue: [^ #'___noMetaCall___'].
+	"The one call, and not those its __init__ makes of the class again."
+	(bypass @env0:notNil @env0:and: [bypass @env0:includes: self]) ifTrue: [
+		bypass @env0:remove: self ifAbsent: [].
+		^ #'___noMetaCall___'].
 	"A block is ___grailMetaclassCallBinding___:meta:'s: what a descriptor
 	answered, called as it stands."
 	(handler @env0:isKindOf: ExecBlock)
@@ -15405,6 +15407,7 @@ Object >> ___grailMetaclassCmp___: baseSym with: other [
 	| meta fn r |
 	meta := self ___grailMetaclass___.
 	meta == nil ifTrue: [^ nil].
+	(self ___grailMetaclassDefaultCalled___: baseSym) ifTrue: [^ nil].
 	fn := meta ___classChainAttrLookup___: baseSym.
 	fn == nil ifTrue: [fn := meta ___classAttrDunder___: baseSym].
 	fn == nil ifTrue: [
@@ -15416,6 +15419,56 @@ Object >> ___grailMetaclassCmp___: baseSym with: other [
 	(r == (Python @env0:at: #NotImplemented otherwise: nil)
 		or: [r @env0:== NotImplemented]) ifTrue: [^ nil].
 	^ r
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassDefault___: aSym do: aBlock [
+	"Evaluate aBlock, a call that reaches type's or object's own special method
+	aSym for me, a class: ``super().__format__(spec)'' in a metaclass's own, or
+	``type.__format__(cls, spec)''.  Those methods ask the metaclass first, since
+	a send finds them for every class; this call is past that, and the first one
+	to ask is told so (___grailMetaclassDefaultCalled___:).  Only the first: the
+	metaclass's ``def __getitem__(cls, k)'' may well end in ``cls[k[0]]''."
+
+	| calls entry |
+	calls := SessionTemps @env0:current @env0:at: #'GrailMetaclassDefaultCalls'
+		ifAbsentPut: [OrderedCollection @env0:new].
+	entry := { self. aSym }.
+	calls @env0:addLast: entry.
+	^ aBlock @env0:ensure: [calls @env0:removeIdentical: entry ifAbsent: [nil]]
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassDefaultCalled___: aSym [
+	"Is a call of type's or object's own aSym on me, a class, under way
+	(___grailMetaclassDefault___:do:) and not yet answered for?  Asking answers
+	for it."
+
+	| calls entry |
+	calls := SessionTemps @env0:current @env0:at: #'GrailMetaclassDefaultCalls' otherwise: nil.
+	(calls == nil or: [calls @env0:isEmpty]) ifTrue: [^ false].
+	entry := calls
+		@env0:detect: [:each | (each @env0:at: 1) == self and: [(each @env0:at: 2) == aSym]]
+		ifNone: [^ false].
+	calls @env0:removeIdentical: entry ifAbsent: [nil].
+	^ true
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassDefaultNeeds___: aSym [
+	"Must a call of type's or object's own aSym on me be made under
+	___grailMetaclassDefault___:do:?  For a class whose metaclass has an aSym of
+	its own, unless it is already."
+
+	| calls |
+	(self @env0:isKindOf: Behavior) ifFalse: [^ false].
+	(self ___grailMetaclassHasSpecial___: aSym) ifFalse: [^ false].
+	calls := SessionTemps @env0:current @env0:at: #'GrailMetaclassDefaultCalls' otherwise: #().
+	^ (calls @env0:anySatisfy: [:each |
+		(each @env0:at: 1) == self and: [(each @env0:at: 2) == aSym]]) not
 
 ]
 
@@ -15450,6 +15503,24 @@ Object >> ___grailMetaclassGetattr___: aName [
 	^ hook == nil
 		ifTrue: [nil]
 		ifFalse: [#'value' @env0:-> (self ___grailCallMetaclassHook___: hook with: aName @env0:asString)]
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassHasSpecial___: aSym [
+	"Am I a class whose metaclass has the special method aSym, a def or a value,
+	below type and object?"
+
+	| meta defines |
+	meta := self ___grailMetaclass___.
+	(meta == nil or: [(meta isKindOf: Behavior) not]) ifTrue: [^ false].
+	(meta ___dynamicClassAttr___: aSym) == nil ifFalse: [^ true].
+	defines := [:sel | | owner |
+		owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+		owner ~~ nil and: [owner ~~ Object and: [owner ~~ object
+			and: [owner ~~ PythonInstance and: [owner ~~ (Python @env0:at: #type)]]]]].
+	^ (defines @env0:value: aSym) or: [
+		(self ___selectorFamilyFor___: aSym string: aSym @env0:asString) @env0:anySatisfy: defines]
 
 ]
 
@@ -15763,6 +15834,29 @@ Object >> ___grailMetaclassSetattr___: aName value: aValue [
 	"Has the metaclass's own __setattr__ taken ``self.aName = aValue''?"
 
 	^ self ___grailMetaclassHook___: #'__setattr__:_:' with: { aName @env0:asString. aValue }
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassSpecial___: aSym with: args [
+	"What the metaclass's own special method aSym answers for me, a class, called
+	with args, as an Association; nil when there is none
+	(___grailMetaclassHasSpecial___:).
+
+	Asked where a built-in looks a special method up on the type of its argument
+	and a send would find what the class has for its instances, or object's
+	default.  Nil too for a call that means the default
+	(___grailMetaclassDefault___:do:)."
+
+	| meta value |
+	(self ___grailMetaclassHasSpecial___: aSym) ifFalse: [^ nil].
+	(self ___grailMetaclassDefaultCalled___: aSym) ifTrue: [^ nil].
+	meta := self ___grailMetaclass___.
+	value := meta ___dynamicClassAttr___: aSym.
+	^ #'answer' @env0:-> (value == nil
+		ifTrue: [(UnboundMethod definingClass: meta selector: aSym)
+			___pyCallValue___: ({ self } @env0:, args) kw: nil]
+		ifFalse: [self ___callTypeAttr___: value with: args])
 
 ]
 
@@ -16869,25 +16963,9 @@ Object >> ___grailProtocolHookFor___: aSym [
 	forwarder stood for has gone (``del C.__len__''), and CPython's protocol
 	then finds nothing either."
 
-	| c holder v |
-	c := self @env0:class.
-	"A name a class off the chain holds is read in MRO order, the overlay's
-	entries with the holders' (___isOffChainName___:from:)."
-	(self ___isOffChainName___: aSym from: c) ifTrue: [
-		v := self ___holderValue___: aSym inMroOf: c.
-		v == nil ifFalse: [^ v].
-		c := nil].
-	"Otherwise the session overlay first -- where ``C.x = f'' lands once C is a
-	canonical (already-registered) class, i.e. on every reload; see
-	___dynamicClassAttr___:, which reads the two in the same order."
-	(c ~~ nil and: [(v := self ___classAttrOverlayLookup___: c name: aSym) ~~ nil])
-		ifTrue: [^ v].
-	[c ~~ nil] @env0:whileTrue: [
-		(c ___respondsTo___: #'___dynInstVars___') ifTrue: [
-			holder := c @env0:perform: #'___dynInstVars___' env: 1.
-			(holder ~~ nil and: [(v := holder @env0:dynamicInstVarAt: aSym) ~~ nil])
-				ifTrue: [^ v]].
-		c := c @env0:superclass].
+	| v |
+	v := self ___grailProtocolHookOrNil___: aSym.
+	v == nil ifFalse: [^ v].
 	^ [:positional :kw | AttributeError ___signal___:
 		'''' @env0:, self @env0:class @env0:name @env0:asString @env0:,
 		''' object has no attribute ''' @env0:, aSym @env0:asString @env0:, '''']
@@ -16911,6 +16989,10 @@ Object >> ___grailProtocolHookOrNil___: aSym [
 
 	| c holder v |
 	c := self @env0:class.
+	"For a class the forwarder is its metaclass's."
+	(self isKindOf: Behavior) ifTrue: [
+		c := self ___grailMetaclass___.
+		^ (c isKindOf: Behavior) ifTrue: [c ___dynamicClassAttr___: aSym] ifFalse: [nil]].
 	"A name a class off the chain holds is read in MRO order, the overlay's
 	entries with the holders' (___isOffChainName___:from:)."
 	(self ___isOffChainName___: aSym from: c) ifTrue: [
@@ -25240,15 +25322,21 @@ Object >> ___typeReprString___ [
 		and: [active @env0:isNil or: [(active @env0:includesIdentical: self) @env0:not]]])
 		ifTrue: [
 			owner := meta @env0:whichClassIncludesSelector: #'__repr__' environmentId: 1.
-			(owner @env0:notNil
+			((owner @env0:notNil
 				and: [owner @env0:~~ (Python @env0:at: #object)
-				and: [owner @env0:~~ (Python @env0:at: #type)]]) ifTrue: [
+				and: [owner @env0:~~ (Python @env0:at: #type)]])
+				or: [(meta ___dynamicClassAttr___: #'__repr__') ~~ nil]) ifTrue: [
 					active @env0:isNil ifTrue: [
 						active := IdentitySet @env0:new.
 						SessionTemps @env0:current @env0:at: #GrailMetaReprActive put: active].
 					active @env0:add: self.
-					^ [(UnboundMethod definingClass: meta selector: #'__repr__')
-						@env1:value: { self } value: nil]
+					"An assigned one is called as it is: the class's handle may be
+					pinned to what it replaced."
+					owner := meta ___dynamicClassAttr___: #'__repr__'.
+					^ [owner == nil
+						ifTrue: [(UnboundMethod definingClass: meta selector: #'__repr__')
+							@env1:value: { self } value: nil]
+						ifFalse: [self ___callTypeAttr___: owner with: #()]]
 							@env0:ensure: [active @env0:remove: self ifAbsent: [nil]]]].
 	qual := [ | qn |
 		qn := self @env1:___pyAttrLoad___: #'__qualname__'.
@@ -25658,8 +25746,8 @@ Object >> ___withEnter___ [
 
 	| fn |
 	(self @env0:isKindOf: Behavior) ifTrue: [
-		(self ___grailMetaclassMethodFor___: #'__enter__') @env0:ifNotNil: [:m |
-			^ self @env0:performMethod: m].
+		(self ___grailMetaclassSpecial___: #'__enter__' with: #()) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 		^ (self ___grailProtocolAttr___: #'__enter__') value: { } value: nil].
 	fn := self ___typeDunder___: #'__enter__'.
 	fn == nil ifFalse: [^ (self ___typeAttrBound___: fn) value: { } value: nil].
@@ -25675,8 +25763,8 @@ Object >> ___withExit___: excType _: excValue _: excTb [
 
 	| fn |
 	(self @env0:isKindOf: Behavior) ifTrue: [
-		(self ___grailMetaclassMethodFor___: #'__exit__:_:_:') @env0:ifNotNil: [:m |
-			^ self @env0:with: excType with: excValue with: excTb performMethod: m].
+		(self ___grailMetaclassSpecial___: #'__exit__' with: { excType. excValue. excTb }) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 		^ (self ___grailProtocolAttr___: #'__exit__')
 			value: { excType. excValue. excTb } value: nil].
 	fn := self ___typeDunder___: #'__exit__'.
@@ -25719,8 +25807,8 @@ Object >> __aenter__ [
 	protocol and the wrong missing method."
 
 	"The async twin of the metaclass delegation in __enter__."
-	(self ___grailMetaclassMethodFor___: #'__aenter__') @env0:ifNotNil: [:___m |
-		^ self @env0:performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__aenter__' with: #()) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 	TypeError ___signal___: (self ___asyncContextManagerProtocolError___: '__aenter__')
 
 ]
@@ -25729,9 +25817,8 @@ Object >> __aenter__ [
 Object >> __aexit__: excType _: excValue _: excTb [
 
 	"The async twin of the metaclass delegation in __exit__:_:_:."
-	(self ___grailMetaclassMethodFor___: #'__aexit__:_:_:') @env0:ifNotNil: [:___m |
-		^ self @env0:with: excType with: excValue with: excTb
-			performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__aexit__' with: { excType. excValue. excTb }) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 	TypeError ___signal___: (self ___asyncContextManagerProtocolError___: '__aexit__')
 
 ]
@@ -25777,8 +25864,8 @@ Object >> __contains__: item [
 	__contains__, so ``item in SomeClass'' never saw it.  Asked before the
 	protocol probe because a metaclass __contains__ replaces the iterate-and-
 	compare fallback rather than supplementing it."
-	(self ___grailMetaclassMethodFor___: #'__contains__:') @env0:ifNotNil: [:___m |
-		^ self @env0:with: item performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__contains__' with: { item }) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 	"A class attribute under the name -- ``Cls.__contains__ = v'' after the
 	class exists, or a callable instance no forwarder stands for -- is the
 	protocol (issue #1218)."
@@ -26235,8 +26322,8 @@ Object >> __enter__ [
 	>> __contains__:, and the same one nil test for anything that is not a
 	class."
 
-	(self ___grailMetaclassMethodFor___: #'__enter__') @env0:ifNotNil: [:___m |
-		^ self @env0:performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__enter__' with: #()) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 	TypeError ___signal___: (self ___contextManagerProtocolError___: '__enter__')
 
 ]
@@ -26286,9 +26373,8 @@ Object >> __exit__: excType _: excValue _: excTb [
 	through it too, or the block's exception is swallowed by a default that
 	raises about a protocol the class demonstrably has."
 
-	(self ___grailMetaclassMethodFor___: #'__exit__:_:_:') @env0:ifNotNil: [:___m |
-		^ self @env0:with: excType with: excValue with: excTb
-			performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__exit__' with: { excType. excValue. excTb }) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 	TypeError ___signal___: (self ___contextManagerProtocolError___: '__exit__')
 
 ]
@@ -26307,6 +26393,9 @@ Object >> __format__: formatSpec [
 		(self ___cmpDunderBlocked___: #'__format__') ifTrue: [^ self ___cmpBlockedError___].
 		(self ___typeDunder___: #'__format__') @env0:ifNotNil: [:___fn |
 			^ self ___callTypeAttr___: ___fn with: { formatSpec }]].
+	(self isKindOf: Behavior) ifTrue: [
+		(self ___grailMetaclassSpecial___: #'__format__' with: { formatSpec })
+			@env0:ifNotNil: [:answer | ^ answer @env0:value]].
 	^ self ___grailObjectFormat___: formatSpec
 
 ]
@@ -26646,8 +26735,8 @@ Object >> __iter__ [
 	is what stopped it being so -- the send resolved here instead of falling
 	through to the metaclass.  Asked before raising, so nothing that does
 	not have a metaclass pays more than one nil test."
-	(self ___grailMetaclassMethodFor___: #'__iter__') @env0:ifNotNil: [:___m |
-		^ self @env0:performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__iter__' with: #()) @env0:ifNotNil: [:answer |
+			^ answer @env0:value].
 	"The SEQUENCE protocol, for a Python class that did not derive from
 	PythonInstance: ``iter(x)'' on a class with __getitem__ and no __iter__
 	walks it by index, as PythonInstance >> __iter__ already does for the
@@ -26994,6 +27083,9 @@ Object >> __str__ [
 		(self ___cmpDunderBlocked___: #'__str__') ifTrue: [^ self ___cmpBlockedError___].
 		(self ___typeDunder___: #'__str__') @env0:ifNotNil: [:___fn |
 			^ self ___callTypeAttr___: ___fn with: #()]].
+	(self isKindOf: Behavior) ifTrue: [
+		(self ___grailMetaclassSpecial___: #'__str__' with: #())
+			@env0:ifNotNil: [:answer | ^ answer @env0:value]].
 	^ self ___grailObjectStr___
 
 ]

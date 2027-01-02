@@ -240,8 +240,8 @@ PythonInstance >> __next__ [
 	(issue #1218)."
 	(self ___typeDunder___: #'__next__') @env0:ifNotNil: [:___fn |
 		^ self ___callTypeAttr___: ___fn with: #()].
-	(self ___grailMetaclassMethodFor___: #'__next__') @env0:ifNotNil: [:___m |
-		^ self @env0:performMethod: ___m].
+	(self ___grailMetaclassSpecial___: #'__next__' with: #()) @env0:ifNotNil: [:answer |
+		^ answer @env0:value].
 	TypeError ___signal___: ('''' @env0:, self ___pyTypeNameForError___
 		@env0:, ''' object is not an iterator')
 

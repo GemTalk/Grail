@@ -576,6 +576,10 @@ Integer class >> __new__: obj [
 	whose def carries parameters (fractions.Fraction: ``def __int__(a,
 	_index=operator.index)'') compiles to the varargs selector
 	``___int__:kw:'', which the bare-selector check below would miss."
+	"A class: its metaclass's."
+	(obj isKindOf: Behavior) ifTrue: [
+		(obj ___grailMetaclassSpecial___: #'__int__' with: #()) @env0:ifNotNil: [:answer |
+			^ self ___coerceIntResult___: answer @env0:value from: '__int__']].
 	((obj @env0:class @env0:whichClassIncludesSelector: #'___int__:kw:' environmentId: 1) @env0:notNil) ifTrue: [
 		^ self ___coerceIntResult___: (obj ___int__: { } kw: nil) from: '__int__'
 	].

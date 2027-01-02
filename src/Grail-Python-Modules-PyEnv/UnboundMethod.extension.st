@@ -692,7 +692,8 @@ UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs 
 	handle's name, called with the arguments after x.
 
 	But ``type.__delattr__(C, n)'', read as object's own, is the change itself,
-	without the __delattr__ of C's metaclass, as type.__setattr__ is."
+	without the __delattr__ of C's metaclass, as type.__setattr__ is.  And
+	``type.__format__(C, spec)'' runs type's, which would ask the metaclass."
 
 	| nargs |
 	self ___isAttributeSlotOfObject___ ifTrue: [
@@ -708,6 +709,9 @@ UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs 
 		^ nargs == 1
 			ifTrue: [aReceiver ___grailTypeDelattr___: (positional @env0:at: 2)]
 			ifFalse: [aReceiver ___grailTypeSetattr___: (positional @env0:at: 2) value: (positional @env0:at: 3)]].
+	(self ___isDefaultOverriddenFor___: aReceiver) ifTrue: [
+		^ aReceiver ___grailMetaclassDefault___: selector
+			do: [self value: positional value: kwargs]].
 	^ (aReceiver ___pyAttrLoad___: selector)
 		___pyCallValue___: (positional @env0:copyFrom: 2 to: positional @env0:size)
 		kw: kwargs
@@ -1532,6 +1536,16 @@ UnboundMethod >> ___isBuiltinStrMethod___ [
 
 ]
 
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___isDefaultOverriddenFor___: aReceiver [
+	"Am I a special method of type or object, and aReceiver a class whose
+	metaclass has its own (Object >> ___grailMetaclassDefaultNeeds___:)?"
+
+	^ self ___isMethodOfTypeOrObject___
+		and: [aReceiver ___grailMetaclassDefaultNeeds___: selector @env0:asSymbol]
+
+]
+
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___isIntMethodBoolInherits___ [
 	"Is this one of int's own methods that bool inherits -- not one of the
@@ -1543,6 +1557,15 @@ UnboundMethod >> ___isIntMethodBoolInherits___ [
 			ifFalse: [^ false].
 	^ (Boolean ___grailPythonDictNames___ @env0:includes:
 		(selector @env0:asString @env0:copyUpTo: $:)) @env0:not
+
+]
+
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___isMethodOfTypeOrObject___ [
+	"Am I type's or object's own method, not one a class overrides it with?"
+
+	^ definingClass == Object or: [definingClass == object
+		or: [definingClass == type or: [definingClass == Behavior]]]
 
 ]
 

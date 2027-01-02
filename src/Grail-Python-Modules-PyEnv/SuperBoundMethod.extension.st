@@ -530,6 +530,11 @@ SuperBoundMethod >> value: positional value: kwargs [
 			^ recv ___grailTypeSetattr___: (args @env0:at: 1) value: (args @env0:at: 2)].
 		(resolvedSel == #'__delattr__:' and: [nargs @env0:= 1]) ifTrue: [
 			^ recv ___grailTypeDelattr___: (args @env0:at: 1)]].
+	"Any other special method of type's asks the metaclass, which made this call."
+	(method @env0:inClass ___grailIsPythonClass___ @env0:not
+		and: [recv ___grailMetaclassDefaultNeeds___: selector @env0:asSymbol]) ifTrue: [
+			^ recv ___grailMetaclassDefault___: selector @env0:asSymbol
+				do: [self value: positional value: kwargs]].
 	(resolvedSel @env0:asString @env0:endsWith: ':kw:') ifTrue: [
 		"The keyword form of a def with fixed parameters is no body: it sends the
 		name to recv, and recv's class has the override making this call."

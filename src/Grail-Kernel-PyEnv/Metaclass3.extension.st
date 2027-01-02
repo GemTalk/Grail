@@ -31,7 +31,7 @@ Metaclass3 >> ___grailClassGetitemDispatch___: index [
 	Specific scalar metaclasses override this with a TypeError to mirror
 	CPython's strictness (`int[X]` etc.)."
 
-	| attr definer instDefiner objectMeta recordedMeta metaOwner baseOwner |
+	| attr definer instDefiner objectMeta |
 	"THE METATYPE COMES FIRST, ahead of every shape below.  CPython
 	evaluates ``C[int]'' as ``type(C).__getitem__(C, int)'' whenever the
 	metatype defines one, falling back to ``C.__class_getitem__(index)''
@@ -41,22 +41,9 @@ Metaclass3 >> ___grailClassGetitemDispatch___: index [
 	defined and the metaclass must win).
 
 	Grail RECORDS a metaclass rather than building the class through one, so
-	the consult happens here instead of falling out of the lookup.  ``An
-	owner other than type's own'' is the test for a genuine override: every
-	metaclass inherits the permissive default this method backs onto, so
-	comparing against what ``type'' answers self-adjusts rather than naming
-	a base class.  Run NON-virtually, because the receiver is the CLASS and
-	a class is not a Smalltalk instance of its recorded metaclass."
-	recordedMeta := self ___grailMetaclass___.
-	(recordedMeta ~~ nil and: [recordedMeta @env0:isKindOf: Behavior]) ifTrue: [
-		metaOwner := recordedMeta
-			@env0:whichClassIncludesSelector: #'__getitem__:' environmentId: 1.
-		baseOwner := type
-			@env0:whichClassIncludesSelector: #'__getitem__:' environmentId: 1.
-		(metaOwner ~~ nil and: [metaOwner ~~ baseOwner]) ifTrue: [
-			^ self @env0:with: index performMethod:
-				((metaOwner @env0:methodDictForEnv: 1)
-					@env0:at: #'__getitem__:' otherwise: nil)]].
+	the consult happens here instead of falling out of the lookup."
+	(self ___grailMetaclassSpecial___: #'__getitem__' with: { index }) ifNotNil: [:answer |
+		^ answer @env0:value].
 	"``type[int]'' is a types.GenericAlias, and type is the one class CPython
 	subscripts WITHOUT a __class_getitem__: PyObject_GetItem special-cases it
 	(Objects/abstract.c:185), so ``type.__class_getitem__'' does not exist
