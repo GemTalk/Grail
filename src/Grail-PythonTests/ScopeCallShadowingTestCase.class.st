@@ -77,13 +77,13 @@ ScopeCallShadowingTestCase >> tearDown [
 { #category : 'Grail-Tests' }
 ScopeCallShadowingTestCase >> testAgreesWithCPythonOnTheTextArm [
 	"The text arm's steps 0 / 0b / 0b' and 0c ask the same predicate: the same
-	answers, and the same two gaps, neither of them #2374's."
+	answers, and one gap that is not #2374's."
 
 	| mod |
 	mod := self ___load: false.
 	self assert: (self ___repr: #'DISAGREEMENTS' in: mod) equals: '[]'.
 	self assert: (self ___repr: #'KNOWN_DISAGREEING' in: mod)
-		equals: '[''moddef.class_module_def_before'', ''module.module_comprehension_unbound'']'.
+		equals: '[''moddef.class_module_def_before'']'.
 	self assert: ((mod @env1:___pyAttrLoad___: #'EXPECTED') @env1:__len__) >= 73
 
 ]
@@ -92,8 +92,7 @@ ScopeCallShadowingTestCase >> testAgreesWithCPythonOnTheTextArm [
 ScopeCallShadowingTestCase >> testAgreesWithCPythonThroughIR [
 	"Every check reads CPython's answer through IR, in strict mode, with no
 	fallback: a bound name is an ordinary call on both paths, and a module
-	global's probe is built as the text writes it.  The KNOWN gaps are
-	CPython's answers Grail does not give for other reasons (#2396).  The
+	global's probe is built as the text writes it.  The
 	builtin's frame walk in a class body reads the class namespace here
 	(#2410), so the module's dir() handed to it agrees."
 
@@ -103,7 +102,7 @@ ScopeCallShadowingTestCase >> testAgreesWithCPythonThroughIR [
 	mod := self ___load: true.
 	self assert: (self ___repr: #'DISAGREEMENTS' in: mod) equals: '[]'.
 	self assert: (self ___repr: #'KNOWN_DISAGREEING' in: mod)
-		equals: '[''module.module_comprehension_unbound'']'.
+		equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]

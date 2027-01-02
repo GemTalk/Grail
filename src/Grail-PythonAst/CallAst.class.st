@@ -3647,19 +3647,10 @@ CallAst >> ___emitIRScopeNamespaceOn___: aBuilder [
 			ifTrue: [self ___emitIRClassBodyLocalsOn___: aBuilder]
 			ifFalse: [self ___emitIRLocalsSnapshotOn___: aBuilder]].
 	CallAst functionBeingCompiled notNil ifTrue: [^ self ___emitIRLocalsSnapshotOn___: aBuilder].
-	"A comprehension at module scope (P4.3c): printLocalsCallOn:'s module arm
-	inside one -- ``___evalScopeFor___: <module> locals: <its targets>'', a
-	copy of the globals with the targets laid over them."
-	self ___enclosingComprehensionTargetNames___ isEmpty ifFalse: [
-		| recv targets |
-		recv := self ___emitIRLocalsViewReceiverOn___: aBuilder.
-		targets := self ___emitIRLocalsSnapshotOn___: aBuilder.
-		aBuilder atNode: self.
-		^ aBuilder
-			send: #'___evalScopeFor___:locals:'
-			to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
-			with: { recv. targets }
-			env: 1].
+	"A comprehension at module scope (P4.3c): its targets alone, as
+	printLocalsCallOn: writes them there (#2396)."
+	self ___enclosingComprehensionTargetNames___ isEmpty
+		ifFalse: [^ self ___emitIRLocalsSnapshotOn___: aBuilder].
 	^ self ___emitIRGlobalsViewOn___: aBuilder
 
 ]
@@ -4923,9 +4914,8 @@ CallAst >> ___irCallShapeUnguarded___ [
 			rewrites a shape the IR path cannot spell, the answer must be a refusal
 			and not a plain call to a builtin that never sees the frame."
 			"...and in a COMPREHENSION AT MODULE SCOPE (plan P4.3c): printLocalsCallOn:'s
-			module arm inside a comprehension, the module's globals with the
-			comprehension's own targets laid over them, as a copy -- and bare
-			dir() the same namespace through ___dirOfNamespace___:, as step 0b'
+			module arm inside a comprehension, the comprehension's own targets
+			alone (#2396) -- and bare dir() the same namespace through ___dirOfNamespace___:, as step 0b'
 			routes it.  ___emitIRScopeNamespaceOn___: builds that namespace."
 			((#(#'locals' #'vars' #'dir') includes: function id)
 				and: [arguments isEmpty
@@ -7899,21 +7889,13 @@ CallAst >> printLocalsCallOn: aStream [
 	fn isNil ifTrue: [
 		| compNames |
 		compNames := self ___enclosingComprehensionTargetNames___.
-		"Module scope INSIDE a comprehension is not plain globals: the
-		comprehension's own target is in scope too, and CPython reports it
-		(``items = [locals()['x'] for x in l]'' at module level).  Merge rather
-		than replace, and as a COPY -- the live view must not gain a key that
-		is really a block temp, and ``locals() is globals()'' still holds
-		everywhere outside a comprehension, which is the contract
-		GlobalsTestCase pins."
+		"Inside a comprehension at module scope the frame's locals are the
+		comprehension's own targets and nothing else, as they are in a class
+		body: PEP 709 inlines it, and the proxy lists the fast locals it was
+		given (#2396).  A bare eval() there still reads the globals beside them
+		(printBareEvalExecOn:)."
 		compNames isEmpty ifFalse: [
-			aStream
-				nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___evalScopeFor___: ';
-				nextPutAll: self ___localsViewReceiverExpr___;
-				nextPutAll: ' locals: '.
-			self ___printCompTargetLocalsOn___: aStream names: compNames.
-			aStream nextPutAll: ')'.
-			^ self].
+			^ self ___printCompTargetLocalsOn___: aStream names: compNames].
 		"A DOIT handed a live locals mapping answers THAT OBJECT from locals(),
 		not a view of it -- see AbstractNode >> ___localsOnlyViewExpr___."
 		self ___localsOnlyViewExpr___ ifNotNil: [:expr |
