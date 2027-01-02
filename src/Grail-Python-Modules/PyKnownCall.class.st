@@ -41,7 +41,8 @@ BoundMethod that each read of it answers.
 So is WHERE ANOTHER NAME'S READ ENDS.  #classAttribute says that the class body's
 ``x = v'' has it, which a read asks for the value each time: for an instance's
 read under its class, for ``C.x'' under the metaclass.  #property says that an
-instance's read runs a @property's getter.  #absent says that an
+instance's read runs a @property's getter, and #guardedProperty that its class
+has a __getattr__ too, for the getter's AttributeError.  #absent says that an
 instance has no such attribute, nor its class a __getattr__.  These are in #marks
 too, name -> the classes marked, and not in #names: a store under the name takes
 them away and leaves the rest.
@@ -446,10 +447,13 @@ PyKnownCall class >> notePlain: aClass [
 { #category : 'Grail-Known Calls' }
 PyKnownCall class >> noteProperty: aSym of: anObject [
 	"The full read of anObject's attribute aSym is about to run the getter of a
-	@property, which is what the name is for every instance of its class."
+	@property, which is what the name is for every instance of its class.  Its
+	AttributeError goes to the class's __getattr__, if there is one."
 
-	(self takesMarks: anObject class name: aSym)
-		ifTrue: [self mark: aSym of: anObject class as: #property]
+	(self takesMarks: anObject class name: aSym) ifFalse: [^ self].
+	self mark: aSym of: anObject class as:
+		(anObject @env1:___pyAttrHasGetattr___ ifTrue: [#guardedProperty] ifFalse: [#property]).
+	((self tableToFill at: 1) at: #names) add: #'__getattr__'
 
 ]
 

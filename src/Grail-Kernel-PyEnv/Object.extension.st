@@ -10898,7 +10898,7 @@ Object >> ___classChainAttrLookup___: aSym [
 	| v |
 	v := self ___classChainRawLookup___: aSym.
 	v == nil ifTrue: [^ nil].
-	^ self ___classChainValue___: v
+	^ self ___classChainValue___: v name: aSym
 
 ]
 
@@ -10962,6 +10962,18 @@ Object >> ___classChainValue___: aValue [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___classChainValue___: aValue name: aSym [
+	"___classChainValue___: for a read of aSym: a __get__ that raises
+	AttributeError hands the read to my type's __getattr__."
+
+	^ ((self ___isValueDescriptor___: aValue)
+		and: [self ___fallsBackToGetattr___])
+			ifTrue: [self ___orGetattr___: aSym do: [self ___classChainValue___: aValue]]
+			ifFalse: [self ___classChainValue___: aValue]
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___classDescriptorGet___: aValue [
 	"Python's descriptor read off the CLASS: ``__get__(None, cls)''.  The
@@ -10993,6 +11005,18 @@ Object >> ___classDescriptorGet___: aValue [
 	(aValue ___respondsTo___: #'___get__:kw:')
 		ifTrue: [^ aValue ___get__: { None. self } kw: nil].
 	^ aValue __get__: None _: self
+
+]
+
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___classDescriptorGet___: aValue name: aSym [
+	"___classDescriptorGet___: for a read of aSym: a __get__ that raises
+	AttributeError hands the read to my metaclass's __getattr__."
+
+	^ ((self ___isValueDescriptor___: aValue)
+		and: [self ___fallsBackToGetattr___])
+			ifTrue: [self ___orGetattr___: aSym do: [self ___classDescriptorGet___: aValue]]
+			ifFalse: [self ___classDescriptorGet___: aValue]
 
 ]
 
@@ -12494,6 +12518,18 @@ Object >> ___descriptorGet___: aValue [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___descriptorGet___: aValue name: aSym [
+	"___descriptorGet___: for a read of my attribute aSym.  A __get__ that raises
+	AttributeError sends the read to my class's __getattr__, as CPython's
+	slot_tp_getattr_hook has it."
+
+	^ ((self ___isValueDescriptor___: aValue) and: [self ___fallsBackToGetattr___])
+		ifTrue: [self ___orGetattr___: aSym do: [self ___descriptorGet___: aValue]]
+		ifFalse: [self ___descriptorGet___: aValue]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> ___descriptorSet___: descr value: aValue [
 	"``descr.__set__(self, value)'' for the data descriptor claiming a store.
 	A descriptor with __delete__ but no __set__ has already intercepted (see
@@ -12789,6 +12825,17 @@ Object >> ___eqValue___: other [
 		rr := other ___varargsDunder___: #'___eq__:kw:' with: self.
 		(rr @env0:~~ nil and: [rr @env0:~~ NotImplemented]) ifTrue: [^ rr]].
 	^ self @env0:== other
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___fallsBackToGetattr___ [
+	"Does my type have a __getattr__, which a read that raises AttributeError
+	calls?  A class's type is its metaclass."
+
+	^ (self isKindOf: Behavior)
+		ifTrue: [self ___grailMetaclassHasSpecial___: #'__getattr__']
+		ifFalse: [self ___pyAttrHasGetattr___]
 
 ]
 
@@ -13157,9 +13204,11 @@ Object >> ___grailBuiltinTypeRead___: aSym [
 	plan @env0:class == Array ifTrue: [^ (plan @env0:at: 14) @env0:boundTo: self].
 	"A @property: its getter."
 	plan == #property ifTrue: [^ self @env0:perform: aSym env: 1].
+	plan == #guardedProperty ifTrue: [
+		^ self ___orGetattr___: aSym do: [self @env0:perform: aSym env: 1]].
 	"The class body's ``x = v'', read where that load reads it."
 	plan == #classAttribute ifTrue: [
-		^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
+		^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1) name: aSym].
 	plan == #absent ifTrue: [
 		^ AttributeError @env0:___signalMissing___: aSym @env0:asString on: self].
 	"A @classmethod or @staticmethod, which each instance reads as one handle."
@@ -15895,8 +15944,8 @@ Object >> ___grailMetaDataDescriptorRead___: aSym [
 	entry := self ___grailMetaclassPropertyEntry___: aSym.
 	entry == nil ifFalse: [
 		(entry @env0:isKindOf: Array) ifFalse: [
-			^ Array @env0:with: (self @env0:performMethod:
-				(entry @env0:compiledMethodAt: aSym environmentId: 1))].
+			^ Array @env0:with: (self ___orGetattr___: aSym do: [self @env0:performMethod:
+				(entry @env0:compiledMethodAt: aSym environmentId: 1)])].
 		v := entry @env0:at: 1]
 	ifTrue: [
 		"As stored: ___classChainAttrLookup___: would ask the descriptor itself.
@@ -15907,7 +15956,7 @@ Object >> ___grailMetaDataDescriptorRead___: aSym [
 		v == nil ifTrue: [v := meta ___grailMetaclassClassAttr___: aSym]].
 	((Object @env0:___grailIsDataDescriptor___: v)
 		and: [Object @env0:___grailHasDescriptorGet___: v]) ifFalse: [^ nil].
-	^ Array @env0:with: (self ___descriptorGet___: v)
+	^ Array @env0:with: (self ___descriptorGet___: v name: aSym)
 
 ]
 
@@ -19101,6 +19150,18 @@ Object >> ___instanceClassAttrGet___: aValue [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___instanceClassAttrGet___: aValue name: aSym [
+	"___instanceClassAttrGet___: for a read of my attribute aSym; see
+	___descriptorGet___:name:."
+
+	^ (aValue @env0:isSpecial not
+		and: [(self ___isValueDescriptor___: aValue) and: [self ___fallsBackToGetattr___]])
+			ifTrue: [self ___orGetattr___: aSym do: [self ___instanceClassAttrGet___: aValue]]
+			ifFalse: [self ___instanceClassAttrGet___: aValue]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> ___instanceDataDescriptorFor___: aName [
 	"The DATA DESCRIPTOR bound to aName as a CLASS attribute of this instance's
 	class (or an ancestor), read RAW without firing __get__ -- or nil.  Used by
@@ -20695,6 +20756,26 @@ Object >> ___numericReflectedFirst___: other selector: refSelector [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___orGetattr___: aSym do: aBlock [
+	"What aBlock answers, the getter of a descriptor or a property that my
+	attribute aSym is.  If it raises AttributeError, what my type's __getattr__
+	does, called when the getter has been left.  A type without one, or an
+	explicit object.__getattribute__ (#1395), lets the error go."
+
+	| result |
+	result := aBlock @env0:on: AttributeError do: [:ex |
+		(self ___fallsBackToGetattr___
+			and: [(self ___pyAttrGetattrSuppressedFor___: aSym) not])
+				ifTrue: [ex @env0:return: #'___grailCallGetattr___']
+				ifFalse: [ex @env0:pass]].
+	result == #'___grailCallGetattr___' ifFalse: [^ result].
+	^ (self isKindOf: Behavior)
+		ifTrue: [(self ___grailMetaclassGetattr___: aSym @env0:asString) @env0:value]
+		ifFalse: [self ___pyAttrCallGetattr___: aSym @env0:asString]
+
+]
+
 { #category : 'Grail-Class Attr Overlay' }
 Object >> ___ownBodyAttr___: aSym of: aClass [
 	"The value aClass's own BODY bound aSym to, or nil: the accessor pair
@@ -20835,6 +20916,17 @@ Object >> ___presizeLengthHint___ [
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	(ni @env0:notNil @env0:and: [v @env0:== ni]) ifTrue: [^ nil].
 	^ v
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___propertyRead___: aSym [
+	"My attribute aSym, a @property: what its getter answers, or my class's
+	__getattr__ when that raises AttributeError."
+
+	^ self ___pyAttrHasGetattr___
+		ifTrue: [self ___orGetattr___: aSym do: [self @env0:perform: aSym env: 1]]
+		ifFalse: [self @env0:perform: aSym env: 1]
 
 ]
 
@@ -21991,7 +22083,7 @@ Object >> ___pyAttrLoad___: aSym [
 		(self ___classAttrOverlayLookup___: self name: aSym)
 			@env0:ifNotNil: [:___ovv |
 				^ (self ___isValueDescriptor___: ___ovv)
-					ifTrue: [self ___classDescriptorGet___: ___ovv]
+					ifTrue: [self ___classDescriptorGet___: ___ovv name: aSym]
 					ifFalse: [___ovv]].
 		"Setter-paired class-level accessor on a Python user class —
 		value attribute (``class C: X = 1``).
@@ -22040,7 +22132,7 @@ Object >> ___pyAttrLoad___: aSym [
 				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]]])
 			ifTrue: [
 				PyKnownCall @env0:noteClassAttribute: aSym of: self in: self.
-				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)
+				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1) name: aSym
 		].
 		"Class-body data attribute on a Grail class that subclasses a
 		built-in (e.g. a ``dict'' subclass) — not a PythonInstance, so
@@ -22058,7 +22150,7 @@ Object >> ___pyAttrLoad___: aSym [
 			and: [(object ___grailIsClassAttrAccessorCategory___:
 					(owner @env0:categoryOfSelector: aSym environmentId: 1))
 			and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]])
-			ifTrue: [^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)].
+			ifTrue: [^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1) name: aSym].
 		"Per-class dynamic attr store — the home of setattr(cls, ...)
 		fallbacks AND of class-attr values merged from SECONDARY bases
 		(multiple inheritance; see importlib ___mergeSecondaryBases___).
@@ -22117,11 +22209,13 @@ Object >> ___pyAttrLoad___: aSym [
 			(test_typing test_dunder_final)."
 			(self ___grailMetaclassPropertyEntry___: aSym)
 				@env0:ifNotNil: [:___po | ^ (___po @env0:isKindOf: Array)
-					ifTrue: [self ___descriptorGet___: (___po @env0:at: 1)]
-					ifFalse: [self @env0:performMethod:
-						(___po @env0:compiledMethodAt: aSym environmentId: 1)]].
-			(___meta ___classChainAttrLookup___: aSym)
-				@env0:ifNotNil: [:___mv | ^ self ___descriptorGet___: ___mv].
+					ifTrue: [self ___descriptorGet___: (___po @env0:at: 1) name: aSym]
+					ifFalse: [self ___orGetattr___: aSym do: [self @env0:performMethod:
+						(___po @env0:compiledMethodAt: aSym environmentId: 1)]]].
+			"As stored: the class is the instance that a descriptor there is asked
+			for, ``__get__(cls, Meta)''."
+			(___meta ___classChainRawLookup___: aSym)
+				@env0:ifNotNil: [:___mv | ^ self ___descriptorGet___: ___mv name: aSym].
 			"A CLASS-BODY ASSIGNMENT IN THE METACLASS -- ``class Meta(type):
 			registry = {}'' -- which the store above does not hold.  ClassDefAst
 			compiles such an assignment to a class-side getter/setter PAIR, so
@@ -22143,7 +22237,7 @@ Object >> ___pyAttrLoad___: aSym [
 				@env0:ifNotNil: [:___cv | ^ (___cv isKindOf: UnboundMethod)
 					ifTrue: [BoundMethod receiver: self selector: ___cv @env0:selector
 						definingClass: ___cv @env0:definingClass]
-					ifFalse: [self ___descriptorGet___: ___cv]].
+					ifFalse: [self ___descriptorGet___: ___cv name: aSym]].
 			(self ___pythonSourceChainOwnsAnyOf___: family orUnary: aSym from: self)
 				ifTrue: [^ aSym == #'__init_subclass__'
 					ifTrue: [BoundMethod receiver: self selector: aSym
@@ -22327,18 +22421,18 @@ Object >> ___pyAttrLoad___: aSym [
 			(#1456; pytest's FunctionDefinition.obj)."
 			entry == #property ifTrue: [
 				PyKnownCall @env0:noteProperty: aSym of: self.
-				^ self @env0:perform: aSym env: 1].
+				^ self ___propertyRead___: aSym].
 			"What replaced it, read as any class attribute is.  An instance's own
 			value of the name, which wins over all but a data descriptor, was
 			answered by the probes above."
 			(entry @env0:isKindOf: Array) ifTrue: [
-				^ self ___instanceClassAttrGet___: (entry @env0:at: 1)].
+				^ self ___instanceClassAttrGet___: (entry @env0:at: 1) name: aSym].
 			entry == #accessor ifTrue: [
 				"A DATA DESCRIPTOR stored on a class at least as derived as the
 				pair's getter wins, as CPython's MRO walk has it -- see
 				___grailDerivedDataDescriptorFor:."
 				entry := self ___grailDerivedDataDescriptorFor: aSym.
-				entry == nil ifFalse: [^ self ___descriptorGet___: entry].
+				entry == nil ifFalse: [^ self ___descriptorGet___: entry name: aSym].
 				instVal := self @env0:perform: aSym env: 1.
 				"If the per-instance slot is still nil, fall back to the
 				class-side accessor for the class-level default — matches
@@ -22351,9 +22445,9 @@ Object >> ___pyAttrLoad___: aSym [
 					metaclass := self @env0:class @env0:class.
 					((metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1) notNil
 						and: [(metaclass @env0:whichClassIncludesSelector: sym1 environmentId: 1) notNil])
-						ifTrue: [^ self ___descriptorGet___: (self @env0:class @env0:perform: aSym env: 1)].
+						ifTrue: [^ self ___descriptorGet___: (self @env0:class @env0:perform: aSym env: 1) name: aSym].
 				].
-				^ self ___descriptorGet___: instVal].
+				^ self ___descriptorGet___: instVal name: aSym].
 			"An UNSET slot: the property is not behind it."
 			entry == #slot ifTrue: [
 				self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: s].
@@ -22399,7 +22493,7 @@ Object >> ___pyAttrLoad___: aSym [
 		(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
 			@env0:ifNotNil: [:___ovv |
 				(self ___isValueDescriptor___: ___ovv)
-					ifTrue: [^ self ___descriptorGet___: ___ovv].
+					ifTrue: [^ self ___descriptorGet___: ___ovv name: aSym].
 				(self ___isDescriptorCallable___: ___ovv)
 					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
 				^ ___ovv].
@@ -22439,7 +22533,7 @@ Object >> ___pyAttrLoad___: aSym [
 			back the raw handle to be called with no receiver (test_userlist
 			test_repr_deep; the general ``greet2 = Base.greet'' idiom)."
 			PyKnownCall @env0:noteClassAttribute: aSym of: self in: self @env0:class.
-			^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)
+			^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1) name: aSym
 		].
 		"@classmethod / @staticmethod live on the metaclass with
 		``name:`` or ``_name:kw:`` selectors but NO paired unary
@@ -22581,7 +22675,7 @@ Object >> ___pyAttrLoad___: aSym [
 		(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
 			@env0:ifNotNil: [:___ovv |
 				(self ___isValueDescriptor___: ___ovv)
-					ifTrue: [^ self ___descriptorGet___: ___ovv].
+					ifTrue: [^ self ___descriptorGet___: ___ovv name: aSym].
 				(self ___isDescriptorCallable___: ___ovv)
 					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
 				^ ___ovv]].
@@ -22634,7 +22728,7 @@ Object >> ___pyAttrLoad___: aSym [
 							ifTrue: [^ mv ___pyAttrLoad___: aSym]].
 				"A function binds self here as on any other class: ``class D(dict):
 				m = f'' called f with no argument."
-				^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
+				^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1) name: aSym].
 		"@classmethod (and @staticmethod) reached through an INSTANCE of a
 		built-in-subclass — ``d.fromkeys(...)'' where d is a dict-subclass
 		instance.  Python makes a classmethod reachable from an instance,
