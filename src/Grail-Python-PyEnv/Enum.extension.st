@@ -258,6 +258,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 						(nameSym @env0:asString @env0:, ':') @env0:asSymbol on: cls with: rawVal]
 				ifFalse: [dynHolder @env0:isNil
 					ifFalse: [dynHolder @env0:dynamicInstVarAt: nameSym put: rawVal]]].
+		"``mass: float'' alone binds nothing, so the name is no member: the body
+		made its accessor, and nothing filled it."
+		(raw == nil and: [(nameSym @env0:at: 1) @env0:~= $_]) ifTrue: [
+			dropped @env0:add: nameSym].
 		(raw isKindOf: GrailEnumNonmember) ifTrue: [
 			unwrap @env0:value: raw @env0:value.
 			dropped @env0:add: nameSym].

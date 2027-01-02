@@ -73,6 +73,19 @@ class Planet(enum.Enum):
         raise AttributeError(value)
 
 
+class Annotated(enum.Enum):
+    label: str
+    name_: int
+    RED = 1
+    BLUE: int = 2
+
+    def __init__(self, n):
+        self.label = 'n%d' % n
+
+
+r['bare annotations'] = [(m.name, m.value, m.label) for m in Annotated]
+r['and no class attribute'] = [hasattr(Annotated, n) for n in ('label', 'name_', 'RED', 'BLUE')]
+r['and are kept'] = sorted(Annotated.__annotations__)
 r['a class statement'] = [(p.name, p.label) for p in Planet]
 
 try:
@@ -100,6 +113,9 @@ EXPECTED = {
     'a private name': 2,
     'a dunder': 2,
     'a nested class and a member': ('TypeError', "'b' already defined"),
+    'bare annotations': [('RED', 1, 'n1'), ('BLUE', 2, 'n2')],
+    'and no class attribute': [False, False, True, True],
+    'and are kept': ['BLUE', 'label', 'name_'],
     'a class statement': [('EARTH', 'Earth'), ('MARS', 'Mars')],
     'in None': "argument of type 'NoneType' is not a container or iterable",
 }

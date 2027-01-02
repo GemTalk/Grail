@@ -232,6 +232,16 @@ FileIO class >> ___invalidModeMessageFor: aMode [
 ]
 
 { #category : 'Grail-Opening' }
+FileIO class >> ___isFileClass___: anObject [
+	"Is anObject the class that ``FileIO.__new__(cls, ...)'' is asked to make an
+	instance of?  A file is never a class, so the two calls cannot be confused."
+
+	^ (anObject @env0:isKindOf: Behavior)
+		and: [anObject == FileIO or: [anObject @env0:inheritsFrom: FileIO]]
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO class >> ___isOpenOwnedDescriptor___: aDescriptor [
 	"Whether aDescriptor is the one under an open Grail file whose fileno()
 	handed it out."
@@ -791,16 +801,20 @@ FileIO class >> __new__ [
 
 { #category : 'Grail-Opening' }
 FileIO class >> __new__: fileArg [
-	"``io.FileIO(name)'' -- CPython's default mode is 'r'."
+	"``io.FileIO(name)'' -- CPython's default mode is 'r' -- or
+	``FileIO.__new__(cls)'', which opens nothing: __init__ does."
 
+	(self ___isFileClass___: fileArg) ifTrue: [^ fileArg @env0:new].
 	^ self ___construct___: fileArg mode: 'r'
 
 ]
 
 { #category : 'Grail-Opening' }
 FileIO class >> __new__: fileArg _: modeArg [
-	"``io.FileIO(name, mode)''."
+	"``io.FileIO(name, mode)'', or ``FileIO.__new__(cls, name)'' (see
+	__new__:)."
 
+	(self ___isFileClass___: fileArg) ifTrue: [^ fileArg @env0:new].
 	^ self ___construct___: fileArg mode: modeArg
 
 ]
@@ -809,8 +823,11 @@ FileIO class >> __new__: fileArg _: modeArg [
 FileIO class >> _new: posArgs kw: kwArgs [
 
 	"``io.FileIO(file, mode='r', closefd=True, opener=None)'' in its varargs
-	form, which is also the form a keyword call arrives in."
+	form, which is also the form a keyword call arrives in, or
+	``FileIO.__new__(cls, ...)'' (see __new__:)."
 
+	(posArgs @env0:size @env0:> 0 and: [self ___isFileClass___: (posArgs @env0:at: 1)])
+		ifTrue: [^ (posArgs @env0:at: 1) @env0:new].
 	^ self @env0:new ___openInto___: posArgs kw: kwArgs
 
 ]
