@@ -72,8 +72,7 @@ PyCode >> ___grailNameLoads___ [
 	nothing."
 
 	| pair globals attrs tupleClass |
-	pair := [self @env0:dynamicInstVarAt: #'___names___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	pair := self ___namesPair___.
 	globals := OrderedCollection @env0:new.
 	attrs := OrderedCollection @env0:new.
 	pair @env0:isNil ifFalse: [
@@ -85,6 +84,31 @@ PyCode >> ___grailNameLoads___ [
 	^ tupleClass @env0:perform: #'withAll:' env: 0 withArguments: {
 		{ tupleClass @env0:perform: #'withAll:' env: 0 withArguments: { globals @env0:asArray }.
 		  tupleClass @env0:perform: #'withAll:' env: 0 withArguments: { attrs @env0:asArray } } }
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyCode >> ___namesPair___ [
+	"This code's co_names and how it loads each, { names . kinds }
+	(CompileOrderNames), or nil when it has none to tell.
+
+	The compiler stamps a def's or a lambda's.  A compile() result's is worked
+	out from its source when it is first asked for, so that compile() does not
+	pay for a walk few callers want: numexpr reads the names of the expression
+	it was given this way (#4148).  The code object keeps the answer, unless
+	it is committed: reading an attribute must not write to the database."
+
+	| pair source mode |
+	pair := [self @env0:dynamicInstVarAt: #'___names___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	pair @env0:isNil ifFalse: [^ pair].
+	source := self @env0:___grailCompiledSource___.
+	mode := self @env0:___grailCompiledMode___.
+	(source @env0:isNil @env0:or: [mode @env0:isNil]) ifTrue: [^ nil].
+	pair := CompileOrderModuleNames @env0:namesOfSource: source mode: mode
+		optimize: (self @env0:___grailOptimizeLevel___ @env0:ifNil: [-1]).
+	self @env0:isCommitted ifFalse: [self @env0:___setNames___: pair].
+	^ pair
 
 ]
 
@@ -222,7 +246,8 @@ PyCode >> _replace: positional kw: kwargs [
 		'co_consts').
 	copy := self @env0:class @env0:new.
 	#('co_name' 'co_qualname' 'co_filename' 'co_firstlineno' 'co_flags'
-	  'co_consts' '___grailSource___' '___grailMode___' '___varnames___' '___names___') @env0:do: [:n |
+	  'co_consts' '___grailSource___' '___grailMode___' '___varnames___' '___names___'
+	  '___grailOptimize___') @env0:do: [:n |
 		| v |
 		v := [self @env0:dynamicInstVarAt: n @env0:asSymbol]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -358,12 +383,12 @@ PyCode >> co_kwonlyargcount [
 PyCode >> co_names [
 	"``code.co_names'' -- the names the code takes by name rather than by
 	slot: globals, attributes and imports, first use first, as
-	CompileOrderNames replays CPython's code generation.  The empty tuple for
+	CompileOrderNames replays CPython's code generation.  A compile() result
+	works its own out from its source (___namesPair___).  The empty tuple for
 	a code object that recorded none."
 
 	| pair |
-	pair := [self @env0:dynamicInstVarAt: #'___names___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	pair := self ___namesPair___.
 	^ (ExecBlock @env0:___pyTupleClass___)
 		@env0:perform: #'withAll:' env: 0
 		withArguments: { pair @env0:isNil ifTrue: [#()] ifFalse: [pair @env0:at: 1] }
