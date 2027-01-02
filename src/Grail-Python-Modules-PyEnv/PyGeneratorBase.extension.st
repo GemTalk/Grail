@@ -241,6 +241,30 @@ PyGeneratorBase >> ___capturedSlots___: ownNames free: freeNames [
 
 ]
 
+{ #category : 'Grail-Yield Protocol' }
+PyGeneratorBase >> ___chainingToOwnException___: aBlock [
+	"Evaluate aBlock, which throws into the sub-iterator of this generator.  An
+	exception that comes out of it gets what this generator is handling as its
+	__context__, in place of any it had: CPython's _gen_throw raises it again in
+	the delegating generator, whose _PyErr_ChainStackItem does that.  A
+	StopIteration is the sub-iterator's return and is not raised here."
+
+	| own |
+	own := BaseException @env0:___currentException___.
+	own @env0:isNil ifTrue: [^ aBlock @env0:value].
+	^ aBlock
+		@env0:on: AbstractException
+		do: [:ex | | payload |
+			payload := BaseException @env0:___payloadOf___: ex.
+			((payload @env0:isKindOf: BaseException)
+				and: [payload ~~ own
+				and: [(payload @env0:isKindOf: StopIteration) @env0:not]]) ifTrue: [
+					payload @env0:dynamicInstVarAt: #'___context___' put: nil.
+					payload ___applyImplicitContext___].
+			ex @env0:pass]
+
+]
+
 { #category : 'Grail-Coroutine Protocol' }
 PyGeneratorBase >> ___checkedAwaitIterator___: anIterator [
 	"What __await__ answered, validated as CPython's GET_AWAITABLE validates
@@ -1154,6 +1178,45 @@ PyGeneratorBase >> ___ownsContext___: aMethod [
 
 ]
 
+{ #category : 'Grail-Yield Protocol' }
+PyGeneratorBase >> ___park___ [
+	"Give the consumer the value ___handOver___: stored, block until the next
+	resume, and put the body's own exception state back.  The resume has left
+	what it brought in injectedException or sentValue: ___suspend___ raises or
+	answers it, and ___yieldFrom___: passes it on."
+
+	| st bodyState bodyExc bodyHandlers |
+	"The body's own exception bookkeeping, kept across the suspension -- the
+	mirror of ___captureConsumerState___.  A generator may yield from inside an
+	``except'' or a ``finally'', and the consumer that runs meanwhile will install
+	(and restore) its own; without this the body would resume seeing the
+	consumer's.
+
+	Both halves matter, and the handler stack is the half that bites hardest,
+	because a coroutine IS a generator: ``except BlockingIOError: await ...'' is
+	an ordinary suspension inside a handler, so two coroutines doing it at once
+	unwind each other's token stacks and one of them ends up permanently shielded
+	against its own later clauses.  See BaseException >> ___captureHandlerState___.
+
+	Captured BEFORE the signal and restored immediately after the wait, so the
+	window in which the other side is running is exactly the window in which its
+	own state is installed."
+	"Read through excState, which ___bindToResumer___ keeps pointing at the
+	running thread's state, rather than resolved from this process each time."
+	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
+	bodyState := BaseException @env0:___captureThreadStateIn___: st.
+	bodyExc := bodyState @env0:at: 1.
+	bodyHandlers := bodyState @env0:at: 2.
+	consumerSem @env0:signal.
+	producerSem @env0:wait.
+	self ___stackOnResumersException___: bodyExc.
+	"Re-read: the resume that woke the body may have come from another thread,
+	and ___bindToResumer___ re-pointed excState before signalling."
+	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
+	BaseException @env0:___restoreHandlerState___: bodyHandlers in: st
+
+]
+
 { #category : 'Grail-Private' }
 PyGeneratorBase >> ___probeDelegationAttr___: anIterator named: aName [
 	"Look aName up on a sub-iterator through the PYTHON attribute protocol,
@@ -1851,36 +1914,9 @@ PyGeneratorBase >> ___suspend___ [
 	    it as the yield-expression value.
 	  * otherwise → return None (the implicit value for plain next)."
 
-	| sent st bodyState bodyExc bodyHandlers |
+	| sent |
 	inlineYields @env0:notNil ifTrue: [^ self ___yieldInline___: self ___takeValue___].
-	"The body's own exception bookkeeping, kept across the suspension -- the
-	mirror of ___captureConsumerState___.  A generator may yield from inside an
-	``except'' or a ``finally'', and the consumer that runs meanwhile will install
-	(and restore) its own; without this the body would resume seeing the
-	consumer's.
-
-	Both halves matter, and the handler stack is the half that bites hardest,
-	because a coroutine IS a generator: ``except BlockingIOError: await ...'' is
-	an ordinary suspension inside a handler, so two coroutines doing it at once
-	unwind each other's token stacks and one of them ends up permanently shielded
-	against its own later clauses.  See BaseException >> ___captureHandlerState___.
-
-	Captured BEFORE the signal and restored immediately after the wait, so the
-	window in which the other side is running is exactly the window in which its
-	own state is installed."
-	"Read through excState, which ___bindToResumer___ keeps pointing at the
-	running thread's state, rather than resolved from this process each time."
-	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
-	bodyState := BaseException @env0:___captureThreadStateIn___: st.
-	bodyExc := bodyState @env0:at: 1.
-	bodyHandlers := bodyState @env0:at: 2.
-	consumerSem @env0:signal.
-	producerSem @env0:wait.
-	self ___stackOnResumersException___: bodyExc.
-	"Re-read: the resume that woke the body may have come from another thread,
-	and ___bindToResumer___ re-pointed excState before signalling."
-	st := excState == nil ifTrue: [BaseException @env0:___threadExceptionState___] ifFalse: [excState].
-	BaseException @env0:___restoreHandlerState___: bodyHandlers in: st.
+	self ___park___.
 	injectedException ifNotNil: [
 		| ex |
 		ex := injectedException.
@@ -2173,8 +2209,8 @@ PyGeneratorBase >> ___yieldFrom___: anIterable [
 	DELEGATING generator, so ``self ___yield___: y'' is the expansion's
 	``yield _y'': it suspends this generator and hands y straight to the
 	consumer.  Everything the consumer then does at that suspension point --
-	send, throw, close -- arrives back here as the value or the exception of
-	that same ___yield___:, and is forwarded to the sub-iterator.  That
+	send, throw, close -- arrives back here when this generator is resumed, and
+	is forwarded to the sub-iterator.  That
 	forwarding is the whole point of delegation, and is what makes the
 	delegating generator TRANSPARENT.
 
@@ -2198,7 +2234,7 @@ PyGeneratorBase >> ___yieldFrom___: anIterable [
 	with no ``send'' raises AttributeError -- which is precisely
 	test_attempting_to_send_to_non_generator's contract."
 
-	| it y result finished sent raised thrower |
+	| it y result finished sent thrown thrower |
 	"TWO REFUSALS AT THE DELEGATION BOUNDARY, both measured against CPython
 	3.14 and both keyed on WHO is delegating:
 
@@ -2261,15 +2297,23 @@ PyGeneratorBase >> ___yieldFrom___: anIterable [
 		@env0:on: StopIteration
 		do: [:ex | finished := true. result := ex @env1:value. ex @env0:return: nil].
 	[finished] @env0:whileFalse: [
-		raised := nil.
-		sent := nil.
-		"Suspend.  Returns the sent value, or raises what the consumer threw."
+		"Suspend, and take what the consumer sent or threw.  A thrown
+		exception is not raised here first: as in CPython it goes to the
+		sub-iterator as it came, a class still a class.  Raised and caught here
+		it brought along the frames of this generator, which the traceback then
+		showed in place of the inner one's (#4120)."
+		thrown := nil.
 		self ___handOver___: y.
 		y := nil.
-		[sent := self ___suspend___]
-			@env0:on: AbstractException
-			do: [:ex | raised := ex. ex @env0:return: nil].
-		raised @env0:isNil ifTrue: [
+		inlineYields @env0:isNil
+			ifTrue: [
+				self ___park___.
+				thrown := injectedException.
+				injectedException := nil.
+				sent := sentValue ifNil: [None].
+				sentValue := nil]
+			ifFalse: [sent := self ___yieldInline___: self ___takeValue___].
+		thrown @env0:isNil ifTrue: [
 			"Resumed normally: advance the sub-iterator, forwarding the sent
 			value.  next() and send(None) are distinct in CPython only in that
 			send(None) requires a send method; PEP 380 uses next() for None."
@@ -2301,12 +2345,15 @@ PyGeneratorBase >> ___yieldFrom___: anIterable [
 					result := ex @env1:value.
 					ex @env0:return: nil]
 		] ifFalse: [
-			(raised @env0:isKindOf: GeneratorExit) ifTrue: [
+			((thrown @env0:isKindOf: GeneratorExit)
+				or: [(thrown @env0:isKindOf: Behavior)
+					and: [thrown == GeneratorExit
+						or: [thrown @env0:inheritsFrom: GeneratorExit]]]) ifTrue: [
 				"close(): shut the sub-iterator down first (running its
 				``finally''), then let GeneratorExit carry on out of this body so
 				_forkBody can retire the delegator."
 				self ___closeDelegate___: it.
-				^ (self ___resignalable___: raised) @env0:signal].
+				^ self ___raiseThrownOnTop___: (self ___thrownInstanceFor___: thrown)].
 			"throw(): re-raise at the SUB-generator's suspension point.  If it
 			catches and yields again, that value becomes the next value we
 			yield; if it returns, the delegation ends with its return value; if
@@ -2326,10 +2373,11 @@ PyGeneratorBase >> ___yieldFrom___: anIterable [
 				(test_throw_with_yield_from_custom_generator)."
 				thrower := self ___probeDelegationAttr___: it named: 'throw'.
 				thrower @env0:isNil ifTrue: [
-					^ (self ___resignalable___: raised) @env0:signal]].
-			[y := thrower @env0:isNil
-				ifTrue: [it @env1:throw: raised]
-				ifFalse: [thrower @env1:value: { BaseException @env0:___payloadOf___: raised } value: nil]]
+					^ self ___raiseThrownOnTop___: (self ___thrownInstanceFor___: thrown)]].
+			[y := self ___chainingToOwnException___: [
+				thrower @env0:isNil
+					ifTrue: [it @env1:throw: thrown]
+					ifFalse: [thrower @env1:value: { thrown } value: nil]]]
 				@env0:on: StopIteration
 				do: [:ex |
 					finished := true.
