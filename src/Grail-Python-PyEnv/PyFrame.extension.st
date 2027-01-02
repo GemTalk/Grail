@@ -360,8 +360,7 @@ PyFrame >> ___liveLocalsAtOuterIndex___: anIndex [
 	function whose first statement is the comprehension.  Both read True for
 	``'a' in f_locals'' while a function with one earlier local read False, which
 	is as arbitrary as it sounds and was the last thing wrong here."
-	^ ([f @env0:dynamicInstVarAt: #'___liveLocals___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil])
+	^ f ___liveLocalsSnapshot___
 			ifNil: [PyFrame @env0:___pyDictFrom___: Dictionary @env0:new]
 
 ]
@@ -428,10 +427,18 @@ PyFrame >> ___liveLocalsNow___ [
 { #category : 'Grail-Tracebacks' }
 PyFrame >> ___liveLocalsSnapshot___ [
 	"The locals recorded when this frame was built, or nil.  What a live view
-	starts from and falls back to."
+	starts from and falls back to.
 
-	^ [self @env0:dynamicInstVarAt: #'___liveLocals___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil]
+	The walk that builds a frame stores what the dict is made of, and the first
+	read makes it (PyPendingLocals)."
+
+	| stored |
+	stored := [self @env0:dynamicInstVarAt: #'___liveLocals___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	(stored @env0:isKindOf: PyPendingLocals) ifFalse: [^ stored].
+	stored := stored @env0:___locals___.
+	self @env0:dynamicInstVarAt: #'___liveLocals___' put: stored.
+	^ stored
 
 ]
 
@@ -454,8 +461,7 @@ PyFrame >> ___liveLocalsSnapshotOrEmpty___ [
 	set in an outer frame."
 
 	| snap empty dictClass |
-	snap := [self @env0:dynamicInstVarAt: #'___liveLocals___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	snap := self ___liveLocalsSnapshot___.
 	snap isNil ifFalse: [^ snap].
 	empty := [self @env0:dynamicInstVarAt: #'___emptyLocals___']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
@@ -831,8 +837,7 @@ PyFrame >> f_locals [
 	Scoped to LIVE frames (``___liveMethod___'' is set only by the live walk), so a
 	traceback frame with no readable locals answers an empty mapping rather than
 	growing a rendered traceback by a module's whole namespace."
-	([self @env0:dynamicInstVarAt: #'___liveLocals___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil]) isNil
+	self ___liveLocalsSnapshot___ isNil
 			ifTrue: [
 				| g nm |
 				"MODULE-LEVEL FRAMES ONLY.  A function frame with no bound locals

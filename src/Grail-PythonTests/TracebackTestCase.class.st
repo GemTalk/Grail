@@ -2072,12 +2072,13 @@ TracebackTestCase >> testTheLineCacheIsNotPoisonedByRecycledMethodOops [
 		BaseException
 			___isIRPythonMethod___: meth;
 			___pythonFrameNameForMethod___: meth;
+			___frameFactsOfMethod___: meth;
 			___pythonFileForClassBodyMethod___: meth.
 		PyFrame ___receiverNameForMethod___: meth].
 	st := SessionTemps current.
 	#(#'GrailIpLineCache' #'GrailIpTbLineCache' #'GrailIpSpanCache'
 	  #'GrailIRMethodCache' #'GrailMethodFileCache' #'___GrailReceiverNameCache___'
-	  #'GrailFrameNameCache')
+	  #'GrailFrameNameCache' #'GrailFrameFactsCache')
 		do: [:name | | held |
 			held := IdentitySet new.
 			(st at: name otherwise: KeyValueDictionary new) keysDo: [:key |
