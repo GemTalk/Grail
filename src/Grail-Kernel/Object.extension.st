@@ -3999,7 +3999,7 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 		aSelector == #'__contains__:' ifTrue: [
 			TypeError @env1:___signal___: ('argument of type ''',
 				self ___pyDnuTypeName___,
-				''' is not iterable')].
+				''' is not a container or iterable')].
 		aSelector == #'__getitem__:' ifTrue: [
 			TypeError @env1:___signal___: ('''',
 				self ___pyDnuTypeName___,
