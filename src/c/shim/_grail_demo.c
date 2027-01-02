@@ -1122,6 +1122,18 @@ grail_capi(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         return PyBytes_FromString(s);
     }
     if (IS("dict_contains_string")) return PyBool_FromLong(PyDict_ContainsString(a, PyUnicode_AsUTF8(b)));
+    /* The dict API, which answers -1 (or NULL) with the error pending. */
+    if (IS("dict_del")) { if (PyDict_DelItem(a, b) < 0) return NULL; Py_RETURN_NONE; }
+    if (IS("dict_set")) { if (PyDict_SetItem(a, b, Py_None) < 0) return NULL; Py_RETURN_NONE; }
+    if (IS("dict_setdefault")) return Py_XNewRef(PyDict_SetDefault(a, b, Py_None));
+    if (IS("dict_merge")) { if (PyDict_Merge(a, b, 1) < 0) return NULL; Py_RETURN_NONE; }
+    if (IS("dict_has")) { int r = PyDict_Contains(a, b); return r < 0 ? NULL : PyBool_FromLong(r); }
+    if (IS("dict_pop")) {
+        PyObject *v;
+        int r = PyDict_Pop(a, b, &v);
+        if (r < 0) return NULL;
+        return r == 0 ? PyUnicode_FromString("absent") : v;
+    }
     if (IS("err_formatv")) return capi_formatv(PyExc_ValueError, "x=%d y=%s", 5, "abc");
     if (IS("normalize")) {
         PyObject *t, *v, *tb;
@@ -2701,6 +2713,68 @@ static PyType_Spec plain_spec = {
     "_grail_demo.Plain", sizeof(PyObject), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, plain_slots
 };
+/* Managed: an instance dict the interpreter places (Py_TPFLAGS_MANAGED_DICT),
+   as Cython's function type has; ManagedChild inherits it.
+   managed_dict_stale(T): an instance's dict goes when the instance does.  An
+   attribute is stored on one, which is freed, and then how many of the next
+   100, which malloc puts at the same address, have it. */
+static int managed_traverse(PyObject *self, visitproc visit, void *arg) {
+    Py_VISIT(Py_TYPE(self));
+    return PyObject_VisitManagedDict(self, visit, arg);
+}
+static int managed_clear(PyObject *self) {
+    PyObject_ClearManagedDict(self);
+    return 0;
+}
+static void managed_dealloc(PyObject *self) {
+    PyTypeObject *t = Py_TYPE(self);
+    PyObject_GC_UnTrack(self);
+    managed_clear(self);
+    t->tp_free(self);
+    Py_DECREF(t);
+}
+static PyGetSetDef managed_getset[] = {
+    {"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyType_Slot managed_slots[] = {
+    {Py_tp_traverse, (void *)managed_traverse},
+    {Py_tp_clear, (void *)managed_clear},
+    {Py_tp_dealloc, (void *)managed_dealloc},
+    {Py_tp_getset, managed_getset},
+    {0, NULL}
+};
+static PyType_Spec managed_spec = {
+    "_grail_demo.Managed", sizeof(PyObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_MANAGED_DICT,
+    managed_slots
+};
+static PyType_Slot managedchild_slots[] = {
+    {Py_tp_traverse, (void *)managed_traverse},
+    {Py_tp_clear, (void *)managed_clear},
+    {Py_tp_dealloc, (void *)managed_dealloc},
+    {0, NULL}
+};
+static PyType_Spec managedchild_spec = {
+    "_grail_demo.ManagedChild", sizeof(PyObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC, managedchild_slots
+};
+static PyObject *grail_managed_dict_stale(PyObject *module, PyObject *type) {
+    (void)module;
+    long stale = 0;
+    for (int i = 0; i < 100; i++) {
+        PyObject *o = PyObject_CallNoArgs(type);
+        if (o == NULL) return NULL;
+        int has = PyObject_HasAttrString(o, "held");
+        stale += has;
+        if (!has && PyObject_SetAttrString(o, "held", Py_None) < 0) {
+            Py_DECREF(o);
+            return NULL;
+        }
+        Py_DECREF(o);
+    }
+    return PyLong_FromLong(stale);
+}
 static PyType_Spec sealed_spec = {
     "_grail_demo.Sealed", sizeof(PyObject), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION, plain_slots
@@ -3004,6 +3078,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"kw_plain", (PyCFunction)(void *)grail_kw_plain, METH_VARARGS | METH_KEYWORDS, NULL},
     {"kw_conv", (PyCFunction)(void *)grail_kw_conv, METH_VARARGS | METH_KEYWORDS, NULL},
     {"inherits_init", (PyCFunction)(void *)grail_inherits_init, METH_O, NULL},
+    {"managed_dict_stale", grail_managed_dict_stale, METH_O, NULL},
 #endif
     {NULL, NULL, 0, NULL}
 };
@@ -3144,6 +3219,15 @@ grail_demo_exec(PyObject *mod) {
     }
     if (PyModule_Add(mod, "Plain", PyType_FromSpec(&plain_spec)) < 0) return -1;
     if (PyModule_Add(mod, "Sealed", PyType_FromSpec(&sealed_spec)) < 0) return -1;
+    {
+        PyObject *managed = PyType_FromSpec(&managed_spec);
+        PyObject *bases = managed ? PyTuple_Pack(1, managed) : NULL;
+        PyObject *child = bases ? PyType_FromSpecWithBases(&managedchild_spec, bases) : NULL;
+        Py_XDECREF(bases);
+        if (PyModule_Add(mod, "Managed", managed) < 0
+                || PyModule_Add(mod, "ManagedChild", child) < 0)
+            return -1;
+    }
     {
         PyObject *bases = PyTuple_Pack(1, (PyObject *)&PyBaseObject_Type);
         PyObject *vec = bases ? PyType_FromSpecWithBases(&vec_spec, bases) : NULL;

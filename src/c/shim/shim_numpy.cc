@@ -288,7 +288,9 @@ extern "C" int PyDict_ContainsString(PyObject *mp, const char *key) {
 extern "C" int PyDict_DelItemString(PyObject *dp, const char *key) {
     PyObject *k = PyUnicode_FromString(key);
     if (k == NULL) return -1;
-    return PyDict_DelItem(dp, k);
+    int r = PyDict_DelItem(dp, k);
+    Py_DECREF(k);
+    return r;
 }
 /* CPython 3.13+ setdefault with a strong reference: 0 when the default was
    inserted, 1 when the key was already present, -1 on error.  *result, when
@@ -604,9 +606,11 @@ extern "C" PyObject * PyObject_Format(PyObject *obj, PyObject *format_spec) {
     return grail_call_builtin("format", "OO", obj, format_spec);
 }
 extern "C" int _grail_dealloc_keeps(void *p);   /* cpython.cc */
+extern "C" void _grail_managed_dict_drop(void *obj);   /* cpython.cc */
 /* free(), except for the object a quarantined _Py_Dealloc is releasing,
    whose block is kept and poisoned (docs/Shim_Memory.md, Step 1). */
 extern "C" void PyObject_Free(void *ptr) {
+    _grail_managed_dict_drop(ptr);
     if (_grail_dealloc_keeps(ptr)) return;
     free(ptr);
 }
@@ -1174,6 +1178,10 @@ extern "C" PyObject *_PyDict_GetItem_KnownHash(PyObject *mp, PyObject *key, Py_h
    -1 on error. */
 extern "C" int PyDict_Pop(PyObject *dict, PyObject *key, PyObject **result) {
     PyObject *v = NULL;
+    if (PyDict_Size(dict) == 0) {       /* an empty dict asks no hash */
+        if (result != NULL) *result = NULL;
+        return 0;
+    }
     int rc = PyDict_GetItemRef(dict, key, &v);
     if (rc == 1 && PyDict_DelItem(dict, key) < 0) { Py_DECREF(v); v = NULL; rc = -1; }
     if (result != NULL) *result = v;
@@ -1239,12 +1247,6 @@ extern "C" PyObject **_PyObject_GetDictPtr(PyObject *obj) {
     PyTypeObject *t = Py_TYPE(obj);
     if (t == NULL || t->tp_dictoffset <= 0) return NULL;
     return (PyObject **)((char *)obj + t->tp_dictoffset);
-}
-/* Managed dicts (Py_TPFLAGS_MANAGED_DICT) are not laid out by the shim. */
-extern "C" void PyObject_ClearManagedDict(PyObject *obj) { (void)obj; }
-extern "C" int PyObject_VisitManagedDict(PyObject *obj, visitproc visit, void *arg) {
-    (void)obj; (void)visit; (void)arg;
-    return 0;
 }
 /* PyType_FromModuleAndSpec under a metaclass: the type is built, then given
    the metaclass as its type. */

@@ -819,6 +819,36 @@ repr(r)') equals: '[((), [''a'', ''b'', ''c'', ''d''], [[1, 2, 3], (1, 2), ''x''
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testAManagedDictIsTheInstancesOwn [
+	"A type with Py_TPFLAGS_MANAGED_DICT leaves its instances' dict to the
+	interpreter, and the shim had no place for one.  Cython's function type is
+	such a type.  managed_dict_stale counts new instances that have a freed
+	one's attribute.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(f):
+    try: return f()
+    except Exception as e: return (type(e).__name__, str(e))
+r = []
+for T in (d.Managed, d.ManagedChild):
+    class S(T): k = 5
+    o, p, s, e = T(), T(), S(), {"q": 2}
+    o.zz = 1
+    s.a = 1
+    r.append((T.__dictoffset__, o.zz, dict(o.__dict__), hasattr(p, "zz"), s.a, s.k, s.__dict__))
+    o.__dict__ = e
+    o.r = 3
+    del o.q
+    r.append((o.__dict__ is e, e, t(lambda: o.zz), t(lambda: delattr(o, "nope"))))
+    r.append((t(lambda: setattr(o, "__dict__", 3)), t(lambda: delattr(o, "__dict__")), d.managed_dict_stale(T)))
+repr(r)') equals: '[(-1, 1, {''zz'': 1}, False, 1, 5, {''a'': 1}), (True, {''r'': 3}, (''AttributeError'', "''_grail_demo.Managed'' object has no attribute ''zz''"), (''AttributeError'', "''_grail_demo.Managed'' object has no attribute ''nope''")), ((''TypeError'', "__dict__ must be set to a dictionary, not a ''int''"), (''TypeError'', ''cannot delete __dict__''), 0), (-1, 1, {''zz'': 1}, False, 1, 5, {''a'': 1}), (True, {''r'': 3}, (''AttributeError'', "''_grail_demo.ManagedChild'' object has no attribute ''zz''"), (''AttributeError'', "''_grail_demo.ManagedChild'' object has no attribute ''nope''")), ((''TypeError'', "__dict__ must be set to a dictionary, not a ''int''"), (''TypeError'', ''cannot delete __dict__''), 0)]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testAMetaclassMroOnACTypeNamesItsClasses [
 	"A metaclass's mro() over type.mro(cls) sees the C type's classes and may
@@ -1040,6 +1070,31 @@ def t():
             X = 2.5
     except TypeError as e: return str(e)
 repr(t())') equals: '"Grail cannot yet make an Enum of the C type ''Dual''"'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Test Suite' }
+CPythonShimTestCase >> testAnErrorInTheDictApiIsPendingInC [
+	"PyDict_DelItem and its neighbours raised on top of C's frames, so deleting
+	a missing attribute of a C type's instance with a dict ran until the memory
+	was gone.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(f):
+    try: return f()
+    except Exception as e: return (type(e).__name__, str(e))
+class H:
+    def __hash__(self): raise ValueError("no hash")
+x = {"a": 1}
+b = d.make_box(1)
+b.u = 1
+r = [t(lambda: d.capi(op, x, k)) for op in ("dict_del", "dict_set", "dict_setdefault", "dict_has") for k in ([], H())]
+r += [t(lambda: d.capi(op, x, k)) for op, k in (("dict_del", "nope"), ("dict_merge", {"b": 2}), ("dict_pop", "zz"), ("dict_pop", "b"), ("dict_del", "a"))]
+r += [x, t(lambda: delattr(b, "nope")), t(lambda: delattr(b, "u")), b.__dict__, d.capi("dict_pop", {}, [])]
+repr(r)') equals: '[(''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''TypeError'', "cannot use ''list'' as a dict key (unhashable type: ''list'')"), (''ValueError'', ''no hash''), (''KeyError'', "''nope''"), None, ''absent'', 2, None, {}, (''AttributeError'', "''_grail_demo.Box'' object has no attribute ''nope''"), None, {}, ''absent'']'
 
 ]
 
@@ -2864,6 +2919,24 @@ repr(r)') equals: '{''missing'': [[], [], [], []], ''dir'': [True, True, True, T
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCInstancesWithNoDictRefuseAnAttribute [
+	"An instance of a C type with no __dict__ refuses a new attribute, and a
+	store over a method: Grail kept both on its proxy (#4133).  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(f):
+    try: return f()
+    except Exception as e: return (type(e).__name__, str(e))
+r = [(t(lambda: setattr(o, "zz", 1)), t(lambda: delattr(o, "zz")), t(lambda: setattr(o, "__dir__", 1)), hasattr(o, "zz")) for o in (d.Plain(), d.Text("ab"), d.MyFloat(2.5), d.Buf())]
+repr(r)') equals: '[((''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Plain'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Plain'' object attribute ''__dir__'' is read-only"), False), ((''AttributeError'', "''_grail_demo.Text'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Text'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Text'' object attribute ''__dir__'' is read-only"), False), ((''AttributeError'', "''_grail_demo.MyFloat'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.MyFloat'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.MyFloat'' object attribute ''__dir__'' is read-only"), False), ((''AttributeError'', "''_grail_demo.Buf'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Buf'' object has no attribute ''zz'' and no __dict__ for setting new attributes"), (''AttributeError'', "''_grail_demo.Buf'' object attribute ''__dir__'' is read-only"), False)]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testCMakesMoreTuplesThanTheRegistryOnceHeld [
 	"C can build any number of tuples and fill each one.  The shim records
@@ -3749,7 +3822,8 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
 			'dict_values_inline' 'dot_product' 'error_as' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
 			'inherits_init' 'instance_in_c' 'interp_matches' 'is_cell' 'iter_check' 'keep' 'kept' 'kw_conv'
-			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'match_kw' 'metaclass_in_c'
+			'kw_mixed' 'kw_plain' 'make_box' 'make_nohash' 'make_plain' 'managed_dict_stale' 'match_kw'
+			'metaclass_in_c'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
 			'sum_inline' 'type_names' 'unicode_compare').
 

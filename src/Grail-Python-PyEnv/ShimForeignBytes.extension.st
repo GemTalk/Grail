@@ -7,6 +7,12 @@ ShimForeignBytes >> ___hasIndexDunder___ [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignBytes >> ___pyAttrDelete___: aName [
+	^ self @env0:___foreignSelf___ ___pyAttrDelete___: aName
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignBytes >> ___pyAttrLoad___: aSym [
 	"Asked of C, whose type has more attributes than bytes -- numpy's ``dtype''
 	and ``item'' -- and which reads bytes's own from the value it holds."

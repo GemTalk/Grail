@@ -337,6 +337,7 @@ struct _typeobject {
 /* ========== tp_flags constants ========== */
 
 #define Py_TPFLAGS_HAVE_FINALIZE          (1UL << 0)
+#define Py_TPFLAGS_MANAGED_DICT           (1UL << 4)
 #define Py_TPFLAGS_SEQUENCE               (1UL << 5)
 #define Py_TPFLAGS_MAPPING                (1UL << 6)
 #define Py_TPFLAGS_DISALLOW_INSTANTIATION (1UL << 7)

@@ -7,6 +7,12 @@ ShimForeignStr >> ___hasIndexDunder___ [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignStr >> ___pyAttrDelete___: aName [
+	^ self @env0:___foreignSelf___ ___pyAttrDelete___: aName
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignStr >> ___pyAttrLoad___: aSym [
 	"Asked of C, whose type has more attributes than str -- numpy's ``dtype''
 	and ``item'' -- and which reads str's own from the value it holds."
