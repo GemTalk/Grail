@@ -3088,8 +3088,8 @@ CallAst >> ___emitIRClassBodyLocalsOn___: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 CallAst >> ___emitIRClassBodySiblingCallOn___: aBuilder [
-	"The #classBodySiblingCall shape: ``((UnboundMethod @env1:definingClass:
-	<cls> selector: #'f') @env1:value: { args } value: kw)'', the text's
+	"The #classBodySiblingCall shape: ``((<cls> @env1:___classBodySiblingValue___:
+	#'f') @env1:value: { args } value: kw)'', the text's
 	class-body call of a sibling def, with the class under construction read
 	through the helper's class build emitter as the text arm's compile of the
 	class build reads it."
@@ -3098,9 +3098,9 @@ CallAst >> ___emitIRClassBodySiblingCallOn___: aBuilder [
 	cls := aBuilder classBuildEmitter valueOf: [
 		aBuilder classBuildEmitter var: CallAst ___classBeingCompiledVar___].
 	um := aBuilder
-		send: #'definingClass:selector:'
-		to: (aBuilder globalNamed: #UnboundMethod)
-		with: { cls. aBuilder obj: function id asSymbol }
+		send: #'___classBodySiblingValue___:'
+		to: cls
+		with: { aBuilder obj: function id asSymbol }
 		env: 1.
 	argsArray := self ___emitIRArgumentsArrayOn___: aBuilder.
 	kw := self ___emitIRKeywordsOn___: aBuilder.
@@ -4637,8 +4637,10 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	_operator_fallbacks(_add, operator.add)`` in vendored fractions.py):
 	the bare-name reference would emit a receiver-nil BoundMethod whose
 	value:value: dispatches on the FIRST ARGUMENT's class -- wrong for a
-	direct call.  Emit an UnboundMethod on ``___cls___`` (the class
-	under construction, in scope during attr-value emit): its
+	direct call.  Call what the class's namespace holds for the name
+	(object class >> ___classBodySiblingValue___:): the decorator's result
+	for a decorated def (#2643), else an UnboundMethod on ``___cls___`` (the
+	class under construction, in scope during attr-value emit), whose
 	value:value: resolves the compiled selector on the class and runs
 	it non-virtually with the first argument as the receiver, which is
 	exactly Python's plain-function-in-class-namespace semantics under
@@ -4657,9 +4659,9 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	self ___readsAsClassBodySiblingCall___
 		ifTrue: [
 			aStream
-				nextPutAll: '((UnboundMethod @env1:definingClass: ';
+				nextPutAll: '((';
 				nextPutAll: CallAst ___classBeingCompiledVar___;
-				nextPutAll: ' selector: #''';
+				nextPutAll: ' @env1:___classBodySiblingValue___: #''';
 				nextPutAll: function id asString;
 				nextPutAll: ''') @env1:value: '.
 			self printArgumentsArrayOn: aStream.
@@ -6061,9 +6063,8 @@ CallAst >> ___printShadowableSuperOn___: aStream arm: aBlock [
 { #category : 'Grail-IR Codegen' }
 CallAst >> ___readsAsClassBodySiblingCall___ [
 	"Is this a call, in a class body's emit window, of a def the body has
-	bound by now -- which the class build makes as an UnboundMethod on the
-	class under construction, run non-virtually with the first argument as
-	the receiver (``__add__, __radd__ = _operator_fallbacks(_add, ...)'')?
+	bound by now -- which the class build makes on what the namespace holds
+	for it, the function or what its decorators made of it (``__add__, __radd__ = _operator_fallbacks(_add, ...)'')?
 	Both the text and the IR backend (#classBodySiblingCall) test it here.
 
 	Not from a function scope inside the class body, which does not see the
