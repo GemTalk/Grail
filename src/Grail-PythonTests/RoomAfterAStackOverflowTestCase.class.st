@@ -32,3 +32,10 @@ RoomAfterAStackOverflowTestCase >> fixturePath [
 	^ 'tests/python/room_after_a_stack_overflow.py'
 
 ]
+
+{ #category : 'Grail-Fixture' }
+RoomAfterAStackOverflowTestCase >> fixtureResultsName [
+
+	^ #'r'
+
+]
