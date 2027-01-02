@@ -5259,17 +5259,16 @@ repr([d.capi(''count'', *range(n)) for n in (0, 4, 5, 6, 7, 8, 9, 12)])') equals
 
 { #category : 'Grail-Tests - Error Handling' }
 CPythonShimTestCase >> testNewExceptionRaisesByName [
-	"PyErr_NewException creates a type whose raises carry its short name."
+	"PyErr_NewException creates a class, and what C raises is an instance of
+	it, as in CPython."
 
 	| raised |
-	raised := false.
+	raised := nil.
 	[ CPythonShim current callModule: '_shimtest' method: 'test_new_exception' ]
-		on: Error
-		do: [:e |
-			raised := true.
-			self assert: (e messageText includesString: 'CustomError').
-			self assert: (e messageText includesString: 'custom failure') ].
-	self assert: raised.
+		on: ValueError
+		do: [:e | raised := BaseException ___payloadOf___: e. e return: nil].
+	self assert: (raised class @env1:___pyAttrLoad___: #'__name__') equals: 'CustomError'.
+	self assert: raised @env1:__str__ equals: 'custom failure'.
 
 ]
 
